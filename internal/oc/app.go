@@ -77,6 +77,8 @@ func (a *App) Main(args []string) error {
 		return a.Logs(ProxyName, optArg(rest, "10m"))
 	case "fetchlog":
 		return a.Logs(FetchName, optArg(rest, "1h"))
+	case "approvals":
+		return a.Approvals()
 	case "init":
 		return a.Init()
 	case "build":
@@ -569,6 +571,7 @@ func (a *App) usage() {
   oc blocked [since]        hosts the proxy denied (default: last 2h)
   oc log [since]            follow the proxy log
   oc fetchlog [since]       follow the research fetcher log
+  oc approvals              approve research_fetch URLs in this terminal
 
   oc init                   create config in %s
   oc build [variant...]     build images locally from the repo checkout

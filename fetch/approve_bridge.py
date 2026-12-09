@@ -1,0 +1,39 @@
+"""Connects stdin/stdout to the fetcher's approval socket.
+
+Started by `oc` on the host via `docker exec -i oc-fetch python -I /app/approve_bridge.py`.
+Only the host (whoever can talk to the Docker daemon) can start it; the
+sandbox has no access to this container's /tmp.
+Protocol (one JSON object per line):
+  fetcher -> host: {"id": 1, "url": "https://...", "host": "docs.example.com"}
+  host -> fetcher: {"id": 1, "allow": true}
+"""
+
+import os
+import socket
+import sys
+import threading
+import time
+
+path = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+for _ in range(60):  # the fetcher may still be starting
+    try:
+        s.connect(path)
+        break
+    except OSError:
+        time.sleep(0.5)
+else:
+    sys.exit(f"approval socket {path} not available")
+
+
+def host_to_fetcher() -> None:
+    for line in sys.stdin.buffer:
+        s.sendall(line)
+    s.shutdown(socket.SHUT_WR)
+
+
+threading.Thread(target=host_to_fetcher, daemon=True).start()
+out = sys.stdout.buffer
+while data := s.recv(65536):
+    out.write(data)
+    out.flush()

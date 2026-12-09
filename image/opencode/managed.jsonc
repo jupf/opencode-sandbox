@@ -56,7 +56,10 @@
     "servers": {
       // Research fetcher: runs in its own container (oc-fetch) with wider egress,
       // GET only, no private IP ranges. This is how the agent reads docs on
-      // sites that are NOT on the proxy allowlist – every URL needs approval.
+      // sites that are NOT on the proxy allowlist. Every URL is approved by the
+      // human ON THE HOST (dialog or `oc approvals`) – enforced in the fetcher,
+      // so calling http://oc-fetch:8000/mcp directly from the shell does not
+      // get around it.
       "research": {
         "type": "remote",
         "url": "http://oc-fetch:8000/mcp",
@@ -81,7 +84,7 @@
     // --auto / auto-approve must never cover tools that send data out:
     // these keep asking even with `opencode --auto` (tested). Shell stays
     // auto-approvable – inside the sandbox the proxy is the guard for it.
-    { "action": "experimental.tool.auto", "resource": "research_fetch:*", "effect": "deny" },
+    // (research_fetch is not listed: its approval happens on the host.)
     { "action": "experimental.tool.auto", "resource": "webfetch:*",       "effect": "deny" },
     { "action": "experimental.tool.auto", "resource": "websearch:*",      "effect": "deny" },
 
@@ -92,9 +95,11 @@
 
   // Rules are ordered, the last matching rule wins. Anything that sends data
   // out of the sandbox needs an explicit approval.
+  // research_*: no second prompt in OpenCode – the fetcher asks on the host
+  // for every URL, and that is the check the sandbox cannot get around.
   "permissions": [
     { "action": "webfetch",   "resource": "*", "effect": "ask" },
     { "action": "websearch",  "resource": "*", "effect": "ask" },
-    { "action": "research_*", "resource": "*", "effect": "ask" }
+    { "action": "research_*", "resource": "*", "effect": "allow" }
   ]
 }
