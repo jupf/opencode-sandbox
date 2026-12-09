@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,16 +22,18 @@ import (
 //
 //	fetcher -> host: {"id": 1, "url": "https://...", "host": "docs.example.com"}
 //	host -> fetcher: {"id": 1, "allow": true}
-
-// ApproveTimeout is how long the host waits for the human (the fetcher waits a
-// little longer and then denies on its own).
-const ApproveTimeout = 60 * time.Second
+//	fetcher -> host: {"id": 1, "cancel": true}   (nobody waits any more: close the dialog)
+//
+// Like OpenCode's own permission prompts, a question stays open until it is
+// answered; the time limit (and the NO_ANSWER result for the agent) is in the
+// fetcher.
 
 // ApprovalRequest is one question from the fetcher.
 type ApprovalRequest struct {
-	ID   int    `json:"id"`
-	URL  string `json:"url"`
-	Host string `json:"host"`
+	ID     int    `json:"id"`
+	URL    string `json:"url"`
+	Host   string `json:"host"`
+	Cancel bool   `json:"cancel"`
 }
 
 type approvalAnswer struct {
@@ -38,25 +41,74 @@ type approvalAnswer struct {
 	Allow bool `json:"allow"`
 }
 
-// AskFunc asks the human; anything but an explicit yes is a no.
+// AskFunc asks the human; anything but an explicit yes is a no. It must
+// return soon after ctx is cancelled (the fetcher withdrew the question).
 type AskFunc func(ctx context.Context, req ApprovalRequest) bool
 
-// ServeApprovals answers requests read from r on w until r ends.
+// ServeApprovals answers requests read from r on w until r ends. Questions
+// are asked one after another; a cancel message withdraws the open one.
 func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	queue := make(chan ApprovalRequest, 64)
+	var mu sync.Mutex
+	cancels := map[int]context.CancelFunc{}
+	withdrawn := map[int]bool{}
+	done := make(chan error, 1)
+	go func() { // asks one question at a time
+		enc := json.NewEncoder(w)
+		for req := range queue {
+			mu.Lock()
+			if withdrawn[req.ID] {
+				delete(withdrawn, req.ID)
+				mu.Unlock()
+				continue
+			}
+			actx, cancel := context.WithCancel(ctx)
+			cancels[req.ID] = cancel
+			mu.Unlock()
+			allow := ask(actx, req)
+			mu.Lock()
+			delete(cancels, req.ID)
+			mu.Unlock()
+			cancelled := actx.Err() != nil
+			cancel()
+			if cancelled {
+				continue // withdrawn or shutting down: nobody waits for an answer
+			}
+			if err := enc.Encode(approvalAnswer{ID: req.ID, Allow: allow}); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 64*1024)
-	enc := json.NewEncoder(w)
 	for sc.Scan() {
 		var req ApprovalRequest
 		if err := json.Unmarshal(sc.Bytes(), &req); err != nil || req.ID == 0 {
 			continue
 		}
-		actx, cancel := context.WithTimeout(ctx, ApproveTimeout)
-		allow := ask(actx, req)
-		cancel()
-		if err := enc.Encode(approvalAnswer{ID: req.ID, Allow: allow}); err != nil {
-			return err
+		if req.Cancel {
+			mu.Lock()
+			if c, ok := cancels[req.ID]; ok {
+				c()
+			} else {
+				withdrawn[req.ID] = true
+			}
+			mu.Unlock()
+			continue
 		}
+		select {
+		case queue <- req:
+		default: // the fetcher sends one at a time; never block reading cancels
+		}
+	}
+	stop() // input ended: close an open dialog
+	close(queue)
+	if err := <-done; err != nil {
+		return err
 	}
 	return sc.Err()
 }
@@ -133,16 +185,18 @@ func (a *App) Approvals() error {
 	if !d.Running(FetchName) {
 		return fmt.Errorf("%s not running (oc up)", FetchName)
 	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
 	lines := make(chan string)
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
 		for sc.Scan() {
 			lines <- sc.Text()
 		}
-		close(lines)
+		stop() // no more input: stop serving instead of denying everything
 	}()
 	a.info("waiting for research_fetch requests – answer y/N, Ctrl-C to stop")
-	a.approvalBridge(context.Background(), d, TerminalAsk(a.Stdout, lines), a.info)
+	a.approvalBridge(ctx, d, TerminalAsk(a.Stdout, lines), a.info)
 	return nil
 }
 
@@ -153,19 +207,16 @@ func TerminalAsk(out io.Writer, lines <-chan string) AskFunc {
 	return func(ctx context.Context, req ApprovalRequest) bool {
 		for drained := false; !drained; {
 			select {
-			case _, ok := <-lines:
-				if !ok {
-					return false
-				}
+			case <-lines:
 			default:
 				drained = true
 			}
 		}
-		fmt.Fprintf(out, "\n%s research_fetch wants to read:\n  host: %s\n  url:  %s\nallow? [y/N] (%s) ",
-			time.Now().Format("15:04:05"), req.Host, req.URL, ApproveTimeout)
+		fmt.Fprintf(out, "\n%s research_fetch wants to read:\n  host: %s\n  url:  %s\nallow? [y/N] ",
+			time.Now().Format("15:04:05"), req.Host, req.URL)
 		select {
-		case l, ok := <-lines:
-			allow := ok && isYes(l)
+		case l := <-lines:
+			allow := isYes(l)
 			if allow {
 				fmt.Fprintln(out, "-> allowed")
 			} else {
@@ -173,7 +224,7 @@ func TerminalAsk(out io.Writer, lines <-chan string) AskFunc {
 			}
 			return allow
 		case <-ctx.Done():
-			fmt.Fprintln(out, "\n-> no answer, denied")
+			fmt.Fprintln(out, "\n-> withdrawn (the agent stopped waiting)")
 			return false
 		}
 	}
@@ -189,13 +240,13 @@ func isYes(s string) bool {
 
 // ZenityArgs builds the zenity command line for one request. --no-markup:
 // the URL comes from the sandbox and must not be interpreted as Pango markup.
-func ZenityArgs(req ApprovalRequest, timeout time.Duration) []string {
+// No timeout: the question stays until answered or withdrawn by the fetcher.
+func ZenityArgs(req ApprovalRequest) []string {
 	text := fmt.Sprintf("The agent wants to read a web page (research_fetch):\n\nHost:  %s\nURL:   %s\n\n"+
-		"Allow this one request?\nWithout an answer it is denied after %d seconds.",
-		req.Host, req.URL, int(timeout.Seconds()))
+		"Allow this one request?\nThe agent waits until you answer.", req.Host, req.URL)
 	return []string{"--question", "--no-markup", "--title", "oc: allow web access?",
 		"--text", text, "--ok-label", "Allow", "--cancel-label", "Deny",
-		"--default-cancel", "--width", "640", "--timeout", fmt.Sprint(int(timeout.Seconds()))}
+		"--default-cancel", "--width", "640"}
 }
 
 // ExitCode is returned by commands that want oc to exit with a specific code

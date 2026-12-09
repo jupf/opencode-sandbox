@@ -3,7 +3,10 @@ package oc
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -16,12 +19,23 @@ func TestServeApprovals(t *testing.T) {
 		`{"url":"no id"}`,
 	}, "\n") + "\n"
 	var asked []string
+	answered := make(chan struct{}, 2)
 	ask := func(_ context.Context, r ApprovalRequest) bool {
 		asked = append(asked, r.Host)
+		defer func() { answered <- struct{}{} }()
 		return r.Host == "docs.example.com"
 	}
+	pr, pw := io.Pipe()
 	var out bytes.Buffer
-	if err := ServeApprovals(context.Background(), strings.NewReader(in), &out, ask); err != nil {
+	var mu sync.Mutex
+	done := make(chan error)
+	go func() { done <- ServeApprovals(context.Background(), pr, lockedWriter{&out, &mu}, ask) }()
+	fmt.Fprint(pw, in)
+	<-answered
+	<-answered
+	time.Sleep(10 * time.Millisecond) // second answer written
+	pw.Close()
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(asked, ",") != "docs.example.com,evil.example" {
@@ -55,7 +69,7 @@ func TestTerminalAsk(t *testing.T) {
 	}
 }
 
-func TestTerminalAskDropsStaleInputAndTimesOut(t *testing.T) {
+func TestTerminalAskDropsStaleInputAndWithdraw(t *testing.T) {
 	lines := make(chan string, 1)
 	lines <- "y" // typed before the question
 	var out bytes.Buffer
@@ -64,16 +78,19 @@ func TestTerminalAskDropsStaleInputAndTimesOut(t *testing.T) {
 	if TerminalAsk(&out, lines)(ctx, ApprovalRequest{ID: 1, URL: "u", Host: "h"}) {
 		t.Fatal("stale 'y' approved a request")
 	}
-	if !strings.Contains(out.String(), "no answer") {
-		t.Errorf("want timeout message, got %q", out.String())
+	if !strings.Contains(out.String(), "withdrawn") {
+		t.Errorf("want withdrawn message, got %q", out.String())
 	}
 }
 
 func TestZenityArgs(t *testing.T) {
 	req := ApprovalRequest{ID: 1, URL: "https://x.example/<b>&amp;", Host: "x.example"}
-	args := ZenityArgs(req, 60*time.Second)
+	args := ZenityArgs(req)
 	joined := strings.Join(args, "\x00")
-	for _, want := range []string{"--question", "--no-markup", "--default-cancel", "--timeout\x0060"} {
+	if strings.Contains(joined, "--timeout") {
+		t.Error("the dialog must wait until answered")
+	}
+	for _, want := range []string{"--question", "--no-markup", "--default-cancel"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, args)
 		}
@@ -81,4 +98,73 @@ func TestZenityArgs(t *testing.T) {
 	if !strings.Contains(joined, req.URL) {
 		t.Errorf("URL not shown verbatim: %q", args)
 	}
+}
+
+func TestServeApprovalsCancel(t *testing.T) {
+	pr, pw := io.Pipe()
+	var out bytes.Buffer
+	var outMu sync.Mutex
+	asked := make(chan string, 4)
+	ask := func(ctx context.Context, r ApprovalRequest) bool {
+		asked <- r.Host
+		if r.Host == "slow.example" {
+			<-ctx.Done() // a dialog nobody answers
+			return true  // must not be sent: the question was withdrawn
+		}
+		return true
+	}
+	done := make(chan error)
+	go func() { done <- ServeApprovals(context.Background(), pr, lockedWriter{&out, &outMu}, ask) }()
+	fmt.Fprintln(pw, `{"id":1,"url":"u","host":"slow.example"}`)
+	if h := <-asked; h != "slow.example" {
+		t.Fatal(h)
+	}
+	fmt.Fprintln(pw, `{"id":1,"cancel":true}`)
+	fmt.Fprintln(pw, `{"id":2,"url":"u","host":"fast.example"}`)
+	if h := <-asked; h != "fast.example" {
+		t.Fatal(h)
+	}
+	time.Sleep(20 * time.Millisecond)
+	pw.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "{\"id\":2,\"allow\":true}\n" {
+		t.Errorf("answers = %q (withdrawn question must get no answer)", got)
+	}
+}
+
+func TestServeApprovalsCancelBeforeAsked(t *testing.T) {
+	in := `{"id":1,"url":"u","host":"a"}` + "\n" + `{"id":2,"url":"u","host":"b"}` + "\n" + `{"id":2,"cancel":true}` + "\n"
+	var hosts []string
+	var mu sync.Mutex
+	release := make(chan struct{})
+	ask := func(_ context.Context, r ApprovalRequest) bool {
+		mu.Lock()
+		hosts = append(hosts, r.Host)
+		mu.Unlock()
+		if r.Host == "a" {
+			<-release // b and its cancel arrive while a is still open
+		}
+		return true
+	}
+	go func() { time.Sleep(30 * time.Millisecond); close(release) }()
+	var out bytes.Buffer
+	if err := ServeApprovals(context.Background(), strings.NewReader(in), &out, ask); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(hosts, ",") != "a" {
+		t.Errorf("asked %v, want only a (b was withdrawn before its turn)", hosts)
+	}
+}
+
+type lockedWriter struct {
+	b  *bytes.Buffer
+	mu *sync.Mutex
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
 }

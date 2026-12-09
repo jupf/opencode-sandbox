@@ -26,9 +26,14 @@ the endpoint directly. The approval therefore happens here, in the fetcher:
     Docker daemon – the host user, not the sandbox – can do that.
   * Before each fetch the server sends {"id": n, "url": ..., "host": ...} to the
     newest bridge and waits for {"id": n, "allow": true|false}. `oc` shows a
-    dialog on the host (or a prompt in `oc approvals`).
-  * No bridge, no answer within APPROVE_TIMEOUT, or another request already
-    waiting -> denied.
+    dialog on the host (or a prompt in `oc approvals`). If the request is
+    cancelled (MCP client gave up), the server sends {"id": n, "cancel": true}
+    and `oc` closes the dialog.
+  * Like OpenCode's own permission prompts, a request simply waits: for the
+    human, for a bridge (no `oc` running yet) and behind earlier requests (one
+    question at a time). Only after APPROVE_TIMEOUT (default 11 h, just below
+    OpenCode's 12 h tool timeout) the agent gets NO_ANSWER – which, unlike
+    DENIED, tells it the user was away, not against it.
 """
 
 from __future__ import annotations
@@ -54,7 +59,7 @@ TIMEOUT = httpx.Timeout(20.0, connect=10.0)
 USER_AGENT = "opencode-sandbox-research/0.2 (+docs lookup)"
 DEFAULT_MAX_CHARS = 20_000
 APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
-APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 90))
+APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("oc-fetch")
@@ -75,7 +80,16 @@ mcp = FastMCP(
 
 
 class Blocked(Exception):
-    pass
+    """Not fetched. The prefix tells the agent why (shown as "<PREFIX>: <reason>")."""
+    prefix = "BLOCKED"
+
+
+class Denied(Blocked):
+    prefix = "DENIED"
+
+
+class NoAnswer(Blocked):
+    prefix = "NO_ANSWER"
 
 
 # --- host approval -------------------------------------------------------------
@@ -86,12 +100,15 @@ class Approvals:
 
     def __init__(self) -> None:
         self._bridges: list[_Bridge] = []
-        self._busy = asyncio.Lock()
+        self._changed = asyncio.Condition()
+        self._turn = asyncio.Lock()  # one question at a time, FIFO
         self._next_id = 0
 
     async def handle_bridge(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         bridge = _Bridge(reader, writer)
-        self._bridges.append(bridge)
+        async with self._changed:
+            self._bridges.append(bridge)
+            self._changed.notify_all()
         log.info("approval bridge connected (%d active)", len(self._bridges))
         try:
             await bridge.read_loop()
@@ -100,23 +117,25 @@ class Approvals:
             bridge.close()
             log.info("approval bridge disconnected (%d active)", len(self._bridges))
 
-    async def ask(self, url: str, host: str) -> tuple[bool, str]:
-        """Ask the host. Returns (allowed, reason)."""
-        if not self._bridges:
-            return False, "no approval on the host possible (no running `oc` session with a dialog, no `oc approvals`)"
-        if self._busy.locked():
-            return False, "another URL is waiting for approval on the host – try again after it was answered"
-        async with self._busy:
-            bridge = self._bridges[-1]  # newest: e.g. `oc approvals` started after the session
-            self._next_id += 1
-            rid = self._next_id
-            try:
-                allowed = await asyncio.wait_for(bridge.request(rid, url, host), APPROVE_TIMEOUT)
-            except asyncio.TimeoutError:
-                return False, "no answer on the host in time"
-            except ConnectionError:
-                return False, "approval bridge went away"
-            return (True, "approved on the host") if allowed else (False, "denied on the host")
+    async def _newest_bridge(self) -> _Bridge:
+        async with self._changed:
+            if not self._bridges:
+                log.info("waiting for an approval bridge (start `oc` or `oc approvals` on the host)")
+            await self._changed.wait_for(lambda: bool(self._bridges))
+            return self._bridges[-1]  # newest: e.g. `oc approvals` started after the session
+
+    async def ask(self, url: str, host: str) -> bool:
+        """Ask the host and wait – without a time limit of its own (see APPROVE_TIMEOUT)."""
+        if self._turn.locked():
+            log.info("queued behind another approval: %s", url)
+        async with self._turn:
+            while True:
+                bridge = await self._newest_bridge()
+                self._next_id += 1
+                try:
+                    return await bridge.request(self._next_id, url, host)
+                except ConnectionError:
+                    log.info("approval bridge went away, asking the next one: %s", url)
 
 
 @dataclass
@@ -127,27 +146,42 @@ class _Bridge:
     def __post_init__(self) -> None:
         self._pending: dict[int, asyncio.Future[bool]] = {}
 
+    def _send(self, msg: dict) -> None:
+        self.writer.write((json.dumps(msg) + "\n").encode())
+
     async def request(self, rid: int, url: str, host: str) -> bool:
         fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
         try:
-            self.writer.write((json.dumps({"id": rid, "url": url, "host": host}) + "\n").encode())
+            self._send({"id": rid, "url": url, "host": host})
             await self.writer.drain()
             return await fut
+        except asyncio.CancelledError:
+            # MCP client gave up or APPROVE_TIMEOUT: close the dialog on the host
+            try:
+                self._send({"id": rid, "cancel": True})
+            except (ConnectionError, RuntimeError):
+                pass
+            raise
+        except OSError as e:
+            raise ConnectionError(str(e)) from e
         finally:
             self._pending.pop(rid, None)
 
     async def read_loop(self) -> None:
-        while line := await self.reader.readline():
-            try:
-                msg = json.loads(line)
-                rid, allow = int(msg["id"]), msg.get("allow") is True
-            except (ValueError, KeyError, TypeError):
-                log.warning("approval bridge: bad message %r", line[:200])
-                continue
-            fut = self._pending.get(rid)
-            if fut and not fut.done():
-                fut.set_result(allow)
+        try:
+            while line := await self.reader.readline():
+                try:
+                    msg = json.loads(line)
+                    rid, allow = int(msg["id"]), msg.get("allow") is True
+                except (ValueError, KeyError, TypeError):
+                    log.warning("approval bridge: bad message %r", line[:200])
+                    continue
+                fut = self._pending.get(rid)
+                if fut and not fut.done():
+                    fut.set_result(allow)
+        except OSError:
+            pass
         for fut in self._pending.values():
             if not fut.done():
                 fut.set_exception(ConnectionError("bridge closed"))
@@ -243,11 +277,30 @@ def pinned_request(client: httpx.AsyncClient, t: Target) -> httpx.Request:
                                 extensions={"sni_hostname": t.host})
 
 
+def _duration(seconds: float) -> str:
+    if seconds >= 3600:
+        return f"{seconds / 3600:g} h"
+    if seconds >= 60:
+        return f"{seconds / 60:g} min"
+    return f"{seconds:g} s"
+
+
 async def _approve(p: Parsed) -> None:
-    allowed, reason = await approvals.ask(p.url, p.host)
-    log.info("%s %s: %s", "approved" if allowed else "denied", p.url, reason)
+    log.info("asking the host: %s", p.url)
+    try:
+        allowed = await asyncio.wait_for(approvals.ask(p.url, p.host), APPROVE_TIMEOUT or None)
+    except asyncio.TimeoutError:
+        log.info("no answer: %s", p.url)
+        raise NoAnswer(f"the user did not answer the approval request on the host within {_duration(APPROVE_TIMEOUT)} "
+                       "(probably away from the computer). This is not a denial: you may retry the "
+                       "same URL later or ask the user.") from None
+    except asyncio.CancelledError:
+        log.info("cancelled while waiting for approval: %s", p.url)
+        raise
+    log.info("%s: %s", "approved" if allowed else "denied", p.url)
     if not allowed:
-        raise Blocked(reason)
+        raise Denied("the user denied this URL on the host. Do not retry it; continue without it "
+                     "or ask the user what to use instead.")
 
 
 async def _target(p: Parsed) -> Target:
@@ -290,8 +343,10 @@ async def _get(url: str) -> tuple[httpx.Response, str]:
 async def fetch(url: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
     """Fetch a public web page (GET) and return it as markdown or plain text.
 
-    The user confirms every URL on the host; a denied or unanswered request
-    returns BLOCKED. Do not retry a denied URL.
+    The user confirms every URL on the host, so a call can take a while (it
+    waits until the user answers). Results starting with DENIED: the user said
+    no, do not retry. NO_ANSWER: the user was away, not a denial. BLOCKED: the
+    URL is not allowed (private address, bad URL, too large, ...).
 
     Args:
         url: http(s) URL of a public page (documentation, API reference, ...).
@@ -302,7 +357,7 @@ async def fetch(url: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
         resp, final_url = await _get(url)
     except Blocked as e:
         log.warning("blocked %s: %s", url, e)
-        return f"BLOCKED: {e}"
+        return f"{e.prefix}: {e}"
     except httpx.HTTPError as e:
         log.warning("error %s: %s", url, e)
         return f"ERROR: {e}"

@@ -64,6 +64,9 @@
         "type": "remote",
         "url": "http://oc-fetch:8000/mcp",
         "oauth": false,
+        // a call waits until the user answers on the host (like a permission
+        // prompt). The fetcher answers NO_ANSWER after 11 h, before this.
+        "timeout": { "execution": 43200000 },
         // expose research_fetch as a normal tool (not via Code Mode), so the
         // permission prompt shows the URL directly
         "codemode": false

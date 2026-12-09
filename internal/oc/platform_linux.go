@@ -77,9 +77,9 @@ func DialogAsk() (AskFunc, string) {
 		return nil, "no graphical display (WSLg off? WAYLAND_DISPLAY and DISPLAY are empty)"
 	}
 	return func(ctx context.Context, req ApprovalRequest) bool {
-		cmd := exec.CommandContext(ctx, zenity, ZenityArgs(req, ApproveTimeout)...)
+		cmd := exec.CommandContext(ctx, zenity, ZenityArgs(req)...)
 		// stdin/stdout/stderr stay unconnected: the TUI owns the terminal
-		return cmd.Run() == nil // exit 0 = "Allow"; Deny, closed window, timeout = error
+		return cmd.Run() == nil // exit 0 = "Allow"; Deny, closed window, withdrawn (killed) = error
 	}, ""
 }
 

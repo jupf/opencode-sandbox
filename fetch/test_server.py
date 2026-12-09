@@ -75,66 +75,94 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.dir.name, "a.sock")
         self.ap = server.Approvals()
+        server.approvals = self.ap
         self.srv = await asyncio.start_unix_server(self.ap.handle_bridge, path=self.path)
 
     async def asyncTearDown(self):
         self.srv.close()
-        await self.srv.wait_closed()
         self.dir.cleanup()
 
-    async def bridge(self, answer):
-        """A fake host: answers every request with `answer` (None = never)."""
+    async def bridge(self, answer, seen=None):
+        """A fake host: answers every request with `answer` (None = never).
+        Every message received is appended to `seen`."""
         reader, writer = await asyncio.open_unix_connection(self.path)
 
         async def loop():
             while line := await reader.readline():
-                req = json.loads(line)
-                if answer is not None:
-                    writer.write((json.dumps({"id": req["id"], "allow": answer}) + "\n").encode())
+                msg = json.loads(line)
+                if seen is not None:
+                    seen.append(msg)
+                if answer is not None and "url" in msg:
+                    writer.write((json.dumps({"id": msg["id"], "allow": answer}) + "\n").encode())
                     await writer.drain()
         task = asyncio.create_task(loop())
         await asyncio.sleep(0.05)
         return writer, task
 
-    async def test_no_bridge_denies(self):
-        ok, reason = await self.ap.ask("https://x.example/", "x.example")
-        self.assertFalse(ok)
-        self.assertIn("no approval", reason)
-
     async def test_allow_and_deny(self):
         w, task = await self.bridge(True)
-        self.assertEqual(await self.ap.ask("https://x.example/", "x.example"), (True, "approved on the host"))
+        self.assertTrue(await self.ap.ask("https://x.example/", "x.example"))
         w.close(); task.cancel()
         await asyncio.sleep(0.05)
         w, task = await self.bridge(False)
-        self.assertFalse((await self.ap.ask("https://x.example/", "x.example"))[0])
+        self.assertFalse(await self.ap.ask("https://x.example/", "x.example"))
         w.close(); task.cancel()
 
-    async def test_timeout_and_busy(self):
-        old = server.APPROVE_TIMEOUT
-        server.APPROVE_TIMEOUT = 0.3
-        try:
-            w, task = await self.bridge(None)
-            first = asyncio.create_task(self.ap.ask("https://a.example/", "a.example"))
-            await asyncio.sleep(0.05)
-            ok, reason = await self.ap.ask("https://b.example/", "b.example")
-            self.assertFalse(ok)
-            self.assertIn("another URL", reason)
-            ok, reason = await first
-            self.assertFalse(ok)
-            self.assertIn("in time", reason)
-            w.close(); task.cancel()
-        finally:
-            server.APPROVE_TIMEOUT = old
+    async def test_waits_for_a_bridge(self):
+        pending = asyncio.create_task(self.ap.ask("https://x.example/", "x.example"))
+        await asyncio.sleep(0.2)
+        self.assertFalse(pending.done(), "must wait while no `oc` is running")
+        w, task = await self.bridge(True)
+        self.assertTrue(await asyncio.wait_for(pending, 2))
+        w.close(); task.cancel()
 
-    async def test_bridge_disconnect_denies(self):
-        w, task = await self.bridge(None)
+    async def test_second_request_queues(self):
+        seen = []
+        w, task = await self.bridge(None, seen)  # never answers by itself
+        first = asyncio.create_task(self.ap.ask("https://a.example/", "a.example"))
+        second = asyncio.create_task(self.ap.ask("https://b.example/", "b.example"))
+        await asyncio.sleep(0.1)
+        self.assertEqual([m["host"] for m in seen], ["a.example"], "only one question at a time")
+        w.write((json.dumps({"id": seen[0]["id"], "allow": True}) + "\n").encode())
+        self.assertTrue(await asyncio.wait_for(first, 2))
+        await asyncio.sleep(0.1)
+        self.assertEqual([m["host"] for m in seen], ["a.example", "b.example"])
+        w.write((json.dumps({"id": seen[1]["id"], "allow": False}) + "\n").encode())
+        self.assertFalse(await asyncio.wait_for(second, 2))
+        w.close(); task.cancel()
+
+    async def test_bridge_goes_away_next_one_is_asked(self):
+        w1, t1 = await self.bridge(None)
         pending = asyncio.create_task(self.ap.ask("https://a.example/", "a.example"))
         await asyncio.sleep(0.05)
+        w1.close(); t1.cancel()
+        await asyncio.sleep(0.1)
+        self.assertFalse(pending.done(), "a vanished bridge is not an answer")
+        w2, t2 = await self.bridge(True)
+        self.assertTrue(await asyncio.wait_for(pending, 2))
+        w2.close(); t2.cancel()
+
+    async def test_timeout_gives_no_answer_and_closes_dialog(self):
+        seen = []
+        w, task = await self.bridge(None, seen)
+        old = server.APPROVE_TIMEOUT
+        server.APPROVE_TIMEOUT = 0.2
+        try:
+            with self.assertRaises(server.NoAnswer) as cm:
+                await server._approve(server.parse_url("https://a.example/"))
+            self.assertIn("not a denial", str(cm.exception))
+            await asyncio.sleep(0.05)
+            self.assertEqual(seen[-1], {"id": seen[0]["id"], "cancel": True})
+        finally:
+            server.APPROVE_TIMEOUT = old
+            w.close(); task.cancel()
+
+    async def test_denied_prefix(self):
+        w, task = await self.bridge(False)
+        with self.assertRaises(server.Denied) as cm:
+            await server._approve(server.parse_url("https://a.example/"))
+        self.assertEqual(cm.exception.prefix, "DENIED")
         w.close(); task.cancel()
-        ok, reason = await pending
-        self.assertFalse(ok)
-        self.assertIn("went away", reason)
 
 
 if __name__ == "__main__":
