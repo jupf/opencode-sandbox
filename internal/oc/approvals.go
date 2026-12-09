@@ -186,3 +186,20 @@ func isYes(s string) bool {
 	}
 	return false
 }
+
+// ZenityArgs builds the zenity command line for one request. --no-markup:
+// the URL comes from the sandbox and must not be interpreted as Pango markup.
+func ZenityArgs(req ApprovalRequest, timeout time.Duration) []string {
+	text := fmt.Sprintf("The agent wants to read a web page (research_fetch):\n\nHost:  %s\nURL:   %s\n\n"+
+		"Allow this one request?\nWithout an answer it is denied after %d seconds.",
+		req.Host, req.URL, int(timeout.Seconds()))
+	return []string{"--question", "--no-markup", "--title", "oc: allow web access?",
+		"--text", text, "--ok-label", "Allow", "--cancel-label", "Deny",
+		"--default-cancel", "--width", "640", "--timeout", fmt.Sprint(int(timeout.Seconds()))}
+}
+
+// ExitCode is returned by commands that want oc to exit with a specific code
+// (e.g. the exit code of the sandbox session).
+type ExitCode int
+
+func (e ExitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }

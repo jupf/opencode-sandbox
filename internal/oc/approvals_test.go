@@ -68,3 +68,17 @@ func TestTerminalAskDropsStaleInputAndTimesOut(t *testing.T) {
 		t.Errorf("want timeout message, got %q", out.String())
 	}
 }
+
+func TestZenityArgs(t *testing.T) {
+	req := ApprovalRequest{ID: 1, URL: "https://x.example/<b>&amp;", Host: "x.example"}
+	args := ZenityArgs(req, 60*time.Second)
+	joined := strings.Join(args, "\x00")
+	for _, want := range []string{"--question", "--no-markup", "--default-cancel", "--timeout\x0060"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in %q", want, args)
+		}
+	}
+	if !strings.Contains(joined, req.URL) {
+		t.Errorf("URL not shown verbatim: %q", args)
+	}
+}

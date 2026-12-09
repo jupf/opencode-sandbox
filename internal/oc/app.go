@@ -1,6 +1,7 @@
 package oc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -180,7 +181,28 @@ func (a *App) Run(shell bool, args []string) error {
 	if p := filepath.Join(home, ".gitconfig"); home != "" && fileExists(p) {
 		opts.GitConfig = p
 	}
-	return execDocker(d.Path, BuildRunArgs(opts))
+	runArgs := BuildRunArgs(opts)
+	if !a.S.Fetch {
+		return execDocker(d.Path, runArgs)
+	}
+	ask, why := DialogAsk()
+	if ask == nil {
+		a.info("research_fetch: no approval dialog (%s) – approve in a second terminal with 'oc approvals'", why)
+		return execDocker(d.Path, runArgs)
+	}
+	// serve approvals from this session while it runs (silently: the TUI owns
+	// the terminal; decisions are in 'oc fetchlog')
+	ctx, cancel := context.WithCancel(context.Background())
+	go a.approvalBridge(ctx, d, ask, nil)
+	code, err := runDocker(d.Path, runArgs)
+	cancel()
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return ExitCode(code)
+	}
+	return nil
 }
 
 func envDefault(key, def string) string {
@@ -554,8 +576,26 @@ func (a *App) Doctor() error {
 	if err := d.Run(args...); err != nil {
 		return err
 	}
+	if a.S.Fetch {
+		a.doctorApprovals(d)
+	}
 	a.info("blocked recently:")
 	return a.Blocked("10m")
+}
+
+// doctorApprovals reports how research_fetch requests get approved.
+func (a *App) doctorApprovals(d *Docker) {
+	line := func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
+	if d.Quiet("exec", FetchName, "test", "-f", "/app/approve_bridge.py") != nil {
+		line("fetch approval bridge:", "MISSING – fetcher image too old, research_fetch is always denied (oc build / oc pull)")
+		return
+	}
+	line("fetch approval bridge:", "ok")
+	if ask, why := DialogAsk(); ask != nil {
+		line("fetch approval dialog:", "zenity")
+	} else {
+		line("fetch approval dialog:", "none ("+why+") – use 'oc approvals'")
+	}
 }
 
 func (a *App) usage() {

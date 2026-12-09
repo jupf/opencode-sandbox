@@ -3,8 +3,12 @@
 package oc
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 )
@@ -59,4 +63,56 @@ func execDocker(dockerPath string, args []string) error {
 func isTerminal(f *os.File) bool {
 	fi, err := f.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// DialogAsk returns an AskFunc that shows a zenity dialog for research_fetch
+// approvals (under WSL via WSLg), or nil and the reason why there is none.
+// No Windows processes are started.
+func DialogAsk() (AskFunc, string) {
+	zenity, err := exec.LookPath("zenity")
+	if err != nil {
+		return nil, "zenity not installed (sudo apt install zenity)"
+	}
+	if os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") == "" {
+		return nil, "no graphical display (WSLg off? WAYLAND_DISPLAY and DISPLAY are empty)"
+	}
+	return func(ctx context.Context, req ApprovalRequest) bool {
+		cmd := exec.CommandContext(ctx, zenity, ZenityArgs(req, ApproveTimeout)...)
+		// stdin/stdout/stderr stay unconnected: the TUI owns the terminal
+		return cmd.Run() == nil // exit 0 = "Allow"; Deny, closed window, timeout = error
+	}, ""
+}
+
+// runDocker starts docker as a child process (instead of replacing oc) so
+// that oc can keep serving approvals while the session runs. It returns the
+// exit code of docker.
+func runDocker(dockerPath string, args []string) (int, error) {
+	cmd := exec.Command(dockerPath, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// Ctrl-C without a TTY reaches docker directly (same process group),
+	// docker forwards it into the container. oc must not die first, so it
+	// catches the signals (caught, not ignored: ignoring would be inherited
+	// by docker) and forwards those that only reach oc.
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	if err := cmd.Start(); err != nil {
+		return 1, err
+	}
+	go func() {
+		for s := range sigs {
+			if s == syscall.SIGTERM || s == syscall.SIGHUP {
+				_ = cmd.Process.Signal(s)
+			}
+		}
+	}()
+	err := cmd.Wait()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), nil
+	}
+	if err != nil {
+		return 1, err
+	}
+	return 0, nil
 }
