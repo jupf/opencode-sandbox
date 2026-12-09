@@ -24,8 +24,9 @@ the endpoint directly. The approval therefore happens here, in the fetcher:
   * `oc` on the host runs `docker exec -i oc-fetch python approve_bridge.py`,
     which connects stdin/stdout to that socket. Only someone with access to the
     Docker daemon – the host user, not the sandbox – can do that.
-  * Before each fetch the server sends {"id": n, "url": ..., "host": ...} to the
-    newest bridge and waits for {"id": n, "allow": true|false}. `oc` shows a
+  * Before each fetch the server sends {"id": n, "url": ..., "host": ...,
+    "client": <IP of the calling sandbox>} to the newest bridge (`oc` maps the
+    IP to the session container and shows its project) and waits for {"id": n, "allow": true|false}. `oc` shows a
     dialog on the host (or a prompt in `oc approvals`). If the request is
     cancelled (MCP client gave up), the server sends {"id": n, "cancel": true}
     and `oc` closes the dialog.
@@ -50,7 +51,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 import trafilatura
 import uvicorn
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 
 MAX_BYTES = int(os.environ.get("FETCH_MAX_BYTES", 3 * 1024 * 1024))
 MAX_REDIRECTS = 5
@@ -124,7 +125,7 @@ class Approvals:
             await self._changed.wait_for(lambda: bool(self._bridges))
             return self._bridges[-1]  # newest: e.g. `oc approvals` started after the session
 
-    async def ask(self, url: str, host: str) -> bool:
+    async def ask(self, url: str, host: str, client: str = "") -> bool:
         """Ask the host and wait – without a time limit of its own (see APPROVE_TIMEOUT)."""
         if self._turn.locked():
             log.info("queued behind another approval: %s", url)
@@ -133,7 +134,7 @@ class Approvals:
                 bridge = await self._newest_bridge()
                 self._next_id += 1
                 try:
-                    return await bridge.request(self._next_id, url, host)
+                    return await bridge.request(self._next_id, url, host, client)
                 except ConnectionError:
                     log.info("approval bridge went away, asking the next one: %s", url)
 
@@ -149,11 +150,11 @@ class _Bridge:
     def _send(self, msg: dict) -> None:
         self.writer.write((json.dumps(msg) + "\n").encode())
 
-    async def request(self, rid: int, url: str, host: str) -> bool:
+    async def request(self, rid: int, url: str, host: str, client: str = "") -> bool:
         fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
         try:
-            self._send({"id": rid, "url": url, "host": host})
+            self._send({"id": rid, "url": url, "host": host, "client": client})
             await self.writer.drain()
             return await fut
         except asyncio.CancelledError:
@@ -285,10 +286,10 @@ def _duration(seconds: float) -> str:
     return f"{seconds:g} s"
 
 
-async def _approve(p: Parsed) -> None:
-    log.info("asking the host: %s", p.url)
+async def _approve(p: Parsed, caller: str = "") -> None:
+    log.info("asking the host: %s (from %s)", p.url, caller or "?")
     try:
-        allowed = await asyncio.wait_for(approvals.ask(p.url, p.host), APPROVE_TIMEOUT or None)
+        allowed = await asyncio.wait_for(approvals.ask(p.url, p.host, caller), APPROVE_TIMEOUT or None)
     except asyncio.TimeoutError:
         log.info("no answer: %s", p.url)
         raise NoAnswer(f"the user did not answer the approval request on the host within {_duration(APPROVE_TIMEOUT)} "
@@ -307,12 +308,12 @@ async def _target(p: Parsed) -> Target:
     return await asyncio.to_thread(resolve_target, p)
 
 
-async def _get(url: str) -> tuple[httpx.Response, str]:
+async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
     async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
                                  headers={"User-Agent": USER_AGENT,
                                           "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
         p = parse_url(url)
-        await _approve(p)          # before any DNS lookup
+        await _approve(p, caller)  # before any DNS lookup
         approved_host = p.host
         t = await _target(p)
         for _ in range(MAX_REDIRECTS + 1):
@@ -323,7 +324,7 @@ async def _get(url: str) -> tuple[httpx.Response, str]:
                     log.info("redirect -> %s", url)
                     p = parse_url(url)
                     if p.host != approved_host:  # a new host needs a new approval
-                        await _approve(p)
+                        await _approve(p, caller)
                         approved_host = p.host
                     t = await _target(p)
                     continue
@@ -339,8 +340,17 @@ async def _get(url: str) -> tuple[httpx.Response, str]:
         raise Blocked("too many redirects")
 
 
+def _client_ip(ctx: Context) -> str:
+    """IP of the sandbox that called us (shown to the user as its project)."""
+    try:
+        req = ctx.request_context.request
+        return req.client.host if req is not None and req.client else ""
+    except (AttributeError, ValueError):
+        return ""
+
+
 @mcp.tool()
-async def fetch(url: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> str:
     """Fetch a public web page (GET) and return it as markdown or plain text.
 
     The user confirms every URL on the host, so a call can take a while (it
@@ -352,9 +362,10 @@ async def fetch(url: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
         url: http(s) URL of a public page (documentation, API reference, ...).
         max_chars: truncate the returned text to this many characters.
     """
-    log.info("fetch %s", url)
+    caller = _client_ip(ctx)
+    log.info("fetch %s (from %s)", url, caller or "?")
     try:
-        resp, final_url = await _get(url)
+        resp, final_url = await _get(url, caller)
     except Blocked as e:
         log.warning("blocked %s: %s", url, e)
         return f"{e.prefix}: {e}"

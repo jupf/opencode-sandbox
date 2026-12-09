@@ -157,6 +157,35 @@ class Approval(unittest.IsolatedAsyncioTestCase):
             server.APPROVE_TIMEOUT = old
             w.close(); task.cancel()
 
+    async def test_client_ip_is_forwarded(self):
+        seen = []
+        w, task = await self.bridge(True, seen)
+        await server._approve(server.parse_url("https://a.example/"), "172.18.0.5")
+        self.assertEqual(seen[0]["client"], "172.18.0.5")
+        w.close(); task.cancel()
+
+    async def test_fetch_tool_sends_caller_ip(self):
+        """End to end through the tool function: caller IP reaches the host,
+        approval comes before any DNS lookup."""
+        from types import SimpleNamespace
+        seen = []
+        w, task = await self.bridge(True, seen)
+        ctx = SimpleNamespace(request_context=SimpleNamespace(
+            request=SimpleNamespace(client=SimpleNamespace(host="172.18.0.7"))))
+        orig = server.resolve_target
+
+        def no_dns(p, resolve=None):
+            self.assertEqual(len(seen), 1, "DNS lookup before the approval")
+            raise server.Blocked("no DNS in tests")
+        server.resolve_target = no_dns
+        try:
+            out = await server.fetch("https://docs.example.com/x", ctx)
+        finally:
+            server.resolve_target = orig
+        self.assertEqual(out, "BLOCKED: no DNS in tests")
+        self.assertEqual(seen[0]["client"], "172.18.0.7")
+        w.close(); task.cancel()
+
     async def test_denied_prefix(self):
         w, task = await self.bridge(False)
         with self.assertRaises(server.Denied) as cm:

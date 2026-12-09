@@ -171,7 +171,7 @@ Der Fetcher ist aus der Sandbox über `http://oc-fetch:8000/mcp` erreichbar, son
 
 - Vor jedem Abruf, noch **vor der DNS-Auflösung**, schickt der Fetcher die URL an `oc` auf dem Host. Die DNS-Auflösung kommt bewusst danach, sonst könnte schon ein Lookup von `<daten>.angreifer.example` Daten verraten.
 - Der Weg dorthin: `oc` startet `docker exec -i oc-fetch python /app/approve_bridge.py`. Das Skript verbindet stdin/stdout mit einem Unix-Socket im `/tmp` des Fetcher-Containers. Das kann nur, wer Docker auf dem Host bedienen darf. Die Sandbox hat weder den Docker-Socket noch Zugriff auf dieses `/tmp`.
-- `oc` zeigt einen **zenity-Dialog** (unter WSL über WSLg, `sudo apt install zenity`) mit Host und vollständiger URL. Standard-Button ist „Deny“. Leitet eine Seite auf einen anderen Host weiter, wird erneut gefragt.
+- `oc` zeigt einen **zenity-Dialog** (unter WSL über WSLg, `sudo apt install zenity`) mit Projekt, Host und vollständiger URL. Das Projekt ermittelt `oc` aus der IP der anfragenden Sandbox (Label `oc-sandbox-project` am Session-Container). Standard-Button ist „Deny“. Leitet eine Seite auf einen anderen Host weiter, wird erneut gefragt.
 - Ohne Dialog (kein zenity, kein WSLg) gibt man in einem zweiten Terminal mit `oc approvals` frei. Laufen mehrere `oc`-Prozesse, fragt der Fetcher den zuletzt verbundenen, `oc approvals` übernimmt also, solange es läuft.
 - **Warten statt ablehnen**, wie bei den Rückfragen in OpenCode selbst: Eine Anfrage wartet, bis jemand antwortet. Das gilt auch, wenn gerade kein `oc` läuft (sie wartet dann, bis eins startet), und hinter einer schon offenen Frage (es kommt immer nur ein Dialog). Wer kurz weg ist, findet den Dialog bei der Rückkehr vor, und der Agent hat nicht in der Zwischenzeit aufgegeben.
 - Erst nach 11 Stunden (knapp unter dem 12-Stunden-Tool-Timeout von OpenCode, `APPROVE_TIMEOUT` im Fetcher) gibt der Fetcher auf und schließt den Dialog. Der Agent bekommt dann eine eigene Meldung: `NO_ANSWER` („Nutzer war nicht da, keine Ablehnung, später erneut versuchen oder nachfragen“). Ein Klick auf „Deny“ ergibt dagegen `DENIED` („nicht erneut versuchen“), unzulässige URLs ergeben `BLOCKED`.
@@ -259,6 +259,14 @@ Heute aktualisiert man `oc`, indem man den Installer erneut ausführt, und die I
   - Signaturen (minisign/cosign, öffentlicher Schlüssel im Binary). Heute kommen Binary und Checksumme vom selben Server.
   - Ein stiller Update-Hinweis höchstens einmal am Tag mit kurzem Timeout, damit eine hängende Datei-Ablage den Start nicht blockiert.
 - **Aufwand:** etwa 150 Zeilen plus Tests. Der One-Liner bleibt für Neuinstallation und Reparatur.
+
+### Eine Freigabe-Warteschlange pro Session
+
+Heute gibt es im Fetcher **eine** Warteschlange für alle Sessions: Es ist immer nur ein Dialog offen, gefragt wird über das zuletzt gestartete `oc`. Weil Anfragen auf eine Antwort warten (bis zu 11 Stunden), blockiert ein liegengelassener Dialog aus Projekt A auch die Anfragen aus Projekt B.
+
+- **Idee:** eine Warteschlange pro anfragender Sandbox (Schlüssel: Client-IP bzw. Session-Container). Jede Session bekommt ihren eigenen Dialog, mehrere Fenster gleichzeitig sind möglich, keine Session wartet auf eine andere.
+- **Optional:** die Frage an das `oc` der eigenen Session schicken statt an das neueste. Dazu meldet sich jede Bridge mit ihrem Containernamen an. `oc approvals` bliebe der Fallback für alle.
+- **Aufwand:** überschaubar, im Fetcher ein Lock pro Client statt eines globalen, im Host-Teil parallele Dialoge statt einer seriellen Abarbeitung.
 
 ## Repo-Struktur
 

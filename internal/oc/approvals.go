@@ -20,7 +20,7 @@ import (
 // only the host can start that, the sandbox has no access to the fetcher's
 // socket. One JSON object per line:
 //
-//	fetcher -> host: {"id": 1, "url": "https://...", "host": "docs.example.com"}
+//	fetcher -> host: {"id": 1, "url": "https://...", "host": "docs.example.com", "client": "172.18.0.5"}
 //	host -> fetcher: {"id": 1, "allow": true}
 //	fetcher -> host: {"id": 1, "cancel": true}   (nobody waits any more: close the dialog)
 //
@@ -33,7 +33,10 @@ type ApprovalRequest struct {
 	ID     int    `json:"id"`
 	URL    string `json:"url"`
 	Host   string `json:"host"`
+	Client string `json:"client"` // IP of the calling sandbox
 	Cancel bool   `json:"cancel"`
+	// Project is filled in on the host from Client (see ProjectForIP).
+	Project string `json:"-"`
 }
 
 type approvalAnswer struct {
@@ -116,6 +119,11 @@ func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) 
 // approvalBridge keeps a bridge to the fetcher open until ctx ends,
 // reconnecting when the fetcher restarts. logf may be nil.
 func (a *App) approvalBridge(ctx context.Context, d *Docker, ask AskFunc, logf func(string, ...any)) {
+	inner := ask
+	ask = func(ctx context.Context, req ApprovalRequest) bool {
+		req.Project = ProjectForIP(d, req.Client)
+		return inner(ctx, req)
+	}
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
@@ -212,8 +220,8 @@ func TerminalAsk(out io.Writer, lines <-chan string) AskFunc {
 				drained = true
 			}
 		}
-		fmt.Fprintf(out, "\n%s research_fetch wants to read:\n  host: %s\n  url:  %s\nallow? [y/N] ",
-			time.Now().Format("15:04:05"), req.Host, req.URL)
+		fmt.Fprintf(out, "\n%s research_fetch wants to read:\n  project: %s\n  host:    %s\n  url:     %s\nallow? [y/N] ",
+			time.Now().Format("15:04:05"), req.Project, req.Host, req.URL)
 		select {
 		case l := <-lines:
 			allow := isYes(l)
@@ -242,8 +250,8 @@ func isYes(s string) bool {
 // the URL comes from the sandbox and must not be interpreted as Pango markup.
 // No timeout: the question stays until answered or withdrawn by the fetcher.
 func ZenityArgs(req ApprovalRequest) []string {
-	text := fmt.Sprintf("The agent wants to read a web page (research_fetch):\n\nHost:  %s\nURL:   %s\n\n"+
-		"Allow this one request?\nThe agent waits until you answer.", req.Host, req.URL)
+	text := fmt.Sprintf("The agent wants to read a web page (research_fetch):\n\nProject:  %s\nHost:     %s\nURL:      %s\n\n"+
+		"Allow this one request?\nThe agent waits until you answer.", req.Project, req.Host, req.URL)
 	return []string{"--question", "--no-markup", "--title", "oc: allow web access?",
 		"--text", text, "--ok-label", "Allow", "--cancel-label", "Deny",
 		"--default-cancel", "--width", "640"}
@@ -254,3 +262,39 @@ func ZenityArgs(req ApprovalRequest) []string {
 type ExitCode int
 
 func (e ExitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
+
+// ProjectForIP names the project of the sandbox with this IP on the internal
+// network: the session container's project label, else its name.
+func ProjectForIP(d *Docker, ip string) string {
+	if ip == "" {
+		return "unknown"
+	}
+	out, err := d.Output(false, "network", "inspect", NetInternal, "-f",
+		`{{range .Containers}}{{.Name}} {{.IPv4Address}} {{.IPv6Address}}{{"\n"}}{{end}}`)
+	if err != nil {
+		return "unknown (" + ip + ")"
+	}
+	name := ContainerForIP(out, ip)
+	if name == "" {
+		return "unknown (" + ip + ")"
+	}
+	label, err := d.Output(false, "inspect", "-f", `{{index .Config.Labels "`+ProjectLabel+`"}}`, name)
+	if label = strings.TrimSpace(label); err == nil && label != "" && label != "<no value>" {
+		return label
+	}
+	return name
+}
+
+// ContainerForIP finds the container with this IP in lines of
+// "name ipv4/prefix [ipv6/prefix]" (docker network inspect output).
+func ContainerForIP(out, ip string) string {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		for _, addr := range f[min(1, len(f)):] {
+			if a, _, _ := strings.Cut(addr, "/"); a == ip {
+				return f[0]
+			}
+		}
+	}
+	return ""
+}

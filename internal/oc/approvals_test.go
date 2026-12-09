@@ -83,8 +83,19 @@ func TestTerminalAskDropsStaleInputAndWithdraw(t *testing.T) {
 	}
 }
 
+func TestContainerForIP(t *testing.T) {
+	out := "oc-proxy 172.18.0.2/16 \noc-fetch 172.18.0.3/16 \noc-myapp-4242 172.18.0.12/16 fd00::c/64\n\n"
+	for ip, want := range map[string]string{
+		"172.18.0.12": "oc-myapp-4242", "fd00::c": "oc-myapp-4242", "172.18.0.1": "", "172.18.0.1/16": "",
+	} {
+		if got := ContainerForIP(out, ip); got != want {
+			t.Errorf("ContainerForIP(%q) = %q, want %q", ip, got, want)
+		}
+	}
+}
+
 func TestZenityArgs(t *testing.T) {
-	req := ApprovalRequest{ID: 1, URL: "https://x.example/<b>&amp;", Host: "x.example"}
+	req := ApprovalRequest{ID: 1, URL: "https://x.example/<b>&amp;", Host: "x.example", Project: "/home/u/my-app"}
 	args := ZenityArgs(req)
 	joined := strings.Join(args, "\x00")
 	if strings.Contains(joined, "--timeout") {
@@ -95,8 +106,8 @@ func TestZenityArgs(t *testing.T) {
 			t.Errorf("missing %q in %q", want, args)
 		}
 	}
-	if !strings.Contains(joined, req.URL) {
-		t.Errorf("URL not shown verbatim: %q", args)
+	if !strings.Contains(joined, req.URL) || !strings.Contains(joined, "Project:  /home/u/my-app") {
+		t.Errorf("URL or project not shown: %q", args)
 	}
 }
 

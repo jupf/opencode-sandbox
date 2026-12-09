@@ -211,6 +211,7 @@ func TestBuildRunArgs(t *testing.T) {
 	for _, want := range []string{
 		"run --rm -it --name oc-app-1",
 		"--network oc-internal",
+		"--label oc-sandbox-project=/home/u/app",
 		"--user 1000:1000",
 		"--cap-drop ALL --security-opt no-new-privileges",
 		"--read-only",
