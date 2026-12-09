@@ -1,0 +1,200 @@
+package oc
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Network and container names of the shared sandbox infrastructure.
+const (
+	NetInternal = "oc-internal" // internal network, no route to the outside
+	NetEgress   = "oc-egress"   // normal bridge network for proxy + fetcher
+	ProxyName   = "oc-proxy"
+	FetchName   = "oc-fetch"
+	ProxyURL    = "http://" + ProxyName + ":3128"
+	NoProxy     = FetchName + ",localhost,127.0.0.1"
+)
+
+var windowsDriveRoot = regexp.MustCompile(`^/mnt/[a-z]$`)
+var windowsDrivePath = regexp.MustCompile(`^/mnt/[a-z]/`)
+
+// CheckWorkdir refuses directories that must never be mounted into the
+// sandbox. dir must be absolute and symlink-resolved. It returns a warning
+// for slow Windows-filesystem paths in WSL.
+func CheckWorkdir(dir, home string) (warning string, err error) {
+	refuse := []string{"/", "/home", "/root", "/mnt", "/tmp", "/etc", "/usr", "/var"}
+	if home != "" {
+		refuse = append(refuse, home)
+	}
+	for _, r := range refuse {
+		if dir == r {
+			return "", fmt.Errorf("refusing to mount '%s' – cd into a project directory first", dir)
+		}
+	}
+	if windowsDriveRoot.MatchString(dir) {
+		return "", fmt.Errorf("refusing to mount '%s' – cd into a project directory first", dir)
+	}
+	if home != "" {
+		for _, sub := range []string{".ssh", ".config", ".gnupg", ".docker", ".kube", ".aws"} {
+			p := filepath.Join(home, sub)
+			if dir == p || strings.HasPrefix(dir, p+"/") {
+				return "", fmt.Errorf("refusing to mount '%s'", dir)
+			}
+		}
+	}
+	if windowsDrivePath.MatchString(dir) {
+		warning = dir + " is on the Windows filesystem – slow and permission quirks; prefer a path inside WSL"
+	}
+	return warning, nil
+}
+
+// GitRunner runs git with args in dir and returns trimmed stdout.
+type GitRunner func(dir string, args ...string) (string, error)
+
+// ExecGit is the production GitRunner.
+func ExecGit(dir string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// ProjectRoot returns the git top level of dir, or dir itself.
+func ProjectRoot(dir string, git GitRunner) string {
+	if top, err := git(dir, "rev-parse", "--show-toplevel"); err == nil && top != "" {
+		return top
+	}
+	return dir
+}
+
+// GitProtectMounts returns docker args that mount the files the HOST executes
+// later read-only: .git/hooks, .git/config (which could set core.hooksPath,
+// core.fsmonitor, aliases, ...) and a repo-internal core.hooksPath (husky).
+// Worktrees and submodules (where .git is a file) are skipped for now.
+func GitProtectMounts(wd string, git GitRunner) []string {
+	top, err := git(wd, "rev-parse", "--show-toplevel")
+	if err != nil || top == "" {
+		return nil
+	}
+	gd, err := git(wd, "rev-parse", "--absolute-git-dir")
+	if err != nil || gd != filepath.Join(top, ".git") {
+		return nil
+	}
+	if fi, err := os.Stat(gd); err != nil || !fi.IsDir() {
+		return nil
+	}
+	if top != wd && !strings.HasPrefix(wd, top+"/") {
+		return nil
+	}
+	var args []string
+	ro := func(p string) { args = append(args, "-v", p+":"+ContainerPath(p)+":ro") }
+	// only relevant if the git dir is inside the mount
+	if strings.HasPrefix(gd, wd+"/") {
+		hooks := filepath.Join(gd, "hooks")
+		_ = os.MkdirAll(hooks, 0o755)
+		ro(hooks)
+		if _, err := os.Stat(filepath.Join(gd, "config")); err == nil {
+			ro(filepath.Join(gd, "config"))
+		}
+	}
+	if hp, err := git(top, "config", "--get", "core.hooksPath"); err == nil && hp != "" {
+		if !filepath.IsAbs(hp) {
+			hp = filepath.Join(top, hp)
+		}
+		if fi, err := os.Stat(hp); err == nil && fi.IsDir() && strings.HasPrefix(hp, wd+"/") {
+			ro(hp)
+		}
+	}
+	return args
+}
+
+// RunOptions describes one sandbox container.
+type RunOptions struct {
+	Name       string
+	Image      string
+	HostDir    string // project directory on the host
+	HomeDir    string // persistent sandbox home on the host
+	UserConfig string // ~/.config/opencode-sandbox/opencode.jsonc
+	EnvFile    string // optional
+	GitConfig  string // optional ~/.gitconfig
+	UserArgs   []string
+	Memory     string
+	CPUs       string
+	Pids       string
+	TmpSize    string
+	Term       string
+	ColorTerm  string
+	TTY        bool
+	Protect    []string // from GitProtectMounts
+	Extra      []string // OC_DOCKER_ARGS
+	Command    []string
+}
+
+// BuildRunArgs assembles the `docker run` arguments. Pure function: no I/O.
+func BuildRunArgs(o RunOptions) []string {
+	cdir := ContainerPath(o.HostDir)
+	tty := "-i"
+	if o.TTY {
+		tty = "-it"
+	}
+	args := []string{
+		"run", "--rm", tty, "--name", o.Name, "--hostname", "oc-sandbox",
+		"--label", "oc-sandbox=session", "--label", "oc-sandbox-session=1",
+		"--network", NetInternal,
+	}
+	args = append(args, o.UserArgs...)
+	args = append(args,
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--pids-limit", o.Pids, "--memory", o.Memory,
+	)
+	if o.CPUs != "" {
+		args = append(args, "--cpus", o.CPUs)
+	}
+	args = append(args,
+		"--read-only",
+		"--tmpfs", "/tmp:exec,mode=1777,size="+o.TmpSize,
+		"--tmpfs", "/var/tmp:mode=1777",
+		"-v", o.HomeDir+":/home/dev",
+		"-v", o.UserConfig+":/home/dev/.config/opencode/opencode.jsonc:ro",
+		"-v", o.HostDir+":"+cdir, "-w", cdir,
+		"-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
+		"-e", "http_proxy="+ProxyURL, "-e", "https_proxy="+ProxyURL, "-e", "no_proxy="+NoProxy,
+		"-e", "TERM="+o.Term, "-e", "COLORTERM="+o.ColorTerm, "-e", "LANG=C.UTF-8",
+	)
+	if o.EnvFile != "" {
+		args = append(args, "--env-file", o.EnvFile)
+	}
+	if o.GitConfig != "" {
+		args = append(args, "-v", o.GitConfig+":/home/dev/.gitconfig:ro")
+	}
+	args = append(args, o.Protect...)
+	args = append(args, o.Extra...)
+	args = append(args, o.Image)
+	return append(args, o.Command...)
+}
+
+// ContainerCommand picks what runs inside the container. Without a
+// subcommand OpenCode gets --standalone (a private server per container
+// instead of OpenCode's shared background service).
+func ContainerCommand(shell bool, args []string) []string {
+	if shell {
+		return append([]string{"bash"}, args...)
+	}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return append([]string{"opencode", "--standalone"}, args...)
+	}
+	return append([]string{"opencode"}, args...)
+}
+
+var nameUnsafe = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+
+// ContainerName: oc-<dir>-<pid>, docker-safe.
+func ContainerName(dir string, pid int) string {
+	base := nameUnsafe.ReplaceAllString(filepath.Base(dir), "-")
+	if len(base) > 30 {
+		base = base[:30]
+	}
+	return fmt.Sprintf("oc-%s-%d", base, pid)
+}

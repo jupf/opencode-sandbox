@@ -1,0 +1,15 @@
+# Research fetcher: a tiny MCP server (streamable HTTP) that fetches public
+# web pages (GET only) and returns them as markdown/text.
+# Runs in its own container with direct egress; OpenCode reaches it via the
+# internal sandbox network as http://oc-fetch:8000/mcp.
+FROM python:3.13-slim
+COPY certs/ /usr/local/share/ca-certificates/corp/
+RUN find /usr/local/share/ca-certificates/corp -type f ! -name '*.crt' -delete; update-ca-certificates
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY server.py /app/server.py
+USER 65534:65534
+EXPOSE 8000
+CMD ["python", "-I", "/app/server.py"]

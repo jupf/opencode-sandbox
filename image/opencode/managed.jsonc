@@ -1,0 +1,100 @@
+// Managed OpenCode config for the sandbox image (/etc/opencode/opencode.jsonc).
+//
+// Managed config has the highest precedence: user and project configs cannot
+// override what is set here (policies from managed config are evaluated last,
+// so a user/project "allow" never lifts a deny from here – tested).
+//
+// No {env:...} / {file:~/...} substitution in this file (OpenCode recommends
+// against it for managed config). Values that differ per team are filled in
+// at image build time:
+//   __LLM_BASE_URL__   build arg LLM_BASE_URL
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // updates come with new image tags, never from inside the container
+  "update": "disable",
+
+  // session sharing uploads transcripts to opencode.ai – never from the sandbox
+  "share": "disabled",
+
+  // --- LLM: only your self-hosted, OpenAI-compatible server ---------------------
+  // Works with vLLM, SGLang, Ollama, llama.cpp server, LM Studio, LiteLLM, TGI, …
+  // (anything that speaks the OpenAI chat completions API).
+  // The API key comes from the env var OC_LLM_API_KEY (~/.config/opencode-sandbox/env).
+  // The server's host must also be on the proxy allowlist.
+  "providers": {
+    "selfhosted": {
+      "name": "Self-hosted LLM",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "env": ["OC_LLM_API_KEY"],
+      "settings": {
+        "baseURL": "__LLM_BASE_URL__"
+      },
+      // NOTE: user/project configs CAN add further entries to this models map
+      // (there is no model-level policy in OpenCode). They can only point at
+      // this server though – the baseURL here wins – so the effective model
+      // allowlist is whatever the server serves.
+      // Model IDs are examples – use what your server lists under /v1/models.
+      "models": {
+        "coder": {
+          "modelID": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "name": "Qwen3 Coder (self-hosted)",
+          "limit": { "context": 131072, "output": 16384 }
+        }
+      }
+    }
+  },
+  "model": "selfhosted/coder",
+
+  // Web search provider. Built into OpenCode: exa, firecrawl, parallel, tavily,
+  // tinyfish – each needs its API key in the env file (e.g. TAVILY_API_KEY,
+  // EXA_API_KEY) and its API host on the proxy allowlist. Change the provider
+  // here AND in the websearch.use policy below, or set "websearch": false.
+  "websearch": { "provider": "tavily" },
+
+  "mcp": {
+    "servers": {
+      // Research fetcher: runs in its own container (oc-fetch) with wider egress,
+      // GET only, no private IP ranges. This is how the agent reads docs on
+      // sites that are NOT on the proxy allowlist – every URL needs approval.
+      "research": {
+        "type": "remote",
+        "url": "http://oc-fetch:8000/mcp",
+        "oauth": false,
+        // expose research_fetch as a normal tool (not via Code Mode), so the
+        // permission prompt shows the URL directly
+        "codemode": false
+      }
+    }
+  },
+
+  // --- Policies: hard limits (allow/deny), last matching statement wins --------
+  "policies": [
+    // only our own provider; everything else (OpenAI, Anthropic, OpenCode Zen,
+    // free models, providers added in user/project config) disappears
+    { "action": "provider.use",     "resource": "*",       "effect": "deny" },
+    { "action": "provider.use",     "resource": "selfhosted", "effect": "allow" },
+    { "action": "integration.use",  "resource": "opencode", "effect": "deny" },
+    { "action": "websearch.use",    "resource": "*",       "effect": "deny" },
+    { "action": "websearch.use",    "resource": "tavily",  "effect": "allow" },
+
+    // --auto / auto-approve must never cover tools that send data out:
+    // these keep asking even with `opencode --auto` (tested). Shell stays
+    // auto-approvable – inside the sandbox the proxy is the guard for it.
+    { "action": "experimental.tool.auto", "resource": "research_fetch:*", "effect": "deny" },
+    { "action": "experimental.tool.auto", "resource": "webfetch:*",       "effect": "deny" },
+    { "action": "experimental.tool.auto", "resource": "websearch:*",      "effect": "deny" },
+
+    // no "Allow always" for the remaining prompts: every URL is approved on
+    // its own (affects only rules that ask – in the sandbox mostly the ones above)
+    { "action": "experimental.permission.save", "resource": "*", "effect": "deny" }
+  ],
+
+  // Rules are ordered, the last matching rule wins. Anything that sends data
+  // out of the sandbox needs an explicit approval.
+  "permissions": [
+    { "action": "webfetch",   "resource": "*", "effect": "ask" },
+    { "action": "websearch",  "resource": "*", "effect": "ask" },
+    { "action": "research_*", "resource": "*", "effect": "ask" }
+  ]
+}

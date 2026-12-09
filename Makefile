@@ -1,0 +1,53 @@
+# Build the oc wrapper. Needs Go >= 1.25 – or use the docker-* targets.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# image registry baked into the binary (CI sets it), e.g. registry.example.internal/ai-tools or ghcr.io/<owner>
+OC_DEFAULT_REGISTRY ?=
+LDFLAGS := -s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=$(VERSION) \
+	-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=$(OC_DEFAULT_REGISTRY)
+GO      ?= go
+PLATFORMS := linux/amd64 linux/arm64
+GO_IMAGE  ?= golang:1.27
+
+.PHONY: hooks leaks build test vet dist clean docker-build docker-test docker-dist
+
+build:            ## bin/oc for this machine
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/oc ./cmd/oc
+
+test:
+	$(GO) test -count=1 ./...
+
+vet:
+	test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
+	$(GO) vet ./...
+
+dist:             ## static binaries + SHA256SUMS in dist/
+	mkdir -p dist
+	for p in $(PLATFORMS); do \
+	  os=$${p%/*}; arch=$${p#*/}; \
+	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/oc-$$os-$$arch ./cmd/oc || exit 1; \
+	done
+	cd dist && sha256sum oc-* > SHA256SUMS
+
+clean:
+	$(RM) bin/oc dist/oc-* dist/SHA256SUMS
+
+# same targets without a local Go installation
+DOCKER_GO = docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp -e GOFLAGS=-buildvcs=false \
+	-v "$(CURDIR)":/src -w /src $(GO_IMAGE)
+
+docker-build:
+	$(DOCKER_GO) make build VERSION=$(VERSION) OC_DEFAULT_REGISTRY=$(OC_DEFAULT_REGISTRY)
+
+docker-test:
+	$(DOCKER_GO) sh -c 'git config --global --add safe.directory "*"; make vet test'
+
+docker-dist:
+	$(DOCKER_GO) make dist VERSION=$(VERSION) OC_DEFAULT_REGISTRY=$(OC_DEFAULT_REGISTRY)
+
+# enable the versioned git hooks (gitleaks secret scan before each commit)
+hooks:
+	git config core.hooksPath scripts/git-hooks
+
+# secret scan of the whole git history
+leaks:
+	gitleaks git --redact --no-banner .

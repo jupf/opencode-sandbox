@@ -1,0 +1,20 @@
+// User/team OpenCode config for the sandbox.
+// Copied to ~/.config/opencode-sandbox/opencode.jsonc by `oc init` and mounted
+// into the container as the global config (~/.config/opencode/opencode.jsonc).
+//
+// Provider, model, web search and the network-related rules are fixed in the
+// managed config of the image (image/opencode/managed.jsonc) and cannot be
+// changed here. This file is for personal/team preferences: agents, commands,
+// formatter, permissions for local tools, ...
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // Inside the sandbox the agent may work freely in the mounted directory.
+  // The asks from the managed config (webfetch, websearch, research_fetch)
+  // always win, also with --auto.
+  "permissions": [
+    { "action": "*",                  "resource": "*",          "effect": "allow" },
+    { "action": "external_directory", "resource": "*",          "effect": "ask" },
+    { "action": "shell",              "resource": "git push *", "effect": "deny" }
+  ]
+}

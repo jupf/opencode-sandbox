@@ -1,0 +1,96 @@
+# Example GitHub Actions workflow: test oc, build the sandbox images and push
+# them to GitHub Container Registry (ghcr.io), publish the oc binaries and the
+# installer as GitHub Release assets.
+# Copy to .github/workflows/release.yml in your copy of this repo.
+#
+# After a release, your team installs with:
+#   curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh | bash
+#
+# Repository settings:
+#   Variables:  LLM_BASE_URL   e.g. https://llm.example.internal/v1 (required)
+#               LLM_HOST       LLM server host name (proxy allowlist)
+#   Secrets:    CORP_CA_PEM    corporate root CA, PEM (optional)
+#
+# Note: images built here contain your LLM URL and allowlist. For a private
+# setup keep the packages private (ghcr.io visibility) or use your own registry.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create the release
+  packages: write   # push to ghcr.io
+
+env:
+  OPENCODE_VERSION: "2.5.0"
+
+jobs:
+  oc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: test
+        run: make vet test
+      - name: build binaries
+        run: |
+          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          make dist VERSION="${GITHUB_REF_NAME}" OC_DEFAULT_REGISTRY="ghcr.io/$owner"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download"
+          sed "s#__OC_DOWNLOAD_URL__#$base#" install.sh > dist/install.sh
+      - name: release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        variant: [base, node, java, dotnet, full]
+    steps:
+      - uses: actions/checkout@v4
+      - name: team-specific files
+        env:
+          CORP_CA_PEM: ${{ secrets.CORP_CA_PEM }}
+          LLM_HOST: ${{ vars.LLM_HOST }}
+        run: |
+          if [ -n "$CORP_CA_PEM" ]; then
+            printf '%s\n' "$CORP_CA_PEM" > image/certs/corp-root.crt
+            cp image/certs/corp-root.crt fetch/certs/corp-root.crt
+          fi
+          if [ -n "$LLM_HOST" ]; then printf '%s\n' "$LLM_HOST" > proxy/allowlist.d/10-team.txt; fi
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: image tags
+        id: tags
+        run: echo "prefix=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: sandbox image (${{ matrix.variant }})
+        uses: docker/build-push-action@v6
+        with:
+          context: image
+          target: ${{ matrix.variant }}
+          push: true
+          build-args: |
+            OPENCODE_VERSION=${{ env.OPENCODE_VERSION }}
+            LLM_BASE_URL=${{ vars.LLM_BASE_URL }}
+          tags: |
+            ${{ steps.tags.outputs.prefix }}/opencode-sandbox:${{ matrix.variant }}
+            ${{ steps.tags.outputs.prefix }}/opencode-sandbox:${{ env.OPENCODE_VERSION }}-${{ matrix.variant }}
+      - name: proxy + fetcher
+        if: matrix.variant == 'base'
+        run: |
+          p="${{ steps.tags.outputs.prefix }}"
+          docker build -t "$p/opencode-sandbox-proxy:latest" proxy && docker push "$p/opencode-sandbox-proxy:latest"
+          docker build -t "$p/opencode-sandbox-fetch:latest" fetch && docker push "$p/opencode-sandbox-fetch:latest"

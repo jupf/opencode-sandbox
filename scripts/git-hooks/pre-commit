@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Secret scan of the staged changes with gitleaks. Enable with: make hooks
+# Uses a local gitleaks binary, else the gitleaks Docker image.
+# Skip once (not recommended): SKIP_GITLEAKS=1 git commit ...
+set -euo pipefail
+[[ "${SKIP_GITLEAKS:-0}" == 1 ]] && exit 0
+
+if command -v gitleaks >/dev/null; then
+  exec gitleaks git --pre-commit --staged --redact --no-banner
+elif command -v docker >/dev/null; then
+  root="$(git rev-parse --show-toplevel)"
+  exec docker run --rm -v "$root:/repo" -w /repo \
+    zricethezav/gitleaks:v8.30.1 git --pre-commit --staged --redact --no-banner /repo
+else
+  echo "pre-commit: gitleaks not found (install it or Docker) – commit blocked" >&2
+  echo "            skip once with SKIP_GITLEAKS=1 git commit ..." >&2
+  exit 1
+fi

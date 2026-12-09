@@ -1,0 +1,9 @@
+# System gitconfig inside the sandbox.
+[safe]
+	# the workspace is owned by the host user; UIDs may not match passwd
+	directory = *
+[init]
+	defaultBranch = main
+[credential]
+	# no credentials inside the sandbox: pushing happens on the host
+	helper =

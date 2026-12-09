@@ -1,0 +1,23 @@
+# oc wrapper settings. ~/.config/opencode-sandbox/settings
+# KEY=value lines; OC_* environment variables override them.
+
+# Image registry. Team builds of oc have it built in; set it to override.
+# Empty value (OC_REGISTRY=) = use locally built images (oc build).
+#OC_REGISTRY=registry.example.internal/ai-tools
+# Pin an OpenCode version (image tag prefix), empty = floating tags
+#OC_VERSION=2.5.0
+
+# Your self-hosted LLM endpoint, baked into the managed OpenCode config by
+# `oc build` (images from your registry already contain it).
+# Also run: oc allow <llm-host>
+#OC_LLM_BASE_URL=https://llm.example.internal/v1
+
+# Default image variant: base | node | java | dotnet | full
+OC_DEFAULT_VARIANT=full
+
+# Resource limits for the OpenCode container
+OC_MEMORY=8g
+#OC_CPUS=4
+
+# Extra docker run args, e.g. publish a dev server port to the host
+#OC_DOCKER_ARGS="-p 127.0.0.1:3000:3000"

@@ -1,0 +1,30 @@
+# Base allowlist – maintained in this repo, baked into the proxy image.
+# Team-specific hosts (LLM server, registry): add a file in the CI build
+# (see ci/), personal additions: ~/.config/opencode-sandbox/allowlist.d/*.txt
+# via `oc allow <host>`.
+
+# --- LLM / tools -------------------------------------------------------------
+# llm.example.internal          your self-hosted LLM server
+# repo.example.internal         your repository manager / registry
+# web search API of the configured provider (image/opencode/managed.jsonc):
+api.tavily.com
+# api.exa.ai
+# api.firecrawl.dev
+# api.parallel.ai
+
+# --- package registries --------------------------------------------------------
+# Better: route these through a repository manager (Nexus, Artifactory, …) with
+# proxy repositories – then only that host needs to be reachable and supply
+# chain policies can be enforced centrally.
+registry.npmjs.org
+registry.yarnpkg.com
+api.nuget.org
+globalcdn.nuget.org
+repo.maven.apache.org
+repo1.maven.org
+plugins.gradle.org
+plugins-artifacts.gradle.org
+services.gradle.org
+downloads.gradle.org
+pypi.org
+files.pythonhosted.org

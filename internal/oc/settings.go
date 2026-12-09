@@ -1,0 +1,206 @@
+package oc
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Settings is the effective configuration of the wrapper: defaults, then the
+// settings file (~/.config/opencode-sandbox/settings), then OC_* environment
+// variables (environment always wins).
+type Settings struct {
+	ConfigDir string // OC_CONFIG_DIR (env only)
+	DataDir   string // OC_DATA_DIR (env only)
+	Repo      string // OC_REPO: repo checkout for `oc build`
+
+	Registry       string // OC_REGISTRY, e.g. registry.example.internal/ai-tools
+	Version        string // OC_VERSION, image tag prefix, empty = floating
+	Variant        string // OC_VARIANT, forces a variant
+	DefaultVariant string // OC_DEFAULT_VARIANT
+	Memory         string // OC_MEMORY
+	CPUs           string // OC_CPUS
+	Pids           string // OC_PIDS
+	TmpSize        string // OC_TMP_SIZE
+	LLMBaseURL     string // OC_LLM_BASE_URL, build arg for local builds
+	DockerArgs     []string
+	Fetch          bool // OC_FETCH (default 1): start the research fetcher
+}
+
+// settingKeys are the keys accepted in the settings file and environment.
+var settingKeys = map[string]func(*Settings, string){
+	"OC_REPO":            func(s *Settings, v string) { s.Repo = v },
+	"OC_REGISTRY":        func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
+	"OC_VERSION":         func(s *Settings, v string) { s.Version = v },
+	"OC_VARIANT":         func(s *Settings, v string) { s.Variant = v },
+	"OC_DEFAULT_VARIANT": func(s *Settings, v string) { s.DefaultVariant = v },
+	"OC_MEMORY":          func(s *Settings, v string) { s.Memory = v },
+	"OC_CPUS":            func(s *Settings, v string) { s.CPUs = v },
+	"OC_PIDS":            func(s *Settings, v string) { s.Pids = v },
+	"OC_TMP_SIZE":        func(s *Settings, v string) { s.TmpSize = v },
+	"OC_LLM_BASE_URL":    func(s *Settings, v string) { s.LLMBaseURL = v },
+	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = strings.Fields(v) },
+	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
+}
+
+func defaultSettings() *Settings {
+	return &Settings{
+		Registry:       strings.TrimSuffix(DefaultRegistry, "/"),
+		DefaultVariant: "full",
+		Memory:         "8g",
+		Pids:           "4096",
+		TmpSize:        "4g",
+		Fetch:          true,
+	}
+}
+
+// ParseSettings reads KEY=value lines. It accepts the format of the former
+// bash-sourced settings file (comments, `export`, quoted values) but never
+// executes anything. Unknown or malformed lines produce warnings.
+func ParseSettings(r io.Reader) (map[string]string, []string, error) {
+	values := map[string]string{}
+	var warnings []string
+	sc := bufio.NewScanner(r)
+	n := 0
+	for sc.Scan() {
+		n++
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		key, val, ok := strings.Cut(line, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			warnings = append(warnings, fmt.Sprintf("line %d: not KEY=value, ignored", n))
+			continue
+		}
+		if _, known := settingKeys[key]; !known {
+			warnings = append(warnings, fmt.Sprintf("line %d: unknown setting %s, ignored", n, key))
+			continue
+		}
+		values[key] = unquote(strings.TrimSpace(val))
+	}
+	return values, warnings, sc.Err()
+}
+
+func unquote(v string) string {
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') {
+		if end := strings.IndexByte(v[1:], v[0]); end >= 0 {
+			return v[1 : end+1]
+		}
+	}
+	// unquoted: a " #" starts a trailing comment, like in the shell
+	if i := strings.Index(v, " #"); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v)
+}
+
+// LoadSettings builds the effective settings. lookup is os.LookupEnv in
+// production and a map in tests.
+func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, error) {
+	s := defaultSettings()
+	s.ConfigDir = envOr(lookup, "OC_CONFIG_DIR", defaultConfigDir(lookup))
+	s.DataDir = envOr(lookup, "OC_DATA_DIR", defaultDataDir(lookup))
+
+	var warnings []string
+	f, err := os.Open(filepath.Join(s.ConfigDir, "settings"))
+	switch {
+	case err == nil:
+		values, w, perr := ParseSettings(f)
+		f.Close()
+		if perr != nil {
+			return nil, nil, fmt.Errorf("reading settings: %w", perr)
+		}
+		for _, msg := range w {
+			warnings = append(warnings, "settings "+msg)
+		}
+		keys := make([]string, 0, len(values))
+		for k := range values {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			settingKeys[k](s, values[k])
+		}
+	case !os.IsNotExist(err):
+		return nil, nil, err
+	}
+
+	for k, set := range settingKeys {
+		if v, ok := lookup(k); ok {
+			set(s, v)
+		}
+	}
+	return s, warnings, nil
+}
+
+func envOr(lookup func(string) (string, bool), key, def string) string {
+	if v, ok := lookup(key); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+// Image names -----------------------------------------------------------------
+
+// Variants are the build targets of image/Dockerfile.
+var Variants = []string{"base", "node", "java", "dotnet", "full"}
+
+func validVariant(v string) bool {
+	for _, x := range Variants {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Settings) registryPrefix() string {
+	if s.Registry == "" {
+		return ""
+	}
+	return s.Registry + "/"
+}
+
+// ImageMain is the sandbox image of a variant, e.g. reg/opencode-sandbox:2.5.0-full.
+func (s *Settings) ImageMain(variant string) string {
+	tag := variant
+	if s.Version != "" {
+		tag = s.Version + "-" + variant
+	}
+	return s.registryPrefix() + "opencode-sandbox:" + tag
+}
+
+func (s *Settings) ImageProxy() string { return s.registryPrefix() + "opencode-sandbox-proxy:latest" }
+func (s *Settings) ImageFetch() string { return s.registryPrefix() + "opencode-sandbox-fetch:latest" }
+
+// PickVariant: OC_VARIANT, else the project's .opencode/sandbox file
+// ("variant=java"), else the default. The project file can only pick one of
+// the known variants.
+func PickVariant(s *Settings, projectRoot string) (string, error) {
+	v := s.Variant
+	if v == "" && projectRoot != "" {
+		if data, err := os.ReadFile(filepath.Join(projectRoot, ".opencode", "sandbox")); err == nil {
+			for _, line := range strings.Split(string(data), "\n") {
+				key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
+				if ok && strings.TrimSpace(key) == "variant" {
+					v = unquote(strings.TrimSpace(val))
+					break
+				}
+			}
+		}
+	}
+	if v == "" {
+		v = s.DefaultVariant
+	}
+	if !validVariant(v) {
+		return "", fmt.Errorf("unknown variant %q (one of: %s)", v, strings.Join(Variants, " "))
+	}
+	return v, nil
+}

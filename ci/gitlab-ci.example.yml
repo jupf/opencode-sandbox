@@ -1,0 +1,91 @@
+# Example GitLab CI pipeline: test oc, build the sandbox images and push them
+# to a Docker registry, publish the oc binaries + installer as static files.
+# Copy to .gitlab-ci.yml in your copy of this repo.
+#
+# Required CI/CD variables:
+#   REGISTRY            e.g. registry.example.internal (Harbor, Nexus, Artifactory,
+#                       GitLab container registry: $CI_REGISTRY, ...)
+#   REGISTRY_PATH       e.g. ai-tools
+#   REGISTRY_USER / REGISTRY_PASSWORD   (masked)
+#   CORP_CA_PEM         corporate root CA (file variable, optional – see image/certs)
+#   LLM_BASE_URL        e.g. https://llm.example.internal/v1 (managed OpenCode config)
+#   LLM_HOST            LLM server host name, baked into the proxy allowlist
+#   REPO_HOST           repository manager host (package mirrors), proxy allowlist
+#   FILES_URL           static file hosting that accepts HTTP PUT uploads, e.g. a
+#                       Nexus raw / Artifactory generic repository:
+#                       https://repo.example.internal/repository/raw-tools
+#                       (for GitLab generic packages or S3 adapt the upload commands)
+
+variables:
+  OPENCODE_VERSION: "2.5.0"
+  IMAGE_PREFIX: "$REGISTRY/$REGISTRY_PATH"
+
+stages: [test, build]
+
+oc-test:
+  image: golang:1.27
+  stage: test
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - make vet test
+
+# oc wrapper binaries -> $FILES_URL/opencode-sandbox/oc/<version>/ and .../latest/
+# plus the installer for your team:
+#   curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash
+oc-binary:
+  image: golang:1.27
+  stage: build
+  script:
+    - VERSION="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - make dist VERSION="$VERSION" OC_DEFAULT_REGISTRY="$IMAGE_PREFIX"
+    - |
+      for dir in "$VERSION" latest; do
+        for f in dist/*; do
+          curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "$f" \
+            "$FILES_URL/opencode-sandbox/oc/$dir/$(basename "$f")"
+        done
+      done
+    - sed "s#__OC_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/oc/latest#" install.sh > dist/install.sh
+    - curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file dist/install.sh "$FILES_URL/opencode-sandbox/install.sh"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+.docker:
+  image: docker:29
+  services: [docker:29-dind]
+  before_script:
+    - echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
+    - cp "$CORP_CA_PEM" image/certs/corp-root.crt
+    - cp "$CORP_CA_PEM" fetch/certs/corp-root.crt
+    - printf '%s\n%s\n' "$LLM_HOST" "$REPO_HOST" > proxy/allowlist.d/10-team.txt
+
+infra:
+  extends: .docker
+  stage: build
+  script:
+    - docker build -t "$IMAGE_PREFIX/opencode-sandbox-proxy:latest" proxy
+    - docker build -t "$IMAGE_PREFIX/opencode-sandbox-fetch:latest" fetch
+    - docker push "$IMAGE_PREFIX/opencode-sandbox-proxy:latest"
+    - docker push "$IMAGE_PREFIX/opencode-sandbox-fetch:latest"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+sandbox:
+  extends: .docker
+  stage: build
+  parallel:
+    matrix:
+      - VARIANT: [base, node, java, dotnet, full]
+  script:
+    - >
+      docker build --target "$VARIANT"
+      --build-arg OPENCODE_VERSION="$OPENCODE_VERSION"
+      --build-arg LLM_BASE_URL="$LLM_BASE_URL"
+      -t "$IMAGE_PREFIX/opencode-sandbox:$VARIANT"
+      -t "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$VARIANT"
+      image
+    - docker push "$IMAGE_PREFIX/opencode-sandbox:$VARIANT"
+    - docker push "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$VARIANT"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

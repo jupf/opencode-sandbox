@@ -1,0 +1,583 @@
+package oc
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	templates "github.com/jupf/opencode-sandbox/config"
+)
+
+// Set at build time via -ldflags "-X github.com/jupf/opencode-sandbox/internal/oc.<Name>=...".
+var (
+	// Version of the wrapper.
+	Version = "dev"
+	// DefaultRegistry is the registry the images come from (e.g.
+	// registry.example.internal/ai-tools or ghcr.io/<owner>). Team builds set
+	// it, so `oc` works without any settings; OC_REGISTRY overrides it.
+	DefaultRegistry = ""
+)
+
+// App holds what all commands need.
+type App struct {
+	S      *Settings
+	Stdout io.Writer
+	Stderr io.Writer
+	docker *Docker
+}
+
+func (a *App) info(format string, args ...any) {
+	fmt.Fprintf(a.Stderr, "oc: "+format+"\n", args...)
+}
+
+func (a *App) dockerCLI() (*Docker, error) {
+	if a.docker == nil {
+		d, err := FindDocker(a.Stdout, a.Stderr)
+		if err != nil {
+			return nil, err
+		}
+		a.docker = d
+	}
+	return a.docker, nil
+}
+
+// Main dispatches a command line (without the program name). Unknown first
+// arguments go to OpenCode, so `oc run "..."`, `oc -c`, `oc models` work.
+func (a *App) Main(args []string) error {
+	cmd := ""
+	if len(args) > 0 {
+		cmd = args[0]
+	}
+	rest := []string{}
+	if len(args) > 1 {
+		rest = args[1:]
+	}
+	switch cmd {
+	case "help", "-h", "--help":
+		a.usage()
+		return nil
+	case "version":
+		fmt.Fprintf(a.Stdout, "oc %s\n", Version)
+		return nil
+	case "shell":
+		return a.Run(true, rest)
+	case "allow":
+		return a.Allow(rest)
+	case "disallow":
+		return a.Disallow(rest)
+	case "allowlist":
+		return a.Allowlist()
+	case "blocked":
+		return a.Blocked(optArg(rest, "2h"))
+	case "log":
+		return a.Logs(ProxyName, optArg(rest, "10m"))
+	case "fetchlog":
+		return a.Logs(FetchName, optArg(rest, "1h"))
+	case "init":
+		return a.Init()
+	case "build":
+		return a.Build(rest)
+	case "pull":
+		return a.Pull(optArg(rest, ""))
+	case "up":
+		return a.Up()
+	case "down":
+		return a.Down()
+	case "status":
+		return a.Status()
+	case "doctor":
+		return a.Doctor()
+	default:
+		return a.Run(false, args)
+	}
+}
+
+func optArg(args []string, def string) string {
+	if len(args) > 0 {
+		return args[0]
+	}
+	return def
+}
+
+// Run starts OpenCode (or bash) in a sandbox for the current directory.
+func (a *App) Run(shell bool, args []string) error {
+	if !PlatformSupported {
+		return execDocker("", nil)
+	}
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if cwd, err = filepath.EvalSymlinks(cwd); err != nil {
+		return err
+	}
+	home, _ := os.UserHomeDir()
+	warning, err := CheckWorkdir(cwd, home)
+	if err != nil {
+		return err
+	}
+	if warning != "" {
+		a.info("warning: %s", warning)
+	}
+	variant, err := PickVariant(a.S, ProjectRoot(cwd, ExecGit))
+	if err != nil {
+		return err
+	}
+	image := a.S.ImageMain(variant)
+	if !d.Exists("image", image) {
+		if a.S.Registry == "" {
+			return fmt.Errorf("image %s missing – run 'oc build %s'", image, variant)
+		}
+		if err := d.Run("pull", image); err != nil {
+			return err
+		}
+	}
+	if err := a.Up(); err != nil {
+		return err
+	}
+
+	homeDir := filepath.Join(a.S.DataDir, "home")
+	for _, sub := range []string{".config/opencode", ".local/share", ".cache"} {
+		if err := os.MkdirAll(filepath.Join(homeDir, sub), 0o755); err != nil {
+			return err
+		}
+	}
+	userConfig := filepath.Join(a.S.ConfigDir, "opencode.jsonc")
+	if _, err := os.Stat(userConfig); err != nil {
+		return fmt.Errorf("no %s – run 'oc init'", userConfig)
+	}
+	opts := RunOptions{
+		Name:       ContainerName(cwd, os.Getpid()),
+		Image:      image,
+		HostDir:    cwd,
+		HomeDir:    homeDir,
+		UserConfig: userConfig,
+		UserArgs:   UserArgs(),
+		Memory:     a.S.Memory,
+		CPUs:       a.S.CPUs,
+		Pids:       a.S.Pids,
+		TmpSize:    a.S.TmpSize,
+		Term:       envDefault("TERM", "xterm-256color"),
+		ColorTerm:  envDefault("COLORTERM", "truecolor"),
+		TTY:        isTerminal(os.Stdin) && isTerminal(os.Stdout),
+		Protect:    GitProtectMounts(cwd, ExecGit),
+		Extra:      a.S.DockerArgs,
+		Command:    ContainerCommand(shell, args),
+	}
+	if p := filepath.Join(a.S.ConfigDir, "env"); fileExists(p) {
+		opts.EnvFile = p
+	}
+	if p := filepath.Join(home, ".gitconfig"); home != "" && fileExists(p) {
+		opts.GitConfig = p
+	}
+	return execDocker(d.Path, BuildRunArgs(opts))
+}
+
+func envDefault(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// Infrastructure ---------------------------------------------------------------
+
+func (a *App) ensureNetworks(d *Docker) error {
+	if !d.Exists("network", NetInternal) {
+		if err := d.Quiet("network", "create", "--internal", "--label", "oc-sandbox=1", NetInternal); err != nil {
+			return err
+		}
+	}
+	if !d.Exists("network", NetEgress) {
+		if err := d.Quiet("network", "create", "--label", "oc-sandbox=1", NetEgress); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *App) startInfra(d *Docker, name, image string, extra ...string) error {
+	if d.Running(name) {
+		return nil
+	}
+	_ = d.Quiet("rm", "-f", name)
+	args := []string{"run", "-d", "--name", name, "--label", "oc-sandbox=1", "--restart", "unless-stopped",
+		"--network", NetEgress, "--security-opt", "no-new-privileges",
+		"--memory", "512m", "--pids-limit", "256"}
+	args = append(args, extra...)
+	args = append(args, image)
+	if out, err := d.Output(true, args...); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
+	}
+	return d.Quiet("network", "connect", "--alias", name, NetInternal, name)
+}
+
+// Up starts the egress proxy and the research fetcher (if not running).
+func (a *App) Up() error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	allowDir := filepath.Join(a.S.ConfigDir, "allowlist.d")
+	if err := os.MkdirAll(allowDir, 0o755); err != nil {
+		return err
+	}
+	if err := a.ensureNetworks(d); err != nil {
+		return err
+	}
+	if err := a.startInfra(d, ProxyName, a.S.ImageProxy(),
+		"--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "CHOWN",
+		"--cap-add", "DAC_OVERRIDE", "--cap-add", "KILL",
+		"-v", allowDir+":/etc/squid/allowlist.user.d:ro"); err != nil {
+		return err
+	}
+	if a.S.Fetch {
+		return a.startInfra(d, FetchName, a.S.ImageFetch(), "--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp")
+	}
+	return nil
+}
+
+// Down stops proxy and fetcher (networks are kept).
+func (a *App) Down() error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	_ = d.Quiet("rm", "-f", ProxyName, FetchName)
+	a.info("proxy and fetcher stopped (networks kept)")
+	return nil
+}
+
+// Status lists all sandbox containers.
+func (a *App) Status() error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	return d.Run("ps", "-a", "--filter", "label=oc-sandbox",
+		"--format", "table {{.Names}}\t{{.Status}}\t{{.Image}}")
+}
+
+// Allowlist ---------------------------------------------------------------------
+
+func (a *App) reloadProxy() {
+	d, err := a.dockerCLI()
+	if err != nil || !d.Running(ProxyName) {
+		return
+	}
+	cmd := []string{"exec", ProxyName, "reload-allowlist"}
+	if out, err := d.Output(true, cmd...); err != nil {
+		a.info("proxy reload failed: %v: %s", err, strings.TrimSpace(out))
+	} else {
+		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+			if strings.HasPrefix(l, "allowlist:") {
+				a.info("%s", l)
+			}
+		}
+	}
+}
+
+// Allow adds hosts to the personal allowlist and reloads the proxy.
+func (a *App) Allow(hosts []string) error {
+	if len(hosts) == 0 {
+		return errors.New("usage: oc allow <host|.domain|ip[/cidr]>...")
+	}
+	norm := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		n, err := NormalizeHost(h)
+		if err != nil {
+			return err
+		}
+		norm = append(norm, n)
+	}
+	if _, err := AddHosts(UserAllowlist(a.S.ConfigDir), norm, time.Now()); err != nil {
+		return err
+	}
+	for _, h := range norm {
+		a.info("allowed: %s", h)
+	}
+	a.reloadProxy()
+	return nil
+}
+
+// Disallow removes hosts from the personal allowlist.
+func (a *App) Disallow(hosts []string) error {
+	if len(hosts) == 0 {
+		return errors.New("usage: oc disallow <host>...")
+	}
+	norm := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		n, err := NormalizeHost(h)
+		if err != nil {
+			return err
+		}
+		norm = append(norm, n)
+	}
+	removed, err := RemoveHosts(UserAllowlist(a.S.ConfigDir), norm)
+	if os.IsNotExist(err) {
+		return errors.New("no user allowlist yet")
+	} else if err != nil {
+		return err
+	}
+	for _, h := range removed {
+		a.info("removed: %s", h)
+	}
+	if len(removed) < len(norm) {
+		a.info("some hosts were not in your personal allowlist (central entries can only change in the repo)")
+	}
+	a.reloadProxy()
+	return nil
+}
+
+// Allowlist prints the effective allowlist of the running proxy.
+func (a *App) Allowlist() error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	if !d.Running(ProxyName) {
+		return errors.New("proxy not running (oc up)")
+	}
+	return d.Run("exec", ProxyName, "sh", "-c",
+		`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt || true`)
+}
+
+// Blocked shows which hosts the proxy denied.
+func (a *App) Blocked(since string) error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	logs, _ := d.Output(true, "logs", "--since", since, ProxyName)
+	for _, hc := range ParseBlocked(logs) {
+		fmt.Fprintf(a.Stdout, "%7d %s\n", hc.Count, hc.Host)
+	}
+	return nil
+}
+
+// Logs follows the log of an infra container.
+func (a *App) Logs(name, since string) error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	return execDocker(d.Path, []string{"logs", "-f", "--since", since, name})
+}
+
+// Images -----------------------------------------------------------------------
+
+// findRepo locates the repo checkout (for `oc build`): OC_REPO, then upwards
+// from the executable and from the working directory.
+func (a *App) findRepo() (string, error) {
+	isRepo := func(d string) bool { return fileExists(filepath.Join(d, "image", "Dockerfile")) }
+	if a.S.Repo != "" {
+		if isRepo(a.S.Repo) {
+			return a.S.Repo, nil
+		}
+		return "", fmt.Errorf("OC_REPO=%s is not an opencode-sandbox checkout", a.S.Repo)
+	}
+	var starts []string
+	if exe, err := os.Executable(); err == nil {
+		if exe, err = filepath.EvalSymlinks(exe); err == nil {
+			starts = append(starts, filepath.Dir(exe))
+		}
+	}
+	if wd, err := os.Getwd(); err == nil {
+		starts = append(starts, wd)
+	}
+	for _, s := range starts {
+		for d := s; ; d = filepath.Dir(d) {
+			if isRepo(d) {
+				return d, nil
+			}
+			if filepath.Dir(d) == d {
+				break
+			}
+		}
+	}
+	return "", errors.New("repo checkout not found – set OC_REPO or run oc build inside the repo")
+}
+
+// Build builds proxy, fetcher and the given variants from the repo.
+func (a *App) Build(variants []string) error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	repo, err := a.findRepo()
+	if err != nil {
+		return err
+	}
+	if len(variants) == 0 {
+		variants = []string{a.S.DefaultVariant}
+	}
+	for _, v := range variants {
+		if !validVariant(v) {
+			return fmt.Errorf("unknown variant %q (one of: %s)", v, strings.Join(Variants, " "))
+		}
+	}
+	// the fetcher needs the corporate CA too
+	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
+	for _, c := range certs {
+		dst := filepath.Join(repo, "fetch", "certs", filepath.Base(c))
+		if !fileExists(dst) {
+			if data, err := os.ReadFile(c); err == nil {
+				_ = os.WriteFile(dst, data, 0o644)
+			}
+		}
+	}
+	if err := d.Run("build", "-t", a.S.ImageProxy(), filepath.Join(repo, "proxy")); err != nil {
+		return err
+	}
+	if err := d.Run("build", "-t", a.S.ImageFetch(), filepath.Join(repo, "fetch")); err != nil {
+		return err
+	}
+	for _, v := range variants {
+		args := []string{"build", "--target", v}
+		if a.S.LLMBaseURL != "" {
+			args = append(args, "--build-arg", "LLM_BASE_URL="+a.S.LLMBaseURL)
+		}
+		args = append(args, "-t", a.S.ImageMain(v), filepath.Join(repo, "image"))
+		if err := d.Run(args...); err != nil {
+			return err
+		}
+	}
+	a.info("built. Restart infra with: oc down && oc up")
+	return nil
+}
+
+// Pull pulls the images from the registry.
+func (a *App) Pull(variant string) error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	if a.S.Registry == "" {
+		return errors.New("OC_REGISTRY not set (settings file)")
+	}
+	if variant == "" {
+		variant = a.S.DefaultVariant
+	}
+	if !validVariant(variant) {
+		return fmt.Errorf("unknown variant %q", variant)
+	}
+	for _, img := range []string{a.S.ImageMain(variant), a.S.ImageProxy(), a.S.ImageFetch()} {
+		if err := d.Run("pull", img); err != nil {
+			return err
+		}
+	}
+	a.info("pulled. Restart infra with: oc down && oc up")
+	return nil
+}
+
+// Init ---------------------------------------------------------------------------
+
+// Init creates the user config from the embedded templates (never overwrites).
+func (a *App) Init() error {
+	allow := filepath.Join(a.S.ConfigDir, "allowlist.d")
+	for _, dir := range []string{allow, filepath.Join(a.S.DataDir, "home")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	files := []struct {
+		name string
+		data []byte
+		mode os.FileMode
+		note string
+	}{
+		{"opencode.jsonc", templates.OpenCodeConfig, 0o644, ""},
+		{"env", templates.Env, 0o600, " (put API keys here)"},
+		{"settings", templates.Settings, 0o644, ""},
+		{filepath.Join("allowlist.d", "user.txt"), []byte("# personal allowlist additions (oc allow / oc disallow)\n"), 0o644, ""},
+	}
+	for _, f := range files {
+		p := filepath.Join(a.S.ConfigDir, f.name)
+		if fileExists(p) {
+			continue
+		}
+		if err := os.WriteFile(p, f.data, f.mode); err != nil {
+			return err
+		}
+		a.info("created %s%s", p, f.note)
+	}
+	a.info("next: edit env + settings, 'oc allow <your-llm-host>', then 'oc build' or 'oc pull'")
+	return nil
+}
+
+// Doctor -------------------------------------------------------------------------
+
+const doctorScript = `
+echo "--- opencode: $(opencode --version)"
+printf "%-40s" "direct (no proxy) https://example.com:"; curl -s -o /dev/null -m 5 --noproxy "*" https://example.com && echo "REACHABLE (bad!)" || echo "blocked (good)"
+printf "%-40s" "via proxy https://example.com:"; c=$(curl -s -o /dev/null -w "%{http_code}" -m 10 https://example.com); [ "$c" = 000 ] || [ "$c" = 403 ] && echo "blocked (good, not allowlisted)" || echo "HTTP $c (allowlisted?)"
+printf "%-40s" "via proxy https://registry.npmjs.org:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" -m 10 https://registry.npmjs.org/ || echo failed
+printf "%-40s" "DNS example.com inside sandbox:"; getent hosts example.com >/dev/null && echo "resolves (DNS leak possible)" || echo "no external DNS (good)"
+printf "%-40s" "research fetcher http://oc-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://oc-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
+`
+
+// Doctor checks the network isolation of the sandbox.
+func (a *App) Doctor() error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.Stdout, "oc %s\n", Version)
+	if err := a.Up(); err != nil {
+		return err
+	}
+	cwd, _ := os.Getwd()
+	variant, err := PickVariant(a.S, ProjectRoot(cwd, ExecGit))
+	if err != nil {
+		return err
+	}
+	a.info("variant: %s  image: %s", variant, a.S.ImageMain(variant))
+	args := []string{"run", "--rm", "--network", NetInternal}
+	args = append(args, UserArgs()...)
+	args = append(args, "-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
+		"--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
+	if err := d.Run(args...); err != nil {
+		return err
+	}
+	a.info("blocked recently:")
+	return a.Blocked("10m")
+}
+
+func (a *App) usage() {
+	fmt.Fprintf(a.Stdout, `oc %s – OpenCode in a Docker sandbox (only the current directory is mounted)
+
+  oc [opencode args]        run OpenCode in the current directory
+  oc run "prompt"           any opencode subcommand works the same way
+  oc shell                  bash in the same sandbox (debugging)
+
+  oc allow <host>...        allow egress to a host (.domain = incl. subdomains)
+  oc disallow <host>...     remove a host from your personal allowlist
+  oc allowlist              show the effective allowlist
+  oc blocked [since]        hosts the proxy denied (default: last 2h)
+  oc log [since]            follow the proxy log
+  oc fetchlog [since]       follow the research fetcher log
+
+  oc init                   create config in %s
+  oc build [variant...]     build images locally from the repo checkout
+  oc pull [variant]         pull images from OC_REGISTRY
+  oc up | down | status     manage proxy + fetcher containers
+  oc doctor                 check sandbox network isolation
+  oc version                version of this wrapper
+
+Variants: %s (default: %s; per project via .opencode/sandbox
+containing "variant=java", or OC_VARIANT=... oc)
+`, Version, a.S.ConfigDir, strings.Join(Variants, " "), a.S.DefaultVariant)
+}

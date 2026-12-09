@@ -1,0 +1,158 @@
+# syntax=docker/dockerfile:1.7
+#
+# OpenCode sandbox image.
+#
+# Build targets (variants):
+#   base    OpenCode + git, ripgrep, jq, Python 3 (pip, venv, uv), psql, sqlcmd
+#   node    base + Node.js LTS (TypeScript/HTML/JS projects)
+#   java    base + Temurin JDK + Maven (Java/Kotlin, Gradle via wrapper)
+#   dotnet  base + .NET SDK (C#)
+#   full    everything above
+#
+# Example:
+#   docker build --target full -t opencode-sandbox:full image/
+
+ARG DEBIAN_VERSION=trixie
+ARG NODE_VERSION=24
+ARG JAVA_VERSION=21
+ARG DOTNET_VERSION=10.0
+ARG UV_VERSION=0.13.13
+
+# --- toolchain sources (only used to COPY binaries from) --------------------
+FROM node:${NODE_VERSION}-${DEBIAN_VERSION}-slim AS node-src
+FROM eclipse-temurin:${JAVA_VERSION}-jdk AS java-src
+FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS dotnet-src
+FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-src
+
+# --- download + verify the OpenCode binary ----------------------------------
+FROM debian:${DEBIAN_VERSION}-slim AS opencode-dl
+ARG OPENCODE_VERSION=2.5.0
+ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl bzip2 \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) echo "unsupported arch ${TARGETARCH}"; exit 1 ;; esac; \
+    base="https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}"; \
+    file="opencode-linux-${arch}.tar.gz"; \
+    cd /tmp; \
+    curl -fsSLO "${base}/${file}"; \
+    curl -fsSLO "${base}/SHA256SUMS"; \
+    grep " ${file}\$" SHA256SUMS | sha256sum -c -; \
+    mkdir -p /out && tar -xzf "${file}" -C /out && chmod 0755 /out/opencode
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in amd64) a=amd64 ;; arm64) a=arm64 ;; esac; \
+    curl -fsSL "https://github.com/microsoft/go-sqlcmd/releases/download/v1.11.0/sqlcmd-linux-${a}.tar.bz2" \
+      | tar -xj -C /out sqlcmd
+
+# --- base --------------------------------------------------------------------
+FROM debian:${DEBIAN_VERSION}-slim AS base
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        bash ca-certificates curl git git-lfs jq less make patch procps \
+        ripgrep fd-find tree unzip zip xz-utils bzip2 file tini \
+        python3 python3-venv python3-pip python3-dev python-is-python3 build-essential \
+        postgresql-client \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+    && rm -rf /var/lib/apt/lists/*
+
+# Corporate root CA(s), e.g. of a TLS-inspecting firewall or proxy: drop
+# *.crt files into image/certs/ before building.
+# The TLS-inspecting firewall re-signs everything, so every TLS client in the
+# container needs to trust it.
+COPY certs/ /usr/local/share/ca-certificates/corp/
+RUN find /usr/local/share/ca-certificates/corp -type f ! -name '*.crt' -delete; \
+    update-ca-certificates
+
+COPY --from=opencode-dl /out/opencode /usr/local/bin/opencode
+COPY --from=opencode-dl /out/sqlcmd   /usr/local/bin/sqlcmd
+COPY --from=uv-src /uv /uvx /usr/local/bin/
+
+# Managed (system) OpenCode config: highest precedence, cannot be overridden
+# by user or project config. Holds the sandbox-relevant rules only.
+# The provider (your self-hosted, OpenAI-compatible LLM server) is fixed here,
+# the URL comes from the build.
+ARG LLM_BASE_URL=https://llm.example.internal/v1
+COPY opencode/managed.jsonc /etc/opencode/opencode.jsonc
+RUN case "$LLM_BASE_URL" in http://*|https://*) ;; *) echo "LLM_BASE_URL must be an http(s) URL"; exit 1 ;; esac; \
+    sed -i "s#__LLM_BASE_URL__#${LLM_BASE_URL}#" /etc/opencode/opencode.jsonc; \
+    ! grep -q '__[A-Z_]*__' /etc/opencode/opencode.jsonc
+COPY entrypoint.sh /usr/local/bin/oc-entrypoint
+COPY gitconfig /etc/gitconfig
+
+ENV HOME=/home/dev \
+    SANDBOX=opencode \
+    # all TLS stacks: use the system bundle (contains the corporate CA)
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
+    # Python: a plain `pip install x` goes to ~/.local (persistent sandbox
+    # home) instead of failing with PEP 668; the system site-packages are
+    # read-only anyway. Projects should still use a venv / uv.
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PATH=/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    # uv: use the image's Python, never download interpreters (GitHub is not
+    # on the allowlist)
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON_PREFERENCE=only-system \
+    UV_LINK_MODE=copy \
+    # OpenCode: no update checks, no models.dev download (blocked anyway)
+    OPENCODE_DISABLE_AUTOUPDATE=1 \
+    OPENCODE_DISABLE_MODELS_FETCH=1 \
+    OPENCODE_DISABLE_FREE_MODELS=1 \
+    # telemetry off for common tools
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    NEXT_TELEMETRY_DISABLED=1 \
+    GRADLE_USER_HOME=/home/dev/.gradle
+
+# HOME is replaced by a bind mount at runtime; this is only the fallback.
+RUN mkdir -p /home/dev /workspace && chmod 1777 /home/dev /workspace
+
+WORKDIR /workspace
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]
+CMD ["opencode", "--standalone"]
+
+# --- node --------------------------------------------------------------------
+FROM base AS node
+COPY --from=node-src /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-src /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+    && corepack enable --install-directory /usr/local/bin pnpm yarn \
+    && node --version && npm --version
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+
+# --- java --------------------------------------------------------------------
+FROM base AS java
+ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:$PATH
+COPY --from=java-src /opt/java/openjdk /opt/java/openjdk
+RUN apt-get update && apt-get install -y --no-install-recommends maven \
+    && rm -rf /var/lib/apt/lists/*
+COPY java/import-ca.sh /usr/local/bin/import-ca
+COPY java/maven-settings.xml /usr/share/maven/conf/settings.xml
+RUN import-ca && java -version
+
+# --- dotnet ------------------------------------------------------------------
+FROM base AS dotnet
+ENV DOTNET_ROOT=/usr/share/dotnet PATH=/usr/share/dotnet:$PATH
+RUN apt-get update && apt-get install -y --no-install-recommends libicu76 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=dotnet-src /usr/share/dotnet /usr/share/dotnet
+RUN dotnet --info >/dev/null && dotnet --version
+
+# --- full --------------------------------------------------------------------
+FROM base AS full
+ENV JAVA_HOME=/opt/java/openjdk DOTNET_ROOT=/usr/share/dotnet \
+    PATH=/opt/java/openjdk/bin:/usr/share/dotnet:$PATH \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN apt-get update && apt-get install -y --no-install-recommends maven libicu76 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/bin /usr/local/bin
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=java-src /opt/java/openjdk /opt/java/openjdk
+COPY --from=dotnet-src /usr/share/dotnet /usr/share/dotnet
+COPY java/import-ca.sh /usr/local/bin/import-ca
+COPY java/maven-settings.xml /usr/share/maven/conf/settings.xml
+RUN import-ca && node --version && java -version && dotnet --version

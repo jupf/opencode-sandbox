@@ -1,0 +1,15 @@
+# Documentation sites that the built-in webfetch tool may read directly
+# (still asks per URL). Everything else goes through the research fetcher.
+developer.mozilla.org
+www.typescriptlang.org
+nodejs.org
+docs.oracle.com
+kotlinlang.org
+docs.spring.io
+docs.gradle.org
+maven.apache.org
+learn.microsoft.com
+www.postgresql.org
+angular.dev
+react.dev
+vuejs.org

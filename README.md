@@ -1,0 +1,269 @@
+# opencode-sandbox
+
+[OpenCode](https://opencode.ai) 2 in einem Docker-Container. Gemountet wird nur das aktuelle Projektverzeichnis, und ins Netz geht es ausschließlich über einen Allowlist-Proxy. Gedacht für Teams, die OpenCode mit einem **selbst gehosteten LLM** nutzen (vLLM, SGLang, Ollama, llama.cpp, LiteLLM, …) und den Agenten trotzdem nicht frei aufs Dateisystem und ins Netz lassen wollen.
+
+Status: Prototyp. Getestet unter Linux mit Docker 29, siehe [Was getestet ist](#was-getestet-ist-docker-29-linux).
+
+```
+WSL2 / Linux
+ └─ oc  (Wrapper, Go-Binary)
+     └─ docker run opencode-sandbox:<variante>          Netz: oc-internal (internal, keine Route raus)
+          ├─ <projekt>        ← nur $PWD, read-write (gleicher Pfad wie auf dem Host)
+          │   ├─ .git/hooks   ← read-only
+          │   └─ .git/config  ← read-only
+          ├─ /home/dev        ← persistentes Sandbox-Home (OpenCode-State, npm/m2/nuget-Caches)
+          └─ /etc/opencode    ← Managed Config (nicht überschreibbar)
+
+ oc-proxy  (Squid)   oc-internal + oc-egress   Allowlist: LLM-Server, Paket-Registries, Doku-Seiten
+ oc-fetch  (MCP)     oc-internal + oc-egress   Recherche: GET-only, keine privaten IPs, jede URL mit Freigabe
+```
+
+## Installation im Team
+
+Die Idee: Eine Person (oder die CI) baut Images und Binary mit den Team-Einstellungen (LLM-URL, Firmen-CA, Allowlist) und veröffentlicht sie. Alle anderen installieren mit einem Befehl.
+
+Voraussetzung: Docker unter Linux, oder Docker Desktop mit aktivierter WSL-Integration und dann **in der WSL**.
+
+```bash
+curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
+```
+
+Das Skript:
+- prüft Linux/WSL, CPU-Architektur und ob Docker erreichbar ist
+- lädt `oc`, prüft die SHA256-Checksumme und legt es nach `~/.local/bin`
+- legt die Config unter `~/.config/opencode-sandbox/` an (überschreibt nichts)
+- zieht die Sandbox-Images aus der Registry, deren Adresse beim CI-Build ins Binary eingebaut wurde
+
+Danach den API-Key in `~/.config/opencode-sandbox/env` eintragen, `oc doctor` ausführen und im Projekt `oc` starten. **Updates** bekommt man, indem man denselben Befehl noch einmal ausführt. Images aktualisiert `oc pull`.
+
+Wer Skripte nicht ungelesen ausführen will:
+
+```bash
+curl -fsSLO https://files.example.internal/opencode-sandbox/install.sh
+```
+
+```bash
+less install.sh && bash install.sh
+```
+
+Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Verbindung ab, wird kein halbes Skript ausgeführt.
+
+### Veröffentlichen per CI
+
+In `ci/` liegen drei Beispiele, die dasselbe tun: `oc` testen und bauen, die Images bauen und pushen, Binary und Installer veröffentlichen.
+
+| Beispiel | Images | Binary + `install.sh` | Installation |
+|---|---|---|---|
+| `ci/github-actions.example.yml` | ghcr.io | GitHub Release | `curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh \| bash` |
+| `ci/gitlab-ci.example.yml` | beliebige Registry (GitLab, Harbor, Nexus, Artifactory, …) | Datei-Ablage per HTTP PUT (z.B. Nexus Raw, Artifactory Generic) | `curl -fsSL <FILES_URL>/opencode-sandbox/install.sh \| bash` |
+| `ci/Jenkinsfile.example` | wie GitLab, mit Smoke-Test | wie GitLab | wie GitLab |
+
+Dabei passiert:
+- Die Binaries `oc-linux-amd64` und `oc-linux-arm64` plus `SHA256SUMS` werden veröffentlicht (`…/oc/<version>/` und `…/oc/latest/`).
+- In `install.sh` wird die Download-URL eingesetzt (Platzhalter `__OC_DOWNLOAD_URL__`).
+- Die Registry-Adresse kommt als `OC_DEFAULT_REGISTRY` ins Binary, `oc pull` braucht also keine Settings.
+- LLM-URL, CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
+
+Die Datei-Ablage sollte ohne Login lesbar sein, sonst funktioniert der `curl`-Befehl nicht. Die Registry darf einen Login verlangen, dann `docker login <registry>` vor `oc pull`.
+
+Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Login-Seite statt des Skripts. Deshalb veröffentlichen die Beispiele den Installer als Datei. Ohne CI geht es auch von Hand: `make dist`, `dist/*` irgendwo ablegen und den Installer mit `OC_DOWNLOAD_URL=<url> bash install.sh` starten.
+
+**Achtung bei öffentlichen Registries:** Die Images enthalten die LLM-URL und die Allowlist des Teams. Für interne Setups die Pakete privat halten oder eine eigene Registry nehmen.
+
+## Entwicklung (Repo-Checkout)
+
+```bash
+git clone <repo> ~/opencode-sandbox && ~/opencode-sandbox/install.sh
+```
+
+Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go oder in einem `golang`-Container. Außerdem trägt es `OC_REPO` in die Settings ein, damit `oc build` den Checkout findet. Danach:
+
+- `~/.config/opencode-sandbox/settings` → `OC_LLM_BASE_URL` (OpenAI-kompatibler Endpoint, z.B. `https://llm.example.internal/v1`) für lokale Builds
+- `~/.config/opencode-sandbox/env` → `OC_LLM_API_KEY` und der Key des Websuche-Providers (Standard: `TAVILY_API_KEY`)
+- `~/.config/opencode-sandbox/opencode.jsonc` → nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt.
+
+```bash
+oc allow llm.example.internal
+```
+
+```bash
+oc build full
+```
+
+Firmen-CA (nur nötig bei TLS-Inspection durch Firewall/Proxy oder internen Zertifikaten): die Root-CA als `*.crt` nach `image/certs/` legen, **bevor** gebaut wird. `oc build` kopiert sie auch nach `fetch/certs/`.
+
+Modell-IDs und Websuche-Provider stehen in `image/opencode/managed.jsonc`. Die Modell-ID muss zu dem passen, was der Server unter `/v1/models` liefert.
+
+Danach im Projekt starten:
+
+```bash
+cd ~/projekte/mein-projekt && oc
+```
+
+## Befehle
+
+| Befehl | Zweck |
+|---|---|
+| `oc` / `oc run "…"` / `oc -c` | OpenCode im aktuellen Verzeichnis (alle OpenCode-Argumente gehen durch) |
+| `oc shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
+| `oc allow <host>` | Host freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch) |
+| `oc disallow <host>` | Freigabe wieder entfernen |
+| `oc blocked [2h]` | Welche Hosts hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
+| `oc allowlist` | effektive Allowlist anzeigen |
+| `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
+| `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
+| `oc version` | Version des Wrappers |
+| `oc up` / `oc down` / `oc status` | Proxy und Fetcher verwalten |
+
+**Varianten**: `base`, `node`, `java` (JDK 21, Maven, Gradle per Wrapper), `dotnet` (.NET 10) und `full` (alles). Jede Variante enthält außerdem Python, `psql` und `sqlcmd`.
+
+**Python** ist in allen Varianten dabei: Python 3.13 aus Debian, `python`/`python3`, `pip`, `venv`, [`uv`](https://docs.astral.sh/uv/), dazu `build-essential` und `python3-dev` für native Pakete. PyPI steht auf der Allowlist.
+- Projekte nutzen am besten ein venv oder `uv` (`uv venv`, `uv pip install`, `uv run`).
+- Ein einfaches `pip install x` scheitert nicht an PEP 668, sondern installiert nach `~/.local` im persistenten Sandbox-Home (`PIP_BREAK_SYSTEM_PACKAGES=1`). Das System-Python bleibt unverändert, das Root-Dateisystem ist ohnehin read-only. Was dort landet, sehen aber alle Projekte.
+- `uv` lädt keine eigenen Python-Interpreter herunter (`UV_PYTHON_DOWNLOADS=never`), dafür müsste GitHub auf die Allowlist. Andere Python-Versionen kommen deshalb nur über ein eigenes Image.
+
+So wählt `oc` die Variante:
+
+- **Standard**: `OC_DEFAULT_VARIANT` in `settings`
+- **Pro Projekt**: Datei `.opencode/sandbox` mit der Zeile `variant=java`
+- **Einmalig**: `OC_VARIANT=node oc`
+
+Dev-Server-Port zum Host durchreichen, z.B. so:
+
+```bash
+OC_DOCKER_ARGS="-p 127.0.0.1:3000:3000" oc
+```
+
+## Provider-, Modell- und `--auto`-Vorgaben
+
+Provider, Modelle, Websuche und die netzwerkrelevanten Regeln stehen in der **Managed Config** des Images (`image/opencode/managed.jsonc` → `/etc/opencode/opencode.jsonc`). Die URL des LLM-Servers wird beim Build eingesetzt (`--build-arg LLM_BASE_URL=…`). `{env:…}`-Platzhalter sind in Managed Config nicht vorgesehen.
+
+Policies sind harte allow/deny-Regeln, die letzte passende gewinnt. Policies aus der Managed Config werden zuletzt ausgewertet, ein `allow` in User- oder Projekt-Config hebt ein `deny` von dort also nicht auf. Getestet mit 2.5.0:
+
+| Was | Wie | Ergebnis |
+|---|---|---|
+| Nur der eigene Provider | `provider.use`: `deny *`, dann `allow selfhosted` | ✅ Provider aus User-Config (`evil`) sind nicht sichtbar, `-m evil/m` gibt „Model unavailable“. Free-/Zen-Modelle sind weg. |
+| LLM-URL umbiegen | User-Config setzt `providers.selfhosted.settings.baseURL` | ✅ Die Managed Config gewinnt, es kommt kein Request beim fremden Server an. |
+| Policy per User/Projekt aushebeln | `allow` in `~/.config/…` und `opencode.json` im Projekt | ✅ Wirkt nicht. |
+| **Nur bestimmte Modelle** | `provider.use` mit `selfhosted/modell` | ❌ Keine Wirkung, die Resource ist nur die Provider-ID. User- **und Projekt**-Config können dem Provider `selfhosted` weitere `models` hinzufügen. |
+| `--auto` entschärfen | `experimental.tool.auto` deny für `research_fetch:*`, `webfetch:*`, `websearch:*` | ✅ Diese Tools fragen auch mit `--auto`. Shell bleibt automatisch freigebbar. |
+| `--auto` ganz abschalten | `experimental.tool.auto` deny `*` | ⚠️ Das schaltet nicht das Flag ab, sondern lässt *jedes* Shell-Kommando fragen, auch ohne `--auto`. Damit ist die Autonomie in der Sandbox weg, deshalb ist es nicht aktiv. |
+
+**Modelle begrenzen**: Weil die `baseURL` fest ist, können zusätzliche Modell-Einträge nur gegen den eigenen Server laufen. Die tatsächliche Modell-Allowlist ist also das, was der Server ausliefert. Sollen auf einem Server mehr Modelle laufen, als OpenCode nutzen darf, gehört die Begrenzung auf die Serverseite, z.B. ein Gateway wie LiteLLM mit API-Keys, die auf bestimmte Modelle beschränkt sind. Mit `OPENCODE_DISABLE_PROJECT_CONFIG=1` lassen sich Projekt-Configs ganz abschalten, dann kann auch kein Repo Modelle eintragen. Das kostet aber projektspezifische Agents und Commands und ist deshalb nicht aktiv.
+
+Außerdem gesetzt: `experimental.permission.save` deny, d.h. kein „Allow always“, jede URL wird einzeln bestätigt. Dazu `integration.use opencode` deny und `websearch.use` nur der konfigurierte Provider (Standard `tavily`; OpenCode kennt außerdem `exa`, `firecrawl`, `parallel`, `tinyfish`). Das „Allow always“-Verhalten habe ich nicht interaktiv in der TUI getestet.
+
+## Netzwerk-Konzept
+
+Die Sperre und die Recherche lösen wir in drei Stufen:
+
+1. **Feste Allowlist** im Proxy-Image (`proxy/allowlist.d/`), zentral im Repo gepflegt. Darauf stehen Paket-Registries, die Websuche-API und einige Doku-Seiten, im Team-Build zusätzlich LLM-Server und Repository-Manager. Das eingebaute `webfetch` kann nur diese Seiten lesen und fragt trotzdem bei jeder URL nach.
+2. **Freigaben zur Laufzeit** über `oc allow <host>`. Das macht der Mensch auf dem Host. Der Agent kann die Allowlist nicht ändern, sie liegt read-only im Proxy.
+3. **Recherche als Werkzeug statt Netzzugang**: Das Tool `research_fetch` (MCP-Server `oc-fetch`) erreicht beliebige *öffentliche* Seiten.
+   - Nur GET, keine eigenen Header oder Bodies, keine privaten IPs (keine internen Netze, keine Metadata-Endpoints), mit Größen- und Zeitlimit.
+   - Jede URL muss freigegeben werden. Die Regel steht in der Managed Config, Projekt- oder User-Config können sie nicht aufheben (getestet).
+   - So kann der Agent eine API-Doku lesen, aber per `curl` weder Code wegschicken noch beliebige Binaries holen.
+
+`curl`, `pip` und Co. landen im Shell-Tool am Proxy. Was nicht auf der Liste steht, wird mit 403 abgewiesen, und `oc blocked` zeigt, was gefehlt hat. Programme, die den Proxy ignorieren, kommen gar nicht raus, denn das Netz `oc-internal` hat keine Route nach außen und keine externe DNS-Auflösung.
+
+Java ignoriert `HTTPS_PROXY`. Deshalb sind Proxy und CA direkt in `net.properties`, die Maven-`settings.xml` und den JDK-Truststore eingebaut.
+
+## Was getestet ist (Docker 29, Linux)
+
+- Direkter Zugriff und externe DNS-Auflösung aus der Sandbox sind blockiert. Über den Proxy kommt man nur auf Allowlist-Hosts.
+- OpenCode 2.5.0 spricht über den Proxy mit einem OpenAI-kompatiblen Mock-Server. Der API-Key kommt aus der env-Datei, die TUI startet.
+- `curl https://example.com` im Shell-Tool ergibt `CONNECT tunnel failed, response 403`.
+- `research_fetch` erscheint als Tool. Ohne Freigabe wird es abgelehnt, auch wenn eine Projekt-`opencode.json` es erlauben will.
+- Der Fetcher blockiert `10.0.0.1`, `169.254.169.254` und `localhost`. Öffentliche Seiten kommen als Markdown zurück.
+- Unter `full` laufen Node 24, npm, JDK 21, Maven (Download über den Proxy), .NET 10 (`dotnet new` und `build`), `psql` und `sqlcmd`.
+- Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin.
+- Der Go-Wrapper besteht dieselben Ende-zu-Ende-Tests: `init`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `init`, `pull`, zweiter Lauf als Update, danach `oc doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
+
+**Noch nicht getestet**: Docker Desktop unter Windows/WSL2, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die Websuche, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
+
+## Bekannte Grenzen und offene Punkte
+
+- **`--auto`** lässt sich als Flag nicht abschalten. Per Policy fragen aber `research_fetch`, `webfetch` und `websearch` trotzdem nach (siehe oben).
+- **Modelle** lassen sich in OpenCode nicht per Policy begrenzen, nur Provider. Die Begrenzung muss am LLM-Server bzw. an einem Gateway passieren (siehe oben).
+- **Was der Host später ausführt**: Hooks und `.git/config` sind geschützt. Bei `package.json`-Scripts, `Makefile`, `.vscode/tasks.json`, `.envrc` und `.husky/` hilft nur Review, bevor man sie auf dem Host ausführt. Wenn `core.hooksPath` auf ein Verzeichnis im Repo zeigt (Husky), mountet `oc` es read-only.
+- **Paket-Registries** (npm, NuGet, PyPI, Maven Central) stehen direkt auf der Allowlist. Besser wäre es, sie über Proxy-Repos eines Repository-Managers (Nexus, Artifactory, …) laufen zu lassen. Dann steht nur dieser Host auf der Liste, und Supply-Chain-Regeln lassen sich zentral durchsetzen.
+- **Gradle-Wrapper** lädt die Distribution über eine Weiterleitung von GitHub. Entweder per `oc allow` freigeben oder `distributionUrl` auf einen internen Mirror umbiegen.
+- **LSP-Server**: OpenCode 2 nimmt den Config-Schlüssel `lsp` zwar an, startet aber keine Language-Server, bietet keine LSP-Tools und liefert keine LSP-Diagnosen. So steht es im v1→v2-Migrationsguide. Im Container nachgeprüft: Mit `"lsp": true` bzw. einem expliziten Server-Eintrag gibt es weder ein `lsp`-Tool noch Diagnosen nach einem Edit. Ein Einbau ins Image bringt deshalb nichts. Stattdessen nutzt der Agent die Compiler, Linter und Typechecker des Projekts (`tsc`, `eslint`, `mvn compile`, `gradle build`, `dotnet build`), die in den Image-Varianten vorhanden sind.
+- **Das Sandbox-Home** wird von allen Projekten geteilt (Caches, Sessions). Ein Agent in Projekt A könnte also den npm- oder m2-Cache für Projekt B manipulieren, allerdings nur innerhalb der Sandbox.
+- **Fetcher**: Zwischen IP-Prüfung und Verbindungsaufbau liegt eine zweite DNS-Auflösung (Angriff per DNS-Rebinding möglich). Die nächste Ausbaustufe wäre, die geprüfte IP festzunageln. Außerdem lässt sich über GET-Query-Strings immer noch etwas exfiltrieren, dagegen hilft die Freigabe jeder URL.
+- **Windows-Pfade** (`/mnt/c/...`) funktionieren, sind aber langsam. Projekte sollten im WSL-Dateisystem liegen.
+- Docker Desktop ist ab 250 Mitarbeitern oder 10 Mio. Umsatz lizenzpflichtig. Alternative: Docker Engine direkt in der WSL.
+- Der lokale Build nutzt den Legacy-Builder. Mit BuildKit (`docker buildx`, bei Docker Desktop Standard) werden nur die Stages der gewählten Variante gebaut.
+
+## Der Wrapper (Go)
+
+`oc` ist ein einzelnes, statisch gelinktes Go-Binary ohne Abhängigkeiten außer der Standardbibliothek. Es ruft die `docker`-CLI auf, deshalb gelten Docker-Desktop-Kontexte, `DOCKER_HOST` und Registry-Logins wie gewohnt. Die Config-Vorlagen stecken im Binary, `oc init` braucht also keinen Repo-Checkout.
+
+Bauen ohne lokales Go:
+
+```bash
+make docker-build
+```
+
+Tests und Linter:
+
+```bash
+make docker-test
+```
+
+Release-Binaries für Linux amd64/arm64 inklusive `SHA256SUMS` landen in `dist/`:
+
+```bash
+make docker-dist
+```
+
+Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`.
+
+**Plattformen:** Bisher wird nur Linux (inkl. WSL2) unterstützt. Alles Plattformspezifische steckt in `internal/oc/platform_linux.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die `--user`-Argumente und der Start von `docker`. Für Windows kommt später eine `platform_windows.go` dazu. Andere Plattformen kompilieren schon, `oc` verweigert dort aber den Start.
+
+**Settings:** Die `settings`-Datei bleibt im Format `KEY=value` und wird geparst, nicht mehr ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OC_*`) haben Vorrang.
+
+**Registry:** `OC_DEFAULT_REGISTRY` (Make-Variable, wird beim Bauen eingesetzt) legt fest, woher `oc pull` die Images holt. `OC_REGISTRY` in Settings oder Umgebung überschreibt das. `OC_REGISTRY=` (leer) schaltet auf lokal gebaute Images um.
+
+## Ideen / nächste Schritte
+
+### `oc update` (Selbst-Update)
+
+Heute aktualisiert man `oc`, indem man den Installer erneut ausführt, und die Images mit `oc pull`. Ein eingebautes `oc update` würde beides zusammenfassen.
+
+- **Download-URL im Binary:** Wie `OC_DEFAULT_REGISTRY` kommt eine Make-Variable `OC_DEFAULT_DOWNLOAD_URL` dazu, die die CI beim Bauen einsetzt und `OC_DOWNLOAD_URL` überschreiben kann. Die Registry-URL allein reicht nicht, denn das Binary liegt in der Datei-Ablage, nicht in der Docker-Registry.
+- **Ablauf:**
+  1. **Prüfen:** `…/oc/latest/SHA256SUMS` holen und mit dem Hash des laufenden Binarys vergleichen. Sind sie gleich, gibt es kein Update. Eine eigene Versionsdatei ist nicht nötig.
+  2. **Binary tauschen:** `oc-linux-<arch>` laden, Checksumme prüfen, als temporäre Datei ins Installationsverzeichnis schreiben und per `rename` über das alte Binary legen. Das ist atomar und funktioniert unter Linux auch, während `oc` läuft.
+  3. **Images:** `oc pull` für die verwendete Variante, dazu Proxy und Fetcher.
+  4. **Infrastruktur:** Proxy und Fetcher nur neu starten, wenn sich ihr Image geändert hat. Laufende Sessions bleiben unberührt.
+- **Optionen:** `oc update --check` (nur anzeigen) und `oc update --binary-only`.
+- **Tests:** Gegen eine nachgebaute Datei-Ablage wie beim Installer, mit Fehlerfällen: falsche Checksumme, kein Netz, Installationsverzeichnis nicht beschreibbar.
+- **Später möglich:**
+  - Signaturen (minisign/cosign, öffentlicher Schlüssel im Binary). Heute kommen Binary und Checksumme vom selben Server.
+  - Ein stiller Update-Hinweis höchstens einmal am Tag mit kurzem Timeout, damit eine hängende Datei-Ablage den Start nicht blockiert.
+- **Aufwand:** etwa 150 Zeilen plus Tests. Der One-Liner bleibt für Neuinstallation und Reparatur.
+
+## Repo-Struktur
+
+```
+cmd/oc/                      Wrapper (main)
+internal/oc/                 Wrapper-Logik + Tests (platform_linux.go = Plattform-Teil)
+Makefile                     build / test / dist (auch per docker-*)
+install.sh                   Installer (curl | bash von der Datei-Ablage, oder Build aus dem Checkout)
+image/                       Sandbox-Image (Varianten als Build-Targets)
+  opencode/managed.jsonc     Managed Config → /etc/opencode/opencode.jsonc
+  java/                      JDK-Truststore + Proxy, Maven settings.xml
+  certs/                     Firmen-CA (*.crt, git-ignored)
+proxy/                       Squid + Allowlist
+fetch/                       Recherche-MCP-Server (Python)
+config/                      Vorlagen für ~/.config/opencode-sandbox/ (ins Binary eingebettet)
+ci/github-actions.example.yml  Tests, Images → ghcr.io, oc + install.sh → GitHub Release
+ci/gitlab-ci.example.yml     Tests, Images → Registry, oc + install.sh → Datei-Ablage (GitLab CI)
+ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
+LICENSE                      MIT
+```
+
+## Lizenz
+
+[MIT](LICENSE)

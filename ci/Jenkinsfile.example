@@ -1,0 +1,176 @@
+// Example Jenkins pipeline: test oc, build the sandbox images and push them to
+// a Docker registry, publish the oc binaries + installer as static files.
+// Copy to "Jenkinsfile" in your copy of this repo (Multibranch Pipeline or
+// Pipeline job with "Pipeline script from SCM").
+//
+// Agent requirements: a Linux agent with the label "docker" that has the
+// docker CLI and access to a Docker daemon (socket or DOCKER_HOST).
+//
+// Jenkins credentials (Manage Jenkins → Credentials):
+//   registry-credentials   Username with password   registry + file upload login
+//   corp-root-ca           Secret file              corporate root CA (PEM)
+//
+// Job/folder configuration (environment below or folder properties):
+//   REGISTRY       e.g. registry.example.internal (Harbor, Nexus, Artifactory, ...)
+//   REGISTRY_PATH  e.g. ai-tools
+//   LLM_BASE_URL   e.g. https://llm.example.internal/v1 (managed OpenCode config)
+//   LLM_HOST       LLM server host name (proxy allowlist)
+//   REPO_HOST      repository manager host for package mirrors (proxy allowlist)
+//   FILES_URL      static file hosting that accepts HTTP PUT uploads, e.g. a
+//                  Nexus raw / Artifactory generic repository
+
+pipeline {
+  agent { label 'docker' }
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+    timeout(time: 60, unit: 'MINUTES')
+  }
+
+  parameters {
+    string(name: 'OPENCODE_VERSION', defaultValue: '2.5.0', description: 'OpenCode release (github.com/anomalyco/opencode)')
+    booleanParam(name: 'PUSH', defaultValue: true, description: 'Push images and publish oc (only on the default branch)')
+  }
+
+  environment {
+    REGISTRY = 'registry.example.internal'
+    REGISTRY_PATH     = 'ai-tools'
+    LLM_BASE_URL  = 'https://llm.example.internal/v1'
+    LLM_HOST      = 'llm.example.internal'
+    REPO_HOST     = 'repo.example.internal'
+    FILES_URL  = 'https://repo.example.internal/repository/raw-tools'
+    GO_IMAGE       = 'golang:1.27'
+    IMAGE_PREFIX   = "${REGISTRY}/${REGISTRY_PATH}"
+    DOCKER_BUILDKIT = '1'
+  }
+
+  stages {
+    stage('Prepare') {
+      steps {
+        withCredentials([file(credentialsId: 'corp-root-ca', variable: 'CORP_CA')]) {
+          sh '''
+            set -eu
+            cp "$CORP_CA" image/certs/corp-root.crt
+            cp "$CORP_CA" fetch/certs/corp-root.crt
+            printf '%s\\n%s\\n' "$LLM_HOST" "$REPO_HOST" > proxy/allowlist.d/10-team.txt
+          '''
+        }
+      }
+    }
+
+    stage('oc: test') {
+      steps {
+        sh '''
+          set -eu
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOFLAGS=-buildvcs=false \
+            -v "$PWD:/src" -w /src "$GO_IMAGE" \
+            sh -c 'git config --global --add safe.directory "*"; make vet test'
+        '''
+      }
+    }
+
+    stage('Build') {
+      parallel {
+        stage('oc binary') {
+          steps {
+            sh '''
+              set -eu
+              docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOFLAGS=-buildvcs=false \
+                -v "$PWD:/src" -w /src "$GO_IMAGE" \
+                make dist VERSION="$(echo "$GIT_COMMIT" | cut -c1-8)" OC_DEFAULT_REGISTRY="$IMAGE_PREFIX"
+            '''
+          }
+        }
+        stage('infra') {
+          steps {
+            sh '''
+              set -eu
+              docker build --pull -t "$IMAGE_PREFIX/opencode-sandbox-proxy:latest" proxy
+              docker build --pull -t "$IMAGE_PREFIX/opencode-sandbox-fetch:latest" fetch
+            '''
+          }
+        }
+        stage('sandbox variants') {
+          steps {
+            script {
+              // sequential on purpose: the variants share most layers
+              for (v in ['base', 'node', 'java', 'dotnet', 'full']) {
+                withEnv(["VARIANT=${v}"]) {
+                  sh '''
+                    set -eu
+                    docker build --pull --target "$VARIANT" \
+                      --build-arg OPENCODE_VERSION="$OPENCODE_VERSION" \
+                      --build-arg LLM_BASE_URL="$LLM_BASE_URL" \
+                      -t "$IMAGE_PREFIX/opencode-sandbox:$VARIANT" \
+                      -t "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$VARIANT" \
+                      image
+                  '''
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    stage('Smoke test') {
+      steps {
+        sh '''
+          set -eu
+          img="$IMAGE_PREFIX/opencode-sandbox:full"
+          docker run --rm --network none --entrypoint sh "$img" -c '
+            opencode --version
+            node --version && java -version 2>&1 | head -1 && dotnet --version
+            python --version && uv --version
+            if grep -q "__[A-Z_]*__" /etc/opencode/opencode.jsonc; then echo "placeholder left in managed config"; exit 1; fi
+          '
+        '''
+      }
+    }
+
+    stage('Push') {
+      when {
+        allOf {
+          expression { params.PUSH }
+          anyOf { branch 'main'; branch 'master' }
+        }
+      }
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'registry-credentials', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_PASSWORD')]) {
+          sh '''
+            set -eu
+            echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
+            docker push "$IMAGE_PREFIX/opencode-sandbox-proxy:latest"
+            docker push "$IMAGE_PREFIX/opencode-sandbox-fetch:latest"
+            for v in base node java dotnet full; do
+              docker push "$IMAGE_PREFIX/opencode-sandbox:$v"
+              docker push "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$v"
+            done
+            # oc wrapper binaries + installer -> $FILES_URL
+            # colleagues: curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash
+            for dir in "$(echo "$GIT_COMMIT" | cut -c1-8)" latest; do
+              for f in dist/*; do
+                curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "$f" \
+                  "$FILES_URL/opencode-sandbox/oc/$dir/$(basename "$f")"
+              done
+            done
+            sed "s#__OC_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/oc/latest#" install.sh > dist/install.sh
+            curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file dist/install.sh "$FILES_URL/opencode-sandbox/install.sh"
+          '''
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      // never leave the CA or the docker login on the agent
+      sh '''
+        rm -f image/certs/corp-root.crt fetch/certs/corp-root.crt proxy/allowlist.d/10-team.txt
+        docker logout "$REGISTRY" >/dev/null 2>&1 || true
+      '''
+    }
+  }
+}
