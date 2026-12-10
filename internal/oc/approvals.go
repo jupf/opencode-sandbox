@@ -376,11 +376,12 @@ const (
 	colorMuted  = "#77767b"
 )
 
-// dialogText lays the question out for a GUI dialog: a coloured headline
-// with the request type, the project name in large type below it, then the
-// values (host and search term large, URL and project path normal), long
-// unbroken values (URLs, paths) hard-wrapped – GTK only wraps at spaces and
-// would otherwise widen the window to the length of the URL.
+// dialogText lays the question out for a GUI dialog like the Windows task
+// dialog (TaskDialogText): one large headline with request type and project
+// (blue for a web page, purple for a search), the values below their labels,
+// indented, and a small grey footer with the waiting requests. Long unbroken
+// values (URLs, paths) are hard-wrapped – GTK only wraps at spaces and would
+// otherwise widen the window to the length of the URL.
 // Values come from the sandbox and are always escaped (pangoEscape): they
 // can never add markup of their own.
 func dialogText(req ApprovalRequest) string {
@@ -390,25 +391,19 @@ func dialogText(req ApprovalRequest) string {
 		color = colorSearch
 	}
 	var b strings.Builder
-	b.WriteString(`<span size="x-large" weight="bold" foreground="` + color + `">` +
-		pangoEscape(strings.ToUpper(kindLabel(req))) + "</span>\n")
-	b.WriteString(`<span size="large">from <b>` + pangoEscape(stripInvisible(ProjectName(req.Project))) + "</b></span>\n")
-	for i, f := range fields {
+	b.WriteString(`<span size="x-large" foreground="` + color + `">` + pangoEscape(kindLabel(req)) +
+		"?  –  " + pangoEscape(stripInvisible(ProjectName(req.Project))) + "</span>\n")
+	for _, f := range fields {
 		b.WriteString("\n<b>" + f.label + ":</b>\n")
-		lines := hardWrap(stripInvisible(f.value), dialogWrap)
-		for _, l := range lines {
-			if i == 0 { // host / search term: large
-				b.WriteString(`    <span size="large">` + pangoEscape(l) + "</span>\n")
-			} else {
-				b.WriteString("    " + pangoEscape(l) + "\n")
-			}
+		for _, l := range hardWrap(stripInvisible(f.value), dialogWrap) {
+			b.WriteString("      " + pangoEscape(l) + "\n")
 		}
 	}
+	footer := "Requested by the agent via " + tool + " (oc sandbox). It waits until you answer."
 	if w := waitingText(req); w != "" {
-		b.WriteString("\n<i>" + pangoEscape(w) + "</i>\n")
+		footer = w + ".  " + footer
 	}
-	b.WriteString(`\n<span size="small" foreground="` + colorMuted + `">Requested by the agent via ` + tool +
-		" (oc sandbox). It waits until you answer.</span>")
+	b.WriteString("\n<span size=\"small\" foreground=\"" + colorMuted + `">` + pangoEscape(footer) + "</span>")
 	return b.String()
 }
 
