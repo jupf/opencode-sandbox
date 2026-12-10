@@ -11,11 +11,41 @@ import (
 
 var winDrive = regexp.MustCompile(`^([A-Za-z]):(?:[\\/](.*))?$`)
 
+var wslUNC = regexp.MustCompile(`(?i)^[\\/]{2}(?:wsl\$|wsl\.localhost)[\\/]([^\\/]+)(?:[\\/](.*))?$`)
+
+// ParseWSLPath splits a path into a WSL distribution's file system
+// (\\wsl.localhost\Ubuntu\home\me\proj or \\wsl$\...) into the distribution
+// and the Linux path (/home/me/proj).
+func ParseWSLPath(p string) (distro, linux string, ok bool) {
+	m := wslUNC.FindStringSubmatch(p)
+	if m == nil {
+		return "", "", false
+	}
+	rest := strings.Trim(strings.ReplaceAll(m[2], `\`, "/"), "/")
+	return m[1], "/" + rest, true
+}
+
+// WSLHostPath is how the docker CLI inside a WSL distribution sees a
+// Windows path: C:\x → /mnt/c/x (default automount root), a path in the
+// distribution itself → its Linux path.
+func WSLHostPath(p string) string {
+	if _, linux, ok := ParseWSLPath(p); ok {
+		return linux
+	}
+	if winDrive.MatchString(p) {
+		return "/mnt" + WindowsContainerPath(p)
+	}
+	return p
+}
+
 // WindowsContainerPath maps a Windows host path to the path inside the Linux
 // container: C:\Users\me\proj → /c/Users/me/proj. The mapping is stable, so
-// OpenCode's per-directory sessions find each other again. Other paths only
-// get forward slashes.
+// OpenCode's per-directory sessions find each other again. A folder in a
+// WSL distribution keeps its Linux path. Other paths only get forward slashes.
 func WindowsContainerPath(p string) string {
+	if _, linux, ok := ParseWSLPath(p); ok {
+		return linux // same path as with the Linux oc in that distribution
+	}
 	if m := winDrive.FindStringSubmatch(p); m != nil {
 		rest := strings.TrimRight(strings.ReplaceAll(m[2], `\`, "/"), "/")
 		if rest == "" {
@@ -40,9 +70,23 @@ func CheckWorkdirWindows(dir string, d WindowsDirs) error {
 	refuse := func() error {
 		return fmt.Errorf("refusing to mount '%s' – cd into a project directory first", dir)
 	}
+	if _, linux, ok := ParseWSLPath(dir); ok {
+		// a folder in a WSL distribution: the Linux rules, with the home
+		// directory guessed from the path (/home/<user>)
+		home := ""
+		if parts := strings.SplitN(linux, "/", 4); len(parts) >= 3 && parts[1] == "home" {
+			home = "/home/" + parts[2]
+		} else if linux == "/root" || strings.HasPrefix(linux, "/root/") {
+			home = "/root"
+		}
+		if _, err := CheckWorkdir(linux, home); err != nil {
+			return fmt.Errorf("refusing to mount '%s'", dir)
+		}
+		return nil
+	}
 	clean := strings.TrimRight(strings.ReplaceAll(dir, "/", `\`), `\`)
 	if strings.HasPrefix(dir, `\\`) || strings.HasPrefix(dir, "//") {
-		return fmt.Errorf("refusing to mount '%s' – network and \\\\wsl.localhost paths are not supported, use a folder on a local drive", dir)
+		return fmt.Errorf("refusing to mount '%s' – network paths are not supported, use a folder on a local drive or in WSL", dir)
 	}
 	if m := winDrive.FindStringSubmatch(clean); m == nil || m[2] == "" {
 		return refuse() // C:\ (or something that is not an absolute drive path)
@@ -114,4 +158,26 @@ func PathListRemove(list, dir string) (string, bool) {
 func samePathEntry(a, b string) bool {
 	norm := func(s string) string { return strings.TrimRight(strings.TrimSpace(s), `\`) }
 	return norm(a) != "" && strings.EqualFold(norm(a), norm(b))
+}
+
+// TranslateForWSL rewrites the host paths of a session for the docker CLI
+// inside a WSL distribution (see WSLHostPath), including the read-only git
+// mounts ("<host>:<container>:ro", the host part has no colon there).
+func TranslateForWSL(o *RunOptions) {
+	o.HostDir = WSLHostPath(o.HostDir)
+	o.HomeDir = WSLHostPath(o.HomeDir)
+	o.UserConfig = WSLHostPath(o.UserConfig)
+	if o.EnvFile != "" {
+		o.EnvFile = WSLHostPath(o.EnvFile)
+	}
+	if o.GitConfig != "" {
+		o.GitConfig = WSLHostPath(o.GitConfig)
+	}
+	for i := 1; i < len(o.Protect); i++ {
+		if o.Protect[i-1] == "-v" {
+			if host, rest, ok := strings.Cut(o.Protect[i], ":"); ok {
+				o.Protect[i] = WSLHostPath(host) + ":" + rest
+			}
+		}
+	}
 }

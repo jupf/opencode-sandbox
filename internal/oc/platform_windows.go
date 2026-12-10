@@ -4,10 +4,12 @@ package oc
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -57,6 +59,34 @@ func checkWorkdir(dir, home string) (string, error) {
 	}})
 }
 
+// sandboxDocker: a folder inside a WSL distribution (\\wsl.localhost\...)
+// cannot be mounted by Docker Desktop from Windows – it shows up empty in
+// the container. The docker CLI inside that distribution (Docker Desktop's
+// WSL integration) talks to the same engine and mounts Linux paths, so the
+// session container is started through `wsl.exe -d <distro> --exec docker`
+// with every host path translated to the distribution's view. Proxy,
+// fetcher and the approval bridge keep using docker.exe.
+func sandboxDocker(d *Docker, cwd string, o *RunOptions) (string, []string, error) {
+	distro, _, ok := ParseWSLPath(cwd)
+	if !ok {
+		return d.Path, nil, nil
+	}
+	wsl, err := exec.LookPath("wsl.exe")
+	if err != nil {
+		return "", nil, errors.New("wsl.exe not found")
+	}
+	inDistro, err := exec.Command(wsl, "-d", distro, "--exec", "docker", "info", "--format", "{{.ID}}").Output()
+	if err != nil {
+		return "", nil, fmt.Errorf("no docker in the WSL distribution %s – enable it in Docker Desktop → Settings → Resources → WSL integration", distro)
+	}
+	ours, err := d.Output(false, "info", "--format", "{{.ID}}")
+	if err != nil || strings.TrimSpace(ours) != strings.TrimSpace(string(inDistro)) {
+		return "", nil, fmt.Errorf("docker in the WSL distribution %s is not Docker Desktop's engine – use Docker Desktop's WSL integration there", distro)
+	}
+	TranslateForWSL(o)
+	return wsl, []string{"-d", distro, "--exec", "docker"}, nil
+}
+
 // UserArgs: there is no Windows UID to pass on. Docker Desktop shows Windows
 // folders to the container as writable for every user, so the sandbox runs
 // as an unprivileged user instead of root (override: OC_DOCKER_ARGS="--user 0:0").
@@ -98,7 +128,10 @@ func runDocker(dockerPath string, args []string) (int, error) {
 	go func() {
 		for s := range sigs {
 			if s == syscall.SIGTERM && name != "" {
-				_ = exec.Command(dockerPath, "rm", "-f", name).Run()
+				// dockerPath may be wsl.exe (see sandboxDocker)
+				if docker, err := exec.LookPath("docker"); err == nil {
+					_ = exec.Command(docker, "rm", "-f", name).Run()
+				}
 			}
 		}
 	}()

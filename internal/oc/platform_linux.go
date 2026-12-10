@@ -53,6 +53,11 @@ func ContainerPath(host string) string { return host }
 // checkWorkdir refuses directories that must never be mounted (see CheckWorkdir).
 func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
 
+// sandboxDocker: the session container is started with this docker CLI.
+func sandboxDocker(d *Docker, _ string, _ *RunOptions) (string, []string, error) {
+	return d.Path, nil, nil
+}
+
 // pathsFoldCase: Linux paths are case-sensitive.
 const pathsFoldCase = false
 

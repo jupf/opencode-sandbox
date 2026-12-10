@@ -144,7 +144,9 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	if cwd, err = filepath.EvalSymlinks(cwd); err != nil {
+	if real, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = real
+	} else if _, _, inWSL := ParseWSLPath(cwd); !inWSL {
 		return err
 	}
 	home, _ := os.UserHomeDir()
@@ -209,20 +211,24 @@ func (a *App) Run(shell bool, args []string) error {
 	if p := filepath.Join(home, ".gitconfig"); home != "" && fileExists(p) {
 		opts.GitConfig = p
 	}
-	runArgs := BuildRunArgs(opts)
+	dockerPath, prefix, err := sandboxDocker(d, cwd, &opts)
+	if err != nil {
+		return err
+	}
+	runArgs := append(prefix, BuildRunArgs(opts)...)
 	if !a.S.Fetch {
-		return execDocker(d.Path, runArgs)
+		return execDocker(dockerPath, runArgs)
 	}
 	ask, why := DialogAsk(a.dialogState())
 	if ask == nil {
 		a.info("research_fetch: no approval dialog (%s) – approve in a second terminal with 'oc approvals'", why)
-		return execDocker(d.Path, runArgs)
+		return execDocker(dockerPath, runArgs)
 	}
 	// serve approvals from this session while it runs (silently: the TUI owns
 	// the terminal; decisions are in 'oc fetchlog')
 	ctx, cancel := context.WithCancel(context.Background())
 	go a.approvalBridge(ctx, d, ask, nil)
-	code, err := runDocker(d.Path, runArgs)
+	code, err := runDocker(dockerPath, runArgs)
 	cancel()
 	if err != nil {
 		return err

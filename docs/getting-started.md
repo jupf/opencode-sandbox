@@ -71,11 +71,12 @@ Installation:
 
 Unterschiede zu Linux/WSL:
 
-- **Pfade:** `C:\Users\me\proj` heißt im Container `/c/Users/me/proj`. `oc` verweigert Laufwerkswurzeln, das Benutzerprofil selbst, `AppData`, `.ssh` und Co., die Systemordner und Netzwerkpfade (auch `\\wsl.localhost\…`).
+- **Pfade:** `C:\Users\me\proj` heißt im Container `/c/Users/me/proj`. `oc` verweigert Laufwerkswurzeln, das Benutzerprofil selbst, `AppData`, `.ssh` und Co., die Systemordner und Netzwerkpfade.
 - **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Sandbox-Home und Daten unter `%LOCALAPPDATA%\opencode-sandbox\`.
 - **Freigabe-Dialog:** ein Windows-Meldungsfenster mit „Ja“ (erlauben) und „Nein“ (ablehnen), „Nein“ ist Standard. Es öffnet sich mittig, `OC_DIALOG_POSITION` hat keine Wirkung. Siehe [Konzept](konzept.md#windows).
 - **Performance:** Ordner unter `C:\` sind im Container langsamer als ein Linux-Dateisystem, spürbar bei `npm install` oder großen Builds.
-- **In einer WSL** kann man statt einer zweiten Installation `alias oc=oc.exe` setzen. Das funktioniert für Projekte unter `/mnt/c/…`, nicht für Projekte im WSL-Dateisystem. Wer dort arbeitet, installiert die Linux-Version mit `install.sh`.
+- **Projekte in einer WSL-Distribution** (`\\wsl.localhost\Ubuntu\home\…`, z.B. per Kontextmenü im Explorer): Docker Desktop kann solche Ordner von Windows aus nicht mounten. `oc.exe` startet die Session deshalb über `wsl.exe -d <Distro> --exec docker …` mit dem Linux-Pfad. Voraussetzung: In Docker Desktop ist unter Settings → Resources → **WSL integration** diese Distribution eingeschaltet. In der Distribution braucht es kein eigenes `oc`. Solche Projekte sind im Container deutlich schneller als Ordner unter `C:\`, und der Pfad im Container ist derselbe wie mit der Linux-Version.
+- **Aus einer WSL-Shell heraus** reicht `alias oc=oc.exe` in der `~/.bashrc`, eine zweite Installation ist nicht nötig. Das funktioniert unter `/mnt/c/…` und im WSL-Dateisystem. Umgebungsvariablen wie `OC_VARIANT` kommen nur mit `WSLENV` an, z.B. `export WSLENV=OC_VARIANT`.
 
 ## Konfiguration
 

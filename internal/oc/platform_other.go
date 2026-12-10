@@ -29,6 +29,11 @@ func ContainerPath(host string) string { return host }
 
 func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
 
+// sandboxDocker: the session container is started with this docker CLI.
+func sandboxDocker(d *Docker, _ string, _ *RunOptions) (string, []string, error) {
+	return d.Path, nil, nil
+}
+
 const pathsFoldCase = false
 
 const (
