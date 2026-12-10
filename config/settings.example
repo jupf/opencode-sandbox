@@ -7,10 +7,9 @@
 # Pin an OpenCode version (image tag prefix), empty = floating tags
 #OC_VERSION=2.5.0
 
-# Your self-hosted LLM endpoint, baked into the managed OpenCode config by
-# `oc build` (images from your registry already contain it).
-# Also run: oc allow <llm-host>
-#OC_LLM_BASE_URL=https://llm.example.internal/v1
+# LLM URL and models are part of the image, not of these settings: images
+# from your registry contain them, own builds read build.conf in the repo
+# checkout (see build.conf.example).
 
 # Default image variant: base | node | java | dotnet | full
 OC_DEFAULT_VARIANT=full

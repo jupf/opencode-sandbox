@@ -8,6 +8,7 @@
 #
 # Repository settings:
 #   Variables:  LLM_BASE_URL   e.g. https://llm.example.internal/v1 (required)
+#               LLM_MODELS     optional, key=modelID[@context/output],... (+ LLM_DEFAULT_MODEL)
 #               LLM_HOST       LLM server host name (proxy allowlist)
 #   Secrets:    CORP_CA_PEM    corporate root CA, PEM (optional)
 #
@@ -85,6 +86,8 @@ jobs:
           build-args: |
             OPENCODE_VERSION=${{ env.OPENCODE_VERSION }}
             LLM_BASE_URL=${{ vars.LLM_BASE_URL }}
+            LLM_MODELS=${{ vars.LLM_MODELS }}
+            LLM_DEFAULT_MODEL=${{ vars.LLM_DEFAULT_MODEL }}
           tags: |
             ${{ steps.tags.outputs.prefix }}/opencode-sandbox:${{ matrix.variant }}
             ${{ steps.tags.outputs.prefix }}/opencode-sandbox:${{ env.OPENCODE_VERSION }}-${{ matrix.variant }}

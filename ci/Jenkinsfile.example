@@ -14,6 +14,7 @@
 //   REGISTRY       e.g. registry.example.internal (Harbor, Nexus, Artifactory, ...)
 //   REGISTRY_PATH  e.g. ai-tools
 //   LLM_BASE_URL   e.g. https://llm.example.internal/v1 (managed OpenCode config)
+//   LLM_MODELS     optional, key=modelID[@context/output],... (+ LLM_DEFAULT_MODEL)
 //   LLM_HOST       LLM server host name (proxy allowlist)
 //   REPO_HOST      repository manager host for package mirrors (proxy allowlist)
 //   FILES_URL      static file hosting that accepts HTTP PUT uploads, e.g. a
@@ -103,6 +104,8 @@ pipeline {
                     docker build --pull --target "$VARIANT" \
                       --build-arg OPENCODE_VERSION="$OPENCODE_VERSION" \
                       --build-arg LLM_BASE_URL="$LLM_BASE_URL" \
+                      --build-arg LLM_MODELS="${LLM_MODELS:-}" \
+                      --build-arg LLM_DEFAULT_MODEL="${LLM_DEFAULT_MODEL:-}" \
                       -t "$IMAGE_PREFIX/opencode-sandbox:$VARIANT" \
                       -t "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$VARIANT" \
                       image

@@ -8,6 +8,8 @@
 // against it for managed config). Values that differ per team are filled in
 // at image build time:
 //   __LLM_BASE_URL__   build arg LLM_BASE_URL
+//   models + "model"   build args LLM_MODELS / LLM_DEFAULT_MODEL (set-models.sh,
+//                      from build.conf in the repo or CI variables)
 {
   "$schema": "https://opencode.ai/config.json",
 
@@ -35,6 +37,8 @@
       // this server though – the baseURL here wins – so the effective model
       // allowlist is whatever the server serves.
       // Model IDs are examples – use what your server lists under /v1/models.
+      // Replaced by LLM_MODELS at build time (everything between the markers).
+      // >>> models
       "models": {
         "coder": {
           "modelID": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
@@ -42,6 +46,7 @@
           "limit": { "context": 131072, "output": 16384 }
         }
       }
+      // <<< models
     }
   },
   "model": "selfhosted/coder",
