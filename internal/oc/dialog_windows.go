@@ -151,7 +151,7 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 		posFile = filepath.Join(stateDir, "dialog-position")
 	}
 	posMu.Unlock()
-	if taskDialogAvailable() {
+	if os.Getenv("OC_DIALOG") != "messagebox" && taskDialogAvailable() {
 		return taskDialogAsk, ""
 	}
 	return messageBoxAsk, ""
@@ -209,8 +209,12 @@ func DialogInfo(stateDir string) string {
 		return "none (" + why + ") – use 'oc approvals'"
 	}
 	kind := "Windows message box"
-	if taskDialogAvailable() {
+	if os.Getenv("OC_DIALOG") == "messagebox" {
+		kind += " (OC_DIALOG=messagebox)"
+	} else if taskDialogAvailable() {
 		kind = "Windows task dialog"
+	} else if e := taskDialogError(); e != "" {
+		kind += " (" + e + ")"
 	}
 	if stateDir == "" {
 		return kind + " (shown by oc.exe itself, centred)"

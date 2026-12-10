@@ -123,6 +123,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc allowlist` | effektive Allowlist anzeigen |
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
 | `oc approvals` | `research_fetch`/`research_search` in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
+| `oc approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
 | `oc homes` / `oc homes rm <name\|ordner>` | Die Homes der Projekte auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen |
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
 | `oc version` | Version des Wrappers |

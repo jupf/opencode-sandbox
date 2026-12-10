@@ -5,6 +5,7 @@ package oc
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,6 +34,7 @@ var (
 	procDeactivateActCt = kernel32tc.NewProc("DeactivateActCtx")
 	procSetForeground   = user32.NewProc("SetForegroundWindow")
 	procSendMessageW    = user32.NewProc("SendMessageW")
+	procIsWindowVisible = user32.NewProc("IsWindowVisible")
 )
 
 const comctl6Manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -80,7 +82,16 @@ var (
 	tdIndirect  uintptr  // TaskDialogIndirect, 0 = not available
 	tdWithdrawn sync.Map // callback data (dialog number) -> *atomic.Bool
 	tdNext      atomic.Uint64
-	tdCallback  = syscall.NewCallback(func(hwnd, msg, wparam, lparam, data uintptr) uintptr {
+	// tdFailed: TaskDialogIndirect returned an error once; from then on the
+	// message box is used and `oc doctor` shows the error.
+	tdFailed   atomic.Value // string
+	tdCallback = syscall.NewCallback(func(hwnd, msg, wparam, lparam, data uintptr) uintptr {
+		if dialogTrace != nil && msg != tdnTimer {
+			var r rect
+			_, _, _ = procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+			vis, _, _ := procIsWindowVisible.Call(hwnd)
+			dialogTrace("task dialog notification %d: hwnd %#x visible %d rect %v", msg, hwnd, vis, r)
+		}
 		switch msg {
 		case tdnCreated:
 			_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoSize|0x0002|swpNoActivate) // SWP_NOMOVE
@@ -153,9 +164,25 @@ func taskDialogAvailable() bool {
 		if err != nil {
 			return
 		}
+		// register the v6 window classes for this process
+		if icc, err := syscall.GetProcAddress(mod, "InitCommonControlsEx"); err == nil {
+			init := [2]uint32{8, 0x0000FFFF} // INITCOMMONCONTROLSEX: dwSize, all ICC_* classes
+			_, _, _ = syscall.SyscallN(icc, uintptr(unsafe.Pointer(&init[0])))
+		}
 		tdActCtx, tdIndirect = h, proc
 	})
-	return tdIndirect != 0
+	if dialogTrace != nil {
+		dialogTrace("task dialog: actctx %#x, TaskDialogIndirect %#x", tdActCtx, tdIndirect)
+	}
+	return tdIndirect != 0 && tdFailed.Load() == nil
+}
+
+// taskDialogError is the error of the last failed TaskDialog, or "".
+func taskDialogError() string {
+	if e, ok := tdFailed.Load().(string); ok {
+		return e
+	}
+	return ""
 }
 
 // tdConfig fills a TASKDIALOGCONFIG (pack 1, 64-bit offsets).
@@ -207,6 +234,7 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 	c.ptr(148, id)                                                          // lpCallbackData
 
 	answer := make(chan bool, 1)
+	failed := make(chan bool, 1)
 	go func() {
 		runtime.LockOSThread() // the dialog belongs to this thread; it ends with the goroutine
 		var cookie uintptr
@@ -214,19 +242,36 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 			defer procDeactivateActCt.Call(0, cookie)
 		}
 		var pressed int32
+		if dialogTrace != nil {
+			dialogTrace("calling TaskDialogIndirect")
+		}
 		hr, _, _ := syscall.SyscallN(tdIndirect, uintptr(unsafe.Pointer(&c[0])), uintptr(unsafe.Pointer(&pressed)), 0, 0)
 		runtime.KeepAlive(strs)
 		runtime.KeepAlive(&buttons)
-		answer <- hr == 0 && pressed == idAllow
+		if dialogTrace != nil {
+			dialogTrace("TaskDialogIndirect returned HRESULT 0x%08X, button %d", uint32(hr), pressed)
+		}
+		if hr != 0 {
+			tdFailed.Store(fmt.Sprintf("TaskDialogIndirect failed: HRESULT 0x%08X", uint32(hr)))
+			failed <- true
+			return
+		}
+		answer <- pressed == idAllow
 	}()
 	select {
 	case ok := <-answer:
 		return ok
+	case <-failed:
+		// no dialog came up: ask with the message box instead of denying
+		return messageBoxAsk(ctx, req)
 	case <-ctx.Done():
 		// withdrawn by the fetcher: the dialog's timer (every ~200 ms)
 		// presses "Deny"
 		withdrawn.Store(true)
-		<-answer
+		select {
+		case <-answer:
+		case <-failed:
+		}
 		return false
 	}
 }

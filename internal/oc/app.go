@@ -98,6 +98,9 @@ func (a *App) Main(args []string) error {
 	case "fetchlog":
 		return a.Logs(FetchName, optArg(rest, "1h"))
 	case "approvals":
+		if len(rest) > 0 && rest[0] == "test" {
+			return a.ApprovalsTest()
+		}
 		return a.Approvals()
 	case "homes":
 		return a.Homes(rest)
@@ -783,6 +786,7 @@ func (a *App) usage() {
   oc log [since]            follow the proxy log
   oc fetchlog [since]       follow the research fetcher log
   oc approvals              approve research_fetch URLs in this terminal
+  oc approvals test         show a sample approval dialog (nothing is fetched)
 
   oc setup                  create missing config in %s
                             (Windows: also install oc.exe, PATH, Explorer menu)
