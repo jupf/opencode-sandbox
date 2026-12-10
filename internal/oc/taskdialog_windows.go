@@ -57,8 +57,11 @@ const (
 
 	tdmClickButton = 0x0400 + 102 // WM_USER + 102
 
-	tdInformationIcon = ^uintptr(2) // MAKEINTRESOURCE(-3)
-	tdShieldIcon      = ^uintptr(3) // MAKEINTRESOURCE(-4)
+	// MAKEINTRESOURCEW(-3) / (-4): the value is cut to a WORD first, so
+	// the pointer is 0xFFFD / 0xFFFC. A sign-extended -3 is not an integer
+	// resource for comctl32 but a string pointer, and it crashes.
+	tdInformationIcon uintptr = 0xFFFD
+	tdShieldIcon      uintptr = 0xFFFC
 
 	idAllow  = 100
 	idDeny   = 101
