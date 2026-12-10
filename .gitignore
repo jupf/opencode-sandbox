@@ -6,3 +6,4 @@ fetch/certs/*
 !fetch/certs/README.md
 /bin/oc
 /dist/
+__pycache__/

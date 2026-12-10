@@ -34,3 +34,7 @@ func UserArgs() []string { return nil }
 func execDocker(string, []string) error { return errUnsupported }
 
 func isTerminal(*os.File) bool { return false }
+
+func DialogAsk() (AskFunc, string) { return nil, "not supported on this platform" }
+
+func runDocker(string, []string) (int, error) { return 1, errUnsupported }

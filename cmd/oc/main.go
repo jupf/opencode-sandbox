@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -22,6 +23,10 @@ func main() {
 	}
 	app := &oc.App{S: s, Stdout: os.Stdout, Stderr: os.Stderr}
 	if err := app.Main(os.Args[1:]); err != nil {
+		var code oc.ExitCode
+		if errors.As(err, &code) {
+			os.Exit(int(code))
+		}
 		fmt.Fprintf(os.Stderr, "oc: %v\n", err)
 		os.Exit(1)
 	}

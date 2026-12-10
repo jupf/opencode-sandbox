@@ -15,7 +15,7 @@ WSL2 / Linux
           └─ /etc/opencode    ← Managed Config (nicht überschreibbar)
 
  oc-proxy  (Squid)   oc-internal + oc-egress   Allowlist: LLM-Server, Paket-Registries, Doku-Seiten
- oc-fetch  (MCP)     oc-internal + oc-egress   Recherche: GET-only, keine privaten IPs, jede URL mit Freigabe
+ oc-fetch  (MCP)     oc-internal + oc-egress   Recherche: GET-only, keine privaten IPs, jede URL mit Freigabe auf dem Host
 ```
 
 ## Installation im Team
@@ -111,6 +111,7 @@ cd ~/projekte/mein-projekt && oc
 | `oc blocked [2h]` | Welche Hosts hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
 | `oc allowlist` | effektive Allowlist anzeigen |
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
+| `oc approvals` | `research_fetch`-URLs in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](#freigabe-auf-dem-host)) |
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
 | `oc version` | Version des Wrappers |
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher verwalten |
@@ -146,7 +147,7 @@ Policies sind harte allow/deny-Regeln, die letzte passende gewinnt. Policies aus
 | LLM-URL umbiegen | User-Config setzt `providers.selfhosted.settings.baseURL` | ✅ Die Managed Config gewinnt, es kommt kein Request beim fremden Server an. |
 | Policy per User/Projekt aushebeln | `allow` in `~/.config/…` und `opencode.json` im Projekt | ✅ Wirkt nicht. |
 | **Nur bestimmte Modelle** | `provider.use` mit `selfhosted/modell` | ❌ Keine Wirkung, die Resource ist nur die Provider-ID. User- **und Projekt**-Config können dem Provider `selfhosted` weitere `models` hinzufügen. |
-| `--auto` entschärfen | `experimental.tool.auto` deny für `research_fetch:*`, `webfetch:*`, `websearch:*` | ✅ Diese Tools fragen auch mit `--auto`. Shell bleibt automatisch freigebbar. |
+| `--auto` entschärfen | `experimental.tool.auto` deny für `webfetch:*`, `websearch:*` | ✅ Diese Tools fragen auch mit `--auto`. Shell bleibt automatisch freigebbar. `research_fetch` wird auf dem Host freigegeben, unabhängig von `--auto`. |
 | `--auto` ganz abschalten | `experimental.tool.auto` deny `*` | ⚠️ Das schaltet nicht das Flag ab, sondern lässt *jedes* Shell-Kommando fragen, auch ohne `--auto`. Damit ist die Autonomie in der Sandbox weg, deshalb ist es nicht aktiv. |
 
 **Modelle begrenzen**: Weil die `baseURL` fest ist, können zusätzliche Modell-Einträge nur gegen den eigenen Server laufen. Die tatsächliche Modell-Allowlist ist also das, was der Server ausliefert. Sollen auf einem Server mehr Modelle laufen, als OpenCode nutzen darf, gehört die Begrenzung auf die Serverseite, z.B. ein Gateway wie LiteLLM mit API-Keys, die auf bestimmte Modelle beschränkt sind. Mit `OPENCODE_DISABLE_PROJECT_CONFIG=1` lassen sich Projekt-Configs ganz abschalten, dann kann auch kein Repo Modelle eintragen. Das kostet aber projektspezifische Agents und Commands und ist deshalb nicht aktiv.
@@ -160,9 +161,23 @@ Die Sperre und die Recherche lösen wir in drei Stufen:
 1. **Feste Allowlist** im Proxy-Image (`proxy/allowlist.d/`), zentral im Repo gepflegt. Darauf stehen Paket-Registries, die Websuche-API und einige Doku-Seiten, im Team-Build zusätzlich LLM-Server und Repository-Manager. Das eingebaute `webfetch` kann nur diese Seiten lesen und fragt trotzdem bei jeder URL nach.
 2. **Freigaben zur Laufzeit** über `oc allow <host>`. Das macht der Mensch auf dem Host. Der Agent kann die Allowlist nicht ändern, sie liegt read-only im Proxy.
 3. **Recherche als Werkzeug statt Netzzugang**: Das Tool `research_fetch` (MCP-Server `oc-fetch`) erreicht beliebige *öffentliche* Seiten.
-   - Nur GET, keine eigenen Header oder Bodies, keine privaten IPs (keine internen Netze, keine Metadata-Endpoints), mit Größen- und Zeitlimit.
-   - Jede URL muss freigegeben werden. Die Regel steht in der Managed Config, Projekt- oder User-Config können sie nicht aufheben (getestet).
+   - Nur GET, keine eigenen Header oder Bodies, keine privaten IPs (keine internen Netze, keine Metadata-Endpoints), mit Größen- und Zeitlimit. Verbunden wird mit genau der geprüften IP (kein DNS-Rebinding).
+   - Jede URL muss **auf dem Host** freigegeben werden, siehe unten. Die Prüfung sitzt im Fetcher selbst, nicht in OpenCode.
    - So kann der Agent eine API-Doku lesen, aber per `curl` weder Code wegschicken noch beliebige Binaries holen.
+
+### Freigabe auf dem Host
+
+Der Fetcher ist aus der Sandbox über `http://oc-fetch:8000/mcp` erreichbar, sonst könnte OpenCode ihn nicht nutzen. Eine Rückfrage nur in OpenCode wäre deshalb keine Sperre: Das Shell-Tool (oder ein `postinstall`-Skript) könnte den Endpoint direkt per `curl` aufrufen. Deshalb fragt der Fetcher selbst, und zwar den Menschen auf dem Host:
+
+- Vor jedem Abruf, noch **vor der DNS-Auflösung**, schickt der Fetcher die URL an `oc` auf dem Host. Die DNS-Auflösung kommt bewusst danach, sonst könnte schon ein Lookup von `<daten>.angreifer.example` Daten verraten.
+- Der Weg dorthin: `oc` startet `docker exec -i oc-fetch python /app/approve_bridge.py`. Das Skript verbindet stdin/stdout mit einem Unix-Socket im `/tmp` des Fetcher-Containers. Das kann nur, wer Docker auf dem Host bedienen darf. Die Sandbox hat weder den Docker-Socket noch Zugriff auf dieses `/tmp`.
+- `oc` zeigt einen **zenity-Dialog** (unter WSL über WSLg, `sudo apt install zenity`) mit Projekt, Host und vollständiger URL. Das Projekt ermittelt `oc` aus der IP der anfragenden Sandbox (Label `oc-sandbox-project` am Session-Container). Standard-Button ist „Deny“. Leitet eine Seite auf einen anderen Host weiter, wird erneut gefragt.
+- Ohne Dialog (kein zenity, kein WSLg) gibt man in einem zweiten Terminal mit `oc approvals` frei. Laufen mehrere `oc`-Prozesse, fragt der Fetcher den zuletzt verbundenen, `oc approvals` übernimmt also, solange es läuft.
+- **Warten statt ablehnen**, wie bei den Rückfragen in OpenCode selbst: Eine Anfrage wartet, bis jemand antwortet. Das gilt auch, wenn gerade kein `oc` läuft (sie wartet dann, bis eins startet), und hinter einer schon offenen Frage (es kommt immer nur ein Dialog). Wer kurz weg ist, findet den Dialog bei der Rückkehr vor, und der Agent hat nicht in der Zwischenzeit aufgegeben.
+- Erst nach 11 Stunden (knapp unter dem 12-Stunden-Tool-Timeout von OpenCode, `APPROVE_TIMEOUT` im Fetcher) gibt der Fetcher auf und schließt den Dialog. Der Agent bekommt dann eine eigene Meldung: `NO_ANSWER` („Nutzer war nicht da, keine Ablehnung, später erneut versuchen oder nachfragen“). Ein Klick auf „Deny“ ergibt dagegen `DENIED` („nicht erneut versuchen“), unzulässige URLs ergeben `BLOCKED`.
+- Bricht OpenCode den Aufruf ab, verschwindet der Dialog ebenfalls. Jede Entscheidung steht im Log (`oc fetchlog`), `oc doctor` zeigt, wie freigegeben wird.
+- In OpenCode selbst fragt `research_fetch` nicht noch einmal (`allow` in der Managed Config), damit man nicht doppelt bestätigt.
+- Es werden keine Windows-Prozesse (PowerShell o.ä.) gestartet.
 
 `curl`, `pip` und Co. landen im Shell-Tool am Proxy. Was nicht auf der Liste steht, wird mit 403 abgewiesen, und `oc blocked` zeigt, was gefehlt hat. Programme, die den Proxy ignorieren, kommen gar nicht raus, denn das Netz `oc-internal` hat keine Route nach außen und keine externe DNS-Auflösung.
 
@@ -173,13 +188,14 @@ Java ignoriert `HTTPS_PROXY`. Deshalb sind Proxy und CA direkt in `net.propertie
 - Direkter Zugriff und externe DNS-Auflösung aus der Sandbox sind blockiert. Über den Proxy kommt man nur auf Allowlist-Hosts.
 - OpenCode 2.5.0 spricht über den Proxy mit einem OpenAI-kompatiblen Mock-Server. Der API-Key kommt aus der env-Datei, die TUI startet.
 - `curl https://example.com` im Shell-Tool ergibt `CONNECT tunnel failed, response 403`.
-- `research_fetch` erscheint als Tool. Ohne Freigabe wird es abgelehnt, auch wenn eine Projekt-`opencode.json` es erlauben will.
+- `research_fetch` erscheint als Tool. Ohne Freigabe wird es abgelehnt, auch wenn eine Projekt-`opencode.json` es erlauben will. *(Stand vor der Host-Freigabe, mit OpenCode 2.5.0.)*
+- Host-Freigabe (Linux, Docker 29, ohne OpenCode): Ein direkter MCP-Aufruf per `curl` aus dem Netz `oc-internal` kommt nicht ohne Freigabe durch. Ohne laufendes `oc` wartet die Anfrage und wird beantwortet, sobald `oc approvals` startet. „n“ und „y“ werden korrekt umgesetzt, eine vorher getippte Eingabe gibt nichts frei. Ohne Antwort kommt nach `APPROVE_TIMEOUT` (im Test 6 s) `NO_ANSWER`, und der zenity-Dialog (Xvfb) bzw. die Terminal-Frage wird geschlossen. Der Dialog lehnt per Enter ab und gibt mit „Allow“ frei, der Exit-Code der Session kommt durch. Unit-Tests für den Fetcher prüfen u.a., dass vor der Freigabe kein DNS-Lookup passiert und die Verbindung an die geprüfte IP mit korrektem TLS-Hostnamen geht.
 - Der Fetcher blockiert `10.0.0.1`, `169.254.169.254` und `localhost`. Öffentliche Seiten kommen als Markdown zurück.
 - Unter `full` laufen Node 24, npm, JDK 21, Maven (Download über den Proxy), .NET 10 (`dotnet new` und `build`), `psql` und `sqlcmd`.
 - Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin.
 - Der Go-Wrapper besteht dieselben Ende-zu-Ende-Tests: `init`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `init`, `pull`, zweiter Lauf als Update, danach `oc doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
 
-**Noch nicht getestet**: Docker Desktop unter Windows/WSL2, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die Websuche, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
+**Noch nicht getestet**: Docker Desktop unter Windows/WSL2 (inkl. zenity über WSLg), die Host-Freigabe zusammen mit OpenCode in der TUI, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die Websuche, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
 
 ## Bekannte Grenzen und offene Punkte
 
@@ -190,7 +206,7 @@ Java ignoriert `HTTPS_PROXY`. Deshalb sind Proxy und CA direkt in `net.propertie
 - **Gradle-Wrapper** lädt die Distribution über eine Weiterleitung von GitHub. Entweder per `oc allow` freigeben oder `distributionUrl` auf einen internen Mirror umbiegen.
 - **LSP-Server**: OpenCode 2 nimmt den Config-Schlüssel `lsp` zwar an, startet aber keine Language-Server, bietet keine LSP-Tools und liefert keine LSP-Diagnosen. So steht es im v1→v2-Migrationsguide. Im Container nachgeprüft: Mit `"lsp": true` bzw. einem expliziten Server-Eintrag gibt es weder ein `lsp`-Tool noch Diagnosen nach einem Edit. Ein Einbau ins Image bringt deshalb nichts. Stattdessen nutzt der Agent die Compiler, Linter und Typechecker des Projekts (`tsc`, `eslint`, `mvn compile`, `gradle build`, `dotnet build`), die in den Image-Varianten vorhanden sind.
 - **Das Sandbox-Home** wird von allen Projekten geteilt (Caches, Sessions). Ein Agent in Projekt A könnte also den npm- oder m2-Cache für Projekt B manipulieren, allerdings nur innerhalb der Sandbox.
-- **Fetcher**: Zwischen IP-Prüfung und Verbindungsaufbau liegt eine zweite DNS-Auflösung (Angriff per DNS-Rebinding möglich). Die nächste Ausbaustufe wäre, die geprüfte IP festzunageln. Außerdem lässt sich über GET-Query-Strings immer noch etwas exfiltrieren, dagegen hilft die Freigabe jeder URL.
+- **Fetcher**: Über die URL selbst (Pfad, Query-String) lässt sich immer noch etwas exfiltrieren. Dagegen hilft nur, die URL im Dialog wirklich zu lesen, deshalb wird sie vollständig angezeigt (max. 2048 Zeichen, Hostnamen als Punycode).
 - **Windows-Pfade** (`/mnt/c/...`) funktionieren, sind aber langsam. Projekte sollten im WSL-Dateisystem liegen.
 - Docker Desktop ist ab 250 Mitarbeitern oder 10 Mio. Umsatz lizenzpflichtig. Alternative: Docker Engine direkt in der WSL.
 - Der lokale Build nutzt den Legacy-Builder. Mit BuildKit (`docker buildx`, bei Docker Desktop Standard) werden nur die Stages der gewählten Variante gebaut.
@@ -244,6 +260,14 @@ Heute aktualisiert man `oc`, indem man den Installer erneut ausführt, und die I
   - Ein stiller Update-Hinweis höchstens einmal am Tag mit kurzem Timeout, damit eine hängende Datei-Ablage den Start nicht blockiert.
 - **Aufwand:** etwa 150 Zeilen plus Tests. Der One-Liner bleibt für Neuinstallation und Reparatur.
 
+### Eine Freigabe-Warteschlange pro Session
+
+Heute gibt es im Fetcher **eine** Warteschlange für alle Sessions: Es ist immer nur ein Dialog offen, gefragt wird über das zuletzt gestartete `oc`. Weil Anfragen auf eine Antwort warten (bis zu 11 Stunden), blockiert ein liegengelassener Dialog aus Projekt A auch die Anfragen aus Projekt B.
+
+- **Idee:** eine Warteschlange pro anfragender Sandbox (Schlüssel: Client-IP bzw. Session-Container). Jede Session bekommt ihren eigenen Dialog, mehrere Fenster gleichzeitig sind möglich, keine Session wartet auf eine andere.
+- **Optional:** die Frage an das `oc` der eigenen Session schicken statt an das neueste. Dazu meldet sich jede Bridge mit ihrem Containernamen an. `oc approvals` bliebe der Fallback für alle.
+- **Aufwand:** überschaubar, im Fetcher ein Lock pro Client statt eines globalen, im Host-Teil parallele Dialoge statt einer seriellen Abarbeitung.
+
 ## Repo-Struktur
 
 ```
@@ -256,7 +280,7 @@ image/                       Sandbox-Image (Varianten als Build-Targets)
   java/                      JDK-Truststore + Proxy, Maven settings.xml
   certs/                     Firmen-CA (*.crt, git-ignored)
 proxy/                       Squid + Allowlist
-fetch/                       Recherche-MCP-Server (Python)
+fetch/                       Recherche-MCP-Server (Python) + Bridge für die Host-Freigabe, Unit-Tests
 config/                      Vorlagen für ~/.config/opencode-sandbox/ (ins Binary eingebettet)
 ci/github-actions.example.yml  Tests, Images → ghcr.io, oc + install.sh → GitHub Release
 ci/gitlab-ci.example.yml     Tests, Images → Registry, oc + install.sh → Datei-Ablage (GitLab CI)

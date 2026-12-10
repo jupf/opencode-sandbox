@@ -3,53 +3,222 @@
 One tool, ``fetch``: GET a public http(s) URL and return readable text.
 
 Restrictions (the point of this container):
+  * every URL is approved by the human ON THE HOST before it is fetched (see
+    "Host approval" below) – the sandbox cannot get around it, not even with
+    curl from the shell tool
   * GET only, no request body, no caller-controlled headers or cookies
   * only public IP addresses (no RFC1918, loopback, link-local, ...), checked
-    for the initial URL and every redirect -> no access to internal/private networks
+    for the initial URL and every redirect -> no access to internal/private
+    networks; the checked IP is the one we connect to (no DNS rebinding)
   * size, time and redirect limits
-  * every request is logged to stdout (docker logs oc-fetch)
+  * every request and every decision is logged to stdout (docker logs oc-fetch)
 
-Known gap (prototype): DNS is resolved for the check and again by httpx, so a
-DNS-rebinding attacker could race it. Pinning the resolved IP closes that.
+Host approval
+-------------
+The MCP endpoint (oc-internal:8000) is reachable from the sandbox, so a
+permission prompt inside OpenCode alone is no barrier: the agent could call
+the endpoint directly. The approval therefore happens here, in the fetcher:
+
+  * The fetcher listens on a Unix socket in its own /tmp (APPROVE_SOCKET). It
+    is not shared with any other container.
+  * `oc` on the host runs `docker exec -i oc-fetch python approve_bridge.py`,
+    which connects stdin/stdout to that socket. Only someone with access to the
+    Docker daemon – the host user, not the sandbox – can do that.
+  * Before each fetch the server sends {"id": n, "url": ..., "host": ...,
+    "client": <IP of the calling sandbox>} to the newest bridge (`oc` maps the
+    IP to the session container and shows its project) and waits for {"id": n, "allow": true|false}. `oc` shows a
+    dialog on the host (or a prompt in `oc approvals`). If the request is
+    cancelled (MCP client gave up), the server sends {"id": n, "cancel": true}
+    and `oc` closes the dialog.
+  * Like OpenCode's own permission prompts, a request simply waits: for the
+    human, for a bridge (no `oc` running yet) and behind earlier requests (one
+    question at a time). Only after APPROVE_TIMEOUT (default 11 h, just below
+    OpenCode's 12 h tool timeout) the agent gets NO_ANSWER – which, unlike
+    DENIED, tells it the user was away, not against it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import json
 import logging
 import os
 import socket
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 import trafilatura
-from mcp.server.fastmcp import FastMCP
+import uvicorn
+from mcp.server.fastmcp import Context, FastMCP
 
 MAX_BYTES = int(os.environ.get("FETCH_MAX_BYTES", 3 * 1024 * 1024))
 MAX_REDIRECTS = 5
+MAX_URL_LEN = 2048
 TIMEOUT = httpx.Timeout(20.0, connect=10.0)
-USER_AGENT = "opencode-sandbox-research/0.1 (+docs lookup)"
+USER_AGENT = "opencode-sandbox-research/0.2 (+docs lookup)"
 DEFAULT_MAX_CHARS = 20_000
+APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
+APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("oc-fetch")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # would log the pinned IP URL; we log ourselves
 
 mcp = FastMCP(
     "research",
     instructions=(
         "Fetch public documentation/API pages that are not reachable from the "
-        "sandbox network. GET only. Use it for reading docs, never for sending data."
+        "sandbox network. GET only. Every URL is confirmed by the user on the "
+        "host. Use it for reading docs, never for sending data."
     ),
+    # 0.0.0.0: reached as oc-fetch:8000 from the sandbox network (with the
+    # default 127.0.0.1, FastMCP rejects that Host header)
     host="0.0.0.0",
     port=8000,
 )
 
 
 class Blocked(Exception):
-    pass
+    """Not fetched. The prefix tells the agent why (shown as "<PREFIX>: <reason>")."""
+    prefix = "BLOCKED"
 
 
-def _check_url(url: str) -> None:
+class Denied(Blocked):
+    prefix = "DENIED"
+
+
+class NoAnswer(Blocked):
+    prefix = "NO_ANSWER"
+
+
+# --- host approval -------------------------------------------------------------
+
+
+class Approvals:
+    """Approval requests to the host via bridges connected to a Unix socket."""
+
+    def __init__(self) -> None:
+        self._bridges: list[_Bridge] = []
+        self._changed = asyncio.Condition()
+        self._turn = asyncio.Lock()  # one question at a time, FIFO
+        self._next_id = 0
+
+    async def handle_bridge(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        bridge = _Bridge(reader, writer)
+        async with self._changed:
+            self._bridges.append(bridge)
+            self._changed.notify_all()
+        log.info("approval bridge connected (%d active)", len(self._bridges))
+        try:
+            await bridge.read_loop()
+        finally:
+            self._bridges.remove(bridge)
+            bridge.close()
+            log.info("approval bridge disconnected (%d active)", len(self._bridges))
+
+    async def _newest_bridge(self) -> _Bridge:
+        async with self._changed:
+            if not self._bridges:
+                log.info("waiting for an approval bridge (start `oc` or `oc approvals` on the host)")
+            await self._changed.wait_for(lambda: bool(self._bridges))
+            return self._bridges[-1]  # newest: e.g. `oc approvals` started after the session
+
+    async def ask(self, url: str, host: str, client: str = "") -> bool:
+        """Ask the host and wait – without a time limit of its own (see APPROVE_TIMEOUT)."""
+        if self._turn.locked():
+            log.info("queued behind another approval: %s", url)
+        async with self._turn:
+            while True:
+                bridge = await self._newest_bridge()
+                self._next_id += 1
+                try:
+                    return await bridge.request(self._next_id, url, host, client)
+                except ConnectionError:
+                    log.info("approval bridge went away, asking the next one: %s", url)
+
+
+@dataclass
+class _Bridge:
+    reader: asyncio.StreamReader
+    writer: asyncio.StreamWriter
+
+    def __post_init__(self) -> None:
+        self._pending: dict[int, asyncio.Future[bool]] = {}
+
+    def _send(self, msg: dict) -> None:
+        self.writer.write((json.dumps(msg) + "\n").encode())
+
+    async def request(self, rid: int, url: str, host: str, client: str = "") -> bool:
+        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self._pending[rid] = fut
+        try:
+            self._send({"id": rid, "url": url, "host": host, "client": client})
+            await self.writer.drain()
+            return await fut
+        except asyncio.CancelledError:
+            # MCP client gave up or APPROVE_TIMEOUT: close the dialog on the host
+            try:
+                self._send({"id": rid, "cancel": True})
+            except (ConnectionError, RuntimeError):
+                pass
+            raise
+        except OSError as e:
+            raise ConnectionError(str(e)) from e
+        finally:
+            self._pending.pop(rid, None)
+
+    async def read_loop(self) -> None:
+        try:
+            while line := await self.reader.readline():
+                try:
+                    msg = json.loads(line)
+                    rid, allow = int(msg["id"]), msg.get("allow") is True
+                except (ValueError, KeyError, TypeError):
+                    log.warning("approval bridge: bad message %r", line[:200])
+                    continue
+                fut = self._pending.get(rid)
+                if fut and not fut.done():
+                    fut.set_result(allow)
+        except OSError:
+            pass
+        for fut in self._pending.values():
+            if not fut.done():
+                fut.set_exception(ConnectionError("bridge closed"))
+
+    def close(self) -> None:
+        self.writer.close()
+
+
+approvals = Approvals()
+
+
+# --- fetching --------------------------------------------------------------------
+
+
+@dataclass
+class Parsed:
+    url: str          # as requested (shown to the user)
+    host: str         # hostname (IDNA/punycode) or IP literal
+    port: int
+
+
+@dataclass
+class Target(Parsed):
+    ip: str           # checked public IP we connect to
+
+
+def parse_url(url: str) -> Parsed:
+    """Validate a URL WITHOUT any DNS lookup.
+
+    No lookup before the approval: a lookup of <secret>.attacker.example
+    would already leak data to the attacker's DNS server.
+    """
+    if len(url) > MAX_URL_LEN:
+        raise Blocked(f"URL longer than {MAX_URL_LEN} characters")
+    if any(ord(c) < 0x21 or ord(c) == 0x7F for c in url):
+        raise Blocked("whitespace or control characters in URL")
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https"):
         raise Blocked(f"scheme {parts.scheme!r} not allowed")
@@ -58,51 +227,148 @@ def _check_url(url: str) -> None:
     host = parts.hostname
     if not host:
         raise Blocked("missing host")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
     try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        host = host.encode("idna").decode("ascii")  # show punycode, not look-alike unicode
+    except UnicodeError as e:
+        raise Blocked(f"invalid host name: {e}") from e
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as e:
+        raise Blocked(f"invalid port: {e}") from e
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None and not literal.is_global:
+        raise Blocked(f"non-public address {host}")
+    return Parsed(url=url, host=host, port=port)
+
+
+def _resolve(host: str, port: int) -> list[str]:
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return [info[4][0] for info in infos]
+
+
+def resolve_target(p: Parsed, resolve=_resolve) -> Target:
+    """Resolve the host to ONE checked public IP (the one we connect to)."""
+    try:
+        ips = resolve(p.host, p.port)
     except socket.gaierror as e:
-        raise Blocked(f"cannot resolve {host}: {e}") from e
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
-            raise Blocked(f"{host} resolves to non-public address {ip}")
+        raise Blocked(f"cannot resolve {p.host}: {e}") from e
+    if not ips:
+        raise Blocked(f"cannot resolve {p.host}")
+    for ip in ips:
+        if not ipaddress.ip_address(ip.split("%")[0]).is_global:
+            raise Blocked(f"{p.host} resolves to non-public address {ip}")
+    return Target(url=p.url, host=p.host, port=p.port, ip=ips[0])
 
 
-def _get(url: str) -> httpx.Response:
-    with httpx.Client(timeout=TIMEOUT, follow_redirects=False,
-                      headers={"User-Agent": USER_AGENT, "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
+def check_url(url: str, resolve=_resolve) -> Target:
+    return resolve_target(parse_url(url), resolve)
+
+
+def pinned_request(client: httpx.AsyncClient, t: Target) -> httpx.Request:
+    """A GET to the checked IP; Host header and TLS SNI/certificate check use the name."""
+    parts = urlsplit(t.url)
+    ip = f"[{t.ip}]" if ":" in t.ip else t.ip
+    netloc = ip if parts.port is None else f"{ip}:{t.port}"
+    pinned = parts._replace(netloc=netloc).geturl()
+    host_header = t.host if parts.port is None else f"{t.host}:{t.port}"
+    return client.build_request("GET", pinned, headers={"Host": host_header},
+                                extensions={"sni_hostname": t.host})
+
+
+def _duration(seconds: float) -> str:
+    if seconds >= 3600:
+        return f"{seconds / 3600:g} h"
+    if seconds >= 60:
+        return f"{seconds / 60:g} min"
+    return f"{seconds:g} s"
+
+
+async def _approve(p: Parsed, caller: str = "") -> None:
+    log.info("asking the host: %s (from %s)", p.url, caller or "?")
+    try:
+        allowed = await asyncio.wait_for(approvals.ask(p.url, p.host, caller), APPROVE_TIMEOUT or None)
+    except asyncio.TimeoutError:
+        log.info("no answer: %s", p.url)
+        raise NoAnswer(f"the user did not answer the approval request on the host within {_duration(APPROVE_TIMEOUT)} "
+                       "(probably away from the computer). This is not a denial: you may retry the "
+                       "same URL later or ask the user.") from None
+    except asyncio.CancelledError:
+        log.info("cancelled while waiting for approval: %s", p.url)
+        raise
+    log.info("%s: %s", "approved" if allowed else "denied", p.url)
+    if not allowed:
+        raise Denied("the user denied this URL on the host. Do not retry it; continue without it "
+                     "or ask the user what to use instead.")
+
+
+async def _target(p: Parsed) -> Target:
+    return await asyncio.to_thread(resolve_target, p)
+
+
+async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
+    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
+                                 headers={"User-Agent": USER_AGENT,
+                                          "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
+        p = parse_url(url)
+        await _approve(p, caller)  # before any DNS lookup
+        approved_host = p.host
+        t = await _target(p)
         for _ in range(MAX_REDIRECTS + 1):
-            _check_url(url)
-            with client.stream("GET", url) as resp:
+            resp = await client.send(pinned_request(client, t), stream=True)
+            try:
                 if resp.is_redirect:
                     url = urljoin(url, resp.headers.get("location", ""))
                     log.info("redirect -> %s", url)
+                    p = parse_url(url)
+                    if p.host != approved_host:  # a new host needs a new approval
+                        await _approve(p, caller)
+                        approved_host = p.host
+                    t = await _target(p)
                     continue
                 body = bytearray()
-                for chunk in resp.iter_bytes():
+                async for chunk in resp.aiter_bytes():
                     body.extend(chunk)
                     if len(body) > MAX_BYTES:
                         raise Blocked(f"response larger than {MAX_BYTES} bytes")
                 resp._content = bytes(body)  # noqa: SLF001 - keep decoded access
-                return resp
+                return resp, url
+            finally:
+                await resp.aclose()
         raise Blocked("too many redirects")
 
 
+def _client_ip(ctx: Context) -> str:
+    """IP of the sandbox that called us (shown to the user as its project)."""
+    try:
+        req = ctx.request_context.request
+        return req.client.host if req is not None and req.client else ""
+    except (AttributeError, ValueError):
+        return ""
+
+
 @mcp.tool()
-def fetch(url: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> str:
     """Fetch a public web page (GET) and return it as markdown or plain text.
+
+    The user confirms every URL on the host, so a call can take a while (it
+    waits until the user answers). Results starting with DENIED: the user said
+    no, do not retry. NO_ANSWER: the user was away, not a denial. BLOCKED: the
+    URL is not allowed (private address, bad URL, too large, ...).
 
     Args:
         url: http(s) URL of a public page (documentation, API reference, ...).
         max_chars: truncate the returned text to this many characters.
     """
-    log.info("fetch %s", url)
+    caller = _client_ip(ctx)
+    log.info("fetch %s (from %s)", url, caller or "?")
     try:
-        resp = _get(url)
+        resp, final_url = await _get(url, caller)
     except Blocked as e:
         log.warning("blocked %s: %s", url, e)
-        return f"BLOCKED: {e}"
+        return f"{e.prefix}: {e}"
     except httpx.HTTPError as e:
         log.warning("error %s: %s", url, e)
         return f"ERROR: {e}"
@@ -111,20 +377,34 @@ def fetch(url: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
     text = resp.text
     if ctype in ("text/html", "application/xhtml+xml"):
         extracted = trafilatura.extract(text, output_format="markdown", include_links=True,
-                                        include_tables=True, url=str(resp.url))
+                                        include_tables=True, url=final_url)
         text = extracted or text
     elif not (ctype.startswith("text/") or ctype in ("application/json", "application/xml", "application/yaml")):
-        return f"Unsupported content type {ctype!r} ({len(resp.content)} bytes) from {resp.url}"
+        return f"Unsupported content type {ctype!r} ({len(resp.content)} bytes) from {final_url}"
 
     max_chars = max(1000, min(int(max_chars), 200_000))
     truncated = len(text) > max_chars
     text = text[:max_chars]
-    header = f"URL: {resp.url}\nStatus: {resp.status_code}\nContent-Type: {ctype}\n"
+    header = f"URL: {final_url}\nStatus: {resp.status_code}\nContent-Type: {ctype}\n"
     if truncated:
         header += f"(truncated to {max_chars} characters)\n"
-    log.info("ok %s %s %d chars", resp.status_code, resp.url, len(text))
+    log.info("ok %s %s %d chars", resp.status_code, final_url, len(text))
     return header + "\n" + text
 
 
+async def main() -> None:
+    if os.path.exists(APPROVE_SOCKET):
+        os.unlink(APPROVE_SOCKET)
+    old = os.umask(0o077)  # socket only for our own uid (the bridge runs as the same user)
+    try:
+        sock_server = await asyncio.start_unix_server(approvals.handle_bridge, path=APPROVE_SOCKET)
+    finally:
+        os.umask(old)
+    config = uvicorn.Config(mcp.streamable_http_app(), host=mcp.settings.host, port=mcp.settings.port,
+                            log_level="warning")
+    async with sock_server:
+        await uvicorn.Server(config).serve()
+
+
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    asyncio.run(main())

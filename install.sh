@@ -100,6 +100,10 @@ main() {
     *) path_hint="  (open a new terminal, or: export PATH=\"$OC_INSTALL_DIR:\$PATH\")" ;;
   esac
 
+  if ! command -v zenity >/dev/null; then
+    warn "zenity not found – web research (research_fetch) is then approved with 'oc approvals' in a second terminal. For a dialog: sudo apt install zenity"
+  fi
+
   cat <<EOF
 
 Done. Next steps:

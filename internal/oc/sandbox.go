@@ -17,6 +17,9 @@ const (
 	FetchName   = "oc-fetch"
 	ProxyURL    = "http://" + ProxyName + ":3128"
 	NoProxy     = FetchName + ",localhost,127.0.0.1"
+	// ProjectLabel holds the host directory of a session container (shown in
+	// the research_fetch approval dialog).
+	ProjectLabel = "oc-sandbox-project"
 )
 
 var windowsDriveRoot = regexp.MustCompile(`^/mnt/[a-z]$`)
@@ -142,6 +145,7 @@ func BuildRunArgs(o RunOptions) []string {
 	args := []string{
 		"run", "--rm", tty, "--name", o.Name, "--hostname", "oc-sandbox",
 		"--label", "oc-sandbox=session", "--label", "oc-sandbox-session=1",
+		"--label", ProjectLabel + "=" + o.HostDir,
 		"--network", NetInternal,
 	}
 	args = append(args, o.UserArgs...)
