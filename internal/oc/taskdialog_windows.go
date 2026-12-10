@@ -54,9 +54,10 @@ const (
 	tdfCallbackTimer           = 0x0800
 	tdfSizeToContent           = 0x01000000
 
-	tdnCreated   = 0
-	tdnTimer     = 4
-	tdnDestroyed = 5
+	tdnCreated       = 0
+	tdnButtonClicked = 2
+	tdnTimer         = 4
+	tdnDestroyed     = 5
 
 	tdmClickButton = 0x0400 + 102 // WM_USER + 102
 
@@ -78,11 +79,11 @@ const (
 )
 
 var (
-	tdOnce      sync.Once
-	tdActCtx    uintptr
-	tdIndirect  uintptr  // TaskDialogIndirect, 0 = not available
-	tdWithdrawn sync.Map // callback data (dialog number) -> *atomic.Bool
-	tdNext      atomic.Uint64
+	tdOnce     sync.Once
+	tdActCtx   uintptr
+	tdIndirect uintptr  // TaskDialogIndirect, 0 = not available
+	tdDialogs  sync.Map // callback data (dialog number) -> *tdState
+	tdNext     atomic.Uint64
 	// tdFailed: TaskDialogIndirect returned an error once; from then on the
 	// message box is used and `oc doctor` shows the error.
 	tdFailed   atomic.Value // string
@@ -91,15 +92,21 @@ var (
 			var r rect
 			_, _, _ = procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
 			vis, _, _ := procIsWindowVisible.Call(hwnd)
-			tdTrace("task dialog notification %d: hwnd %#x visible %d rect %v", msg, hwnd, vis, r)
+			tdTrace("task dialog notification %d (wparam %d): hwnd %#x visible %d rect %v", msg, wparam, hwnd, vis, r)
 		}
 		switch msg {
 		case tdnCreated:
 			_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoSize|0x0002|swpNoActivate) // SWP_NOMOVE
 			placeBox(hwnd)
 			_, _, _ = procSetForeground.Call(hwnd)
+		case tdnButtonClicked:
+			// the button, from the notification itself: the pnButton
+			// result of TaskDialogIndirect came back 0 on Windows 11
+			if st, ok := tdDialogs.Load(data); ok {
+				st.(*tdState).clicked.Store(int32(wparam))
+			}
 		case tdnTimer:
-			if w, ok := tdWithdrawn.Load(data); ok && w.(*atomic.Bool).Load() {
+			if st, ok := tdDialogs.Load(data); ok && st.(*tdState).withdrawn.Load() {
 				_, _, _ = procSendMessageW.Call(hwnd, tdmClickButton, idDeny, 0)
 			}
 		case tdnDestroyed:
@@ -108,6 +115,12 @@ var (
 		return 0 // S_OK
 	})
 )
+
+// tdState is what the callback knows about one dialog.
+type tdState struct {
+	withdrawn atomic.Bool  // the fetcher withdrew the question: press Deny
+	clicked   atomic.Int32 // button from TDN_BUTTON_CLICKED
+}
 
 // actCtx is ACTCTXW (natural alignment).
 type actCtx struct {
@@ -216,9 +229,9 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 		icon = tdShieldIcon
 	}
 	id := uintptr(tdNext.Add(1))
-	withdrawn := new(atomic.Bool)
-	tdWithdrawn.Store(id, withdrawn)
-	defer tdWithdrawn.Delete(id)
+	st := new(tdState)
+	tdDialogs.Store(id, st)
+	defer tdDialogs.Delete(id)
 
 	var c tdConfig
 	c.u32(0, tdcSize)                                                       // cbSize
@@ -253,7 +266,9 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 			failed <- true
 			return
 		}
-		answer <- pressed == idAllow
+		clicked := st.clicked.Load()
+		tdTrace("clicked button %d", clicked)
+		answer <- clicked == idAllow && (pressed == 0 || pressed == idAllow)
 	}()
 	select {
 	case ok := <-answer:
@@ -264,7 +279,7 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 	case <-ctx.Done():
 		// withdrawn by the fetcher: the dialog's timer (every ~200 ms)
 		// presses "Deny"
-		withdrawn.Store(true)
+		st.withdrawn.Store(true)
 		select {
 		case <-answer:
 		case <-failed:
