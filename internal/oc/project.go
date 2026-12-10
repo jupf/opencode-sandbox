@@ -1,0 +1,625 @@
+package oc
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	templates "github.com/jupf/opencode-sandbox/config"
+)
+
+// Project images.
+//
+// A project can bring its own image: .sandbox/Dockerfile builds on the
+// sandbox image of its variant (ARG OC_BASE / FROM ${OC_BASE}). oc builds it
+// on start, tagged with a hash of the build context and the base image ID,
+// so it is rebuilt only when one of them changes.
+//
+// The project folder is writable by the agent, so a Dockerfile in it is
+// never built without the user: every new content hash is shown (as a diff
+// to the last approved version) and needs a yes in the terminal. Approvals
+// live in DataDir/project-images, which no sandbox mounts. During a session
+// .sandbox/ is mounted read-only on top. The context is read into memory
+// once: the bytes that were hashed and approved are the bytes that are built.
+//
+// A second, generated stage puts the OpenCode policy (/etc/opencode), the
+// opencode binary, entrypoint and command of the base image back on top, so
+// a project image cannot loosen the sandbox rules baked into the base.
+
+const (
+	// ProjectDir holds the sandbox files of a project.
+	ProjectDir = ".sandbox"
+	// projectConfigName is the settings file in ProjectDir (not part of
+	// the build context).
+	projectConfigName = "config"
+	// ProjectImageRepo is the local repository of project images.
+	ProjectImageRepo = "opencode-sandbox-project"
+	// ProjectImageLabel marks a project image; its value is the project key.
+	ProjectImageLabel = "oc-sandbox-project-image"
+	// finalStageVersion changes the image tags when finalDockerfile changes.
+	finalStageVersion = "1"
+	maxContextBytes   = 64 << 20
+	maxContextFiles   = 2000
+)
+
+// ContextFile is one file of the build context.
+type ContextFile struct {
+	Path string `json:"path"` // slash-separated, relative to ProjectDir
+	Exec bool   `json:"exec"`
+	Data []byte `json:"data"`
+}
+
+// ProjectContext is the build context of a project image.
+type ProjectContext struct {
+	Files []ContextFile // sorted by Path
+	Hash  string        // sha256 of all files (paths, modes, contents)
+}
+
+// ProjectConfigPath is the project's .sandbox/config.
+func ProjectConfigPath(root string) string {
+	return filepath.Join(root, ProjectDir, projectConfigName)
+}
+
+// LoadProjectContext reads root/.sandbox (without config). nil when the
+// project has no .sandbox/Dockerfile. Symlinks and special files are
+// refused: they could pull files from outside the folder into the build.
+func LoadProjectContext(root string) (*ProjectContext, error) {
+	dir := filepath.Join(root, ProjectDir)
+	if fi, err := os.Lstat(filepath.Join(dir, "Dockerfile")); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: Dockerfile must be a regular file", dir)
+	}
+	pc := &ProjectContext{}
+	total := 0
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			return nil
+		}
+		if e.IsDir() {
+			return nil
+		}
+		if rel == projectConfigName {
+			return nil
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s: only regular files allowed in %s (no symlinks)", p, ProjectDir)
+		}
+		total += int(info.Size())
+		if total > maxContextBytes || len(pc.Files) >= maxContextFiles {
+			return fmt.Errorf("%s is too large for a build context (max %d MiB, %d files)", dir, maxContextBytes>>20, maxContextFiles)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		pc.Files = append(pc.Files, ContextFile{Path: rel, Exec: info.Mode()&0o111 != 0, Data: data})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(pc.Files, func(i, j int) bool { return pc.Files[i].Path < pc.Files[j].Path })
+	pc.Hash = contextHash(pc.Files)
+	return pc, nil
+}
+
+func contextHash(files []ContextFile) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "oc-project-context-v1\n")
+	for _, f := range files {
+		fmt.Fprintf(h, "%s\x00%t\x00%d\x00", f.Path, f.Exec, len(f.Data))
+		h.Write(f.Data)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Dockerfile is the content of the context's Dockerfile.
+func (pc *ProjectContext) Dockerfile() []byte {
+	for _, f := range pc.Files {
+		if f.Path == "Dockerfile" {
+			return f.Data
+		}
+	}
+	return nil
+}
+
+var dockerInstr = regexp.MustCompile(`^\s*([A-Za-z]+)`)
+
+// DockerfileIsEmpty reports whether a Dockerfile only has comments, ARG and
+// FROM lines (like the untouched template of `oc project init`). Such a
+// project uses the base image.
+func DockerfileIsEmpty(data []byte) bool {
+	cont := false
+	for _, line := range strings.Split(string(data), "\n") {
+		t := strings.TrimSpace(line)
+		wasCont := cont
+		cont = strings.HasSuffix(t, "\\")
+		if wasCont || t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		m := dockerInstr.FindStringSubmatch(t)
+		if m == nil {
+			return false
+		}
+		switch strings.ToUpper(m[1]) {
+		case "ARG", "FROM":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// usesBase reports whether the Dockerfile builds on ${OC_BASE}.
+func usesBase(data []byte) bool {
+	s := string(data)
+	return strings.Contains(s, "${OC_BASE}") || strings.Contains(s, "$OC_BASE")
+}
+
+// ProjectImageTag is the tag of a project image: project key plus a hash of
+// build context, base image ID and the generated final stage.
+func ProjectImageTag(key, ctxHash, baseID string) string {
+	sum := sha256.Sum256([]byte(ctxHash + "\x00" + baseID + "\x00" + finalStageVersion))
+	return ProjectImageRepo + ":" + key + "-" + hex.EncodeToString(sum[:])[:12]
+}
+
+// finalDockerfile is the generated stage on top of the project's image.
+func finalDockerfile(base, stage string) string {
+	return `FROM ` + base + ` AS oc-base
+FROM ` + stage + `
+USER root
+RUN rm -rf /etc/opencode && mkdir -p /home/dev && chown -R 1000:1000 /home/dev && chmod 1777 /home/dev
+COPY --from=oc-base /etc/opencode /etc/opencode
+COPY --from=oc-base /usr/local/bin/opencode /usr/local/bin/oc-entrypoint /usr/local/bin/
+COPY --from=oc-base /usr/bin/tini /usr/bin/tini
+COPY --from=oc-base /etc/gitconfig /etc/gitconfig
+WORKDIR /home/dev
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]
+CMD ["opencode", "--standalone"]
+`
+}
+
+// contextTar packs the files as a docker build context.
+func contextTar(files []ContextFile) ([]byte, error) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	dirs := map[string]bool{}
+	for _, f := range files {
+		for d := path.Dir(f.Path); d != "." && !dirs[d]; d = path.Dir(d) {
+			dirs[d] = true
+		}
+	}
+	var dl []string
+	for d := range dirs {
+		dl = append(dl, d)
+	}
+	sort.Strings(dl) // parents before children
+	for _, d := range dl {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d + "/", Mode: 0o755}); err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range files {
+		mode := int64(0o644)
+		if f.Exec {
+			mode = 0o755
+		}
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: f.Path, Mode: mode, Size: int64(len(f.Data))}); err != nil {
+			return nil, err
+		}
+		if _, err := tw.Write(f.Data); err != nil {
+			return nil, err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// Approvals ---------------------------------------------------------------------
+
+type projectApproval struct {
+	Project  string        `json:"project"`
+	Hash     string        `json:"hash"`
+	Approved time.Time     `json:"approved"`
+	Files    []ContextFile `json:"files"`
+}
+
+func approvalPath(dataDir, key string) string {
+	return filepath.Join(dataDir, "project-images", key+".json")
+}
+
+func loadApproval(dataDir, key string) *projectApproval {
+	data, err := os.ReadFile(approvalPath(dataDir, key))
+	if err != nil {
+		return nil
+	}
+	var ap projectApproval
+	if json.Unmarshal(data, &ap) != nil {
+		return nil
+	}
+	return &ap
+}
+
+func saveApproval(dataDir, key, project string, pc *ProjectContext, now time.Time) error {
+	p := approvalPath(dataDir, key)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(projectApproval{Project: project, Hash: pc.Hash, Approved: now, Files: pc.Files})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, data, 0o600)
+}
+
+// DescribeChanges shows what changed in the build context since the last
+// approved version (old nil = never approved: every file in full).
+func DescribeChanges(old []ContextFile, cur []ContextFile) string {
+	om := map[string]ContextFile{}
+	for _, f := range old {
+		om[f.Path] = f
+	}
+	var b strings.Builder
+	seen := map[string]bool{}
+	for _, f := range cur {
+		seen[f.Path] = true
+		o, had := om[f.Path]
+		switch {
+		case !had:
+			fmt.Fprintf(&b, "+++ %s (new)\n", f.Path)
+			writeContent(&b, f.Data, "+ ")
+		case !bytes.Equal(o.Data, f.Data):
+			fmt.Fprintf(&b, "*** %s (changed)\n", f.Path)
+			if isText(o.Data) && isText(f.Data) {
+				for _, l := range LineDiff(splitLines(o.Data), splitLines(f.Data), 2) {
+					b.WriteString(l + "\n")
+				}
+			} else {
+				fmt.Fprintf(&b, "  (binary, %d -> %d bytes)\n", len(o.Data), len(f.Data))
+			}
+		case o.Exec != f.Exec:
+			fmt.Fprintf(&b, "*** %s (executable: %t)\n", f.Path, f.Exec)
+		}
+	}
+	for _, o := range old {
+		if !seen[o.Path] {
+			fmt.Fprintf(&b, "--- %s (removed)\n", o.Path)
+		}
+	}
+	return b.String()
+}
+
+const maxShownLines = 200
+
+func writeContent(b *strings.Builder, data []byte, prefix string) {
+	if !isText(data) {
+		fmt.Fprintf(b, "  (binary, %d bytes)\n", len(data))
+		return
+	}
+	lines := splitLines(data)
+	for i, l := range lines {
+		if i == maxShownLines {
+			fmt.Fprintf(b, "  ... %d more lines\n", len(lines)-i)
+			break
+		}
+		b.WriteString(prefix + l + "\n")
+	}
+}
+
+func isText(data []byte) bool {
+	return !bytes.ContainsRune(data, 0)
+}
+
+func splitLines(data []byte) []string {
+	s := strings.TrimSuffix(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+// LineDiff is a small LCS line diff: changed lines with "- " / "+ ",
+// ctx unchanged lines around them with "  ", gaps as "  ...".
+func LineDiff(a, b []string, ctx int) []string {
+	if len(a)*len(b) > 4_000_000 {
+		return []string{fmt.Sprintf("  (too large to diff: %d -> %d lines)", len(a), len(b))}
+	}
+	// lcs[i][j] = LCS length of a[i:], b[j:]
+	lcs := make([][]int, len(a)+1)
+	for i := range lcs {
+		lcs[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+	type op struct {
+		kind byte // ' ', '-', '+'
+		text string
+	}
+	var ops []op
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			ops = append(ops, op{' ', a[i]})
+			i, j = i+1, j+1
+		case j < len(b) && (i == len(a) || lcs[i][j+1] > lcs[i+1][j]):
+			ops = append(ops, op{'+', b[j]})
+			j++
+		default:
+			ops = append(ops, op{'-', a[i]})
+			i++
+		}
+	}
+	keep := make([]bool, len(ops))
+	for k, o := range ops {
+		if o.kind != ' ' {
+			for m := max(0, k-ctx); m <= min(len(ops)-1, k+ctx); m++ {
+				keep[m] = true
+			}
+		}
+	}
+	var out []string
+	gap := false
+	for k, o := range ops {
+		if !keep[k] {
+			gap = true
+			continue
+		}
+		if gap {
+			out = append(out, "  ...")
+		}
+		gap = false
+		out = append(out, string(o.kind)+" "+o.text)
+	}
+	if gap && len(out) > 0 {
+		out = append(out, "  ...")
+	}
+	return out
+}
+
+// App ------------------------------------------------------------------------------
+
+// projectImage returns the image for a session in root: the project image
+// (built if needed, after the user approved a new version) or base.
+// force rebuilds without cache (`oc build --project`).
+func (a *App) projectImage(d *Docker, root, base string, force bool) (string, error) {
+	pc, err := LoadProjectContext(root)
+	if err != nil || pc == nil {
+		return base, err
+	}
+	df := filepath.Join(root, ProjectDir, "Dockerfile")
+	if DockerfileIsEmpty(pc.Dockerfile()) {
+		a.info("warning: %s has no build steps yet – using %s", df, base)
+		return base, nil
+	}
+	if !usesBase(pc.Dockerfile()) {
+		a.info("warning: %s does not build on ${OC_BASE} – the image may lack what the sandbox needs", df)
+	}
+	baseID, err := d.Output(false, "image", "inspect", "-f", "{{.Id}}", base)
+	if err != nil {
+		return "", fmt.Errorf("base image %s: %w", base, err)
+	}
+	key := HomeKey(root)
+	tag := ProjectImageTag(key, pc.Hash, strings.TrimSpace(baseID))
+	if !force && d.Exists("image", tag) {
+		return tag, nil
+	}
+	if ap := loadApproval(a.S.DataDir, key); ap == nil || ap.Hash != pc.Hash {
+		var old []ContextFile
+		if ap != nil {
+			old = ap.Files
+		}
+		ok, err := a.confirmProjectImage(df, DescribeChanges(old, pc.Files))
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", errors.New("project image not approved – nothing started")
+		}
+		if err := saveApproval(a.S.DataDir, key, root, pc, time.Now()); err != nil {
+			return "", err
+		}
+	}
+	a.info("building project image %s", tag)
+	stage := tag + "-stage"
+	ctxTar, err := contextTar(pc.Files)
+	if err != nil {
+		return "", err
+	}
+	args := []string{"build", "--build-arg", "OC_BASE=" + base, "-t", stage}
+	if force {
+		args = append(args, "--no-cache")
+	}
+	if err := d.RunInput(bytes.NewReader(ctxTar), append(args, "-")...); err != nil {
+		return "", err
+	}
+	defer func() { _ = d.Quiet("rmi", stage) }()
+	finalTar, err := contextTar([]ContextFile{{Path: "Dockerfile", Data: []byte(finalDockerfile(base, stage))}})
+	if err != nil {
+		return "", err
+	}
+	// quiet: only the output of the project's own build is of interest
+	if out, err := d.OutputInput(bytes.NewReader(finalTar), "build",
+		"--label", ProjectImageLabel+"="+key, "-t", tag, "-"); err != nil {
+		return "", wrapOut(err, out)
+	}
+	a.removeOldProjectImages(d, key, tag)
+	return tag, nil
+}
+
+// confirmProjectImage shows the changes and asks in the terminal.
+func (a *App) confirmProjectImage(df, changes string) (bool, error) {
+	if !isTerminal(os.Stdin) {
+		return false, fmt.Errorf("%s is new or changed and needs your approval – run 'oc build --project' in a terminal", df)
+	}
+	fmt.Fprintf(a.Stderr, "oc: %s is new or changed since you last approved it:\n\n%s\n", df, changes)
+	fmt.Fprintf(a.Stderr, "oc: the build runs on your Docker engine with full network access (not through the allowlist).\nBuild this image? [y/N] ")
+	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
+	return isYes(strings.TrimSpace(line)), nil
+}
+
+func (a *App) stdin() io.Reader {
+	if a.Stdin != nil {
+		return a.Stdin
+	}
+	return os.Stdin
+}
+
+// removeOldProjectImages drops the other tags of the project (best effort:
+// an image a running session uses stays).
+func (a *App) removeOldProjectImages(d *Docker, key, keep string) {
+	out, err := d.Output(false, "image", "ls", "--filter", "label="+ProjectImageLabel+"="+key,
+		"--format", "{{.Repository}}:{{.Tag}}")
+	if err != nil {
+		return
+	}
+	for _, img := range strings.Fields(out) {
+		if img != keep && strings.HasPrefix(img, ProjectImageRepo+":") {
+			_ = d.Quiet("rmi", img)
+		}
+	}
+}
+
+// ProjectMounts mounts .sandbox read-only when it lies inside the mounted
+// directory, so the agent cannot change what the host builds next time.
+func ProjectMounts(wd, root string) []string {
+	dir := filepath.Join(root, ProjectDir)
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil
+	}
+	if rel, err := filepath.Rel(wd, dir); err != nil || strings.HasPrefix(rel, "..") {
+		return nil
+	}
+	return []string{"-v", dir + ":" + ContainerPath(dir) + ":ro"}
+}
+
+// Project runs `oc project [init [variant]]`.
+func (a *App) Project(args []string) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	root := ProjectRoot(cwd, ExecGit)
+	if len(args) == 0 {
+		return a.projectStatus(root)
+	}
+	if args[0] != "init" || len(args) > 2 {
+		return errors.New("usage: oc project [init [variant]]")
+	}
+	variant := ""
+	if len(args) == 2 {
+		variant = args[1]
+		if !validVariant(variant) {
+			return fmt.Errorf("unknown variant %q (one of: %s)", variant, strings.Join(Variants, " "))
+		}
+	}
+	return a.projectInit(root, variant)
+}
+
+func (a *App) projectInit(root, variant string) error {
+	dir := filepath.Join(root, ProjectDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	files := []struct {
+		name string
+		data []byte
+	}{
+		{"Dockerfile", templates.ProjectDockerfile},
+		{projectConfigName, bytes.ReplaceAll(templates.ProjectConfig, []byte("__VARIANT__"), []byte(variant))},
+	}
+	for _, f := range files {
+		p := filepath.Join(dir, f.name)
+		if fileExists(p) {
+			a.info("exists, unchanged: %s", p)
+			continue
+		}
+		if err := os.WriteFile(p, f.data, 0o644); err != nil {
+			return err
+		}
+		a.info("created %s", p)
+	}
+	a.info("add build steps to the Dockerfile; oc builds it on the next start (after asking you)")
+	return nil
+}
+
+func (a *App) projectStatus(root string) error {
+	line := func(k, v string) { fmt.Fprintf(a.Stdout, "%-16s%s\n", k, v) }
+	line("project:", root)
+	variant, err := PickVariant(a.S, root)
+	if err != nil {
+		return err
+	}
+	line("variant:", variant)
+	base := a.S.ImageMain(variant)
+	pc, err := LoadProjectContext(root)
+	switch {
+	case err != nil:
+		line("image:", "error: "+err.Error())
+		return nil
+	case pc == nil:
+		line("image:", base+" (no "+filepath.Join(ProjectDir, "Dockerfile")+"; create one with 'oc project init')")
+		return nil
+	case DockerfileIsEmpty(pc.Dockerfile()):
+		line("image:", base+" (Dockerfile has no build steps yet)")
+		return nil
+	}
+	key := HomeKey(root)
+	if ap := loadApproval(a.S.DataDir, key); ap != nil && ap.Hash == pc.Hash {
+		line("approved:", "yes ("+ap.Approved.Local().Format("2006-01-02 15:04")+")")
+	} else {
+		line("approved:", "no – oc shows the changes and asks on the next start")
+	}
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	baseID, err := d.Output(false, "image", "inspect", "-f", "{{.Id}}", base)
+	if err != nil {
+		line("image:", "base image "+base+" missing (oc pull / oc build)")
+		return nil
+	}
+	tag := ProjectImageTag(key, pc.Hash, strings.TrimSpace(baseID))
+	if d.Exists("image", tag) {
+		line("image:", tag+" (built)")
+	} else {
+		line("image:", tag+" (not built yet – built on the next start)")
+	}
+	return nil
+}

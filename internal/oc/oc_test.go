@@ -81,8 +81,8 @@ func TestPickVariant(t *testing.T) {
 	if v, _ := PickVariant(s, root); v != "full" {
 		t.Errorf("default = %s", v)
 	}
-	os.MkdirAll(filepath.Join(root, ".opencode"), 0o755)
-	os.WriteFile(filepath.Join(root, ".opencode", "sandbox"), []byte("# x\nvariant = java\n"), 0o644)
+	os.MkdirAll(filepath.Join(root, ".sandbox"), 0o755)
+	os.WriteFile(ProjectConfigPath(root), []byte("# x\nvariant = java\n"), 0o644)
 	if v, _ := PickVariant(s, root); v != "java" {
 		t.Errorf("project file = %s", v)
 	}
@@ -91,7 +91,7 @@ func TestPickVariant(t *testing.T) {
 		t.Errorf("OC_VARIANT should win, got %s", v)
 	}
 	s.Variant = ""
-	os.WriteFile(filepath.Join(root, ".opencode", "sandbox"), []byte("variant=evil:latest\n"), 0o644)
+	os.WriteFile(ProjectConfigPath(root), []byte("variant=evil:latest\n"), 0o644)
 	if _, err := PickVariant(s, root); err == nil {
 		t.Error("project file must not pick arbitrary images")
 	}

@@ -28,6 +28,7 @@ var (
 // App holds what all commands need.
 type App struct {
 	S      *Settings
+	Stdin  io.Reader // nil = os.Stdin
 	Stdout io.Writer
 	Stderr io.Writer
 	docker *Docker
@@ -104,6 +105,8 @@ func (a *App) Main(args []string) error {
 		return a.Approvals()
 	case "homes":
 		return a.Homes(rest)
+	case "project":
+		return a.Project(rest)
 	case "build":
 		return a.Build(rest)
 	case "pull":
@@ -154,24 +157,24 @@ func (a *App) Run(shell bool, args []string) error {
 	if warning != "" {
 		a.info("warning: %s", warning)
 	}
-	variant, err := PickVariant(a.S, ProjectRoot(cwd, ExecGit))
+	root := ProjectRoot(cwd, ExecGit)
+	variant, err := PickVariant(a.S, root)
 	if err != nil {
 		return err
 	}
-	image := a.S.ImageMain(variant)
-	if !d.Exists("image", image) {
-		if a.S.Registry == "" {
-			return fmt.Errorf("image %s missing – run 'oc build %s'", image, variant)
-		}
-		if err := d.Run("pull", image); err != nil {
-			return err
-		}
+	base, err := a.baseImage(d, variant)
+	if err != nil {
+		return err
+	}
+	image, err := a.projectImage(d, root, base, false)
+	if err != nil {
+		return err
 	}
 	if err := a.Up(); err != nil {
 		return err
 	}
 
-	homeDir, err := a.sandboxHome(d, ProjectRoot(cwd, ExecGit))
+	homeDir, err := a.sandboxHome(d, root)
 	if err != nil {
 		return err
 	}
@@ -193,7 +196,7 @@ func (a *App) Run(shell bool, args []string) error {
 		Term:       envDefault("TERM", "xterm-256color"),
 		ColorTerm:  envDefault("COLORTERM", "truecolor"),
 		TTY:        isTerminal(os.Stdin) && isTerminal(os.Stdout),
-		Protect:    GitProtectMounts(cwd, ExecGit),
+		Protect:    append(GitProtectMounts(cwd, ExecGit), ProjectMounts(cwd, root)...),
 		Extra:      a.S.DockerArgs,
 		Command:    ContainerCommand(shell, args),
 	}
@@ -237,6 +240,19 @@ func (a *App) Run(shell bool, args []string) error {
 		return ExitCode(code)
 	}
 	return nil
+}
+
+// baseImage makes sure the sandbox image of a variant exists (pulls it
+// when a registry is set).
+func (a *App) baseImage(d *Docker, variant string) (string, error) {
+	image := a.S.ImageMain(variant)
+	if d.Exists("image", image) {
+		return image, nil
+	}
+	if a.S.Registry == "" {
+		return "", fmt.Errorf("image %s missing – run 'oc build %s'", image, variant)
+	}
+	return image, d.Run("pull", image)
 }
 
 // Open runs OpenCode in dir (the Explorer context menu calls
@@ -498,11 +514,18 @@ func (a *App) findRepo() (string, error) {
 	return "", errors.New("repo checkout not found – set OC_REPO or run oc build inside the repo")
 }
 
-// Build builds proxy, fetcher and the given variants from the repo.
+// Build builds proxy, fetcher and the given variants from the repo, or
+// with --project the image of the current project (always, without cache).
 func (a *App) Build(variants []string) error {
 	d, err := a.dockerCLI()
 	if err != nil {
 		return err
+	}
+	if len(variants) > 0 && variants[0] == "--project" {
+		if len(variants) > 1 {
+			return errors.New("usage: oc build --project")
+		}
+		return a.buildProject(d)
 	}
 	repo, err := a.findRepo()
 	if err != nil {
@@ -561,6 +584,33 @@ func (a *App) Build(variants []string) error {
 		}
 	}
 	a.info("built. Restart infra with: oc down && oc up")
+	return nil
+}
+
+func (a *App) buildProject(d *Docker) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	root := ProjectRoot(cwd, ExecGit)
+	if pc, err := LoadProjectContext(root); err != nil {
+		return err
+	} else if pc == nil {
+		return fmt.Errorf("no %s – create one with 'oc project init'", filepath.Join(root, ProjectDir, "Dockerfile"))
+	}
+	variant, err := PickVariant(a.S, root)
+	if err != nil {
+		return err
+	}
+	base, err := a.baseImage(d, variant)
+	if err != nil {
+		return err
+	}
+	image, err := a.projectImage(d, root, base, true)
+	if err != nil {
+		return err
+	}
+	a.info("project image: %s", image)
 	return nil
 }
 
@@ -795,13 +845,16 @@ func (a *App) usage() {
                             (Windows: also install oc.exe, PATH, Explorer menu)
   oc uninstall              Windows: remove PATH entry and Explorer menu
   oc build [variant...]     build images locally from the repo checkout
+  oc build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
+  oc project                show variant and image of this project
+  oc project init [variant] create .sandbox/ with Dockerfile and config templates
   oc pull [variant]         pull images from OC_REGISTRY
   oc homes [rm <name|dir>]  list the project homes (/home/dev of each project), remove one
   oc up | down | status     manage proxy + fetcher containers
   oc doctor                 check sandbox network isolation
   oc version                version of this wrapper
 
-Variants: %s (default: %s; per project via .opencode/sandbox
+Variants: %s (default: %s; per project via .sandbox/config
 containing "variant=java", or OC_VARIANT=... oc)
 `, Version, a.S.ConfigDir, strings.Join(Variants, " "), a.S.DefaultVariant)
 }
