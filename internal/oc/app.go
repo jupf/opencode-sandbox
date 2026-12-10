@@ -173,11 +173,9 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 
-	homeDir := filepath.Join(a.S.DataDir, "home")
-	for _, sub := range []string{".config/opencode", ".local/share", ".cache"} {
-		if err := os.MkdirAll(filepath.Join(homeDir, sub), 0o755); err != nil {
-			return err
-		}
+	homeDir, err := sandboxHome(a.S.DataDir)
+	if err != nil {
+		return err
 	}
 	userConfig := filepath.Join(a.S.ConfigDir, "opencode.jsonc")
 	if _, err := os.Stat(userConfig); err != nil {
@@ -632,10 +630,8 @@ func (a *App) Pull(variant string) error {
 // overwrites). Part of `oc setup` on every platform.
 func (a *App) createConfig() error {
 	allow := filepath.Join(a.S.ConfigDir, "allowlist.d")
-	for _, dir := range []string{allow, filepath.Join(a.S.DataDir, "home")} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+	if err := os.MkdirAll(allow, 0o755); err != nil {
+		return err
 	}
 	files := []struct {
 		name string

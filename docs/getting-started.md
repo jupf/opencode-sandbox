@@ -80,12 +80,12 @@ Installation:
 
 **Update:** neue `oc-windows-*.exe` herunterladen und wieder `setup` ausführen. Das ersetzt `oc.exe` auch dann, wenn gerade eine Session läuft. Images aktualisiert `oc pull`.
 
-**Deinstallation:** `oc uninstall` entfernt Kontextmenü und PATH-Eintrag. Den Ordner `%LOCALAPPDATA%\Programs\opencode-sandbox` löscht man danach von Hand, ein laufendes Programm kann sich nicht selbst löschen. Config und Daten bleiben liegen.
+**Deinstallation:** `oc uninstall` entfernt Kontextmenü und PATH-Eintrag. Den Ordner `%LOCALAPPDATA%\Programs\opencode-sandbox` löscht man danach von Hand, ein laufendes Programm kann sich nicht selbst löschen. Config, Daten und das Volume `opencode-sandbox-home` bleiben liegen.
 
 Unterschiede zu Linux/WSL:
 
 - **Pfade:** `C:\Users\me\proj` heißt im Container `/c/Users/me/proj`. `oc` verweigert Laufwerkswurzeln, das Benutzerprofil selbst, `AppData`, `.ssh` und Co., die Systemordner und Netzwerkpfade.
-- **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Sandbox-Home und Daten unter `%LOCALAPPDATA%\opencode-sandbox\`.
+- **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Daten unter `%LOCALAPPDATA%\opencode-sandbox\`. Das **Sandbox-Home** (OpenCode-Sitzungen und -Datenbank, Caches) liegt im Docker-Volume `opencode-sandbox-home`, nicht in einem Windows-Ordner: Über die Dateifreigabe von Docker Desktop funktioniert das Locking von SQLite nicht, und mehrere gleichzeitige Sessions haben die Datenbank zerstört („database disk image is malformed“). Ansehen geht mit `oc shell`, zurücksetzen mit `docker volume rm opencode-sandbox-home` (alle Sessions beendet).
 - **Freigabe-Dialog:** ein Windows-Meldungsfenster mit „Ja“ (erlauben) und „Nein“ (ablehnen), „Nein“ ist Standard. Es öffnet sich mittig, `OC_DIALOG_POSITION` hat keine Wirkung. Siehe [Konzept](konzept.md#windows).
 - **Performance:** Ordner unter `C:\` sind im Container langsamer als ein Linux-Dateisystem, spürbar bei `npm install` oder großen Builds.
 - **Projekte in einer WSL-Distribution** (`\\wsl.localhost\Ubuntu\home\…`, z.B. per Kontextmenü im Explorer): Docker Desktop kann solche Ordner von Windows aus nicht mounten. `oc.exe` startet die Session deshalb über `wsl.exe -d <Distro> --exec docker …` mit dem Linux-Pfad. Voraussetzung: In Docker Desktop ist unter Settings → Resources → **WSL integration** diese Distribution eingeschaltet. In der Distribution braucht es kein eigenes `oc`. Solche Projekte sind im Container deutlich schneller als Ordner unter `C:\`, und der Pfad im Container ist derselbe wie mit der Linux-Version.

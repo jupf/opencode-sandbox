@@ -165,7 +165,9 @@ func samePathEntry(a, b string) bool {
 // mounts ("<host>:<container>:ro", the host part has no colon there).
 func TranslateForWSL(o *RunOptions) {
 	o.HostDir = WSLHostPath(o.HostDir)
-	o.HomeDir = WSLHostPath(o.HomeDir)
+	if strings.ContainsAny(o.HomeDir, `/\`) { // not a volume name
+		o.HomeDir = WSLHostPath(o.HomeDir)
+	}
 	o.UserConfig = WSLHostPath(o.UserConfig)
 	if o.EnvFile != "" {
 		o.EnvFile = WSLHostPath(o.EnvFile)

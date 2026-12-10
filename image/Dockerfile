@@ -113,8 +113,13 @@ ENV HOME=/home/dev \
     NEXT_TELEMETRY_DISABLED=1 \
     GRADLE_USER_HOME=/home/dev/.gradle
 
-# HOME is replaced by a bind mount at runtime; this is only the fallback.
-RUN mkdir -p /home/dev /workspace && chmod 1777 /home/dev /workspace
+# HOME is replaced at runtime: a bind mount on Linux, the docker volume
+# opencode-sandbox-home on Windows. A new volume is filled from here, so the
+# dirs the sandbox user writes to exist and are writable (the opencode.jsonc
+# mount below .config/opencode would otherwise create it owned by root).
+RUN mkdir -p /home/dev/.config/opencode /home/dev/.local/share /home/dev/.cache /workspace \
+    && chmod 1777 /home/dev /home/dev/.config /home/dev/.config/opencode /home/dev/.local \
+       /home/dev/.local/share /home/dev/.cache /workspace
 
 WORKDIR /workspace
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]
