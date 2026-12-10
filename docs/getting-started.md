@@ -14,7 +14,7 @@ Voraussetzungen:
 |---|---|---|
 | Docker | Pflicht. Docker Engine unter Linux, oder Docker Desktop mit aktivierter WSL-Integration und dann **in der WSL** | – |
 | `curl` | Pflicht für den Installer | `sudo apt install curl` |
-| `zenity` | Empfohlen: Freigabe-Dialog für `research_fetch`/`research_search`. Ohne zenity gibt man mit `oc approvals` in einem zweiten Terminal frei | `sudo apt install zenity` |
+| `zenity` | Empfohlen: Freigabe-Dialog für die Web-Tools (Abruf und Websuche). Ohne zenity gibt man mit `oc approvals` in einem zweiten Terminal frei | `sudo apt install zenity` |
 | `xdotool` | Optional: Der Dialog öffnet sich dort, wo man ihn zuletzt hingeschoben hat | `sudo apt install xdotool` |
 | WSLg | Unter WSL für den Dialog. Bei WSL2 unter Windows 11 bzw. mit dem Store-WSL standardmäßig dabei, Test: `echo $WAYLAND_DISPLAY` | `wsl --update` |
 | Go ≥ 1.25 | Nur zum Bauen aus dem Repo, sonst geht es auch per Docker (`make docker-build`) | – |
@@ -103,7 +103,7 @@ Unterschiede zu Linux/WSL:
 
 Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). `oc setup` (ruft auch der Installer auf) legt fehlende Dateien aus Vorlagen an und überschreibt nichts. Für eine frische Datei die alte umbenennen und `oc setup` erneut ausführen.
 
-- `env`: `OC_LLM_API_KEY` und optional `TAVILY_API_KEY` für die Websuche. Der Tavily-Key landet nur im Fetcher-Container, nicht in der Sandbox. Nach einer Änderung `oc down && oc up`.
+- `env`: `OC_LLM_API_KEY` und optional der API-Key des Suchanbieters für `research_search` (derzeit `TAVILY_API_KEY`). Der Such-Key landet nur im Fetcher-Container, nicht in der Sandbox. Nach einer Änderung `oc down && oc up`.
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OC_*` haben Vorrang). Die wichtigsten Schlüssel:
   - `OC_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
   - `OC_MEMORY`, `OC_CPUS`: Ressourcen der Sandbox
@@ -130,7 +130,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc blocked [2h]` | Welche Hosts (mit Port und letztem Zeitpunkt) hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
 | `oc allowlist` | effektive Allowlist anzeigen |
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
-| `oc approvals` | `research_fetch`/`research_search` in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
+| `oc approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
 | `oc approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
 | `oc homes` / `oc homes rm <name\|ordner>` | Die Homes der Projekte auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen |
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
