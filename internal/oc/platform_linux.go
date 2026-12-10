@@ -51,6 +51,17 @@ func xdgDir(lookup func(string) (string, bool), env, fallback string) string {
 func ContainerPath(host string) string { return host }
 
 // checkWorkdir refuses directories that must never be mounted (see CheckWorkdir).
+// sandboxHome creates the persistent sandbox home (bind-mounted to /home/dev).
+func sandboxHome(dataDir string) (string, error) {
+	home := filepath.Join(dataDir, "home")
+	for _, sub := range []string{".config/opencode", ".local/share", ".cache"} {
+		if err := os.MkdirAll(filepath.Join(home, sub), 0o755); err != nil {
+			return "", err
+		}
+	}
+	return home, nil
+}
+
 func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
 
 // sandboxDocker: the session container is started with this docker CLI.

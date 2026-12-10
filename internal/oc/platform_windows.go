@@ -52,6 +52,15 @@ func winDir(lookup func(string) (string, bool), env string, fallback func() (str
 // ContainerPath maps C:\Users\me\proj to /c/Users/me/proj.
 func ContainerPath(host string) string { return WindowsContainerPath(host) }
 
+// HomeVolume is the docker volume that holds the sandbox home on Windows.
+// A bind mount of %LOCALAPPDATA% goes through Docker Desktop's file sharing,
+// where SQLite locking does not work: OpenCode's database got corrupted
+// ("database disk image is malformed") with sessions running side by side.
+// A volume lives in the ext4 of the Docker VM.
+const HomeVolume = "opencode-sandbox-home"
+
+func sandboxHome(string) (string, error) { return HomeVolume, nil }
+
 func checkWorkdir(dir, home string) (string, error) {
 	return "", CheckWorkdirWindows(dir, WindowsDirs{Home: home, System: []string{
 		os.Getenv("SystemRoot"), os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramData"),

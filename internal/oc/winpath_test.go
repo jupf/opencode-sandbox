@@ -131,6 +131,12 @@ func TestTranslateForWSL(t *testing.T) {
 	if !reflect.DeepEqual(o, want) {
 		t.Errorf("got  %+v\nwant %+v", o, want)
 	}
+	// a docker volume as home stays a volume name
+	v := RunOptions{HostDir: `\\wsl.localhost\Ubuntu\p`, HomeDir: "opencode-sandbox-home"}
+	TranslateForWSL(&v)
+	if v.HomeDir != "opencode-sandbox-home" {
+		t.Errorf("volume home translated to %q", v.HomeDir)
+	}
 	// the project keeps its Linux path inside the container
 	if args := strings.Join(BuildRunArgs(o), " "); !strings.Contains(args, "-v /home/me/proj:/home/me/proj -w /home/me/proj") {
 		t.Errorf("project mount wrong: %s", args)

@@ -153,7 +153,7 @@ type RunOptions struct {
 	Name       string
 	Image      string
 	HostDir    string // project directory on the host
-	HomeDir    string // persistent sandbox home on the host
+	HomeDir    string // persistent sandbox home: host dir or docker volume name
 	UserConfig string // ~/.config/opencode-sandbox/opencode.jsonc
 	EnvFile    string // optional
 	GitConfig  string // optional ~/.gitconfig
