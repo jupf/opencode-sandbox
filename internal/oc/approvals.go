@@ -270,10 +270,9 @@ func isYes(s string) bool {
 // the URL comes from the sandbox and must not be interpreted as Pango markup.
 // No timeout: the question stays until answered or withdrawn by the fetcher.
 func ZenityArgs(req ApprovalRequest) []string {
-	text := Describe(req) + "\n\nAllow this one request?\nThe agent waits until you answer."
 	return []string{"--question", "--no-markup", "--title", "oc: allow web access?",
-		"--text", text, "--ok-label", "Allow", "--cancel-label", "Deny",
-		"--default-cancel", "--width", "640"}
+		"--text", dialogText(req), "--ok-label", "Allow", "--cancel-label", "Deny",
+		"--default-cancel", "--width", "720"}
 }
 
 // Describe is the question shown to the human (dialog and terminal).
@@ -284,6 +283,74 @@ func Describe(req ApprovalRequest) string {
 	}
 	return fmt.Sprintf("The agent wants to read a web page (research_fetch):\n\n"+
 		"Project:  %s\nHost:     %s\nURL:      %s", req.Project, req.Host, req.URL)
+}
+
+// dialogText lays the question out for a GUI dialog: every value on its own
+// lines below its label, long unbroken values (URLs, paths) hard-wrapped –
+// GTK only wraps at spaces and would otherwise widen the window to the
+// length of the URL.
+func dialogText(req ApprovalRequest) string {
+	type field struct{ label, value string }
+	head := "The agent wants to read a web page (research_fetch)."
+	fields := []field{{"Project", req.Project}, {"Host", req.Host}, {"URL", req.URL}}
+	if req.IsSearch() {
+		head = "The agent wants to search the web (research_search)."
+		fields = []field{{"Project", req.Project}, {"Search", req.Query}, {"Sent to", req.Host}}
+	}
+	var b strings.Builder
+	b.WriteString(head + "\n")
+	for _, f := range fields {
+		b.WriteString("\n" + f.label + ":\n")
+		for _, l := range hardWrap(f.value, dialogWrap) {
+			b.WriteString("    " + l + "\n")
+		}
+	}
+	b.WriteString("\nAllow this one request? The agent waits until you answer.")
+	return b.String()
+}
+
+const dialogWrap = 72
+
+// hardWrap breaks s into lines of at most n runes, at spaces where possible
+// and inside overlong words (URLs, paths) where not – there preferably after
+// a separator such as "/".
+func hardWrap(s string, n int) []string {
+	var lines []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			lines = append(lines, string(cur))
+			cur = cur[:0]
+		}
+	}
+	for _, w := range strings.Fields(s) {
+		r := []rune(w)
+		if len(cur) > 0 && len(cur)+1+len(r) > n {
+			flush()
+		}
+		if len(cur) > 0 {
+			cur = append(cur, ' ')
+		}
+		for len(cur)+len(r) > n {
+			k := n - len(cur)
+			// prefer breaking after a separator (paths, query strings)
+			for j := k; j > k/2; j-- {
+				if strings.ContainsRune("/-?&=._", r[j-1]) {
+					k = j
+					break
+				}
+			}
+			cur = append(cur, r[:k]...)
+			r = r[k:]
+			flush()
+		}
+		cur = append(cur, r...)
+	}
+	flush()
+	if len(lines) == 0 {
+		lines = []string{"-"}
+	}
+	return lines
 }
 
 // ExitCode is returned by commands that want oc to exit with a specific code

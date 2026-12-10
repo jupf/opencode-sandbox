@@ -106,8 +106,15 @@ func TestZenityArgs(t *testing.T) {
 			t.Errorf("missing %q in %q", want, args)
 		}
 	}
-	if !strings.Contains(joined, req.URL) || !strings.Contains(joined, "Project:  /home/u/my-app") {
-		t.Errorf("URL or project not shown: %q", args)
+	var dialog string
+	for i, a := range args {
+		if a == "--text" {
+			dialog = args[i+1]
+		}
+	}
+	if !strings.Contains(strings.ReplaceAll(strings.ReplaceAll(dialog, "\n", ""), "    ", ""), req.URL) ||
+		!strings.Contains(dialog, "Project:\n    /home/u/my-app") {
+		t.Errorf("URL or project not shown: %q", dialog)
 	}
 }
 
@@ -224,5 +231,34 @@ func TestDescribeSearch(t *testing.T) {
 		if !strings.Contains(d, want) {
 			t.Errorf("missing %q in %q", want, d)
 		}
+	}
+}
+
+func TestHardWrap(t *testing.T) {
+	long := "https://evil.example/c?d=" + strings.Repeat("A", 200)
+	lines := hardWrap(long, 72)
+	if strings.Join(lines, "") != long {
+		t.Errorf("content changed: %q", lines)
+	}
+	for _, l := range lines {
+		if len([]rune(l)) > 72 {
+			t.Errorf("line too long: %d", len(l))
+		}
+	}
+	words := hardWrap("spring boot configuration properties relaxed binding environment variables spring boot", 30)
+	for _, l := range words {
+		if len(l) > 30 || strings.HasPrefix(l, " ") || strings.HasSuffix(l, " ") {
+			t.Errorf("bad line %q", l)
+		}
+	}
+	if got := strings.Join(words, " "); got != "spring boot configuration properties relaxed binding environment variables spring boot" {
+		t.Errorf("words changed: %q", got)
+	}
+	path := hardWrap("/home/julian/projekte/kunde/monorepo/services/backend-api-gateway", 40)
+	if path[0] != "/home/julian/projekte/kunde/monorepo/" {
+		t.Errorf("path not broken after a slash: %q", path)
+	}
+	if got := hardWrap("", 10); len(got) != 1 {
+		t.Errorf("empty value: %q", got)
 	}
 }
