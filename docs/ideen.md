@@ -34,3 +34,21 @@ Ein Dev-Server in der Sandbox ist vom Host aus nicht erreichbar (siehe [Bekannte
 - **Code-Signatur:** `oc-windows-*.exe` in der CI mit dem Firmenzertifikat signieren (`signtool` bzw. `osslsigncode`). Das nimmt die SmartScreen-Warnung beim Download und senkt das Risiko, dass AV/EDR oder AppLocker/WDAC das unbekannte Programm blockieren.
 - **Icon und Versionsinfo** im Binary (eine `.syso`-Ressource), damit Kontextmenü und Taskleiste ein eigenes Symbol zeigen.
 - **Windows 11 Kurzmenü:** Ganz oben im neuen Kontextmenü erscheinen nur Einträge von Apps mit Paket-Identität (signiertes MSIX mit `IExplorerCommand`). Erst sinnvoll, wenn es ohnehin signiert wird.
+
+## Gerenderte Seiten (`research_render`)
+
+`research_fetch` holt nur das HTML. Seiten, die ihren Inhalt erst per JavaScript aufbauen, kommen deshalb leer oder fast leer zurück.
+
+- **Idee:** ein eigenes Tool `research_render`, das eine URL in einem headless Chromium (Playwright) lädt, das Rendern abwartet und den Text der fertigen Seite zurückgibt. Optional kommt ein Screenshot dazu, der hilft aber nur mit Modellen, die Bilder verstehen.
+- **Nicht ins Sandbox-Image:** Die Sandbox erreicht nur die Proxy-Allowlist. Ein Browser dort sähe also nur diese Seiten, und freier Netzzugang für die Sandbox würde auch `curl` öffnen.
+- **Keine fertigen Browser-Tools** (Playwright MCP, Puppeteer MCP, Browserless): Sie können klicken, tippen und Formulare abschicken. Ein abgeschicktes Formular ist ein POST, damit könnte der Agent Daten wegschicken.
+- **Aufbau:** Das Tool sitzt im Fetcher, fragt wie `research_fetch` vor dem Laden auf dem Host und ruft dann einen eigenen Renderer-Container auf. Dessen gesamter Verkehr geht über einen kleinen Filter-Proxy mit derselben IP-Prüfung wie der Fetcher.
+- **Sicherheit:**
+  - Freigabe vor dem Laden. Navigiert die Seite selbst auf einen anderen Host, wird erneut gefragt oder abgebrochen.
+  - Was die Seite nachlädt (Skripte, CDN, APIs), bestimmt die Seite, nicht der Agent. Daten des Agenten stecken nur in der freigegebenen URL, deshalb keine Einzelfreigabe pro Unteranfrage. Erlaubt ist trotzdem nur GET.
+  - Keine privaten IPs und keine Metadata-Endpoints, auch nicht aus dem JavaScript der Seite. Die Prüfung sitzt im Filter-Proxy, nicht nur in Playwright-Routen.
+  - Chromium ist große Angriffsfläche. Der Renderer läuft deshalb in einem eigenen Wegwerf-Container ohne Secrets (nicht im Fetcher mit dem Such-Key), ohne Docker-Socket, als Nicht-Root, mit Speicher- und Zeitlimit.
+  - Pro Aufruf ein frisches Profil: keine Cookies, keine Logins, keine Downloads, keine Extensions, kein `file:`, `chrome:` oder `data:`.
+  - Prompt Injection bleibt wie bei jedem Abruf, auch in Screenshots.
+- **Image:** Chromium bringt etwa 400 MB mit. Der Renderer bekommt deshalb ein eigenes, optionales Image.
+- **Aufwand:** Renderer-Container mit Playwright, Filter-Proxy, Tool und Freigabe im Fetcher, `oc`-Anbindung (Start, `oc doctor`), Tests.
