@@ -8,6 +8,7 @@
 #
 # Repository settings:
 #   Variables:  LLM_BASE_URL   e.g. https://llm.example.internal/v1 (required)
+#               LLM_PROVIDER_NAME  optional, provider name shown in OpenCode
 #               MODELS_JSONC   optional, content of image/opencode/models.jsonc
 #                              (multi-line; template models.example.jsonc)
 #               LLM_DEFAULT_MODEL  default model, a key of MODELS_JSONC (required with it)
@@ -90,6 +91,7 @@ jobs:
           build-args: |
             OPENCODE_VERSION=${{ env.OPENCODE_VERSION }}
             LLM_BASE_URL=${{ vars.LLM_BASE_URL }}
+            LLM_PROVIDER_NAME=${{ vars.LLM_PROVIDER_NAME || 'Self-hosted LLM' }}
             LLM_DEFAULT_MODEL=${{ vars.LLM_DEFAULT_MODEL }}
           tags: |
             ${{ steps.tags.outputs.prefix }}/opencode-sandbox:${{ matrix.variant }}

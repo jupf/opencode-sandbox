@@ -39,7 +39,7 @@ Was beim Bauen fest ins Image kommt, liegt im Repo, nicht in den User-Settings: 
 
 | Was | Wo |
 |---|---|
-| LLM-URL, Standardmodell | `build.conf` (Vorlage `build.conf.example`, git-ignored) bzw. CI-Variablen gleichen Namens |
+| LLM-URL, Provider-Name, Standardmodell | `build.conf` (Vorlage `build.conf.example`, git-ignored) bzw. CI-Variablen gleichen Namens |
 | Modelle (IDs, Limits, Capabilities, Varianten) | `image/opencode/models.jsonc` (Vorlage `models.example.jsonc`, git-ignored) bzw. CI-Variable/Secret |
 | Firmen-CA | `image/certs/*.crt` bzw. CI-Secret |
 | Allowlist des Teams | `proxy/allowlist.d/*.txt` |
@@ -48,9 +48,11 @@ Was beim Bauen fest ins Image kommt, liegt im Repo, nicht in den User-Settings: 
 
 ```
 LLM_BASE_URL=https://llm.example.internal/v1
+LLM_PROVIDER_NAME=Firma LLM
 LLM_DEFAULT_MODEL=coder
 ```
 
+- `LLM_PROVIDER_NAME`: Anzeigename des Providers in OpenCode (Modellauswahl, Statuszeile), Standard „Self-hosted LLM“. Ohne `" \ # &`. Die Provider-ID bleibt `selfhosted` (Modelle `selfhosted/<schlüssel>`, Policies).
 - `LLM_DEFAULT_MODEL`: ein Schlüssel aus `models.jsonc`. Fehlt er, nimmt `oc build` den ersten.
 - Ohne `build.conf` bleibt die Beispiel-URL, `oc build` warnt dann.
 

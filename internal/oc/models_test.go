@@ -174,3 +174,16 @@ func TestBuildConfExample(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestCheckProviderName(t *testing.T) {
+	for _, n := range []string{"", "Firma LLM", "LLM (intern) / v2", "Größe"} {
+		if err := checkProviderName(n); err != nil {
+			t.Errorf("%q: %v", n, err)
+		}
+	}
+	for _, n := range []string{`a"b`, `a\b`, "a#b", "a&b", "a\nb"} {
+		if err := checkProviderName(n); err == nil {
+			t.Errorf("%q should be refused", n)
+		}
+	}
+}

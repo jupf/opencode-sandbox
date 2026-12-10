@@ -11,5 +11,8 @@
 # Your self-hosted, OpenAI-compatible LLM endpoint (also: oc allow <host>)
 LLM_BASE_URL=https://llm.example.internal/v1
 
+# Name of that provider in OpenCode (model list, status line)
+#LLM_PROVIDER_NAME=Self-hosted LLM
+
 # Default model: a key of models.jsonc (default: the first one)
 #LLM_DEFAULT_MODEL=coder
