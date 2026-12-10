@@ -1,5 +1,5 @@
 // User/team OpenCode config for the sandbox.
-// Copied to ~/.config/opencode-sandbox/opencode.jsonc by `oc init` and mounted
+// Copied to ~/.config/opencode-sandbox/opencode.jsonc by `oc setup` and mounted
 // into the container as the global config (~/.config/opencode/opencode.jsonc).
 //
 // Provider, model, web search and the network-related rules are fixed in the

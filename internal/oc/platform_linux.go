@@ -66,14 +66,9 @@ const (
 	dockerDownHint    = "docker daemon not reachable"
 )
 
-// setupUsage is the help line for `oc setup` (Windows only).
-const setupUsage = ""
-
-// Setup is the Windows installer step; on Linux install.sh does the job.
-func (a *App) Setup() error {
-	a.info("'oc setup' is only needed on Windows – on Linux/WSL, install.sh installs and updates oc")
-	return nil
-}
+// Setup creates the missing config files. Installing the binary is the job
+// of install.sh, which calls `oc setup`.
+func (a *App) Setup() error { return a.createConfig() }
 
 // Uninstall explains how to remove oc on Linux.
 func (a *App) Uninstall() error {

@@ -27,7 +27,6 @@ type Settings struct {
 	CPUs           string // OC_CPUS
 	Pids           string // OC_PIDS
 	TmpSize        string // OC_TMP_SIZE
-	LLMBaseURL     string // OC_LLM_BASE_URL: deprecated, moved to build.conf (still read by oc build)
 	DockerArgs     []string
 	Fetch          bool // OC_FETCH (default 1): start the research fetcher
 	// OC_FETCH_TRUST_ALLOWLIST (default 1): research_fetch of a host on the
@@ -49,7 +48,6 @@ var settingKeys = map[string]func(*Settings, string){
 	"OC_CPUS":            func(s *Settings, v string) { s.CPUs = v },
 	"OC_PIDS":            func(s *Settings, v string) { s.Pids = v },
 	"OC_TMP_SIZE":        func(s *Settings, v string) { s.TmpSize = v },
-	"OC_LLM_BASE_URL":    func(s *Settings, v string) { s.LLMBaseURL = v },
 	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = strings.Fields(v) },
 	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
 	"OC_DIALOG_POSITION": func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },

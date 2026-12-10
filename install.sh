@@ -78,7 +78,7 @@ main() {
   "$dest" version >/dev/null || die "installed binary does not run: $dest"
   say "installed $("$dest" version) → $dest"
 
-  "$dest" init
+  "$dest" setup
 
   if [[ -n "$repo" ]]; then
     # lets `oc build` find this checkout although the binary was copied

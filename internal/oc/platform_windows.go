@@ -29,7 +29,6 @@ const pathsFoldCase = true
 const (
 	dockerMissingHint = "docker not found – install Docker Desktop, then open a new terminal"
 	dockerDownHint    = "Docker Desktop not reachable – is it running?"
-	setupUsage        = "  oc setup | uninstall      install oc.exe for this user (PATH, Explorer context menu)\n"
 )
 
 // %APPDATA%\opencode-sandbox (roams with the profile, small text files)

@@ -39,10 +39,9 @@ const pathsFoldCase = false
 const (
 	dockerMissingHint = "docker not found"
 	dockerDownHint    = "docker daemon not reachable"
-	setupUsage        = ""
 )
 
-func (a *App) Setup() error     { return errUnsupported }
+func (a *App) Setup() error     { return a.createConfig() }
 func (a *App) Uninstall() error { return errUnsupported }
 
 func startedByDoubleClick() bool { return false }
