@@ -34,4 +34,3 @@ Ein Dev-Server in der Sandbox ist vom Host aus nicht erreichbar (siehe [Bekannte
 - **Code-Signatur:** `oc-windows-*.exe` in der CI mit dem Firmenzertifikat signieren (`signtool` bzw. `osslsigncode`). Das nimmt die SmartScreen-Warnung beim Download und senkt das Risiko, dass AV/EDR oder AppLocker/WDAC das unbekannte Programm blockieren.
 - **Icon und Versionsinfo** im Binary (eine `.syso`-Ressource), damit Kontextmenü und Taskleiste ein eigenes Symbol zeigen.
 - **Windows 11 Kurzmenü:** Ganz oben im neuen Kontextmenü erscheinen nur Einträge von Apps mit Paket-Identität (signiertes MSIX mit `IExplorerCommand`). Erst sinnvoll, wenn es ohnehin signiert wird.
-- **Eigenes Dialogfenster** statt `MessageBoxW`: Farben und Schriftgrößen wie im zenity-Dialog unter Linux. Deutlich mehr Code.

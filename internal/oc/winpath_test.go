@@ -142,3 +142,19 @@ func TestTranslateForWSL(t *testing.T) {
 		t.Errorf("project mount wrong: %s", args)
 	}
 }
+
+func TestTaskDialogText(t *testing.T) {
+	ins, content, footer := TaskDialogText(ApprovalRequest{Kind: "fetch", Host: "pkg.go.dev", URL: "https://pkg.go.dev/time\u202e", Project: `C:\Users\me\shop`, WaitingSame: 2})
+	if ins != "Read a web page?  –  shop" {
+		t.Errorf("instruction %q", ins)
+	}
+	if !strings.HasPrefix(content, "Host:\n      pkg.go.dev\n\nURL:\n      https://pkg.go.dev/time\n\nProject:\n      C:\\Users\\me\\shop") || strings.Contains(content, "\u202e") {
+		t.Errorf("content %q", content)
+	}
+	if !strings.HasPrefix(footer, "2 more from this project waiting.") {
+		t.Errorf("footer %q", footer)
+	}
+	if ins, _, _ := TaskDialogText(ApprovalRequest{Kind: "search", Query: "x", Project: "/p/app"}); ins != "Search the web?  –  app" {
+		t.Errorf("search instruction %q", ins)
+	}
+}
