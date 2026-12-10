@@ -19,5 +19,9 @@ OC_DEFAULT_VARIANT=full
 OC_MEMORY=8g
 #OC_CPUS=4
 
+# research_fetch: hosts on the proxy allowlist are fetched without a dialog
+# (the sandbox reaches them with curl anyway). 0 = ask for every URL.
+#OC_FETCH_TRUST_ALLOWLIST=1
+
 # Extra docker run args, e.g. publish a dev server port to the host
 #OC_DOCKER_ARGS="-p 127.0.0.1:3000:3000"

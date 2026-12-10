@@ -1,5 +1,6 @@
-# Documentation sites that the built-in webfetch tool may read directly
-# (still asks per URL). Everything else goes through the research fetcher.
+# Documentation sites reachable from the sandbox (e.g. curl in a build).
+# research_fetch reads them without a dialog (OC_FETCH_TRUST_ALLOWLIST=1,
+# default); any other page needs an approval on the host.
 developer.mozilla.org
 www.typescriptlang.org
 nodejs.org

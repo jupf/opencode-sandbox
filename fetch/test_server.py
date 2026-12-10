@@ -14,6 +14,10 @@ import httpx
 import server
 
 
+def q(url, host, client=""):
+    return {"kind": "fetch", "url": url, "host": host, "client": client}
+
+
 def fake_resolve(mapping):
     return lambda host, port: mapping[host]
 
@@ -101,45 +105,45 @@ class Approval(unittest.IsolatedAsyncioTestCase):
 
     async def test_allow_and_deny(self):
         w, task = await self.bridge(True)
-        self.assertTrue(await self.ap.ask("https://x.example/", "x.example"))
+        self.assertTrue((await self.ap.ask(q("https://x.example/", "x.example")))[0])
         w.close(); task.cancel()
         await asyncio.sleep(0.05)
         w, task = await self.bridge(False)
-        self.assertFalse(await self.ap.ask("https://x.example/", "x.example"))
+        self.assertFalse((await self.ap.ask(q("https://x.example/", "x.example")))[0])
         w.close(); task.cancel()
 
     async def test_waits_for_a_bridge(self):
-        pending = asyncio.create_task(self.ap.ask("https://x.example/", "x.example"))
+        pending = asyncio.create_task(self.ap.ask(q("https://x.example/", "x.example")))
         await asyncio.sleep(0.2)
         self.assertFalse(pending.done(), "must wait while no `oc` is running")
         w, task = await self.bridge(True)
-        self.assertTrue(await asyncio.wait_for(pending, 2))
+        self.assertTrue((await asyncio.wait_for(pending, 2))[0])
         w.close(); task.cancel()
 
     async def test_second_request_queues(self):
         seen = []
         w, task = await self.bridge(None, seen)  # never answers by itself
-        first = asyncio.create_task(self.ap.ask("https://a.example/", "a.example"))
-        second = asyncio.create_task(self.ap.ask("https://b.example/", "b.example"))
+        first = asyncio.create_task(self.ap.ask(q("https://a.example/", "a.example")))
+        second = asyncio.create_task(self.ap.ask(q("https://b.example/", "b.example")))
         await asyncio.sleep(0.1)
         self.assertEqual([m["host"] for m in seen], ["a.example"], "only one question at a time")
         w.write((json.dumps({"id": seen[0]["id"], "allow": True}) + "\n").encode())
-        self.assertTrue(await asyncio.wait_for(first, 2))
+        self.assertTrue((await asyncio.wait_for(first, 2))[0])
         await asyncio.sleep(0.1)
         self.assertEqual([m["host"] for m in seen], ["a.example", "b.example"])
         w.write((json.dumps({"id": seen[1]["id"], "allow": False}) + "\n").encode())
-        self.assertFalse(await asyncio.wait_for(second, 2))
+        self.assertFalse((await asyncio.wait_for(second, 2))[0])
         w.close(); task.cancel()
 
     async def test_bridge_goes_away_next_one_is_asked(self):
         w1, t1 = await self.bridge(None)
-        pending = asyncio.create_task(self.ap.ask("https://a.example/", "a.example"))
+        pending = asyncio.create_task(self.ap.ask(q("https://a.example/", "a.example")))
         await asyncio.sleep(0.05)
         w1.close(); t1.cancel()
         await asyncio.sleep(0.1)
         self.assertFalse(pending.done(), "a vanished bridge is not an answer")
         w2, t2 = await self.bridge(True)
-        self.assertTrue(await asyncio.wait_for(pending, 2))
+        self.assertTrue((await asyncio.wait_for(pending, 2))[0])
         w2.close(); t2.cancel()
 
     async def test_timeout_gives_no_answer_and_closes_dialog(self):
@@ -149,7 +153,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         server.APPROVE_TIMEOUT = 0.2
         try:
             with self.assertRaises(server.NoAnswer) as cm:
-                await server._approve(server.parse_url("https://a.example/"))
+                await server._approve(server._fetch_question(server.parse_url("https://a.example/"), ""))
             self.assertIn("not a denial", str(cm.exception))
             await asyncio.sleep(0.05)
             self.assertEqual(seen[-1], {"id": seen[0]["id"], "cancel": True})
@@ -160,7 +164,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     async def test_client_ip_is_forwarded(self):
         seen = []
         w, task = await self.bridge(True, seen)
-        await server._approve(server.parse_url("https://a.example/"), "172.18.0.5")
+        await server._approve(server._fetch_question(server.parse_url("https://a.example/"), "172.18.0.5"))
         self.assertEqual(seen[0]["client"], "172.18.0.5")
         w.close(); task.cancel()
 
@@ -186,12 +190,111 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[0]["client"], "172.18.0.7")
         w.close(); task.cancel()
 
+    async def test_auto_flag_only_counts_with_allow(self):
+        reader, writer = await asyncio.open_unix_connection(self.path)
+
+        async def answer(allow, auto):
+            msg = json.loads(await reader.readline())
+            writer.write((json.dumps({"id": msg["id"], "allow": allow, "auto": auto}) + "\n").encode())
+            await writer.drain()
+        await asyncio.sleep(0.05)
+        for allow, auto, want in [(True, True, (True, True)), (False, True, (False, False)), (True, False, (True, False))]:
+            got, _ = await asyncio.gather(self.ap.ask(q("https://a.example/", "a.example")), answer(allow, auto))
+            self.assertEqual(got, want)
+        writer.close()
+
     async def test_denied_prefix(self):
         w, task = await self.bridge(False)
         with self.assertRaises(server.Denied) as cm:
-            await server._approve(server.parse_url("https://a.example/"))
+            await server._approve(server._fetch_question(server.parse_url("https://a.example/"), ""))
         self.assertEqual(cm.exception.prefix, "DENIED")
         w.close(); task.cancel()
+
+
+class Search(unittest.IsolatedAsyncioTestCase):
+    """research_search end to end against a local fake search API."""
+
+    async def asyncSetUp(self):
+        import http.server
+        import threading
+        self.requests = []
+        test = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.requests.append((self.headers.get("Authorization"), self.headers.get("Host"), body))
+                out = json.dumps({"results": [{"title": "Docs", "url": "https://docs.example.com/x",
+                                               "content": "snippet"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+        self.httpd = http.server.HTTPServer(("127.0.0.1", 0), H)
+        port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.saved = (server.TAVILY_URL, server._target, os.environ.get("TAVILY_API_KEY"), server.approvals)
+        server.TAVILY_URL = f"http://search.test:{port}/search"
+
+        async def local_target(p):
+            return server.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
+        server._target = local_target
+        os.environ["TAVILY_API_KEY"] = "tvly-test"
+        self.questions = []
+        test_questions = self.questions
+
+        class FakeApprovals:
+            answer = True
+
+            async def ask(self, question):
+                test_questions.append(question)
+                return FakeApprovals.answer, False
+        server.approvals = FakeApprovals()
+        self.fake = FakeApprovals
+        from types import SimpleNamespace
+        self.ctx = SimpleNamespace(request_context=SimpleNamespace(
+            request=SimpleNamespace(client=SimpleNamespace(host="172.18.0.9"))))
+
+    async def asyncTearDown(self):
+        self.httpd.shutdown()
+        server.TAVILY_URL, server._target, key, server.approvals = self.saved
+        if key is None:
+            os.environ.pop("TAVILY_API_KEY", None)
+        else:
+            os.environ["TAVILY_API_KEY"] = key
+
+    async def test_search_asks_then_calls_api(self):
+        out = await server.search("python  asyncio\ntimeout", self.ctx, max_results=50)
+        self.assertEqual(self.questions[0]["kind"], "search")
+        self.assertEqual(self.questions[0]["query"], "python asyncio timeout")
+        self.assertEqual(self.questions[0]["client"], "172.18.0.9")
+        auth, host, body = self.requests[0]
+        self.assertEqual(auth, "Bearer tvly-test")
+        self.assertTrue(host.startswith("search.test"))
+        self.assertEqual(body["max_results"], 10)
+        self.assertIn("https://docs.example.com/x", out)
+
+    async def test_denied_search_does_not_call_api(self):
+        self.fake.answer = False
+        out = await server.search("secret stuff", self.ctx)
+        self.assertTrue(out.startswith("DENIED:"))
+        self.assertEqual(self.requests, [])
+
+    async def test_no_key(self):
+        os.environ["TAVILY_API_KEY"] = ""
+        out = await server.search("x", self.ctx)
+        self.assertTrue(out.startswith("UNAVAILABLE:"))
+        self.assertEqual(self.questions, [])
+
+    async def test_bad_query(self):
+        for bad in ["", "   ", "a" * 500]:
+            out = await server.search(bad, self.ctx)
+            self.assertTrue(out.startswith("BLOCKED:"), out)
+        self.assertEqual(self.questions, [])
 
 
 if __name__ == "__main__":
