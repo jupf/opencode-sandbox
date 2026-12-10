@@ -32,7 +32,8 @@ var (
 	procGetWindowRect     = user32.NewProc("GetWindowRect")
 	procSetWindowPos      = user32.NewProc("SetWindowPos")
 	procGetClassNameW     = user32.NewProc("GetClassNameW")
-	procMonitorFromPoint  = user32.NewProc("MonitorFromPoint")
+	procGetMonitorInfoW   = user32.NewProc("GetMonitorInfoW")
+	procMonitorFromRect   = user32.NewProc("MonitorFromRect")
 )
 
 const (
@@ -103,10 +104,42 @@ func placeBox(hwnd uintptr) {
 		return
 	}
 	var x, y int32
-	if _, err := fmt.Sscanf(string(data), "%d %d", &x, &y); err != nil || !onMonitor(x+40, y+20) {
-		return // a monitor that is gone: leave the box centred
+	if _, err := fmt.Sscanf(string(data), "%d %d", &x, &y); err != nil {
+		return
 	}
+	var r rect
+	if ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r))); ok == 0 {
+		return
+	}
+	w, h := r.right-r.left, r.bottom-r.top
+	work, ok := workArea(rect{x, y, x + w, y + h})
+	if !ok {
+		return // no part on a connected monitor (unplugged): leave the box centred
+	}
+	x, y = KeepVisible(x, y, w, h, work.left, work.top, work.right, work.bottom)
 	_, _, _ = procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+}
+
+// workArea: the work area (without taskbar) of the monitor showing most of
+// r; false if no part of r is on a connected monitor.
+func workArea(r rect) (rect, bool) {
+	if procMonitorFromRect.Find() != nil || procGetMonitorInfoW.Find() != nil {
+		return rect{}, false
+	}
+	m, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&r)), 0) // MONITOR_DEFAULTTONULL
+	if m == 0 {
+		return rect{}, false
+	}
+	var mi struct {
+		cbSize        uint32
+		monitor, work rect
+		flags         uint32
+	}
+	mi.cbSize = uint32(unsafe.Sizeof(mi))
+	if ok, _, _ := procGetMonitorInfoW.Call(m, uintptr(unsafe.Pointer(&mi))); ok == 0 {
+		return rect{}, false
+	}
+	return mi.work, true
 }
 
 func rememberBox(hwnd uintptr) {
@@ -121,16 +154,6 @@ func rememberBox(hwnd uintptr) {
 		return
 	}
 	_ = os.WriteFile(posFile, []byte(fmt.Sprintf("%d %d\n", r.left, r.top)), 0o600)
-}
-
-// onMonitor: the point is on a connected monitor (MonitorFromPoint takes a
-// POINT by value: x in the low, y in the high 32 bits on 64-bit Windows).
-func onMonitor(x, y int32) bool {
-	if unsafe.Sizeof(uintptr(0)) != 8 {
-		return false
-	}
-	m, _, _ := procMonitorFromPoint.Call(uintptr(uint32(x))|uintptr(uint32(y))<<32, 0) // MONITOR_DEFAULTTONULL
-	return m != 0
 }
 
 // DialogAsk returns an AskFunc that shows a TaskDialog (or a message box).
