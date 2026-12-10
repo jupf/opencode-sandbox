@@ -135,9 +135,9 @@ make docker-dist
 
 Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`. `make build-windows` baut `bin/oc.exe`. `make vet` prüft auch den Windows-Build.
 
-**`oc.exe` unter Windows bauen (ohne `make`):** Im Repo-Ordner, in PowerShell oder cmd.
+**`oc.exe` unter Windows bauen (ohne `make`):** Im Repo-Ordner `build-windows.cmd` ausführen. Es nimmt Go für Windows, falls installiert, sonst einen `golang`-Container in Docker Desktop, setzt Version (`git describe`) und Architektur und ruft danach `bin\oc.exe setup` auf (`--no-setup`: nur bauen). Eine Team-Registry kommt mit `set OC_DEFAULT_REGISTRY=<registry>` davor ins Binary.
 
-Mit Go für Windows (`winget install GoLang.Go`):
+Von Hand, mit Go für Windows (`winget install GoLang.Go`):
 
 ```
 go build -trimpath -ldflags "-s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=dev" -o bin\oc.exe ./cmd/oc
@@ -179,6 +179,7 @@ cmd/oc/                      Wrapper (main)
 internal/oc/                 Wrapper-Logik + Tests (platform_*.go = Plattform-Teil, *_windows.go = Windows)
 Makefile                     build / test / dist (auch per docker-*)
 install.sh                   Installer (curl | bash von der Datei-Ablage, oder Build aus dem Checkout)
+build-windows.cmd            oc.exe aus dem Checkout bauen und installieren (Windows)
 image/                       Sandbox-Image (Varianten als Build-Targets)
   opencode/managed.jsonc     Managed Config → /etc/opencode/opencode.jsonc
   java/                      JDK-Truststore + Proxy, Maven settings.xml

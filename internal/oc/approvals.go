@@ -398,8 +398,33 @@ func PlainDialogText(req ApprovalRequest) string {
 	if w := waitingText(req); w != "" {
 		b.WriteString("\n(" + w + ")\n")
 	}
-	b.WriteString("\nRequested by the agent via " + tool + " (oc sandbox). It waits until you answer.\n\nYes = allow, No = deny")
+	b.WriteString("\nRequested by the agent via " + tool + " (oc sandbox). It waits until you answer.\n\nAllow = Yes / Ja,  Deny = No / Nein")
 	return b.String()
+}
+
+// TaskDialogText lays the question out for the Windows TaskDialog: the main
+// instruction (large, blue) names request type and project, the content the
+// values, the footer the waiting requests and where the request comes from.
+// Plain text: the TaskDialog shows no markup (hyperlinks are off).
+func TaskDialogText(req ApprovalRequest) (instruction, content, footer string) {
+	tool, fields := dialogFields(req)
+	instruction = kindLabel(req) + "?  –  " + stripInvisible(ProjectName(req.Project))
+	var b strings.Builder
+	for i, f := range fields {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(f.label + ":\n")
+		for _, l := range hardWrap(stripInvisible(f.value), dialogWrap) {
+			b.WriteString("      " + l + "\n")
+		}
+	}
+	content = strings.TrimRight(b.String(), "\n")
+	footer = "Requested by the agent via " + tool + " (oc sandbox). It waits until you answer."
+	if w := waitingText(req); w != "" {
+		footer = w + ".  " + footer
+	}
+	return instruction, content, footer
 }
 
 // stripInvisible removes control characters and Unicode direction overrides

@@ -1,0 +1,229 @@
+//go:build windows
+
+package oc
+
+import (
+	"context"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"unsafe"
+)
+
+// The approval question as a TaskDialog (comctl32 v6): the main instruction
+// in large type names request type and project, the content lists the
+// values, the footer the waiting requests. Buttons "Allow" and "Deny", Deny
+// is the default; Esc and the close button deny too. Hyperlinks stay off,
+// so nothing from the sandbox becomes clickable.
+//
+// TaskDialogIndirect is only in comctl32 version 6, which Windows loads for
+// programs whose manifest asks for it. oc.exe has no manifest (no resource
+// compiler, standard library only), so the dialog thread activates an
+// activation context from a small manifest file instead (CreateActCtxW),
+// and loads comctl32 inside it.
+
+var (
+	kernel32tc          = syscall.NewLazyDLL("kernel32.dll")
+	procCreateActCtxW   = kernel32tc.NewProc("CreateActCtxW")
+	procActivateActCtx  = kernel32tc.NewProc("ActivateActCtx")
+	procDeactivateActCt = kernel32tc.NewProc("DeactivateActCtx")
+	procSetForeground   = user32.NewProc("SetForegroundWindow")
+	procSendMessageW    = user32.NewProc("SendMessageW")
+)
+
+const comctl6Manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+</assembly>
+`
+
+const (
+	tdfAllowDialogCancellation = 0x0008
+	tdfCallbackTimer           = 0x0800
+	tdfSizeToContent           = 0x01000000
+
+	tdnCreated   = 0
+	tdnTimer     = 4
+	tdnDestroyed = 5
+
+	tdmClickButton = 0x0400 + 102 // WM_USER + 102
+
+	tdInformationIcon = ^uintptr(2) // MAKEINTRESOURCE(-3)
+	tdShieldIcon      = ^uintptr(3) // MAKEINTRESOURCE(-4)
+
+	idAllow  = 100
+	idDeny   = 101
+	idCancel = 2
+
+	hwndTopmost = ^uintptr(0) // (HWND)-1
+
+	// TASKDIALOGCONFIG is declared with #pragma pack(1): on 64-bit Windows
+	// the pointers are not 8-byte aligned. It is laid out by hand.
+	tdcSize = 160
+)
+
+var (
+	tdOnce      sync.Once
+	tdActCtx    uintptr
+	tdIndirect  uintptr  // TaskDialogIndirect, 0 = not available
+	tdWithdrawn sync.Map // callback data (dialog number) -> *atomic.Bool
+	tdNext      atomic.Uint64
+	tdCallback  = syscall.NewCallback(func(hwnd, msg, wparam, lparam, data uintptr) uintptr {
+		switch msg {
+		case tdnCreated:
+			_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoSize|0x0002|swpNoActivate) // SWP_NOMOVE
+			placeBox(hwnd)
+			_, _, _ = procSetForeground.Call(hwnd)
+		case tdnTimer:
+			if w, ok := tdWithdrawn.Load(data); ok && w.(*atomic.Bool).Load() {
+				_, _, _ = procSendMessageW.Call(hwnd, tdmClickButton, idDeny, 0)
+			}
+		case tdnDestroyed:
+			rememberBox(hwnd)
+		}
+		return 0 // S_OK
+	})
+)
+
+// actCtx is ACTCTXW (natural alignment).
+type actCtx struct {
+	cbSize                 uint32
+	dwFlags                uint32
+	lpSource               *uint16
+	wProcessorArchitecture uint16
+	wLangID                uint16
+	lpAssemblyDirectory    *uint16
+	lpResourceName         *uint16
+	lpApplicationName      *uint16
+	hModule                uintptr
+}
+
+// taskDialogAvailable loads comctl32 v6 once and reports whether
+// TaskDialogIndirect is there (Windows Vista and later, 64-bit oc.exe).
+func taskDialogAvailable() bool {
+	tdOnce.Do(func() {
+		if unsafe.Sizeof(uintptr(0)) != 8 || procCreateActCtxW.Find() != nil {
+			return
+		}
+		dir, err := os.UserCacheDir()
+		if err != nil {
+			dir = os.TempDir()
+		}
+		manifest := filepath.Join(dir, "opencode-sandbox", "comctl6.manifest")
+		if data, err := os.ReadFile(manifest); err != nil || string(data) != comctl6Manifest {
+			_ = os.MkdirAll(filepath.Dir(manifest), 0o755)
+			if os.WriteFile(manifest, []byte(comctl6Manifest), 0o644) != nil {
+				return
+			}
+		}
+		src, err := syscall.UTF16PtrFromString(manifest)
+		if err != nil {
+			return
+		}
+		ac := actCtx{lpSource: src}
+		ac.cbSize = uint32(unsafe.Sizeof(ac))
+		h, _, _ := procCreateActCtxW.Call(uintptr(unsafe.Pointer(&ac)))
+		if h == 0 || h == ^uintptr(0) { // INVALID_HANDLE_VALUE
+			return
+		}
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		var cookie uintptr
+		if ok, _, _ := procActivateActCtx.Call(h, uintptr(unsafe.Pointer(&cookie))); ok == 0 {
+			return
+		}
+		defer procDeactivateActCt.Call(0, cookie)
+		mod, err := syscall.LoadLibrary("comctl32.dll")
+		if err != nil {
+			return
+		}
+		proc, err := syscall.GetProcAddress(mod, "TaskDialogIndirect")
+		if err != nil {
+			return
+		}
+		tdActCtx, tdIndirect = h, proc
+	})
+	return tdIndirect != 0
+}
+
+// tdConfig fills a TASKDIALOGCONFIG (pack 1, 64-bit offsets).
+type tdConfig [tdcSize]byte
+
+func (c *tdConfig) u32(off int, v uint32)  { binary.LittleEndian.PutUint32(c[off:], v) }
+func (c *tdConfig) ptr(off int, v uintptr) { binary.LittleEndian.PutUint64(c[off:], uint64(v)) }
+
+func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
+	instruction, content, footer := TaskDialogText(req)
+	strs := make([]*uint16, 0, 6)
+	u := func(s string) uintptr {
+		p, err := syscall.UTF16PtrFromString(s) // stripInvisible removed NULs
+		if err != nil {
+			p, _ = syscall.UTF16PtrFromString("?")
+		}
+		strs = append(strs, p)
+		return uintptr(unsafe.Pointer(p))
+	}
+	title, ins, cont, foot := u(dialogTitle(req)), u(instruction), u(content), u(footer)
+	// TASKDIALOG_BUTTON {int id; PCWSTR text} packed: 12 bytes each
+	var buttons [24]byte
+	binary.LittleEndian.PutUint32(buttons[0:], idAllow)
+	binary.LittleEndian.PutUint64(buttons[4:], uint64(u("Allow")))
+	binary.LittleEndian.PutUint32(buttons[12:], idDeny)
+	binary.LittleEndian.PutUint64(buttons[16:], uint64(u("Deny")))
+
+	icon := tdInformationIcon
+	if req.IsSearch() {
+		icon = tdShieldIcon
+	}
+	id := uintptr(tdNext.Add(1))
+	withdrawn := new(atomic.Bool)
+	tdWithdrawn.Store(id, withdrawn)
+	defer tdWithdrawn.Delete(id)
+
+	var c tdConfig
+	c.u32(0, tdcSize)                                                       // cbSize
+	c.u32(20, tdfAllowDialogCancellation|tdfCallbackTimer|tdfSizeToContent) // dwFlags
+	c.ptr(28, title)                                                        // pszWindowTitle
+	c.ptr(36, icon)                                                         // pszMainIcon
+	c.ptr(44, ins)                                                          // pszMainInstruction
+	c.ptr(52, cont)                                                         // pszContent
+	c.u32(60, 2)                                                            // cButtons
+	c.ptr(64, uintptr(unsafe.Pointer(&buttons[0])))                         // pButtons
+	c.u32(72, idDeny)                                                       // nDefaultButton
+	c.ptr(132, foot)                                                        // pszFooter
+	c.ptr(140, tdCallback)                                                  // pfCallback
+	c.ptr(148, id)                                                          // lpCallbackData
+
+	answer := make(chan bool, 1)
+	go func() {
+		runtime.LockOSThread() // the dialog belongs to this thread; it ends with the goroutine
+		var cookie uintptr
+		if ok, _, _ := procActivateActCtx.Call(tdActCtx, uintptr(unsafe.Pointer(&cookie))); ok != 0 {
+			defer procDeactivateActCt.Call(0, cookie)
+		}
+		var pressed int32
+		hr, _, _ := syscall.SyscallN(tdIndirect, uintptr(unsafe.Pointer(&c[0])), uintptr(unsafe.Pointer(&pressed)), 0, 0)
+		runtime.KeepAlive(strs)
+		runtime.KeepAlive(&buttons)
+		answer <- hr == 0 && pressed == idAllow
+	}()
+	select {
+	case ok := <-answer:
+		return ok
+	case <-ctx.Done():
+		// withdrawn by the fetcher: the dialog's timer (every ~200 ms)
+		// presses "Deny"
+		withdrawn.Store(true)
+		<-answer
+		return false
+	}
+}

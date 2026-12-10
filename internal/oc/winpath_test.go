@@ -78,7 +78,7 @@ func TestPlainDialogText(t *testing.T) {
 			t.Errorf("text contains %q: %q", bad, txt)
 		}
 	}
-	for _, want := range []string{"READ A WEB PAGE?", "from proj", `C:\Users\me\proj`, "https://evil.example/gpj.exe[2J", "Yes = allow, No = deny"} {
+	for _, want := range []string{"READ A WEB PAGE?", "from proj", `C:\Users\me\proj`, "https://evil.example/gpj.exe[2J", "Allow = Yes / Ja,  Deny = No / Nein"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q in %q", want, txt)
 		}
@@ -140,5 +140,21 @@ func TestTranslateForWSL(t *testing.T) {
 	// the project keeps its Linux path inside the container
 	if args := strings.Join(BuildRunArgs(o), " "); !strings.Contains(args, "-v /home/me/proj:/home/me/proj -w /home/me/proj") {
 		t.Errorf("project mount wrong: %s", args)
+	}
+}
+
+func TestTaskDialogText(t *testing.T) {
+	ins, content, footer := TaskDialogText(ApprovalRequest{Kind: "fetch", Host: "pkg.go.dev", URL: "https://pkg.go.dev/time\u202e", Project: `C:\Users\me\shop`, WaitingSame: 2})
+	if ins != "Read a web page?  –  shop" {
+		t.Errorf("instruction %q", ins)
+	}
+	if !strings.HasPrefix(content, "Host:\n      pkg.go.dev\n\nURL:\n      https://pkg.go.dev/time\n\nProject:\n      C:\\Users\\me\\shop") || strings.Contains(content, "\u202e") {
+		t.Errorf("content %q", content)
+	}
+	if !strings.HasPrefix(footer, "2 more from this project waiting.") {
+		t.Errorf("footer %q", footer)
+	}
+	if ins, _, _ := TaskDialogText(ApprovalRequest{Kind: "search", Query: "x", Project: "/p/app"}); ins != "Search the web?  –  app" {
+		t.Errorf("search instruction %q", ins)
 	}
 }

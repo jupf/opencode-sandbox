@@ -14,10 +14,11 @@ import (
 	"unsafe"
 )
 
-// The research_fetch approval dialog on Windows: a plain Windows message box
-// (user32 MessageBoxW), shown by oc.exe itself – no extra process, no
-// PowerShell. Yes = allow, No = deny; No is the default button, so a stray
-// Enter never allows anything.
+// The research_fetch approval dialog on Windows, shown by oc.exe itself – no
+// extra process, no PowerShell: a TaskDialog (comctl32 v6, see
+// taskdialog_windows.go) with "Allow"/"Deny", or where that is not available
+// a plain message box (user32 MessageBoxW) with Yes/No. Deny/No is the
+// default button, so a stray Enter never allows anything.
 
 var (
 	user32                = syscall.NewLazyDLL("user32.dll")
@@ -132,8 +133,8 @@ func onMonitor(x, y int32) bool {
 	return m != 0
 }
 
-// DialogAsk returns an AskFunc that shows a Windows message box. With
-// stateDir set, the box reopens where it was last closed.
+// DialogAsk returns an AskFunc that shows a TaskDialog (or a message box).
+// With stateDir set, the dialog reopens where it was last closed.
 func DialogAsk(stateDir string) (AskFunc, string) {
 	if err := procMessageBoxW.Find(); err != nil {
 		return nil, "no Windows desktop (" + err.Error() + ")"
@@ -150,7 +151,15 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 		posFile = filepath.Join(stateDir, "dialog-position")
 	}
 	posMu.Unlock()
-	return func(ctx context.Context, req ApprovalRequest) bool {
+	if taskDialogAvailable() {
+		return taskDialogAsk, ""
+	}
+	return messageBoxAsk, ""
+}
+
+// messageBoxAsk: the fallback without comctl32 v6. Yes = allow, No = deny.
+func messageBoxAsk(ctx context.Context, req ApprovalRequest) bool {
+	{
 		// stripInvisible removed all control characters, so no NUL either
 		title, err1 := syscall.UTF16PtrFromString(dialogTitle(req))
 		text, err2 := syscall.UTF16PtrFromString(PlainDialogText(req))
@@ -191,7 +200,7 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 			case <-tick.C:
 			}
 		}
-	}, ""
+	}
 }
 
 // DialogInfo describes the approval dialog for `oc doctor`.
@@ -199,8 +208,12 @@ func DialogInfo(stateDir string) string {
 	if _, why := DialogAsk(stateDir); why != "" {
 		return "none (" + why + ") – use 'oc approvals'"
 	}
-	if stateDir == "" {
-		return "Windows message box (shown by oc.exe itself, centred)"
+	kind := "Windows message box"
+	if taskDialogAvailable() {
+		kind = "Windows task dialog"
 	}
-	return "Windows message box (shown by oc.exe itself, reopens at its last position)"
+	if stateDir == "" {
+		return kind + " (shown by oc.exe itself, centred)"
+	}
+	return kind + " (shown by oc.exe itself, reopens at its last position)"
 }
