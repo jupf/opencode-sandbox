@@ -42,6 +42,22 @@ func (d *Docker) Run(args ...string) error {
 	return wrap(args, cmd.Run())
 }
 
+// RunInput runs docker with stdin from r and output going to the user.
+func (d *Docker) RunInput(r io.Reader, args ...string) error {
+	cmd := exec.Command(d.Path, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = r, d.Stdout, d.Stderr
+	return wrap(args, cmd.Run())
+}
+
+// OutputInput runs docker with stdin from r and returns stdout and stderr.
+func (d *Docker) OutputInput(r io.Reader, args ...string) (string, error) {
+	cmd := exec.Command(d.Path, args...)
+	var out bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = r, &out, &out
+	err := cmd.Run()
+	return out.String(), wrap(args, err)
+}
+
 // Output runs docker and returns stdout (stderr is merged when combined).
 func (d *Docker) Output(combined bool, args ...string) (string, error) {
 	cmd := exec.Command(d.Path, args...)

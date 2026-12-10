@@ -132,6 +132,9 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
 | `oc approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
 | `oc approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
+| `oc project` | Variante und Image des aktuellen Projekts anzeigen (eigenes Image gebaut? freigegeben?) |
+| `oc project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile` und `config` anlegen, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt) |
+| `oc build --project` | Image des Projekts neu bauen, ohne Docker-Cache (z.B. für frische Paketversionen) |
 | `oc homes` / `oc homes rm <name\|ordner>` | Die Homes der Projekte auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen |
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
 | `oc version` | Version des Wrappers |
@@ -146,12 +149,36 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 **Python** ist in allen Varianten dabei: Python 3.13 aus Debian, `python`/`python3`, `pip`, `venv`, [`uv`](https://docs.astral.sh/uv/), dazu `build-essential` und `python3-dev` für native Pakete. PyPI steht auf der Allowlist.
 - Projekte nutzen am besten ein venv oder `uv` (`uv venv`, `uv pip install`, `uv run`).
 - Ein einfaches `pip install x` scheitert nicht an PEP 668, sondern installiert nach `~/.local` im persistenten Home des Projekts (`PIP_BREAK_SYSTEM_PACKAGES=1`). Das System-Python bleibt unverändert, das Root-Dateisystem ist ohnehin read-only.
-- `uv` lädt keine eigenen Python-Interpreter herunter (`UV_PYTHON_DOWNLOADS=never`), dafür müsste GitHub auf die Allowlist. Andere Python-Versionen kommen deshalb nur über ein eigenes Image.
+- `uv` lädt keine eigenen Python-Interpreter herunter (`UV_PYTHON_DOWNLOADS=never`), dafür müsste GitHub auf die Allowlist. Andere Python-Versionen kommen deshalb nur über ein [eigenes Image](#eigenes-image-pro-projekt).
 
 So wählt `oc` die Variante:
 
 - **Standard**: `OC_DEFAULT_VARIANT` in `settings`
-- **Pro Projekt**: Datei `.opencode/sandbox` mit der Zeile `variant=java`
+- **Pro Projekt**: Datei `.sandbox/config` mit der Zeile `variant=java` (`oc project init java` legt sie an)
 - **Einmalig**: `OC_VARIANT=node oc`
 
 Ports zum Host durchreichen (`-p`) geht nicht: Das Netz der Session ist intern, Docker veröffentlicht dort keine Ports. Einen Dev-Server startet man deshalb auf dem Host, siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
+
+### Eigenes Image pro Projekt
+
+Reicht keine Variante, bringt das Projekt ein eigenes Dockerfile mit, das auf der Variante aufsetzt:
+
+```bash
+oc project init java      # legt .sandbox/Dockerfile und .sandbox/config (variant=java) an
+```
+
+```dockerfile
+# check=skip=InvalidDefaultArgInFrom
+ARG OC_BASE
+FROM ${OC_BASE}
+RUN apt-get update && apt-get install -y --no-install-recommends graphviz \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+- `oc` setzt `OC_BASE` auf das Image der Variante und baut beim Start. Das Image heißt `opencode-sandbox-project:<projekt>-<hash>`. Der Hash geht über alle Dateien in `.sandbox/` (ohne `config`) und die ID des Basis-Images. Neu gebaut wird also nur, wenn sich das Dockerfile, eine Datei daneben oder das Basis-Image ändert (z.B. nach `oc pull`). Ältere Images des Projekts räumt `oc` danach weg.
+- Build-Context ist `.sandbox/` (ohne `config`). Dateien für `COPY` legt man also dorthin. Symlinks sind nicht erlaubt.
+- Der Build läuft als root. Die Session läuft danach wie immer als eigener Benutzer.
+- Ein Dockerfile ohne Build-Schritte (nur `ARG`, `FROM` und Kommentare, wie die Vorlage) ignoriert `oc` mit einer Warnung und nimmt das Image der Variante.
+- **Freigabe:** Vor dem ersten Build und nach jeder Änderung zeigt `oc` im Terminal, was sich seit der letzten Freigabe geändert hat, und fragt `Build this image? [y/N]`. Ohne Terminal (z.B. in einem Skript) startet nichts, dann einmal `oc build --project` im Terminal aufrufen. Warum, steht unter [Projekt-Images](konzept.md#projekt-images).
+- `/etc/opencode` (Managed Config), `opencode`, Entrypoint und Startbefehl setzt `oc` nach dem Build wieder auf den Stand des Basis-Images. Änderungen daran im Dockerfile wirken nicht.
+- Downloads während des Builds laufen **nicht** über die Allowlist, sondern direkt über die Docker-Engine.

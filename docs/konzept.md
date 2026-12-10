@@ -43,6 +43,16 @@ Jede Session bekommt ein eigenes internes Netz (`<container>-net`, `--internal`)
 
 `/home/dev` ist pro Projekt getrennt (Projekt = Git-Wurzel, sonst der Ordner): unter Linux ein Ordner `~/.local/share/opencode-sandbox/homes/<projekt>-<hash>`, unter Windows ein Docker-Volume `oc-home-<projekt>-<hash>`. Ein gemeinsames Home würde jedem Projekt die OpenCode-Datenbank mit den Verläufen aller anderen Projekte zeigen, Plugins/Agents/Commands in `~/.config/opencode` und Shell-rc-Dateien wären für alle künftigen Sessions schreibbar, und Caches, die beim Lesen nicht neu geprüft werden (`~/.m2`, Gradle, `~/.nuget/packages`), ließen sich vergiften. Der Preis: Pakete werden pro Projekt neu geladen und belegen mehrfach Platz. `oc homes` zeigt die Homes, `oc homes rm` löscht eins.
 
+### Projekt-Images
+
+Ein Projekt kann mit `.sandbox/Dockerfile` ein eigenes Image auf Basis seiner Variante bauen lassen (Bedienung: [Eigenes Image pro Projekt](getting-started.md#eigenes-image-pro-projekt)). Der Projektordner ist für den Agenten schreibbar, und der Build läuft auf der Docker-Engine des Hosts mit vollem Netz. Ein Dockerfile aus dem Projekt wird deshalb nie ohne den Benutzer gebaut:
+
+- **Freigabe pro Inhalt:** `oc` hasht den Build-Context (alle Dateien in `.sandbox/` außer `config`). Für jeden neuen Hash zeigt es die Änderungen zur zuletzt freigegebenen Fassung (beim ersten Mal alles) und fragt im Terminal. Die freigegebene Fassung liegt in `~/.local/share/opencode-sandbox/project-images/<projekt>-<hash>.json` (Windows: unter `%LOCALAPPDATA%\opencode-sandbox`). Das mountet keine Sandbox. Das gilt auch für Änderungen, die per `git pull` kommen.
+- **Gebaut wird, was geprüft wurde:** `oc` liest den Context einmal in den Speicher, hasht ihn, zeigt ihn und schickt genau diese Bytes als Tar an `docker build`. Eine Änderung zwischen Frage und Build kommt nicht ins Image. Symlinks werden abgelehnt, sie könnten Dateien von außerhalb hineinziehen.
+- **Read-only in der Session:** Liegt `.sandbox/` im gemounteten Ordner, mountet `oc` es read-only darüber. Der Agent kann das Dockerfile während der Session nicht ändern. Legt er ein neues `.sandbox/` an, fragt `oc` beim nächsten Start.
+- **Policies bleiben:** Nach dem Projekt-Build hängt `oc` eine eigene Stufe an. Sie löscht `/etc/opencode` und kopiert Managed Config, `opencode`, `tini`, Entrypoint und `/etc/gitconfig` aus dem Basis-Image zurück, dazu `ENTRYPOINT` und `CMD`. Die Härtung beim Start (`--user`, `--cap-drop ALL`, `--read-only`, eigenes Netz, Proxy) setzt `oc` ohnehin selbst, ein Image kann daran nichts ändern.
+- **Grenze:** Was das Dockerfile installiert, läuft später in der Sandbox. Ein freigegebenes Image kann also Werkzeuge mitbringen, die der Agent nutzt. Der Weg nach außen bleibt trotzdem auf Proxy und Fetcher beschränkt.
+
 ## Windows
 
 Unter Windows läuft `oc.exe` nativ und steuert Docker Desktop. Proxy, Fetcher, Netzwerke und die Sandbox selbst sind dieselben Linux-Container wie unter Linux. Anders sind nur die Teile auf dem Host:

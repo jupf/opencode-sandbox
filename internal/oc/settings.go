@@ -193,13 +193,13 @@ func (s *Settings) ImageMain(variant string) string {
 func (s *Settings) ImageProxy() string { return s.registryPrefix() + "opencode-sandbox-proxy:latest" }
 func (s *Settings) ImageFetch() string { return s.registryPrefix() + "opencode-sandbox-fetch:latest" }
 
-// PickVariant: OC_VARIANT, else the project's .opencode/sandbox file
+// PickVariant: OC_VARIANT, else the project's .sandbox/config file
 // ("variant=java"), else the default. The project file can only pick one of
 // the known variants.
 func PickVariant(s *Settings, projectRoot string) (string, error) {
 	v := s.Variant
 	if v == "" && projectRoot != "" {
-		if data, err := os.ReadFile(filepath.Join(projectRoot, ".opencode", "sandbox")); err == nil {
+		if data, err := os.ReadFile(ProjectConfigPath(projectRoot)); err == nil {
 			for _, line := range strings.Split(string(data), "\n") {
 				key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
 				if ok && strings.TrimSpace(key) == "variant" {

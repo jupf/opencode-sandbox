@@ -187,7 +187,7 @@ image/                       Sandbox-Image (Varianten als Build-Targets)
   certs/                     Firmen-CA (*.crt, git-ignored)
 proxy/                       Squid + Allowlist
 fetch/                       Recherche-MCP-Server (Python) + Bridge für die Host-Freigabe, Unit-Tests
-config/                      Vorlagen für ~/.config/opencode-sandbox/ (ins Binary eingebettet)
+config/                      Vorlagen für ~/.config/opencode-sandbox/ und .sandbox/ (oc project init), ins Binary eingebettet
 ci/github-actions.example.yml  Tests, Images → ghcr.io, oc + Installer → GitHub Release
 ci/gitlab-ci.example.yml     Tests, Images → Registry, oc + Installer → Datei-Ablage (GitLab CI)
 ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
