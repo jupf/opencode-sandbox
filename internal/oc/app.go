@@ -525,8 +525,8 @@ func (a *App) Build(variants []string) error {
 	if !fileExists(filepath.Join(repo, "build.conf")) && conf["LLM_BASE_URL"] == "" {
 		a.info("warning: no %s – the image gets the example LLM URL and model (template: build.conf.example)", filepath.Join(repo, "build.conf"))
 	}
-	if err := ValidateModels(conf["LLM_MODELS"], conf["LLM_DEFAULT_MODEL"]); err != nil {
-		return fmt.Errorf("build.conf: %w", err)
+	if err := checkModels(repo, conf); err != nil {
+		return err
 	}
 	// the fetcher needs the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
@@ -558,6 +558,35 @@ func (a *App) Build(variants []string) error {
 	}
 	a.info("built. Restart infra with: oc down && oc up")
 	return nil
+}
+
+// checkModels validates image/opencode/models.jsonc (if any) and
+// LLM_DEFAULT_MODEL, and fills in the first model as default.
+func checkModels(repo string, conf map[string]string) error {
+	def := conf["LLM_DEFAULT_MODEL"]
+	data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(ModelsFile)))
+	if os.IsNotExist(err) {
+		if def != "" && def != "coder" {
+			return fmt.Errorf("build.conf: LLM_DEFAULT_MODEL=%s, but there is no %s (template: %s)", def, ModelsFile, ModelsExample)
+		}
+		return nil
+	} else if err != nil {
+		return err
+	}
+	keys, err := ModelKeys(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", ModelsFile, err)
+	}
+	if def == "" {
+		conf["LLM_DEFAULT_MODEL"] = keys[0]
+		return nil
+	}
+	for _, k := range keys {
+		if k == def {
+			return nil
+		}
+	}
+	return fmt.Errorf("build.conf: LLM_DEFAULT_MODEL=%s is not a model in %s (%s)", def, ModelsFile, strings.Join(keys, ", "))
 }
 
 // Pull pulls the images from the registry.

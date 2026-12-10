@@ -72,14 +72,13 @@ COPY --from=uv-src /uv /uvx /usr/local/bin/
 # The provider (your self-hosted, OpenAI-compatible LLM server) is fixed here,
 # the URL comes from the build.
 ARG LLM_BASE_URL=https://llm.example.internal/v1
-# models: key=modelID[@context/output],... and the default key (see set-models.sh)
-ARG LLM_MODELS=
+# models: opencode/models.jsonc (or the example), default key (see set-models.sh)
 ARG LLM_DEFAULT_MODEL=
 COPY opencode/managed.jsonc /etc/opencode/opencode.jsonc
-COPY opencode/set-models.sh /tmp/set-models.sh
+COPY opencode/set-models.sh opencode/models*.jsonc /tmp/models/
 RUN case "$LLM_BASE_URL" in http://*|https://*) ;; *) echo "LLM_BASE_URL must be an http(s) URL"; exit 1 ;; esac; \
     sed -i "s#__LLM_BASE_URL__#${LLM_BASE_URL}#" /etc/opencode/opencode.jsonc; \
-    sh /tmp/set-models.sh /etc/opencode/opencode.jsonc || exit 1; rm /tmp/set-models.sh; \
+    sh /tmp/models/set-models.sh /etc/opencode/opencode.jsonc /tmp/models || exit 1; rm -r /tmp/models; \
     ! grep -q '__[A-Z_]*__' /etc/opencode/opencode.jsonc
 COPY entrypoint.sh /usr/local/bin/oc-entrypoint
 COPY gitconfig /etc/gitconfig

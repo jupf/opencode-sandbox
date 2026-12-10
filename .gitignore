@@ -9,3 +9,4 @@ fetch/certs/*
 /dist/
 __pycache__/
 /build.conf
+/image/opencode/models.jsonc

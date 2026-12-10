@@ -8,8 +8,9 @@
 // against it for managed config). Values that differ per team are filled in
 // at image build time:
 //   __LLM_BASE_URL__   build arg LLM_BASE_URL
-//   models + "model"   build args LLM_MODELS / LLM_DEFAULT_MODEL (set-models.sh,
-//                      from build.conf in the repo or CI variables)
+//   models             image/opencode/models.jsonc (set-models.sh)
+//   "model"            build arg LLM_DEFAULT_MODEL
+//   (build args from build.conf in the repo or CI variables)
 {
   "$schema": "https://opencode.ai/config.json",
 
@@ -36,16 +37,11 @@
       // (there is no model-level policy in OpenCode). They can only point at
       // this server though – the baseURL here wins – so the effective model
       // allowlist is whatever the server serves.
-      // Model IDs are examples – use what your server lists under /v1/models.
-      // Replaced by LLM_MODELS at build time (everything between the markers).
+      // The models come from image/opencode/models.jsonc (git-ignored; template
+      // models.example.jsonc) and replace everything between the markers at
+      // build time (set-models.sh).
       // >>> models
-      "models": {
-        "coder": {
-          "modelID": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
-          "name": "Qwen3 Coder (self-hosted)",
-          "limit": { "context": 131072, "output": 16384 }
-        }
-      }
+      "models": {}
       // <<< models
     }
   },

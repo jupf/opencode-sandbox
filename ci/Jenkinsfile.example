@@ -9,12 +9,14 @@
 // Jenkins credentials (Manage Jenkins → Credentials):
 //   registry-credentials   Username with password   registry + file upload login
 //   corp-root-ca           Secret file              corporate root CA (PEM)
+//   llm-models             Secret file              image/opencode/models.jsonc
+//                                                   (template models.example.jsonc)
 //
 // Job/folder configuration (environment below or folder properties):
 //   REGISTRY       e.g. registry.example.internal (Harbor, Nexus, Artifactory, ...)
 //   REGISTRY_PATH  e.g. ai-tools
 //   LLM_BASE_URL   e.g. https://llm.example.internal/v1 (managed OpenCode config)
-//   LLM_MODELS     optional, key=modelID[@context/output],... (+ LLM_DEFAULT_MODEL)
+//   LLM_DEFAULT_MODEL  default model, a key of models.jsonc
 //   LLM_HOST       LLM server host name (proxy allowlist)
 //   REPO_HOST      repository manager host for package mirrors (proxy allowlist)
 //   FILES_URL      static file hosting that accepts HTTP PUT uploads, e.g. a
@@ -50,11 +52,13 @@ pipeline {
   stages {
     stage('Prepare') {
       steps {
-        withCredentials([file(credentialsId: 'corp-root-ca', variable: 'CORP_CA')]) {
+        withCredentials([file(credentialsId: 'corp-root-ca', variable: 'CORP_CA'),
+                         file(credentialsId: 'llm-models', variable: 'LLM_MODELS_FILE')]) {
           sh '''
             set -eu
             cp "$CORP_CA" image/certs/corp-root.crt
             cp "$CORP_CA" fetch/certs/corp-root.crt
+            cp "$LLM_MODELS_FILE" image/opencode/models.jsonc
             printf '%s\\n%s\\n' "$LLM_HOST" "$REPO_HOST" > proxy/allowlist.d/10-team.txt
           '''
         }
@@ -104,7 +108,6 @@ pipeline {
                     docker build --pull --target "$VARIANT" \
                       --build-arg OPENCODE_VERSION="$OPENCODE_VERSION" \
                       --build-arg LLM_BASE_URL="$LLM_BASE_URL" \
-                      --build-arg LLM_MODELS="${LLM_MODELS:-}" \
                       --build-arg LLM_DEFAULT_MODEL="${LLM_DEFAULT_MODEL:-}" \
                       -t "$IMAGE_PREFIX/opencode-sandbox:$VARIANT" \
                       -t "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$VARIANT" \
@@ -171,7 +174,7 @@ pipeline {
     always {
       // never leave the CA or the docker login on the agent
       sh '''
-        rm -f image/certs/corp-root.crt fetch/certs/corp-root.crt proxy/allowlist.d/10-team.txt
+        rm -f image/certs/corp-root.crt fetch/certs/corp-root.crt proxy/allowlist.d/10-team.txt image/opencode/models.jsonc
         docker logout "$REGISTRY" >/dev/null 2>&1 || true
       '''
     }
