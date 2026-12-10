@@ -170,6 +170,9 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := a.askProjectRequest(root, HomeKey(root)); err != nil {
+		return err
+	}
 	if err := a.Up(); err != nil {
 		return err
 	}
@@ -219,6 +222,11 @@ func (a *App) Run(shell bool, args []string) error {
 		return fmt.Errorf("session network: %w", err)
 	}
 	defer removeSessionNet(d, net)
+	unregister, err := a.registerSession(d, opts.Name, net, HomeKey(root))
+	if err != nil {
+		return fmt.Errorf("session network: %w", err)
+	}
+	defer unregister()
 	opts.Network = net
 	runArgs := append(prefix, BuildRunArgs(opts)...)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -296,6 +304,7 @@ func fileExists(p string) bool {
 
 func (a *App) ensureNetworks(d *Docker) error {
 	pruneSessionNets(d)
+	pruneSessionFiles(d, a.S.DataDir)
 	if !d.Exists("network", NetEgress) {
 		if err := d.Quiet("network", "create", "--label", "oc-sandbox=1", NetEgress); err != nil {
 			return err
@@ -333,13 +342,18 @@ func (a *App) Up() error {
 	if err := os.MkdirAll(allowDir, 0o755); err != nil {
 		return err
 	}
+	sessDir := sessionDir(a.S.DataDir)
+	if err := os.MkdirAll(sessDir, 0o755); err != nil {
+		return err
+	}
 	if err := a.ensureNetworks(d); err != nil {
 		return err
 	}
 	if err := a.startInfra(d, ProxyName, a.S.ImageProxy(),
 		"--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "CHOWN",
 		"--cap-add", "DAC_OVERRIDE", "--cap-add", "KILL",
-		"-v", allowDir+":/etc/squid/allowlist.user.d:ro"); err != nil {
+		"-v", allowDir+":/etc/squid/allowlist.user.d:ro",
+		"-v", sessDir+":/etc/squid/sessions:ro"); err != nil {
 		return err
 	}
 	if a.S.Fetch {
@@ -376,7 +390,12 @@ func (a *App) Status() error {
 
 // Allowlist ---------------------------------------------------------------------
 
-func (a *App) reloadProxy() {
+func (a *App) reloadProxy() { a.reloadProxyOut(true) }
+
+// reloadProxyQuiet reloads without the summary line (session start/end).
+func (a *App) reloadProxyQuiet() { a.reloadProxyOut(false) }
+
+func (a *App) reloadProxyOut(verbose bool) {
 	d, err := a.dockerCLI()
 	if err != nil || !d.Running(ProxyName) {
 		return
@@ -384,7 +403,7 @@ func (a *App) reloadProxy() {
 	cmd := []string{"exec", ProxyName, "reload-allowlist"}
 	if out, err := d.Output(true, cmd...); err != nil {
 		a.info("proxy reload failed: %v: %s", err, strings.TrimSpace(out))
-	} else {
+	} else if verbose {
 		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
 			if strings.HasPrefix(l, "allowlist:") {
 				a.info("%s", l)
@@ -394,9 +413,13 @@ func (a *App) reloadProxy() {
 }
 
 // Allow adds hosts to the personal allowlist and reloads the proxy.
-func (a *App) Allow(hosts []string) error {
+func (a *App) Allow(args []string) error {
+	path, key, root, hosts, err := a.allowScope(args)
+	if err != nil {
+		return err
+	}
 	if len(hosts) == 0 {
-		return errors.New("usage: oc allow <host|.domain|ip[/cidr]>[:port]...")
+		return errNoHosts
 	}
 	norm := make([]string, 0, len(hosts))
 	for _, h := range hosts {
@@ -406,20 +429,28 @@ func (a *App) Allow(hosts []string) error {
 		}
 		norm = append(norm, n)
 	}
-	if _, err := AddHosts(UserAllowlist(a.S.ConfigDir), norm, time.Now()); err != nil {
+	if key == "" {
+		if _, err := AddHosts(path, norm, time.Now()); err != nil {
+			return err
+		}
+	} else if _, err := addProjectHosts(a.S.ConfigDir, key, root, norm, time.Now()); err != nil {
 		return err
 	}
 	for _, h := range norm {
-		a.info("allowed: %s", h)
+		a.info("allowed %s: %s", scopeName(key, root), h)
 	}
 	a.reloadProxy()
 	return nil
 }
 
 // Disallow removes hosts from the personal allowlist.
-func (a *App) Disallow(hosts []string) error {
+func (a *App) Disallow(args []string) error {
+	path, key, root, hosts, err := a.allowScope(args)
+	if err != nil {
+		return err
+	}
 	if len(hosts) == 0 {
-		return errors.New("usage: oc disallow <host>...")
+		return errNoHosts
 	}
 	norm := make([]string, 0, len(hosts))
 	for _, h := range hosts {
@@ -429,23 +460,36 @@ func (a *App) Disallow(hosts []string) error {
 		}
 		norm = append(norm, n)
 	}
-	removed, err := RemoveHosts(UserAllowlist(a.S.ConfigDir), norm)
+	removed, err := RemoveHosts(path, norm)
 	if os.IsNotExist(err) {
-		return errors.New("no user allowlist yet")
+		return fmt.Errorf("no allowlist %s yet", scopeName(key, root))
 	} else if err != nil {
 		return err
 	}
 	for _, h := range removed {
-		a.info("removed: %s", h)
+		a.info("removed %s: %s", scopeName(key, root), h)
 	}
 	if len(removed) < len(norm) {
-		a.info("some hosts were not in your personal allowlist (central entries can only change in the repo)")
+		if key == "" {
+			a.info("some hosts were not in your global allowlist (central entries can only change in the repo)")
+		} else {
+			a.info("some hosts were not in the allowlist of this project (global ones: oc disallow --global)")
+		}
 	}
 	a.reloadProxy()
 	return nil
 }
 
-// Allowlist prints the effective allowlist of the running proxy.
+// scopeName names the list for messages.
+func scopeName(key, root string) string {
+	if key == "" {
+		return "globally"
+	}
+	return "for project " + ProjectName(root)
+}
+
+// Allowlist prints the global allowlist of the running proxy and the
+// allowlist of the current project.
 func (a *App) Allowlist() error {
 	d, err := a.dockerCLI()
 	if err != nil {
@@ -454,8 +498,20 @@ func (a *App) Allowlist() error {
 	if !d.Running(ProxyName) {
 		return errors.New("proxy not running (oc up)")
 	}
-	return d.Run("exec", ProxyName, "sh", "-c",
-		`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt; cat /run/squid/allow-ports.txt 2>/dev/null; true`)
+	fmt.Fprintln(a.Stdout, "# global (all projects)")
+	if err := d.Run("exec", ProxyName, "sh", "-c",
+		`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt; cat /run/squid/allow-ports.txt 2>/dev/null; true`); err != nil {
+		return err
+	}
+	_, key, root, _, err := a.allowScope(nil)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.Stdout, "\n# project %s (%s)\n", ProjectName(root), root)
+	for _, e := range ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)) {
+		fmt.Fprintln(a.Stdout, e)
+	}
+	return nil
 }
 
 // Blocked shows which hosts the proxy denied.
@@ -831,10 +887,11 @@ func (a *App) usage() {
   oc shell                  bash in the same sandbox (debugging)
   oc open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
 
-  oc allow <host>[:port]... allow egress to a host (.domain = incl. subdomains;
-                            without port: 80 and 443 only)
-  oc disallow <host>...     remove a host from your personal allowlist
-  oc allowlist              show the effective allowlist
+  oc allow <host>[:port]... allow egress to a host for this project (.domain =
+                            incl. subdomains; without port: 80 and 443 only)
+  oc allow -g <host>...     the same for all projects (global)
+  oc disallow [-g] <host>.. remove a host from the project's (global) allowlist
+  oc allowlist              show the global and this project's allowlist
   oc blocked [since]        hosts the proxy denied (default: last 2h)
   oc log [since]            follow the proxy log
   oc fetchlog [since]       follow the research fetcher log

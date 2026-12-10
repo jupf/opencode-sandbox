@@ -24,3 +24,9 @@ var ProjectDockerfile []byte
 //
 //go:embed project.config
 var ProjectConfig []byte
+
+// ProjectAllowlist is the .sandbox/allowlist.txt that `oc project init`
+// writes (comments only).
+//
+//go:embed project.allowlist.txt
+var ProjectAllowlist []byte

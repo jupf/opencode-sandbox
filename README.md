@@ -14,7 +14,7 @@ WSL2 / Linux / Windows (Docker Desktop)
           ├─ /home/dev        ← persistentes Home pro Projekt (OpenCode-State, npm/m2/nuget-Caches)
           └─ /etc/opencode    ← Managed Config (nicht überschreibbar)
 
- oc-proxy  (Squid)   Session-Netze + oc-egress   Allowlist: LLM-Server, Paket-Registries, Doku-Seiten
+ oc-proxy  (Squid)   Session-Netze + oc-egress   Allowlist: LLM-Server, Paket-Registries, pro Projekt mehr
  oc-fetch  (MCP)     Session-Netze + oc-egress   Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
 ```
 

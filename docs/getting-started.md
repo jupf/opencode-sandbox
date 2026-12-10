@@ -79,7 +79,7 @@ Installation:
 3. Im Repo-Ordner `install.cmd` ausführen (Doppelklick oder im Terminal). Es baut `bin\oc.exe`, mit Go für Windows oder sonst in einem `golang`-Container von Docker Desktop, und ruft danach `bin\oc.exe setup` auf.
 4. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Aus dem Checkout zieht es keine Images, merkt sich aber den Checkout für `oc build`.
 5. Im Repo `build.conf.example` nach `build.conf` kopieren und die LLM-URL eintragen, außerdem `image\opencode\models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen (siehe [Build-Konfiguration](entwicklung.md#build-konfiguration)). Dann ein neues Terminal öffnen und in `%APPDATA%\opencode-sandbox\env` den `OC_LLM_API_KEY` eintragen.
-6. LLM-Host freigeben: `oc allow llm.example.internal`, läuft der Server nicht auf 80 oder 443, mit Port, z.B. `oc allow llm.example.internal:4000`.
+6. LLM-Host für alle Projekte freigeben: `oc allow -g llm.example.internal`, läuft der Server nicht auf 80 oder 443, mit Port, z.B. `oc allow -g llm.example.internal:4000`.
 7. Im Repo-Ordner die Images bauen: `oc build` (Standard-Variante) bzw. `oc build java node`.
 8. `oc doctor`, dann im Projektordner `oc` oder per Rechtsklick „Open OpenCode sandbox here“.
 
@@ -125,15 +125,15 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc` / `oc run "…"` / `oc -c` | OpenCode im aktuellen Verzeichnis (alle OpenCode-Argumente gehen durch) |
 | `oc shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
 | `oc open <ordner>` | OpenCode in einem anderen Ordner starten (nutzt das Kontextmenü unter Windows) |
-| `oc allow <host>[:port]` | Host freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch). Ohne Port gelten nur 80 und 443, mit Port (`host:4000`) nur dieser Port. Eine URL geht auch, ihr Port wird übernommen |
-| `oc disallow <host>` | Freigabe wieder entfernen |
+| `oc allow <host>[:port]` | Host für das aktuelle Projekt freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch). Ohne Port gelten nur 80 und 443, mit Port (`host:4000`) nur dieser Port. Eine URL geht auch, ihr Port wird übernommen. Mit `-g` für alle Projekte, siehe [Allowlist pro Projekt](#allowlist-pro-projekt) |
+| `oc disallow [-g] <host>` | Freigabe wieder entfernen (Projekt bzw. global) |
 | `oc blocked [2h]` | Welche Hosts (mit Port und letztem Zeitpunkt) hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
-| `oc allowlist` | effektive Allowlist anzeigen |
+| `oc allowlist` | globale Allowlist und die des aktuellen Projekts anzeigen |
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
 | `oc approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
 | `oc approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
-| `oc project` | Variante und Image des aktuellen Projekts anzeigen (eigenes Image gebaut? freigegeben?) |
-| `oc project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile` und `config` anlegen, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt) |
+| `oc project` | Variante, Allowlist und Image des aktuellen Projekts anzeigen (eigenes Image gebaut? freigegeben?) |
+| `oc project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile`, `config` und `allowlist.txt` anlegen, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt) |
 | `oc build --project` | Image des Projekts neu bauen, ohne Docker-Cache (z.B. für frische Paketversionen) |
 | `oc homes` / `oc homes rm <name\|ordner>` | Die Homes der Projekte auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen |
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
@@ -159,12 +159,18 @@ So wählt `oc` die Variante:
 
 Ports zum Host durchreichen (`-p`) geht nicht: Das Netz der Session ist intern, Docker veröffentlicht dort keine Ports. Einen Dev-Server startet man deshalb auf dem Host, siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
 
+### Allowlist pro Projekt
+
+`oc allow <host>` im Projektordner (oder einem Unterordner) gibt den Host nur für Sessions dieses Projekts frei. Projekt ist die Git-Wurzel, sonst der Ordner. `oc allow -g <host>` gilt für alle Projekte, z.B. für den LLM-Server. `oc allowlist` zeigt beide Listen, `oc project` die des Projekts.
+
+Braucht ein Projekt immer bestimmte Hosts, kann es sie in `.sandbox/allowlist.txt` vorschlagen (eine Zeile pro Host, Format wie bei `oc allow`). Das ist nur eine Anfrage: Beim nächsten Start zeigt `oc` die Hosts, die noch fehlen, und fragt `Allow these hosts for this project? [y/N]`. Erst dann landen sie in der Liste auf dem eigenen Rechner. Gefragt wird einmal pro Fassung der Datei. Warum das so ist, steht unter [Allowlist pro Projekt](konzept.md#allowlist-pro-projekt).
+
 ### Eigenes Image pro Projekt
 
 Reicht keine Variante, bringt das Projekt ein eigenes Dockerfile mit, das auf der Variante aufsetzt:
 
 ```bash
-oc project init java      # legt .sandbox/Dockerfile und .sandbox/config (variant=java) an
+oc project init java      # legt .sandbox/Dockerfile, .sandbox/config (variant=java) und .sandbox/allowlist.txt an
 ```
 
 ```dockerfile
@@ -175,8 +181,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends graphviz \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-- `oc` setzt `OC_BASE` auf das Image der Variante und baut beim Start. Das Image heißt `opencode-sandbox-project:<projekt>-<hash>`. Der Hash geht über alle Dateien in `.sandbox/` (ohne `config`) und die ID des Basis-Images. Neu gebaut wird also nur, wenn sich das Dockerfile, eine Datei daneben oder das Basis-Image ändert (z.B. nach `oc pull`). Ältere Images des Projekts räumt `oc` danach weg.
-- Build-Context ist `.sandbox/` (ohne `config`). Dateien für `COPY` legt man also dorthin. Symlinks sind nicht erlaubt.
+- `oc` setzt `OC_BASE` auf das Image der Variante und baut beim Start. Das Image heißt `opencode-sandbox-project:<projekt>-<hash>`. Der Hash geht über alle Dateien in `.sandbox/` (ohne `config` und `allowlist.txt`) und die ID des Basis-Images. Neu gebaut wird also nur, wenn sich das Dockerfile, eine Datei daneben oder das Basis-Image ändert (z.B. nach `oc pull`). Ältere Images des Projekts räumt `oc` danach weg.
+- Build-Context ist `.sandbox/` (ohne `config` und `allowlist.txt`). Dateien für `COPY` legt man also dorthin. Symlinks sind nicht erlaubt.
 - Der Build läuft als root. Die Session läuft danach wie immer als eigener Benutzer.
 - Ein Dockerfile ohne Build-Schritte (nur `ARG`, `FROM` und Kommentare, wie die Vorlage) ignoriert `oc` mit einer Warnung und nimmt das Image der Variante.
 - **Freigabe:** Vor dem ersten Build und nach jeder Änderung zeigt `oc` im Terminal, was sich seit der letzten Freigabe geändert hat, und fragt `Build this image? [y/N]`. Ohne Terminal (z.B. in einem Skript) startet nichts, dann einmal `oc build --project` im Terminal aufrufen. Warum, steht unter [Projekt-Images](konzept.md#projekt-images).

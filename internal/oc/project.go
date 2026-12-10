@@ -43,8 +43,8 @@ import (
 const (
 	// ProjectDir holds the sandbox files of a project.
 	ProjectDir = ".sandbox"
-	// projectConfigName is the settings file in ProjectDir (not part of
-	// the build context).
+	// projectConfigName is the settings file in ProjectDir (like
+	// allowlist.txt not part of the build context).
 	projectConfigName = "config"
 	// ProjectImageRepo is the local repository of project images.
 	ProjectImageRepo = "opencode-sandbox-project"
@@ -74,7 +74,7 @@ func ProjectConfigPath(root string) string {
 	return filepath.Join(root, ProjectDir, projectConfigName)
 }
 
-// LoadProjectContext reads root/.sandbox (without config). nil when the
+// LoadProjectContext reads root/.sandbox (without config and allowlist.txt). nil when the
 // project has no .sandbox/Dockerfile. Symlinks and special files are
 // refused: they could pull files from outside the folder into the build.
 func LoadProjectContext(root string) (*ProjectContext, error) {
@@ -101,7 +101,7 @@ func LoadProjectContext(root string) (*ProjectContext, error) {
 		if e.IsDir() {
 			return nil
 		}
-		if rel == projectConfigName {
+		if rel == projectConfigName || rel == projectRequestName {
 			return nil
 		}
 		info, err := e.Info()
@@ -563,6 +563,7 @@ func (a *App) projectInit(root, variant string) error {
 	}{
 		{"Dockerfile", templates.ProjectDockerfile},
 		{projectConfigName, bytes.ReplaceAll(templates.ProjectConfig, []byte("__VARIANT__"), []byte(variant))},
+		{projectRequestName, templates.ProjectAllowlist},
 	}
 	for _, f := range files {
 		p := filepath.Join(dir, f.name)
@@ -575,7 +576,7 @@ func (a *App) projectInit(root, variant string) error {
 		}
 		a.info("created %s", p)
 	}
-	a.info("add build steps to the Dockerfile; oc builds it on the next start (after asking you)")
+	a.info("add build steps to the Dockerfile and hosts to allowlist.txt; oc asks you on the next start")
 	return nil
 }
 
@@ -587,6 +588,18 @@ func (a *App) projectStatus(root string) error {
 		return err
 	}
 	line("variant:", variant)
+	key := HomeKey(root)
+	allowed := ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))
+	if len(allowed) == 0 {
+		line("allowlist:", "none of its own (oc allow <host> in the project)")
+	} else {
+		line("allowlist:", strings.Join(allowed, " "))
+	}
+	if hosts, _, raw := ProjectRequest(root); raw != nil {
+		if miss := missingHosts(hosts, allowed); len(miss) > 0 {
+			line("requested:", strings.Join(miss, " ")+" (not allowed yet)")
+		}
+	}
 	base := a.S.ImageMain(variant)
 	pc, err := LoadProjectContext(root)
 	switch {
@@ -600,7 +613,6 @@ func (a *App) projectStatus(root string) error {
 		line("image:", base+" (Dockerfile has no build steps yet)")
 		return nil
 	}
-	key := HomeKey(root)
 	if ap := loadApproval(a.S.DataDir, key); ap != nil && ap.Hash == pc.Hash {
 		line("approved:", "yes ("+ap.Approved.Local().Format("2006-01-02 15:04")+")")
 	} else {
