@@ -223,6 +223,28 @@ func (a *App) Approvals() error {
 	return nil
 }
 
+// dialogTrace, when set, gets diagnostic lines from the dialog code
+// (`oc approvals test`).
+var dialogTrace func(format string, args ...any)
+
+// ApprovalsTest shows a sample approval dialog without a session, so the
+// dialog can be checked on its own. Nothing is fetched.
+func (a *App) ApprovalsTest() error {
+	dialogTrace = a.info
+	defer func() { dialogTrace = nil }()
+	ask, why := DialogAsk(a.dialogState())
+	if ask == nil {
+		return fmt.Errorf("no approval dialog: %s", why)
+	}
+	cwd, _ := os.Getwd()
+	req := ApprovalRequest{ID: 1, Kind: "fetch", URL: "https://example.com/test-page",
+		Host: "example.com", Project: cwd, WaitingSame: 1}
+	allow := ask(context.Background(), req)
+	fmt.Fprintf(a.Stdout, "answer: %s\ndialog: %s\n", map[bool]string{true: "allow", false: "deny"}[allow],
+		DialogInfo(a.dialogState()))
+	return nil
+}
+
 // TerminalAsk prompts on out and reads the answer from lines. Lines typed
 // while no question is open are dropped, so a stray "y" never approves the
 // next request.
