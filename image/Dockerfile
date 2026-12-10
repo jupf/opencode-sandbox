@@ -113,17 +113,24 @@ ENV HOME=/home/dev \
     NEXT_TELEMETRY_DISABLED=1 \
     GRADLE_USER_HOME=/home/dev/.gradle
 
+# The sandbox user: uid/gid 1000 "dev" (Windows / Docker Desktop always runs
+# the session as 1000:1000; on Linux oc uses the host uid, which has a name
+# here only if it is 1000).
 # HOME is replaced at runtime: a bind mount on Linux, the docker volume
 # opencode-sandbox-home on Windows. A new volume is filled from here, so the
-# dirs the sandbox user writes to exist and are writable (the opencode.jsonc
+# dirs the sandbox user writes to exist and belong to dev (the opencode.jsonc
 # mount below .config/opencode would otherwise create it owned by root).
-RUN mkdir -p /home/dev/.config/opencode /home/dev/.local/share /home/dev/.cache /workspace \
-    && chmod 1777 /home/dev /home/dev/.config /home/dev/.config/opencode /home/dev/.local \
-       /home/dev/.local/share /home/dev/.cache /workspace
+RUN groupadd --gid 1000 dev \
+    && useradd --uid 1000 --gid 1000 --home-dir /home/dev --no-create-home --shell /bin/bash dev \
+    && mkdir -p /home/dev/.config/opencode /home/dev/.local/share /home/dev/.cache \
+    && chown -R dev:dev /home/dev && chmod 1777 /home/dev
 
-WORKDIR /workspace
+WORKDIR /home/dev
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]
 CMD ["opencode", "--standalone"]
+
+# Variants: the tool checks run as root with HOME=/home/dev and may leave
+# files there; chown keeps a new home volume (Windows) writable for dev.
 
 # --- node --------------------------------------------------------------------
 FROM base AS node
@@ -133,7 +140,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
     && corepack enable --install-directory /usr/local/bin pnpm yarn \
-    && node --version && npm --version
+    && node --version && npm --version \
+    && chown -R dev:dev /home/dev
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
 # --- java --------------------------------------------------------------------
@@ -144,7 +152,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends maven \
     && rm -rf /var/lib/apt/lists/*
 COPY java/import-ca.sh /usr/local/bin/import-ca
 COPY java/maven-settings.xml /usr/share/maven/conf/settings.xml
-RUN import-ca && java -version
+RUN import-ca && java -version \
+    && chown -R dev:dev /home/dev
 
 # --- dotnet ------------------------------------------------------------------
 FROM base AS dotnet
@@ -152,7 +161,8 @@ ENV DOTNET_ROOT=/usr/share/dotnet PATH=/usr/share/dotnet:$PATH
 RUN apt-get update && apt-get install -y --no-install-recommends libicu76 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=dotnet-src /usr/share/dotnet /usr/share/dotnet
-RUN dotnet --info >/dev/null && dotnet --version
+RUN dotnet --info >/dev/null && dotnet --version \
+    && chown -R dev:dev /home/dev
 
 # --- full --------------------------------------------------------------------
 FROM base AS full
@@ -167,4 +177,5 @@ COPY --from=java-src /opt/java/openjdk /opt/java/openjdk
 COPY --from=dotnet-src /usr/share/dotnet /usr/share/dotnet
 COPY java/import-ca.sh /usr/local/bin/import-ca
 COPY java/maven-settings.xml /usr/share/maven/conf/settings.xml
-RUN import-ca && node --version && java -version && dotnet --version
+RUN import-ca && node --version && java -version && dotnet --version \
+    && chown -R dev:dev /home/dev
