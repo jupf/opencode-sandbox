@@ -14,7 +14,7 @@ Voraussetzungen:
 |---|---|---|
 | Docker | Pflicht. Docker Engine unter Linux, oder Docker Desktop mit aktivierter WSL-Integration und dann **in der WSL** | – |
 | `curl` | Pflicht für den Installer | `sudo apt install curl` |
-| `zenity` | Empfohlen: Freigabe-Dialog für `research_fetch`/`research_search`. Ohne zenity gibt man mit `oc approvals` in einem zweiten Terminal frei | `sudo apt install zenity` |
+| `zenity` | Empfohlen: Freigabe-Dialog für die Web-Tools (Abruf und Websuche). Ohne zenity gibt man mit `oc approvals` in einem zweiten Terminal frei | `sudo apt install zenity` |
 | `xdotool` | Optional: Der Dialog öffnet sich dort, wo man ihn zuletzt hingeschoben hat | `sudo apt install xdotool` |
 | WSLg | Unter WSL für den Dialog. Bei WSL2 unter Windows 11 bzw. mit dem Store-WSL standardmäßig dabei, Test: `echo $WAYLAND_DISPLAY` | `wsl --update` |
 | Go ≥ 1.25 | Nur zum Bauen aus dem Repo, sonst geht es auch per Docker (`make docker-build`) | – |
@@ -95,7 +95,6 @@ Unterschiede zu Linux/WSL:
 
 - **Pfade:** `C:\Users\me\proj` heißt im Container `/c/Users/me/proj`. `oc` verweigert Laufwerkswurzeln, das Benutzerprofil selbst, `AppData`, `.ssh` und Co., die Systemordner und Netzwerkpfade.
 - **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Daten unter `%LOCALAPPDATA%\opencode-sandbox\`. Das **Sandbox-Home** jedes Projekts (OpenCode-Sitzungen und -Datenbank, Caches) liegt in einem Docker-Volume `oc-home-<projekt>-<hash>`, nicht in einem Windows-Ordner: Über die Dateifreigabe von Docker Desktop funktioniert das Locking von SQLite nicht, gleichzeitige Sessions würden die Datenbank zerstören („database disk image is malformed“). Ansehen geht mit `oc shell`, auflisten mit `oc homes`, zurücksetzen mit `oc homes rm <name>` (Sessions des Projekts beendet).
-- **Freigabe-Dialog:** ein Windows-Aufgabendialog mit den Buttons „Allow“ und „Deny“, „Deny“ ist Standard. Es öffnet sich dort, wo man es zuletzt hingeschoben hat (`OC_DIALOG_POSITION=0`: immer mittig). Siehe [Konzept](konzept.md#windows).
 - **Performance:** Ordner unter `C:\` sind im Container langsamer als ein Linux-Dateisystem, spürbar bei `npm install` oder großen Builds.
 - **Projekte in einer WSL-Distribution** (`\\wsl.localhost\Ubuntu\home\…`, z.B. per Kontextmenü im Explorer): Docker Desktop kann solche Ordner von Windows aus nicht mounten. `oc.exe` startet die Session deshalb über `wsl.exe -d <Distro> --exec docker …` mit dem Linux-Pfad. Voraussetzung: In Docker Desktop ist unter Settings → Resources → **WSL integration** diese Distribution eingeschaltet. In der Distribution braucht es kein eigenes `oc`. Solche Projekte sind im Container deutlich schneller als Ordner unter `C:\`, und der Pfad im Container ist derselbe wie mit der Linux-Version.
 - **Aus einer WSL-Shell heraus** reicht `alias oc=oc.exe` in der `~/.bashrc`, eine zweite Installation ist nicht nötig. Das funktioniert unter `/mnt/c/…` und im WSL-Dateisystem. Umgebungsvariablen wie `OC_VARIANT` kommen nur mit `WSLENV` an, z.B. `export WSLENV=OC_VARIANT`.
@@ -104,7 +103,7 @@ Unterschiede zu Linux/WSL:
 
 Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). `oc setup` (ruft auch der Installer auf) legt fehlende Dateien aus Vorlagen an und überschreibt nichts. Für eine frische Datei die alte umbenennen und `oc setup` erneut ausführen.
 
-- `env`: `OC_LLM_API_KEY` und optional `TAVILY_API_KEY` für die Websuche. Der Tavily-Key landet nur im Fetcher-Container, nicht in der Sandbox. Nach einer Änderung `oc down && oc up`.
+- `env`: `OC_LLM_API_KEY` und optional die Websuche für `research_search`: `OC_SEARCH_PROVIDER` (`tavily`, `brave`, `exa` oder `kagi`, Standard `tavily`) und `OC_SEARCH_API_KEY`, der API-Key dieses Anbieters. Beide landen nur im Fetcher-Container, nicht in der Sandbox. Nach einer Änderung `oc down && oc up`.
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OC_*` haben Vorrang). Die wichtigsten Schlüssel:
   - `OC_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
   - `OC_MEMORY`, `OC_CPUS`: Ressourcen der Sandbox
@@ -131,7 +130,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc blocked [2h]` | Welche Hosts (mit Port und letztem Zeitpunkt) hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
 | `oc allowlist` | effektive Allowlist anzeigen |
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
-| `oc approvals` | `research_fetch`/`research_search` in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
+| `oc approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
 | `oc approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
 | `oc homes` / `oc homes rm <name\|ordner>` | Die Homes der Projekte auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen |
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |

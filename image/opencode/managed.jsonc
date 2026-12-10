@@ -52,7 +52,7 @@
     "servers": {
       // Research fetcher: runs in its own container (oc-fetch) with wider egress.
       // The agent's only way to the web: research_fetch (GET, public IPs only)
-      // and research_search (Tavily; the API key is only in the fetcher). Every
+      // and research_search (search provider API; the key is only in the fetcher). Every
       // request is approved by the human ON THE HOST (dialog or `oc approvals`)
       // – enforced in the fetcher, so calling http://oc-fetch:8000/mcp directly
       // from the shell does not get around it.

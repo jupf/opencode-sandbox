@@ -2,9 +2,10 @@
 
 Two tools (in OpenCode: research_fetch, research_search):
   * ``fetch``: GET a public http(s) URL and return readable text
-  * ``search``: web search via the Tavily API. The API key lives only in this
-    container (TAVILY_API_KEY), never in the sandbox, so the agent cannot call
-    the search API (or its URL-fetching extract endpoint) behind our back.
+  * ``search``: web search via the API of a search provider (OC_SEARCH_PROVIDER:
+    tavily, brave, exa or kagi). The API key lives only in this container
+    (OC_SEARCH_API_KEY), never in the sandbox, so the agent cannot call the
+    search API (most can also fetch arbitrary URLs) behind our back.
 
 Restrictions (the point of this container):
   * every URL is approved by the human ON THE HOST before it is fetched (see
@@ -60,6 +61,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
@@ -79,7 +81,12 @@ APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
 APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
 APPROVE_STREAK = max(1, int(os.environ.get("APPROVE_STREAK", 3)))  # questions in a row from one session
 APPROVE_MAX_WAITING = max(1, int(os.environ.get("APPROVE_MAX_WAITING", 10)))  # per session
-TAVILY_URL = "https://api.tavily.com/search"
+SEARCH_URLS = {  # OC_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, SEARCH_RESULTS
+    "tavily": "https://api.tavily.com/search",
+    "brave": "https://api.search.brave.com/res/v1/web/search",
+    "exa": "https://api.exa.ai/search",
+    "kagi": "https://kagi.com/api/v1/search",
+}
 MAX_QUERY_LEN = 400
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -536,13 +543,63 @@ def check_query(query: str) -> str:
     return query
 
 
-def format_results(data: dict, query: str) -> str:
-    results = data.get("results") or []
+# Search provider adapters. A request adapter returns the keyword arguments for
+# pinned_request (method, json or params, headers); a result adapter turns the
+# provider's JSON answer into (title, url, snippet) tuples.
+SEARCH_REQUEST = {
+    "tavily": lambda q, n, key: {"method": "POST", "headers": {"Authorization": f"Bearer {key}"}, "json": {
+        "query": q, "max_results": n, "search_depth": "basic", "include_answer": False}},
+    "brave": lambda q, n, key: {"method": "GET", "params": {"q": q, "count": n}, "headers": {
+        "X-Subscription-Token": key, "Accept": "application/json"}},
+    "exa": lambda q, n, key: {"method": "POST", "headers": {"x-api-key": key}, "json": {
+        "query": q, "numResults": n, "type": "auto", "contents": {"highlights": True}}},
+    "kagi": lambda q, n, key: {"method": "POST", "headers": {"Authorization": f"Bearer {key}"}, "json": {
+        "query": q, "limit": n}},
+}
+
+
+def _items(value) -> list:
+    return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
+
+
+def _sub(data, key):
+    return data.get(key) if isinstance(data, dict) else None
+
+
+def _exa_snippet(r: dict) -> str:
+    highlights = [h for h in (r.get("highlights") or []) if isinstance(h, str)]
+    return " … ".join(highlights) if highlights else (r.get("text") or r.get("summary") or "")
+
+
+SEARCH_RESULTS = {
+    "tavily": lambda d: [(r.get("title"), r.get("url"), r.get("content")) for r in _items(_sub(d, "results"))],
+    "brave": lambda d: [(r.get("title"), r.get("url"), r.get("description"))
+                        for r in _items(_sub(_sub(d, "web"), "results"))],
+    "exa": lambda d: [(r.get("title"), r.get("url"), _exa_snippet(r)) for r in _items(_sub(d, "results"))],
+    "kagi": lambda d: [(r.get("title"), r.get("url"), r.get("snippet"))
+                       for r in _items(_sub(_sub(d, "data"), "search"))],
+}
+
+_TAG = re.compile(r"<[^>]{0,200}>")
+
+
+def _text(value) -> str:
+    """Plain one-line text from an API field (Brave marks hits with <strong>)."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(_TAG.sub("", value).split())
+
+
+def search_provider() -> str:
+    return os.environ.get("OC_SEARCH_PROVIDER", "").strip().lower() or "tavily"
+
+
+def format_results(results: list, query: str) -> str:
     if not results:
         return f"No results for: {query}"
     lines = [f"Search results for: {query}", ""]
-    for i, r in enumerate(results, 1):
-        lines.append(f"{i}. {r.get('title') or '(no title)'}\n   {r.get('url', '')}\n   {(r.get('content') or '').strip()[:600]}")
+    for i, (title, url, snippet) in enumerate(results, 1):
+        lines.append(f"{i}. {_text(title) or '(no title)'}\n   {_text(url)}\n   {_text(snippet)[:600]}")
     lines.append("")
     lines.append("Read a result with the fetch tool (research_fetch).")
     return "\n".join(lines)
@@ -562,25 +619,29 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         max_results: number of results, 1-10.
     """
     caller = _client_ip(ctx)
-    key = os.environ.get("TAVILY_API_KEY", "").strip()
+    provider = search_provider()
+    if provider not in SEARCH_URLS:
+        return (f"UNAVAILABLE: unknown search provider {provider!r} (OC_SEARCH_PROVIDER on the host: "
+                f"{', '.join(SEARCH_URLS)}).")
+    key = os.environ.get("OC_SEARCH_API_KEY", "").strip()
     if not key:
-        return ("UNAVAILABLE: web search is not configured (TAVILY_API_KEY in "
+        return ("UNAVAILABLE: web search is not configured (OC_SEARCH_API_KEY in "
                 "~/.config/opencode-sandbox/env on the host, then `oc down && oc up`).")
     try:
         query = check_query(query)
-        p = parse_url(TAVILY_URL)
+        p = parse_url(SEARCH_URLS[provider])
         await _approve({"kind": "search", "url": "", "host": p.host, "query": query, "client": caller})
         t = await _target(p)
-        body = {"query": query, "max_results": max(1, min(int(max_results), 10)),
-                "search_depth": "basic", "include_answer": False}
+        req = SEARCH_REQUEST[provider](query, max(1, min(int(max_results), 10)), key)
+        req["headers"] = {**req["headers"], "User-Agent": USER_AGENT}
         async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False) as client:
-            resp = await client.send(pinned_request(client, t, "POST", json=body, headers={
-                "Authorization": f"Bearer {key}", "User-Agent": USER_AGENT}))
+            resp = await client.send(pinned_request(client, t, **req))
         if resp.status_code != 200:
-            log.warning("search error %s: %s", resp.status_code, resp.text[:200])
-            return f"ERROR: search API answered HTTP {resp.status_code}"
+            log.warning("search error %s %s: %s", provider, resp.status_code, resp.text[:200])
+            return f"ERROR: search API ({provider}) answered HTTP {resp.status_code}"
+        results = SEARCH_RESULTS[provider](resp.json())[:10]
         log.info("search ok: %s", log_query(query))
-        return format_results(resp.json(), query)
+        return format_results(results, query)
     except Blocked as e:
         log.warning("search blocked %s: %s", log_query(query), e)
         return f"{e.prefix}: {e}"
