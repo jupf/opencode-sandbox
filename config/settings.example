@@ -12,6 +12,13 @@
 # Also run: oc allow <llm-host>
 #OC_LLM_BASE_URL=https://llm.example.internal/v1
 
+# Models of that server, also baked in by `oc build`: key=modelID[@context/output],
+# comma-separated. modelID = what the server lists under /v1/models. The default
+# model is the first key unless OC_LLM_DEFAULT_MODEL names another one.
+# After a change: oc build. Empty = the example model from the image.
+#OC_LLM_MODELS=coder=Qwen/Qwen3-Coder-30B-A3B-Instruct@131072/16384,fast=qwen2.5-coder:7b
+#OC_LLM_DEFAULT_MODEL=coder
+
 # Default image variant: base | node | java | dotnet | full
 OC_DEFAULT_VARIANT=full
 

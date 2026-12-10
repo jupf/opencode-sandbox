@@ -9,6 +9,7 @@
 #   REGISTRY_USER / REGISTRY_PASSWORD   (masked)
 #   CORP_CA_PEM         corporate root CA (file variable, optional – see image/certs)
 #   LLM_BASE_URL        e.g. https://llm.example.internal/v1 (managed OpenCode config)
+#   LLM_MODELS          optional, key=modelID[@context/output],... (+ LLM_DEFAULT_MODEL)
 #   LLM_HOST            LLM server host name, baked into the proxy allowlist
 #   REPO_HOST           repository manager host (package mirrors), proxy allowlist
 #   FILES_URL           static file hosting that accepts HTTP PUT uploads, e.g. a
@@ -82,6 +83,8 @@ sandbox:
       docker build --target "$VARIANT"
       --build-arg OPENCODE_VERSION="$OPENCODE_VERSION"
       --build-arg LLM_BASE_URL="$LLM_BASE_URL"
+      --build-arg LLM_MODELS="${LLM_MODELS:-}"
+      --build-arg LLM_DEFAULT_MODEL="${LLM_DEFAULT_MODEL:-}"
       -t "$IMAGE_PREFIX/opencode-sandbox:$VARIANT"
       -t "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$VARIANT"
       image

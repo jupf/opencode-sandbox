@@ -48,7 +48,7 @@ Unter Windows läuft `oc.exe` nativ und steuert Docker Desktop. Proxy, Fetcher, 
 
 ## Managed Config und Policies
 
-Provider, Modelle, Web-Tools und die netzwerkrelevanten Regeln stehen in der **Managed Config** des Images (`image/opencode/managed.jsonc` → `/etc/opencode/opencode.jsonc`). Die URL des LLM-Servers wird beim Build eingesetzt (`--build-arg LLM_BASE_URL=…`). `{env:…}`-Platzhalter sind in Managed Config nicht vorgesehen.
+Provider, Modelle, Web-Tools und die netzwerkrelevanten Regeln stehen in der **Managed Config** des Images (`image/opencode/managed.jsonc` → `/etc/opencode/opencode.jsonc`). Die URL des LLM-Servers und die Modelle werden beim Build eingesetzt (`--build-arg LLM_BASE_URL=…`, `LLM_MODELS=…`, `LLM_DEFAULT_MODEL=…`, bei `oc build` aus den Settings). Beides steht danach in der Managed Config, keine User- oder Projekt-Config kann es ändern. `{env:…}`-Platzhalter sind in Managed Config nicht vorgesehen.
 
 Policies sind harte allow/deny-Regeln, die letzte passende gewinnt. Policies aus der Managed Config werden zuletzt ausgewertet, ein `allow` in User- oder Projekt-Config hebt ein `deny` von dort also nicht auf. Getestet mit 2.5.0:
 

@@ -517,6 +517,9 @@ func (a *App) Build(variants []string) error {
 			return fmt.Errorf("unknown variant %q (one of: %s)", v, strings.Join(Variants, " "))
 		}
 	}
+	if err := ValidateModels(a.S.LLMModels, a.S.LLMDefaultModel); err != nil {
+		return err
+	}
 	// the fetcher needs the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
 	for _, c := range certs {
@@ -537,6 +540,12 @@ func (a *App) Build(variants []string) error {
 		args := []string{"build", "--target", v}
 		if a.S.LLMBaseURL != "" {
 			args = append(args, "--build-arg", "LLM_BASE_URL="+a.S.LLMBaseURL)
+		}
+		if a.S.LLMModels != "" {
+			args = append(args, "--build-arg", "LLM_MODELS="+a.S.LLMModels)
+		}
+		if a.S.LLMDefaultModel != "" {
+			args = append(args, "--build-arg", "LLM_DEFAULT_MODEL="+a.S.LLMDefaultModel)
 		}
 		args = append(args, "-t", a.S.ImageMain(v), filepath.Join(repo, "image"))
 		if err := d.Run(args...); err != nil {

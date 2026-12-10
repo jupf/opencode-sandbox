@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -27,8 +28,12 @@ type Settings struct {
 	Pids           string // OC_PIDS
 	TmpSize        string // OC_TMP_SIZE
 	LLMBaseURL     string // OC_LLM_BASE_URL, build arg for local builds
-	DockerArgs     []string
-	Fetch          bool // OC_FETCH (default 1): start the research fetcher
+	// OC_LLM_MODELS (key=modelID[@context/output],...) and OC_LLM_DEFAULT_MODEL
+	// (a key): build args for local builds, see image/opencode/set-models.sh
+	LLMModels       string
+	LLMDefaultModel string
+	DockerArgs      []string
+	Fetch           bool // OC_FETCH (default 1): start the research fetcher
 	// OC_FETCH_TRUST_ALLOWLIST (default 1): research_fetch of a host on the
 	// proxy allowlist is allowed without a dialog
 	FetchTrustAllowlist bool
@@ -39,19 +44,21 @@ type Settings struct {
 
 // settingKeys are the keys accepted in the settings file and environment.
 var settingKeys = map[string]func(*Settings, string){
-	"OC_REPO":            func(s *Settings, v string) { s.Repo = v },
-	"OC_REGISTRY":        func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
-	"OC_VERSION":         func(s *Settings, v string) { s.Version = v },
-	"OC_VARIANT":         func(s *Settings, v string) { s.Variant = v },
-	"OC_DEFAULT_VARIANT": func(s *Settings, v string) { s.DefaultVariant = v },
-	"OC_MEMORY":          func(s *Settings, v string) { s.Memory = v },
-	"OC_CPUS":            func(s *Settings, v string) { s.CPUs = v },
-	"OC_PIDS":            func(s *Settings, v string) { s.Pids = v },
-	"OC_TMP_SIZE":        func(s *Settings, v string) { s.TmpSize = v },
-	"OC_LLM_BASE_URL":    func(s *Settings, v string) { s.LLMBaseURL = v },
-	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = strings.Fields(v) },
-	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
-	"OC_DIALOG_POSITION": func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
+	"OC_REPO":              func(s *Settings, v string) { s.Repo = v },
+	"OC_REGISTRY":          func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
+	"OC_VERSION":           func(s *Settings, v string) { s.Version = v },
+	"OC_VARIANT":           func(s *Settings, v string) { s.Variant = v },
+	"OC_DEFAULT_VARIANT":   func(s *Settings, v string) { s.DefaultVariant = v },
+	"OC_MEMORY":            func(s *Settings, v string) { s.Memory = v },
+	"OC_CPUS":              func(s *Settings, v string) { s.CPUs = v },
+	"OC_PIDS":              func(s *Settings, v string) { s.Pids = v },
+	"OC_TMP_SIZE":          func(s *Settings, v string) { s.TmpSize = v },
+	"OC_LLM_BASE_URL":      func(s *Settings, v string) { s.LLMBaseURL = v },
+	"OC_LLM_MODELS":        func(s *Settings, v string) { s.LLMModels = strings.ReplaceAll(v, " ", "") },
+	"OC_LLM_DEFAULT_MODEL": func(s *Settings, v string) { s.LLMDefaultModel = v },
+	"OC_DOCKER_ARGS":       func(s *Settings, v string) { s.DockerArgs = strings.Fields(v) },
+	"OC_FETCH":             func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
+	"OC_DIALOG_POSITION":   func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
 	"OC_FETCH_TRUST_ALLOWLIST": func(s *Settings, v string) {
 		s.FetchTrustAllowlist = v != "0" && v != "false"
 	},
@@ -216,4 +223,29 @@ func PickVariant(s *Settings, projectRoot string) (string, error) {
 		return "", fmt.Errorf("unknown variant %q (one of: %s)", v, strings.Join(Variants, " "))
 	}
 	return v, nil
+}
+
+var (
+	modelItem    = `[A-Za-z0-9_.-]+=[A-Za-z0-9._:/+-]+(@[0-9]+/[0-9]+)?`
+	modelsFormat = regexp.MustCompile(`^` + modelItem + `(,` + modelItem + `)*$`)
+	modelKey     = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+)
+
+// ValidateModels checks OC_LLM_MODELS / OC_LLM_DEFAULT_MODEL with the same
+// rules as image/opencode/set-models.sh, so `oc build` fails early with a
+// clear message instead of deep inside docker build.
+func ValidateModels(models, def string) error {
+	if models != "" && !modelsFormat.MatchString(models) {
+		return fmt.Errorf("OC_LLM_MODELS must look like key=modelID[@context/output],... (got %q)", models)
+	}
+	if def == "" {
+		return nil
+	}
+	if !modelKey.MatchString(def) {
+		return fmt.Errorf("OC_LLM_DEFAULT_MODEL: invalid key %q", def)
+	}
+	if models != "" && !strings.Contains(","+models, ","+def+"=") {
+		return fmt.Errorf("OC_LLM_DEFAULT_MODEL=%s is not a key of OC_LLM_MODELS", def)
+	}
+	return nil
 }

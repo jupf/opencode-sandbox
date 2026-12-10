@@ -12,7 +12,7 @@ git clone <repo> ~/opencode-sandbox && ~/opencode-sandbox/install.sh
 
 Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go oder in einem `golang`-Container. Außerdem trägt es `OC_REPO` in die Settings ein, damit `oc build` den Checkout findet. Danach:
 
-- `~/.config/opencode-sandbox/settings` → `OC_LLM_BASE_URL` (OpenAI-kompatibler Endpoint, z.B. `https://llm.example.internal/v1`) für lokale Builds
+- `~/.config/opencode-sandbox/settings` → `OC_LLM_BASE_URL` (OpenAI-kompatibler Endpoint, z.B. `https://llm.example.internal/v1`) und `OC_LLM_MODELS` (siehe [Modelle](getting-started.md#modelle)) für lokale Builds
 - `env` und `opencode.jsonc` wie in [Getting Started](getting-started.md#konfiguration)
 
 ```bash
@@ -49,7 +49,7 @@ Dabei passiert:
 - Die Binaries `oc-linux-amd64`, `oc-linux-arm64`, `oc-windows-amd64.exe` und `oc-windows-arm64.exe` plus `SHA256SUMS` werden veröffentlicht (`…/oc/<version>/` und `…/oc/latest/`).
 - In `install.sh` wird die Download-URL eingesetzt (Platzhalter `__OC_DOWNLOAD_URL__`).
 - Die Registry-Adresse kommt als `OC_DEFAULT_REGISTRY` ins Binary, `oc pull` braucht also keine Settings.
-- LLM-URL, CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
+- LLM-URL, Modelle (`LLM_MODELS`, `LLM_DEFAULT_MODEL`, gleiches Format wie `OC_LLM_MODELS`), CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
 
 Die Datei-Ablage sollte ohne Login lesbar sein, sonst funktioniert der `curl`-Befehl nicht. Die Registry darf einen Login verlangen, dann `docker login <registry>` vor `oc pull`.
 
