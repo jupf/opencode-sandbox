@@ -8,6 +8,7 @@
 // against it for managed config). Values that differ per team are filled in
 // at image build time:
 //   __LLM_BASE_URL__   build arg LLM_BASE_URL
+//   __LLM_PROVIDER_NAME__  build arg LLM_PROVIDER_NAME (shown in OpenCode)
 //   models             image/opencode/models.jsonc (set-models.sh)
 //   "model"            build arg LLM_DEFAULT_MODEL
 //   (build args from build.conf in the repo or CI variables)
@@ -27,7 +28,7 @@
   // The server's host must also be on the proxy allowlist.
   "providers": {
     "selfhosted": {
-      "name": "Self-hosted LLM",
+      "name": "__LLM_PROVIDER_NAME__",
       "package": "@opencode/ai/providers/openai-compatible",
       "env": ["OC_LLM_API_KEY"],
       "settings": {

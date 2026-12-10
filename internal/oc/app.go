@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	templates "github.com/jupf/opencode-sandbox/config"
 )
@@ -528,6 +529,9 @@ func (a *App) Build(variants []string) error {
 	if err := checkModels(repo, conf); err != nil {
 		return err
 	}
+	if err := checkProviderName(conf["LLM_PROVIDER_NAME"]); err != nil {
+		return err
+	}
 	// the fetcher needs the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
 	for _, c := range certs {
@@ -557,6 +561,15 @@ func (a *App) Build(variants []string) error {
 		}
 	}
 	a.info("built. Restart infra with: oc down && oc up")
+	return nil
+}
+
+// checkProviderName: the name is put into a JSON string by sed in the
+// Dockerfile, so no quotes, backslashes, sed specials or control chars.
+func checkProviderName(n string) error {
+	if strings.ContainsAny(n, "\"\\#&") || strings.IndexFunc(n, unicode.IsControl) >= 0 {
+		return fmt.Errorf("build.conf: LLM_PROVIDER_NAME must not contain \" \\ # & (got %q)", n)
+	}
 	return nil
 }
 

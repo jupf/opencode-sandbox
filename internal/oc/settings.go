@@ -329,7 +329,7 @@ func StripJSONC(data []byte) []byte {
 // BuildConfKeys are the build arguments of the sandbox image that build.conf
 // (repo root, git-ignored; template build.conf.example) can set. They end
 // up in the managed OpenCode config. CI passes the same names as variables.
-var BuildConfKeys = []string{"LLM_BASE_URL", "LLM_DEFAULT_MODEL"}
+var BuildConfKeys = []string{"LLM_BASE_URL", "LLM_PROVIDER_NAME", "LLM_DEFAULT_MODEL"}
 
 // LoadBuildConf reads <repo>/build.conf. A missing file is no error: the
 // image then keeps its example values.
