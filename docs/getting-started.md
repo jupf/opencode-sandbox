@@ -1,0 +1,99 @@
+# Getting Started
+
+[← zurück zum README](../README.md)
+
+Installieren, einrichten und `oc` im Projekt starten. Wie die Sandbox funktioniert und warum, steht im [Konzept](konzept.md).
+
+## Installation
+
+Eine Person (oder die CI) baut Images und Binary mit den Team-Einstellungen (LLM-URL, Firmen-CA, Allowlist) und veröffentlicht sie, siehe [Veröffentlichen per CI](entwicklung.md#veröffentlichen-per-ci). Alle anderen installieren mit einem Befehl.
+
+Voraussetzungen:
+
+| Was | Wofür | Installation (Debian/Ubuntu, auch WSL) |
+|---|---|---|
+| Docker | Pflicht. Docker Engine unter Linux, oder Docker Desktop mit aktivierter WSL-Integration und dann **in der WSL** | – |
+| `curl` | Pflicht für den Installer | `sudo apt install curl` |
+| `zenity` | Empfohlen: Freigabe-Dialog für `research_fetch`/`research_search`. Ohne zenity gibt man mit `oc approvals` in einem zweiten Terminal frei | `sudo apt install zenity` |
+| `xdotool` | Optional: Der Dialog öffnet sich dort, wo man ihn zuletzt hingeschoben hat | `sudo apt install xdotool` |
+| WSLg | Unter WSL für den Dialog. Bei WSL2 unter Windows 11 bzw. mit dem Store-WSL standardmäßig dabei, Test: `echo $WAYLAND_DISPLAY` | `wsl --update` |
+| Go ≥ 1.25 | Nur zum Bauen aus dem Repo, sonst geht es auch per Docker (`make docker-build`) | – |
+
+Kurz: `sudo apt install curl zenity xdotool`.
+
+```bash
+curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
+```
+
+Das Skript:
+- prüft Linux/WSL, CPU-Architektur und ob Docker erreichbar ist
+- lädt `oc`, prüft die SHA256-Checksumme und legt es nach `~/.local/bin`
+- legt die Config unter `~/.config/opencode-sandbox/` an (überschreibt nichts)
+- zieht die Sandbox-Images aus der Registry, deren Adresse beim CI-Build ins Binary eingebaut wurde
+
+Danach den API-Key in `~/.config/opencode-sandbox/env` eintragen (siehe [Konfiguration](#konfiguration)), `oc doctor` ausführen und im Projekt `oc` starten. **Updates** bekommt man, indem man denselben Befehl noch einmal ausführt. Images aktualisiert `oc pull`.
+
+Wer Skripte nicht ungelesen ausführen will:
+
+```bash
+curl -fsSLO https://files.example.internal/opencode-sandbox/install.sh
+```
+
+```bash
+less install.sh && bash install.sh
+```
+
+Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Verbindung ab, wird kein halbes Skript ausgeführt.
+
+## Konfiguration
+
+Alles liegt unter `~/.config/opencode-sandbox/`. `oc init` bzw. der Installer legt die Dateien aus Vorlagen an und überschreibt nichts.
+
+- `env`: `OC_LLM_API_KEY` und optional `TAVILY_API_KEY` für die Websuche. Der Tavily-Key landet nur im Fetcher-Container, nicht in der Sandbox. Nach einer Änderung `oc down && oc up`.
+- `settings` (Format `KEY=value`, Umgebungsvariablen `OC_*` haben Vorrang). Die wichtigsten Schlüssel:
+  - `OC_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
+  - `OC_MEMORY`, `OC_CPUS`: Ressourcen der Sandbox
+  - `OC_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Ports
+  - `OC_FETCH_TRUST_ALLOWLIST=0`: Abrufe von Allowlist-Hosts trotzdem im Dialog freigeben
+  - `OC_DIALOG_POSITION=0`: Dialog nicht über X11 an der letzten Position öffnen
+  - `OC_REGISTRY`, `OC_LLM_BASE_URL`: nur für eigene Builds, siehe [Entwicklung](entwicklung.md)
+- `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Konzept](konzept.md#managed-config-und-policies).
+
+`oc doctor` zeigt, ob alles passt, inklusive Isolation und wie Web-Anfragen freigegeben werden.
+
+## Befehle
+
+| Befehl | Zweck |
+|---|---|
+| `oc` / `oc run "…"` / `oc -c` | OpenCode im aktuellen Verzeichnis (alle OpenCode-Argumente gehen durch) |
+| `oc shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
+| `oc allow <host>` | Host freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch) |
+| `oc disallow <host>` | Freigabe wieder entfernen |
+| `oc blocked [2h]` | Welche Hosts hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
+| `oc allowlist` | effektive Allowlist anzeigen |
+| `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
+| `oc approvals` | `research_fetch`/`research_search` in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
+| `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
+| `oc version` | Version des Wrappers |
+| `oc up` / `oc down` / `oc status` | Proxy und Fetcher verwalten |
+
+### Varianten
+
+`base`, `node`, `java` (JDK 21, Maven, Gradle per Wrapper), `dotnet` (.NET 10) und `full` (alles). Jede Variante enthält außerdem Python, `psql` und `sqlcmd`.
+
+**Python** ist in allen Varianten dabei: Python 3.13 aus Debian, `python`/`python3`, `pip`, `venv`, [`uv`](https://docs.astral.sh/uv/), dazu `build-essential` und `python3-dev` für native Pakete. PyPI steht auf der Allowlist.
+- Projekte nutzen am besten ein venv oder `uv` (`uv venv`, `uv pip install`, `uv run`).
+- Ein einfaches `pip install x` scheitert nicht an PEP 668, sondern installiert nach `~/.local` im persistenten Sandbox-Home (`PIP_BREAK_SYSTEM_PACKAGES=1`). Das System-Python bleibt unverändert, das Root-Dateisystem ist ohnehin read-only. Was dort landet, sehen aber alle Projekte.
+- `uv` lädt keine eigenen Python-Interpreter herunter (`UV_PYTHON_DOWNLOADS=never`), dafür müsste GitHub auf die Allowlist. Andere Python-Versionen kommen deshalb nur über ein eigenes Image.
+
+So wählt `oc` die Variante:
+
+- **Standard**: `OC_DEFAULT_VARIANT` in `settings`
+- **Pro Projekt**: Datei `.opencode/sandbox` mit der Zeile `variant=java`
+- **Einmalig**: `OC_VARIANT=node oc`
+
+Dev-Server-Port zum Host durchreichen, z.B. so:
+
+```bash
+OC_DOCKER_ARGS="-p 127.0.0.1:3000:3000" oc
+```
