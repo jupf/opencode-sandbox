@@ -18,6 +18,30 @@ WSL2 / Linux / Windows (Docker Desktop)
  oc-fetch  (MCP)     Session-Netze + oc-egress   Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
 ```
 
+## Features
+
+**Isolation**
+- Gemountet wird nur das Projekt, `.git/hooks` und `.git/config` read-only. Container mit eigener UID, `--cap-drop ALL`, read-only Root-Dateisystem ([Konzept](docs/konzept.md))
+- Eigenes internes Netz pro Session ohne Route nach außen und ohne IP auf dem Host: Sessions sehen sich nicht gegenseitig ([Netz pro Session](docs/konzept.md#netz-pro-session))
+- Eigenes Home pro Projekt, damit OpenCode-Verläufe, Configs und Caches nicht zwischen Projekten geteilt werden, verwaltet mit `oc homes` ([Home pro Projekt](docs/konzept.md#home-pro-projekt))
+- Managed Config mit festem LLM-Provider und Policies, die User- und Projekt-Config nicht aushebeln können ([Managed Config](docs/konzept.md#managed-config-und-policies))
+
+**Netz und Recherche**
+- Squid-Proxy mit Allowlist: global, pro Projekt (`oc allow`, `-g` für alle) und als Vorschlag aus dem Repo (`.sandbox/allowlist.txt`, wird erst nach Rückfrage übernommen). Ports nur ausdrücklich, `oc blocked` zeigt Abgewiesenes ([Allowlist pro Projekt](docs/getting-started.md#allowlist-pro-projekt))
+- Web-Tools `research_fetch` und `research_search` statt `webfetch`/`websearch`, Suchanbieter wählbar: Tavily, Brave, Exa oder Kagi. Der API-Key liegt nur im Fetcher ([Netzwerk-Konzept](docs/konzept.md#netzwerk-konzept))
+- Jeder Abruf und jede Suche wird auf dem Host freigegeben: Dialog mit Art der Anfrage, Projekt und Warteschlange (zenity unter Linux/WSL, TaskDialog unter Windows), merkt sich die Position. Ohne Dialog geht `oc approvals` im Terminal ([Freigabe auf dem Host](docs/konzept.md#freigabe-auf-dem-host))
+- Warteschlange pro Session, Anfragen warten statt abzulaufen, Logs ohne Query-Strings
+
+**Images**
+- Varianten `base`, `node`, `java`, `dotnet`, `full`, alle mit Python, `uv`, `psql` und `sqlcmd` ([Varianten](docs/getting-started.md#varianten))
+- Eigenes Image pro Projekt über `.sandbox/Dockerfile`, angelegt mit `oc project init`. Gebaut wird nur nach Freigabe des Inhalts, die Policies des Basis-Images bleiben ([Eigenes Image pro Projekt](docs/getting-started.md#eigenes-image-pro-projekt))
+- LLM-Server und Modelle werden beim Build eingesetzt (`build.conf`, `models.jsonc`), Downloads im Image sind gegen fest eingetragene SHA-256-Hashes geprüft ([Build-Konfiguration](docs/entwicklung.md#build-konfiguration))
+
+**Installation und Plattformen**
+- Linux, WSL und natives Windows mit Docker Desktop (`oc.exe`, ohne WSL-Distribution und ohne PowerShell, Kontextmenü im Explorer) ([Windows](docs/getting-started.md#windows-docker-desktop))
+- `install.sh` bzw. `install.cmd` laden `oc` mit Prüfsumme und rufen `oc setup` auf, `oc uninstall` macht es rückgängig ([Was `oc setup` macht](docs/getting-started.md#was-oc-setup-macht))
+- `oc doctor` prüft die Isolation, Vorlagen für die Veröffentlichung per CI (GitHub Actions, GitLab, Jenkins) ([Veröffentlichen per CI](docs/entwicklung.md#veröffentlichen-per-ci))
+
 ## Schnellstart
 
 Voraussetzungen unter Linux bzw. WSL: Docker und `sudo apt install curl zenity xdotool` (Details in [Getting Started](docs/getting-started.md#installation)). Unter **Windows** geht es auch ohne WSL-Distribution mit Docker Desktop: `install.cmd` herunterladen und doppelklicken, siehe [Windows](docs/getting-started.md#windows-docker-desktop).
