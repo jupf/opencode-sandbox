@@ -74,6 +74,10 @@ func isTerminal(f *os.File) bool {
 // via X11 (XWayland under WSLg) and reopens where it was last closed; the
 // position is kept in stateDir. Wayland lets no app read or set its window
 // position, so without xdotool the compositor places the dialog.
+//
+// stateDir == "" turns the X11/position mode off (OC_DIALOG_POSITION=0).
+// Under X11 the dialog may look blurry with Windows display scaling of 200%
+// and more (XWayland is upscaled); GDK_SCALE=2 in the environment helps.
 func DialogAsk(stateDir string) (AskFunc, string) {
 	zenity, err := exec.LookPath("zenity")
 	if err != nil {
@@ -83,8 +87,8 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 		return nil, "no graphical display (WSLg off? WAYLAND_DISPLAY and DISPLAY are empty)"
 	}
 	xdotool, _ := exec.LookPath("xdotool")
-	if os.Getenv("DISPLAY") == "" {
-		xdotool = "" // no X11 server: positions are not possible
+	if os.Getenv("DISPLAY") == "" || stateDir == "" {
+		xdotool = "" // no X11 server or turned off: the compositor places the dialog
 	}
 	posFile := filepath.Join(stateDir, "dialog-position")
 	return func(ctx context.Context, req ApprovalRequest) bool {

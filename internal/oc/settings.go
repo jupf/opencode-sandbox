@@ -32,6 +32,9 @@ type Settings struct {
 	// OC_FETCH_TRUST_ALLOWLIST (default 1): research_fetch of a host on the
 	// proxy allowlist is allowed without a dialog
 	FetchTrustAllowlist bool
+	// OC_DIALOG_POSITION (default 1): with xdotool, run the approval dialog
+	// via X11 and reopen it at its last position (0 = Wayland, no position)
+	DialogPosition bool
 }
 
 // settingKeys are the keys accepted in the settings file and environment.
@@ -48,6 +51,7 @@ var settingKeys = map[string]func(*Settings, string){
 	"OC_LLM_BASE_URL":    func(s *Settings, v string) { s.LLMBaseURL = v },
 	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = strings.Fields(v) },
 	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
+	"OC_DIALOG_POSITION": func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
 	"OC_FETCH_TRUST_ALLOWLIST": func(s *Settings, v string) {
 		s.FetchTrustAllowlist = v != "0" && v != "false"
 	},
@@ -63,6 +67,7 @@ func defaultSettings() *Settings {
 		Fetch:          true,
 
 		FetchTrustAllowlist: true,
+		DialogPosition:      true,
 	}
 }
 
