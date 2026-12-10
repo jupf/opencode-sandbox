@@ -25,11 +25,7 @@ Kurz: `sudo apt install curl zenity xdotool`.
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 ```
 
-Das Skript:
-- prüft Linux/WSL, CPU-Architektur und ob Docker erreichbar ist
-- lädt `oc`, prüft die SHA256-Checksumme und legt es nach `~/.local/bin`
-- legt die Config unter `~/.config/opencode-sandbox/` an (überschreibt nichts)
-- zieht die Sandbox-Images aus der Registry, deren Adresse beim CI-Build ins Binary eingebaut wurde
+Das Skript lädt `oc` für die CPU-Architektur, prüft die SHA256-Checksumme und ruft dann [`oc setup`](#was-oc-setup-macht) auf, genau wie unter Windows. Aus einem Repo-Checkout baut es `oc` stattdessen selbst. `OC_SKIP_PULL=1` lässt das Ziehen der Images weg, `OC_INSTALL_DIR` ändert den Zielordner.
 
 Danach den API-Key in `~/.config/opencode-sandbox/env` eintragen (siehe [Konfiguration](#konfiguration)), `oc doctor` ausführen und im Projekt `oc` starten. **Updates** bekommt man, indem man denselben Befehl noch einmal ausführt. Images aktualisiert `oc pull`.
 
@@ -44,6 +40,19 @@ less install.sh && bash install.sh
 ```
 
 Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Verbindung ab, wird kein halbes Skript ausgeführt.
+
+**Deinstallation:** `oc uninstall` löscht `~/.local/bin/oc`. Config, Daten und die Homes der Projekte (`oc homes`) bleiben liegen.
+
+### Was `oc setup` macht
+
+`oc setup` ist auf allen Plattformen derselbe Schritt. Installer (`install.sh`, `build-windows.cmd`, Doppelklick auf `oc.exe`) besorgen nur das Binary und rufen ihn auf. Alles passiert für den eigenen Benutzer, ohne Admin-Rechte, und ein erneuter Aufruf mit einem neueren `oc` aktualisiert:
+
+1. `oc` kopiert sich nach `~/.local/bin/oc` (Windows: `%LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe`). Das klappt auch, während eine Session läuft.
+2. Damit man es findet: Unter Linux prüft `oc`, ob der Ordner im `PATH` ist, und sagt sonst, was zu tun ist. Unter Windows trägt es den Ordner in den Benutzer-PATH ein und legt den Kontextmenü-Eintrag „Open OpenCode sandbox here“ an.
+3. Fehlende Config-Dateien werden aus Vorlagen angelegt, nichts wird überschrieben.
+4. Läuft `oc` aus einem Repo-Checkout (`<repo>/bin/oc`), merkt es sich den Checkout als `OC_REPO` in `settings`, damit `oc build` ihn findet.
+5. Ist eine Registry eingebaut und kommt `oc` nicht aus einem Checkout, zieht es die Images (`--no-pull` lässt das weg). Aus einem Checkout baut man sie mit `oc build`.
+6. Zum Schluss prüft es Docker und den Freigabe-Dialog (Linux: `zenity`, `xdotool`) und nennt, was fehlt, samt den nächsten Schritten.
 
 ## Windows (Docker Desktop)
 
@@ -60,7 +69,7 @@ Installation:
 
 1. `oc-windows-amd64.exe` von derselben Ablage herunterladen wie den Installer (bzw. `oc-windows-arm64.exe` auf ARM-Geräten). Ohne Ablage selbst bauen, siehe [`oc.exe` unter Windows bauen](entwicklung.md#der-wrapper-go).
 2. Doppelklicken oder in einem Terminal `oc-windows-amd64.exe setup` ausführen. Beim ersten Start einer heruntergeladenen Datei warnt Windows SmartScreen („Unbekannter Herausgeber“), dann „Weitere Informationen“ → „Trotzdem ausführen“.
-3. `oc setup` kopiert sich nach `%LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe`, trägt diesen Ordner in den **Benutzer-PATH** ein, legt den **Kontextmenü-Eintrag** an, erstellt die Config und zieht die Images. Alles nur für den eigenen Benutzer (HKCU), ohne Admin-Rechte und ohne PowerShell.
+3. [`oc setup`](#was-oc-setup-macht) kopiert sich nach `%LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe`, trägt diesen Ordner in den **Benutzer-PATH** ein, legt den **Kontextmenü-Eintrag** an, erstellt die Config und zieht die Images. Alles nur für den eigenen Benutzer (HKCU), ohne Admin-Rechte und ohne PowerShell.
 4. Ein **neues** Terminal öffnen, API-Key in `%APPDATA%\opencode-sandbox\env` eintragen, `oc doctor`, dann im Projektordner `oc`.
 
 **Eigener Build aus dem Repo** (ohne Ablage und Registry), in dieser Reihenfolge:
@@ -68,7 +77,7 @@ Installation:
 1. Repo **unter Windows** klonen (`git clone …`). `.gitattributes` sorgt für die richtigen Zeilenenden (Shell-Skripte LF, `.cmd` CRLF).
 2. Firmen-CA als `*.crt` (PEM) nach `image\certs\`, falls nötig. `oc build` kopiert sie auch für den Fetcher.
 3. Im Repo-Ordner `build-windows.cmd` ausführen (Doppelklick oder im Terminal). Es baut `bin\oc.exe`, mit Go für Windows oder sonst in einem `golang`-Container von Docker Desktop, und ruft danach `bin\oc.exe setup` auf.
-4. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Ohne Registry zieht es keine Images.
+4. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Aus dem Checkout zieht es keine Images, merkt sich aber den Checkout für `oc build`.
 5. Im Repo `build.conf.example` nach `build.conf` kopieren und die LLM-URL eintragen, außerdem `image\opencode\models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen (siehe [Build-Konfiguration](entwicklung.md#build-konfiguration)). Dann ein neues Terminal öffnen und in `%APPDATA%\opencode-sandbox\env` den `OC_LLM_API_KEY` eintragen.
 6. LLM-Host freigeben: `oc allow llm.example.internal`, läuft der Server nicht auf 80 oder 443, mit Port, z.B. `oc allow llm.example.internal:4000`.
 7. Im Repo-Ordner die Images bauen: `oc build` (Standard-Variante) bzw. `oc build java node`.
@@ -128,8 +137,8 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
 | `oc version` | Version des Wrappers |
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher verwalten |
-| `oc setup` | Fehlende Config-Dateien anlegen (überschreibt nichts). Unter Windows zusätzlich `oc.exe` für den Benutzer installieren (PATH, Kontextmenü) |
-| `oc uninstall` | Nur Windows: PATH-Eintrag und Kontextmenü entfernen |
+| `oc setup [--no-pull]` | `oc` für den Benutzer installieren, Config anlegen, Images ziehen, siehe [Was `oc setup` macht](#was-oc-setup-macht) |
+| `oc uninstall` | Installation rückgängig machen: Linux löscht `~/.local/bin/oc`, Windows entfernt PATH-Eintrag und Kontextmenü |
 
 ### Varianten
 

@@ -7,21 +7,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
-// `oc setup` installs oc.exe for the current user, without admin rights:
-//   - copies itself to %LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe
-//   - adds that folder to the user PATH (HKCU\Environment)
-//   - adds "Open OpenCode sandbox here" to the Explorer context menu of
-//     folders and folder backgrounds (HKCU\Software\Classes\Directory\...)
-//   - creates the missing config files and pulls the images
-//
+// Windows part of `oc setup` (see setup.go): oc.exe goes to
+// %LOCALAPPDATA%\Programs\opencode-sandbox, that folder into the user PATH
+// (HKCU\Environment), and "Open OpenCode sandbox here" into the Explorer
+// context menu of folders and folder backgrounds (HKCU\Software\Classes).
 // Registry access goes through the Windows API (advapi32), not reg.exe or
-// PowerShell. Running `oc setup` again with a newer oc.exe updates it.
+// PowerShell.
+
+const exeName = "oc.exe"
 
 const menuLabel = "Open OpenCode sandbox here"
 
@@ -46,17 +43,7 @@ func installDir() string {
 	return filepath.Join(base, "Programs", "opencode-sandbox")
 }
 
-// Setup installs oc.exe for this user (see the comment at the top).
-func (a *App) Setup() error {
-	dir := installDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	exe := filepath.Join(dir, "oc.exe")
-	if err := installSelf(exe); err != nil {
-		return fmt.Errorf("copying oc.exe: %w", err)
-	}
-	a.info("installed %s (%s)", exe, Version)
+func (a *App) setupPlatform(dir, exe string) error {
 	added, err := userPathAdd(dir)
 	if err != nil {
 		return fmt.Errorf("adding to PATH: %w", err)
@@ -73,22 +60,12 @@ func (a *App) Setup() error {
 		}
 	}
 	a.info("Explorer: right-click a folder → %q (Windows 11: under \"Show more options\")", menuLabel)
-	if err := a.createConfig(); err != nil {
-		return err
-	}
-	if _, err := a.dockerCLI(); err != nil {
-		a.info("warning: %v", err)
-	} else if a.S.Registry != "" {
-		if err := a.Pull(""); err != nil {
-			a.info("warning: pulling the images failed: %v", err)
-		}
-	}
 	return nil
 }
 
-// Uninstall removes the context menu and the PATH entry. The folder with
-// oc.exe has to be deleted by hand: a running program cannot delete itself.
-func (a *App) Uninstall() error {
+// uninstallPlatform removes the context menu and the PATH entry. oc.exe
+// itself stays (a running program cannot delete itself on Windows).
+func (a *App) uninstallPlatform() error {
 	for _, k := range menuKeys {
 		if err := regDeleteTree(k); err != nil {
 			return fmt.Errorf("context menu: %w", err)
@@ -101,45 +78,11 @@ func (a *App) Uninstall() error {
 	} else if removed {
 		a.info("removed %s from your PATH", dir)
 	}
-	a.info("left to delete by hand: %s (oc.exe), config %s, data %s", dir, a.S.ConfigDir, a.S.DataDir)
-	a.info("containers, images and the project homes stay in Docker: 'oc homes' lists them, 'oc homes rm <name>' removes one; 'oc down', then remove the images in Docker Desktop")
 	return nil
 }
 
-// installSelf copies the running oc.exe to dst. A running oc.exe cannot be
-// overwritten, but it can be renamed: the old one moves aside and is
-// deleted by the next setup.
-func installSelf(dst string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if e, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = e
-	}
-	olds, _ := filepath.Glob(dst + ".old-*")
-	for _, o := range olds {
-		_ = os.Remove(o) // fails while that version still runs: next time
-	}
-	if strings.EqualFold(filepath.Clean(exe), filepath.Clean(dst)) {
-		return nil
-	}
-	data, err := os.ReadFile(exe)
-	if err != nil {
-		return err
-	}
-	tmp := dst + ".new"
-	if err := os.WriteFile(tmp, data, 0o755); err != nil {
-		return err
-	}
-	if fileExists(dst) {
-		if err := os.Rename(dst, fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())); err != nil {
-			_ = os.Remove(tmp)
-			return err
-		}
-	}
-	return os.Rename(tmp, dst)
-}
+// dialogHints: the Windows dialog needs nothing extra.
+func dialogHints() []string { return nil }
 
 func userPathAdd(dir string) (bool, error) {
 	return userPathEdit(func(cur string) (string, bool) { return PathListAdd(cur, dir) })

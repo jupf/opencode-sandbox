@@ -52,8 +52,16 @@ const (
 	dockerDownHint    = "docker daemon not reachable"
 )
 
-func (a *App) Setup() error     { return a.createConfig() }
-func (a *App) Uninstall() error { return errUnsupported }
+const exeName = "oc"
+
+func installDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "bin")
+}
+
+func (a *App) setupPlatform(string, string) error { return nil }
+func (a *App) uninstallPlatform() error           { return nil }
+func dialogHints() []string                       { return nil }
 
 func startedByDoubleClick() bool { return false }
 func ownConsoleWindow() bool     { return false }

@@ -47,8 +47,4 @@ if errorlevel 1 ((if defined PAUSE pause) & exit /b 1)
 echo.
 echo Close running oc sessions and "oc approvals" and start them again:
 echo the approval dialog comes from the oc.exe that runs the session.
-echo.
-echo This script builds only oc.exe. The images (sandbox, proxy, fetcher)
-echo come from "oc build" (own build) or "oc pull" (registry), then
-echo "oc down" and "oc up" to restart proxy and fetcher.
 if defined PAUSE pause

@@ -77,14 +77,39 @@ const (
 	dockerDownHint    = "docker daemon not reachable"
 )
 
-// Setup creates the missing config files. Installing the binary is the job
-// of install.sh, which calls `oc setup`.
-func (a *App) Setup() error { return a.createConfig() }
+const exeName = "oc"
 
-// Uninstall explains how to remove oc on Linux.
-func (a *App) Uninstall() error {
-	exe, _ := os.Executable()
-	a.info("on Linux/WSL: remove %s (config stays in %s)", exe, a.S.ConfigDir)
+// installDir: where `oc setup` puts oc (OC_INSTALL_DIR, else ~/.local/bin).
+func installDir() string {
+	if d := os.Getenv("OC_INSTALL_DIR"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "bin")
+}
+
+// setupPlatform: on Linux a shell finds oc through PATH; ~/.local/bin is in
+// it on most distributions once it exists (after a new login).
+func (a *App) setupPlatform(dir, _ string) error {
+	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
+		if samePath(filepath.Clean(p), filepath.Clean(dir)) {
+			return nil
+		}
+	}
+	a.info("%s is not in your PATH yet – open a new terminal, or: export PATH=\"%s:$PATH\"", dir, dir)
+	return nil
+}
+
+func (a *App) uninstallPlatform() error { return nil }
+
+// dialogHints: what is missing for the approval dialog.
+func dialogHints() []string {
+	if _, err := exec.LookPath("zenity"); err != nil {
+		return []string{"warning: zenity not found – approve web research with 'oc approvals' in a second terminal, or install the dialog: sudo apt install zenity xdotool"}
+	}
+	if _, err := exec.LookPath("xdotool"); err != nil {
+		return []string{"tip: with xdotool the approval dialog reopens where you last put it: sudo apt install xdotool"}
+	}
 	return nil
 }
 
