@@ -1,0 +1,264 @@
+package oc
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Project allowlists.
+//
+// Next to the global allowlist (baked into the proxy image plus the user's
+// allowlist.d/*.txt) every project can have hosts of its own:
+// ConfigDir/allowlist.d/projects/<key>.txt, written only by oc on the host.
+// The proxy is connected to every session network, so the client address
+// tells it which session (and project) a request comes from: for each
+// session oc writes DataDir/run/sessions/<container>.txt with
+// "<subnet> <project key>", mounted read-only into the proxy, and
+// reload-allowlist turns both into src-bound ACLs.
+//
+// A project may ask for hosts in .sandbox/allowlist.txt. That file is
+// writable by the agent, so it is only a request: oc shows the hosts that are
+// not allowed yet and adds them to the host-side list after a yes in the
+// terminal. Each version of the request is asked once.
+
+// projectRequestName is the request file in ProjectDir.
+const projectRequestName = "allowlist.txt"
+
+// ProjectAllowlist is the host-side allowlist of a project.
+func ProjectAllowlist(configDir, key string) string {
+	return filepath.Join(configDir, "allowlist.d", "projects", key+".txt")
+}
+
+// sessionDir holds the session -> project files for the proxy.
+func sessionDir(dataDir string) string {
+	return filepath.Join(dataDir, "run", "sessions")
+}
+
+// ReadAllowlist returns the entries of an allowlist file (nil if missing).
+func ReadAllowlist(path string) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var entries []string
+	for _, l := range strings.Split(string(data), "\n") {
+		if e := entryOf(l); e != "" {
+			entries = append(entries, e)
+		}
+	}
+	return entries
+}
+
+// addProjectHosts adds hosts to the project's list; a new file starts with
+// the project path (for people reading the folder).
+func addProjectHosts(configDir, key, project string, hosts []string, now time.Time) ([]string, error) {
+	p := ProjectAllowlist(configDir, key)
+	if !fileExists(p) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(p, []byte("# project: "+project+"\n"), 0o644); err != nil {
+			return nil, err
+		}
+	}
+	return AddHosts(p, hosts, now)
+}
+
+// SessionEntry is the line of a session file: "<subnet> <key>".
+func SessionEntry(subnet, key string) string { return subnet + " " + key + "\n" }
+
+var subnetRe = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$`)
+
+// sessionSubnet is the IPv4 subnet of a session network.
+func sessionSubnet(d *Docker, net string) (string, error) {
+	out, err := d.Output(false, "network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", net)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range strings.Fields(out) {
+		if subnetRe.MatchString(s) {
+			return s, nil
+		}
+	}
+	return "", fmt.Errorf("network %s has no IPv4 subnet", net)
+}
+
+// registerSession tells the proxy which project the session network
+// belongs to. The returned func removes the entry again.
+func (a *App) registerSession(d *Docker, container, net, key string) (func(), error) {
+	subnet, err := sessionSubnet(d, net)
+	if err != nil {
+		return nil, err
+	}
+	dir := sessionDir(a.S.DataDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	p := filepath.Join(dir, container+".txt")
+	if err := os.WriteFile(p, []byte(SessionEntry(subnet, key)), 0o644); err != nil {
+		return nil, err
+	}
+	hasList := len(ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))) > 0
+	if hasList {
+		a.reloadProxyQuiet()
+	}
+	return func() {
+		_ = os.Remove(p)
+		if hasList || len(ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))) > 0 {
+			a.reloadProxyQuiet()
+		}
+	}, nil
+}
+
+// pruneSessionFiles removes the entries of sessions that are gone. Files
+// younger than a minute stay: their session may be starting right now.
+func pruneSessionFiles(d *Docker, dataDir string) {
+	files, _ := filepath.Glob(filepath.Join(sessionDir(dataDir), "*.txt"))
+	for _, f := range files {
+		fi, err := os.Stat(f)
+		if err != nil || time.Since(fi.ModTime()) < time.Minute {
+			continue
+		}
+		if !d.Exists("container", strings.TrimSuffix(filepath.Base(f), ".txt")) {
+			_ = os.Remove(f)
+		}
+	}
+}
+
+// Requests ------------------------------------------------------------------------
+
+// ProjectRequest reads .sandbox/allowlist.txt: valid entries, invalid lines.
+func ProjectRequest(root string) (hosts, invalid []string, raw []byte) {
+	raw, err := os.ReadFile(filepath.Join(root, ProjectDir, projectRequestName))
+	if err != nil {
+		return nil, nil, nil
+	}
+	seen := map[string]bool{}
+	for _, l := range strings.Split(string(raw), "\n") {
+		e := entryOf(l)
+		if e == "" {
+			continue
+		}
+		h, err := NormalizeHost(e)
+		if err != nil {
+			invalid = append(invalid, e)
+			continue
+		}
+		if !seen[h] {
+			seen[h] = true
+			hosts = append(hosts, h)
+		}
+	}
+	return hosts, invalid, raw
+}
+
+// missingHosts are the requested hosts that the list does not have yet.
+func missingHosts(requested, have []string) []string {
+	h := map[string]bool{}
+	for _, e := range have {
+		h[e] = true
+	}
+	var miss []string
+	for _, r := range requested {
+		if !h[r] {
+			miss = append(miss, r)
+		}
+	}
+	return miss
+}
+
+func requestStatePath(dataDir, key string) string {
+	return filepath.Join(dataDir, "project-allowlist", key+".answered")
+}
+
+func hashOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// askProjectRequest asks once per version of .sandbox/allowlist.txt for
+// the hosts the project list does not have yet.
+func (a *App) askProjectRequest(root, key string) error {
+	hosts, invalid, raw := ProjectRequest(root)
+	if raw == nil {
+		return nil
+	}
+	state := requestStatePath(a.S.DataDir, key)
+	if old, err := os.ReadFile(state); err == nil && strings.TrimSpace(string(old)) == hashOf(raw) {
+		return nil
+	}
+	file := filepath.Join(root, ProjectDir, projectRequestName)
+	for _, e := range invalid {
+		a.info("warning: %s: not a host, ignored: %s", file, e)
+	}
+	miss := missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)))
+	if len(miss) == 0 {
+		return writeState(state, raw)
+	}
+	if !isTerminal(os.Stdin) {
+		a.info("%s asks for %s – not allowed without a terminal (allow with 'oc allow <host>' in the project)", file, strings.Join(miss, ", "))
+		return nil
+	}
+	fmt.Fprintf(a.Stderr, "oc: %s asks for network access to:\n\n", file)
+	for _, h := range miss {
+		fmt.Fprintf(a.Stderr, "  %s\n", h)
+	}
+	fmt.Fprintf(a.Stderr, "\nAllow these hosts for this project? [y/N] ")
+	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
+	if isYes(strings.TrimSpace(line)) {
+		added, err := addProjectHosts(a.S.ConfigDir, key, root, miss, time.Now())
+		if err != nil {
+			return err
+		}
+		for _, h := range added {
+			a.info("allowed for this project: %s", h)
+		}
+	} else {
+		a.info("not allowed – oc asks again when %s changes", file)
+	}
+	return writeState(state, raw)
+}
+
+func writeState(path string, raw []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(hashOf(raw)+"\n"), 0o600)
+}
+
+// Commands ------------------------------------------------------------------------
+
+// allowScope splits -g/--global off the arguments and names the target
+// list: the user's global list, or the list of the current project.
+func (a *App) allowScope(args []string) (path, key, root string, hosts []string, err error) {
+	global := false
+	for _, x := range args {
+		switch x {
+		case "-g", "--global":
+			global = true
+		default:
+			hosts = append(hosts, x)
+		}
+	}
+	if global {
+		return UserAllowlist(a.S.ConfigDir), "", "", hosts, nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	root = ProjectRoot(cwd, ExecGit)
+	key = HomeKey(root)
+	return ProjectAllowlist(a.S.ConfigDir, key), key, root, hosts, nil
+}
+
+// errNoHosts is the usage error of allow/disallow.
+var errNoHosts = errors.New("usage: oc allow|disallow [-g|--global] <host|.domain|ip[/cidr]>[:port]...")
