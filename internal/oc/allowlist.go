@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,24 +15,37 @@ import (
 var (
 	hostRe = regexp.MustCompile(`^\.?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 	ipRe   = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$`)
+	// CIDR, optionally with port: the "/" is no URL path there
+	cidrPortRe = regexp.MustCompile(`^[0-9.]+/[0-9]{1,2}(:[0-9]+)?$`)
 )
 
-// NormalizeHost turns user input ("https://api.example.com:8443/v1") into an
-// allowlist entry ("api.example.com"). ".example.com" means the domain plus
-// all subdomains; IPv4 addresses and CIDRs are accepted too.
+// NormalizeHost turns user input into an allowlist entry:
+// "https://API.example.com/v1" -> "api.example.com" (default ports, see
+// Safe_ports in proxy/squid.conf), "http://llm.example.com:4000/v1" or
+// "llm.example.com:4000" -> "llm.example.com:4000" (that port only).
+// ".example.com" means the domain plus all subdomains; IPv4 addresses and
+// CIDRs are accepted too.
 func NormalizeHost(in string) (string, error) {
 	h := strings.TrimSpace(in)
 	h = strings.TrimPrefix(h, "http://")
 	h = strings.TrimPrefix(h, "https://")
-	if i := strings.IndexByte(h, '/'); i >= 0 && !ipRe.MatchString(h) {
+	if i := strings.IndexByte(h, '/'); i >= 0 && !cidrPortRe.MatchString(h) {
 		h = h[:i]
 	}
+	port := ""
 	if i := strings.IndexByte(h, ':'); i >= 0 {
-		h = h[:i]
+		h, port = h[:i], h[i+1:]
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return "", fmt.Errorf("not a port: %s", in)
+		}
 	}
 	h = strings.ToLower(h)
 	if !hostRe.MatchString(h) && !ipRe.MatchString(h) {
 		return "", fmt.Errorf("not a host name / IP: %s", in)
+	}
+	if port != "" {
+		h += ":" + port
 	}
 	return h, nil
 }

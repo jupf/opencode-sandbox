@@ -16,7 +16,7 @@ Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go od
 - `env` und `opencode.jsonc` wie in [Getting Started](getting-started.md#konfiguration)
 
 ```bash
-oc allow llm.example.internal
+oc allow llm.example.internal        # bzw. llm.example.internal:4000 bei anderem Port
 ```
 
 ```bash

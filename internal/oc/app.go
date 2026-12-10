@@ -379,7 +379,7 @@ func (a *App) reloadProxy() {
 // Allow adds hosts to the personal allowlist and reloads the proxy.
 func (a *App) Allow(hosts []string) error {
 	if len(hosts) == 0 {
-		return errors.New("usage: oc allow <host|.domain|ip[/cidr]>...")
+		return errors.New("usage: oc allow <host|.domain|ip[/cidr]>[:port]...")
 	}
 	norm := make([]string, 0, len(hosts))
 	for _, h := range hosts {
@@ -438,7 +438,7 @@ func (a *App) Allowlist() error {
 		return errors.New("proxy not running (oc up)")
 	}
 	return d.Run("exec", ProxyName, "sh", "-c",
-		`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt || true`)
+		`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt; cat /run/squid/allow-ports.txt 2>/dev/null; true`)
 }
 
 // Blocked shows which hosts the proxy denied.
@@ -645,7 +645,7 @@ func (a *App) createConfig() error {
 		}
 		a.info("created %s%s", p, f.note)
 	}
-	a.info("next: API key into %s, 'oc allow <your-llm-host>', then 'oc pull' (or 'oc build' with build.conf in the repo)", filepath.Join(a.S.ConfigDir, "env"))
+	a.info("next: API key into %s, 'oc allow <your-llm-host>[:port]', then 'oc pull' (or 'oc build' with build.conf in the repo)", filepath.Join(a.S.ConfigDir, "env"))
 	return nil
 }
 
@@ -766,7 +766,8 @@ func (a *App) usage() {
   oc shell                  bash in the same sandbox (debugging)
   oc open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
 
-  oc allow <host>...        allow egress to a host (.domain = incl. subdomains)
+  oc allow <host>[:port]... allow egress to a host (.domain = incl. subdomains;
+                            without port: 80, 443, 8000-9999)
   oc disallow <host>...     remove a host from your personal allowlist
   oc allowlist              show the effective allowlist
   oc blocked [since]        hosts the proxy denied (default: last 2h)

@@ -70,7 +70,7 @@ Installation:
 3. `oc.exe` bauen, siehe [`oc.exe` unter Windows bauen](entwicklung.md#der-wrapper-go).
 4. `bin\oc.exe setup`. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Ohne Registry zieht es keine Images.
 5. Im Repo `build.conf.example` nach `build.conf` kopieren und die LLM-URL eintragen, außerdem `image\opencode\models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen (siehe [Build-Konfiguration](entwicklung.md#build-konfiguration)). Dann ein neues Terminal öffnen und in `%APPDATA%\opencode-sandbox\env` den `OC_LLM_API_KEY` eintragen.
-6. LLM-Host freigeben: `oc allow llm.example.internal`.
+6. LLM-Host freigeben: `oc allow llm.example.internal`, bei einem Port außerhalb von 80, 443 und 8000–9999 mit Port, z.B. `oc allow llm.example.internal:4000`.
 7. Im Repo-Ordner die Images bauen: `oc build` (Standard-Variante) bzw. `oc build java node`.
 8. `oc doctor`, dann im Projektordner `oc` oder per Rechtsklick „Open OpenCode sandbox here“.
 
@@ -118,7 +118,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc` / `oc run "…"` / `oc -c` | OpenCode im aktuellen Verzeichnis (alle OpenCode-Argumente gehen durch) |
 | `oc shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
 | `oc open <ordner>` | OpenCode in einem anderen Ordner starten (nutzt das Kontextmenü unter Windows) |
-| `oc allow <host>` | Host freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch) |
+| `oc allow <host>[:port]` | Host freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch). Ohne Port gelten 80, 443 und 8000–9999, mit Port (`host:4000`) nur dieser Port. Eine URL geht auch, ihr Port wird übernommen |
 | `oc disallow <host>` | Freigabe wieder entfernen |
 | `oc blocked [2h]` | Welche Hosts (mit Port und letztem Zeitpunkt) hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
 | `oc allowlist` | effektive Allowlist anzeigen |
