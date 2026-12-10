@@ -43,7 +43,7 @@ func CheckWorkdir(dir, home string) (warning string, err error) {
 	}
 	if home != "" {
 		for _, sub := range []string{".ssh", ".config", ".gnupg", ".docker", ".kube", ".aws"} {
-			p := filepath.Join(home, sub)
+			p := home + "/" + sub // Linux paths, also when checked from oc.exe
 			if dir == p || strings.HasPrefix(dir, p+"/") {
 				return "", fmt.Errorf("refusing to mount '%s'", dir)
 			}

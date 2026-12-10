@@ -1,19 +1,22 @@
 package oc
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
 
 func TestWindowsContainerPath(t *testing.T) {
 	for in, want := range map[string]string{
-		`C:\Users\me\proj`:  "/c/Users/me/proj",
-		`d:\src\app\`:       "/d/src/app",
-		`C:/Users/me/x y`:   "/c/Users/me/x y",
-		`C:\`:               "/c",
-		`/home/u/app`:       "/home/u/app",
-		`\\server\share\x`:  "//server/share/x",
-		`relative\path\too`: "relative/path/too",
+		`C:\Users\me\proj`:                    "/c/Users/me/proj",
+		`d:\src\app\`:                         "/d/src/app",
+		`C:/Users/me/x y`:                     "/c/Users/me/x y",
+		`C:\`:                                 "/c",
+		`/home/u/app`:                         "/home/u/app",
+		`\\server\share\x`:                    "//server/share/x",
+		`\\wsl.localhost\Ubuntu\home\me\proj`: "/home/me/proj",
+		`\\wsl$\Debian\srv\app\`:              "/srv/app",
+		`relative\path\too`:                   "relative/path/too",
 	} {
 		if got := WindowsContainerPath(in); got != want {
 			t.Errorf("WindowsContainerPath(%q) = %q, want %q", in, got, want)
@@ -26,13 +29,16 @@ func TestCheckWorkdirWindows(t *testing.T) {
 	for _, dir := range []string{
 		`C:\`, `c:`, `D:\`, `C:\Users`, `C:\Users\me`, `c:\users\ME\`, `C:\Users\me\.ssh`, `C:\Users\me\AppData\Roaming\x`,
 		`C:\Windows`, `C:\Windows\System32`, `c:\program files\Git`, `C:\ProgramData\Docker`,
-		`\\server\share\proj`, `\\wsl.localhost\Ubuntu\home\me\proj`, `//server/share`, `relative`,
+		`\\server\share\proj`, `//server/share`, `relative`,
+		`\\wsl.localhost\Ubuntu`, `\\wsl.localhost\Ubuntu\home\me`, `\\wsl$\Ubuntu\home\me\.ssh`, `\\wsl.localhost\Ubuntu\mnt\c`,
+		`\\wsl.localhost\Ubuntu\root`, `\\wsl.localhost\Ubuntu\etc`, `\\wsl.localhost\Ubuntu\home`,
 	} {
 		if err := CheckWorkdirWindows(dir, d); err == nil {
 			t.Errorf("%s should be refused", dir)
 		}
 	}
 	for _, dir := range []string{
+		`\\wsl.localhost\Ubuntu\home\me\proj`, `\\WSL$\Ubuntu\srv\repo`,
 		`C:\Users\me\projects\app`, `C:\Users\me\.configuration-tool`, `D:\src\repo`, `C:\Users\me\AppDataTool`, `C:\Windows.old.projects`,
 	} {
 		if err := CheckWorkdirWindows(dir, d); err != nil {
@@ -79,5 +85,54 @@ func TestPlainDialogText(t *testing.T) {
 	}
 	if !strings.Contains(PlainDialogText(ApprovalRequest{Kind: "search", Query: "go generics"}), "SEARCH THE WEB?") {
 		t.Error("search headline missing")
+	}
+}
+
+func TestParseWSLPath(t *testing.T) {
+	for in, want := range map[string][2]string{
+		`\\wsl.localhost\Ubuntu-24.04\home\me\proj`: {"Ubuntu-24.04", "/home/me/proj"},
+		`\\wsl$\Ubuntu\`:             {"Ubuntu", "/"},
+		`//wsl.localhost/Debian/srv`: {"Debian", "/srv"},
+	} {
+		d, l, ok := ParseWSLPath(in)
+		if !ok || d != want[0] || l != want[1] {
+			t.Errorf("ParseWSLPath(%q) = %q %q %v", in, d, l, ok)
+		}
+	}
+	for _, in := range []string{`C:\x`, `\\server\share`, `\\wsl.localhostx\U\x`, `/home/me`} {
+		if _, _, ok := ParseWSLPath(in); ok {
+			t.Errorf("%q is not a WSL path", in)
+		}
+	}
+	for in, want := range map[string]string{
+		`C:\Users\me\AppData\Local\opencode-sandbox\home`: "/mnt/c/Users/me/AppData/Local/opencode-sandbox/home",
+		`\\wsl.localhost\Ubuntu\home\me\p\.git\hooks`:     "/home/me/p/.git/hooks",
+	} {
+		if got := WSLHostPath(in); got != want {
+			t.Errorf("WSLHostPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTranslateForWSL(t *testing.T) {
+	o := RunOptions{
+		HostDir: `\\wsl.localhost\Ubuntu\home\me\proj`, HomeDir: `C:\Users\me\AppData\Local\opencode-sandbox\home`,
+		UserConfig: `C:\Users\me\AppData\Roaming\opencode-sandbox\opencode.jsonc`, EnvFile: `C:\Users\me\AppData\Local\opencode-sandbox\run\sandbox.env`,
+		GitConfig: `C:\Users\me\.gitconfig`,
+		Protect:   []string{"-v", `\\wsl.localhost\Ubuntu\home\me\proj\.git\hooks:/home/me/proj/.git/hooks:ro`},
+	}
+	TranslateForWSL(&o)
+	want := RunOptions{
+		HostDir: "/home/me/proj", HomeDir: "/mnt/c/Users/me/AppData/Local/opencode-sandbox/home",
+		UserConfig: "/mnt/c/Users/me/AppData/Roaming/opencode-sandbox/opencode.jsonc", EnvFile: "/mnt/c/Users/me/AppData/Local/opencode-sandbox/run/sandbox.env",
+		GitConfig: "/mnt/c/Users/me/.gitconfig",
+		Protect:   []string{"-v", "/home/me/proj/.git/hooks:/home/me/proj/.git/hooks:ro"},
+	}
+	if !reflect.DeepEqual(o, want) {
+		t.Errorf("got  %+v\nwant %+v", o, want)
+	}
+	// the project keeps its Linux path inside the container
+	if args := strings.Join(BuildRunArgs(o), " "); !strings.Contains(args, "-v /home/me/proj:/home/me/proj -w /home/me/proj") {
+		t.Errorf("project mount wrong: %s", args)
 	}
 }
