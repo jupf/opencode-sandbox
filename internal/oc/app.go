@@ -616,7 +616,7 @@ func (a *App) createConfig() error {
 		}
 		a.info("created %s%s", p, f.note)
 	}
-	a.info("next: edit env + settings, 'oc allow <your-llm-host>', then 'oc build' or 'oc pull'")
+	a.info("next: API key into %s, 'oc allow <your-llm-host>', then 'oc pull' (or 'oc build' with build.conf in the repo)", filepath.Join(a.S.ConfigDir, "env"))
 	return nil
 }
 
