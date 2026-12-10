@@ -10,7 +10,10 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
+	"time"
 )
 
 // Platform-specific parts. Everything that differs between Linux/WSL and a
@@ -67,8 +70,15 @@ func isTerminal(f *os.File) bool {
 
 // DialogAsk returns an AskFunc that shows a zenity dialog for research_fetch
 // approvals (under WSL via WSLg), or nil and the reason why there is none.
-// No Windows processes are started.
-func DialogAsk() (AskFunc, string) {
+// No Windows processes are started. With xdotool installed, the dialog runs
+// via X11 (XWayland under WSLg) and reopens where it was last closed; the
+// position is kept in stateDir. Wayland lets no app read or set its window
+// position, so without xdotool the compositor places the dialog.
+//
+// stateDir == "" turns the X11/position mode off (OC_DIALOG_POSITION=0).
+// Under X11 the dialog may look blurry with Windows display scaling of 200%
+// and more (XWayland is upscaled); GDK_SCALE=2 in the environment helps.
+func DialogAsk(stateDir string) (AskFunc, string) {
 	zenity, err := exec.LookPath("zenity")
 	if err != nil {
 		return nil, "zenity not installed (sudo apt install zenity)"
@@ -76,11 +86,96 @@ func DialogAsk() (AskFunc, string) {
 	if os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") == "" {
 		return nil, "no graphical display (WSLg off? WAYLAND_DISPLAY and DISPLAY are empty)"
 	}
+	xdotool, _ := exec.LookPath("xdotool")
+	if os.Getenv("DISPLAY") == "" || stateDir == "" {
+		xdotool = "" // no X11 server or turned off: the compositor places the dialog
+	}
+	posFile := filepath.Join(stateDir, "dialog-position")
 	return func(ctx context.Context, req ApprovalRequest) bool {
 		cmd := exec.CommandContext(ctx, zenity, ZenityArgs(req)...)
 		// stdin/stdout/stderr stay unconnected: the TUI owns the terminal
-		return cmd.Run() == nil // exit 0 = "Allow"; Deny, closed window, withdrawn (killed) = error
+		if xdotool == "" {
+			return cmd.Run() == nil // exit 0 = "Allow"; Deny, closed window, withdrawn (killed) = error
+		}
+		cmd.Env = append(os.Environ(), "GDK_BACKEND=x11")
+		if err := cmd.Start(); err != nil {
+			return false
+		}
+		done := make(chan struct{})
+		go keepDialogPosition(xdotool, cmd.Process.Pid, posFile, done)
+		err := cmd.Wait()
+		close(done)
+		return err == nil
 	}, ""
+}
+
+// keepDialogPosition moves the dialog window of pid to the saved position,
+// then follows where the user drags it and saves the last position when the
+// dialog closes (done).
+func keepDialogPosition(xdotool string, pid int, posFile string, done <-chan struct{}) {
+	x := func(args ...string) string {
+		out, _ := exec.Command(xdotool, args...).Output()
+		return strings.TrimSpace(string(out))
+	}
+	var wid string
+	for i := 0; i < 50 && wid == ""; i++ { // up to 5 s for the window to appear
+		select {
+		case <-done:
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+		wid, _, _ = strings.Cut(x("search", "--onlyvisible", "--pid", strconv.Itoa(pid)), "\n")
+	}
+	if wid == "" {
+		return
+	}
+	// windowmove places the frame, getwindowgeometry reports the client area:
+	// measure the difference once, or the dialog creeps with every reopen
+	offX, offY := 0, 0
+	if px, py, ok := loadDialogPosition(posFile); ok && onScreen(x("getdisplaygeometry"), px, py) {
+		x("windowmove", "--sync", wid, strconv.Itoa(px), strconv.Itoa(py))
+		if gx, gy, ok := ParseGeometry(x("getwindowgeometry", "--shell", wid)); ok {
+			offX, offY = gx-px, gy-py
+		}
+	}
+	lastX, lastY, have := 0, 0, false
+	tick := time.NewTicker(300 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			if have {
+				_ = os.WriteFile(posFile, []byte(fmt.Sprintf("%d %d\n", lastX-offX, lastY-offY)), 0o600)
+			}
+			return
+		case <-tick.C:
+			if gx, gy, ok := ParseGeometry(x("getwindowgeometry", "--shell", wid)); ok {
+				lastX, lastY, have = gx, gy, true
+			}
+		}
+	}
+}
+
+// onScreen: a saved position from a larger or removed monitor would put the
+// dialog where nobody sees it – then let the window manager place it.
+func onScreen(displayGeometry string, px, py int) bool {
+	var w, h int
+	if _, err := fmt.Sscanf(displayGeometry, "%d %d", &w, &h); err != nil {
+		return true
+	}
+	return px < w-100 && py < h-100
+}
+
+func loadDialogPosition(posFile string) (int, int, bool) {
+	data, err := os.ReadFile(posFile)
+	if err != nil {
+		return 0, 0, false
+	}
+	var px, py int
+	if _, err := fmt.Sscanf(string(data), "%d %d", &px, &py); err != nil || px < 0 || py < 0 {
+		return 0, 0, false
+	}
+	return px, py, true
 }
 
 // runDocker starts docker as a child process (instead of replacing oc) so

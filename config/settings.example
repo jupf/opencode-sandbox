@@ -23,5 +23,10 @@ OC_MEMORY=8g
 # (the sandbox reaches them with curl anyway). 0 = ask for every URL.
 #OC_FETCH_TRUST_ALLOWLIST=1
 
+# Approval dialog: with xdotool installed it runs via X11 and reopens where
+# you last put it. If it looks blurry (Windows scaling >= 200%), try
+# GDK_SCALE=2 in your shell environment, or turn it off with 0.
+#OC_DIALOG_POSITION=1
+
 # Extra docker run args, e.g. publish a dev server port to the host
 #OC_DOCKER_ARGS="-p 127.0.0.1:3000:3000"

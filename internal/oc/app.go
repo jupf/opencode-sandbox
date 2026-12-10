@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -195,7 +196,7 @@ func (a *App) Run(shell bool, args []string) error {
 	if !a.S.Fetch {
 		return execDocker(d.Path, runArgs)
 	}
-	ask, why := DialogAsk()
+	ask, why := DialogAsk(a.dialogState())
 	if ask == nil {
 		a.info("research_fetch: no approval dialog (%s) – approve in a second terminal with 'oc approvals'", why)
 		return execDocker(d.Path, runArgs)
@@ -625,6 +626,14 @@ func (a *App) splitEnvFiles() (sandbox, fetch string, err error) {
 	return sandbox, fetch, nil
 }
 
+// dialogState is where the dialog keeps its position, "" = position mode off.
+func (a *App) dialogState() string {
+	if !a.S.DialogPosition {
+		return ""
+	}
+	return filepath.Join(a.S.DataDir, "run")
+}
+
 // doctorApprovals reports how research_fetch requests get approved.
 func (a *App) doctorApprovals(d *Docker) {
 	line := func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
@@ -655,8 +664,12 @@ func (a *App) doctorApprovals(d *Docker) {
 	} else {
 		line("fetch of allowlisted hosts:", "dialog like any other host")
 	}
-	if ask, why := DialogAsk(); ask != nil {
-		line("fetch approval dialog:", "zenity")
+	if ask, why := DialogAsk(a.dialogState()); ask != nil {
+		if _, err := exec.LookPath("xdotool"); err == nil && os.Getenv("DISPLAY") != "" && a.S.DialogPosition {
+			line("fetch approval dialog:", "zenity (X11, reopens at its last position)")
+		} else {
+			line("fetch approval dialog:", "zenity (Wayland; xdotool + OC_DIALOG_POSITION=1 keep its position)")
+		}
 	} else {
 		line("fetch approval dialog:", "none ("+why+") – use 'oc approvals'")
 	}

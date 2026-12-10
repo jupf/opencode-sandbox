@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -460,4 +461,23 @@ func AllowlistMatch(host string, domains, ips []string) bool {
 		}
 	}
 	return false
+}
+
+// ParseGeometry reads X and Y from `xdotool getwindowgeometry --shell`.
+func ParseGeometry(out string) (x, y int, ok bool) {
+	var hx, hy bool
+	for _, line := range strings.Split(out, "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			continue
+		}
+		switch k {
+		case "X":
+			x, hx = n, true
+		case "Y":
+			y, hy = n, true
+		}
+	}
+	return x, y, hx && hy
 }
