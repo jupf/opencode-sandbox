@@ -78,7 +78,7 @@ func TestPlainDialogText(t *testing.T) {
 			t.Errorf("text contains %q: %q", bad, txt)
 		}
 	}
-	for _, want := range []string{"READ A WEB PAGE?", "from proj", `C:\Users\me\proj`, "https://evil.example/gpj.exe[2J", "Yes = allow, No = deny"} {
+	for _, want := range []string{"READ A WEB PAGE?", "from proj", `C:\Users\me\proj`, "https://evil.example/gpj.exe[2J", "Allow = Yes / Ja,  Deny = No / Nein"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q in %q", want, txt)
 		}

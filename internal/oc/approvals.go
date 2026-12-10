@@ -398,7 +398,7 @@ func PlainDialogText(req ApprovalRequest) string {
 	if w := waitingText(req); w != "" {
 		b.WriteString("\n(" + w + ")\n")
 	}
-	b.WriteString("\nRequested by the agent via " + tool + " (oc sandbox). It waits until you answer.\n\nYes = allow, No = deny")
+	b.WriteString("\nRequested by the agent via " + tool + " (oc sandbox). It waits until you answer.\n\nAllow = Yes / Ja,  Deny = No / Nein")
 	return b.String()
 }
 
