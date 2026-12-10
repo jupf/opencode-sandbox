@@ -20,3 +20,20 @@ func TestOnScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckWorkdir(t *testing.T) {
+	home := "/home/u"
+	for _, d := range []string{"/", "/home/u", "/home", "/tmp", "/mnt/c", "/home/u/.ssh", "/home/u/.config/x", "/home/u/.aws"} {
+		if _, err := CheckWorkdir(d, home); err == nil {
+			t.Errorf("%s should be refused", d)
+		}
+	}
+	for _, d := range []string{"/home/u/projects/app", "/home/u/.configuration-tool", "/srv/repo"} {
+		if _, err := CheckWorkdir(d, home); err != nil {
+			t.Errorf("%s should be allowed: %v", d, err)
+		}
+	}
+	if w, err := CheckWorkdir("/mnt/c/Users/u/proj", home); err != nil || w == "" {
+		t.Errorf("windows path: want warning, got %q %v", w, err)
+	}
+}

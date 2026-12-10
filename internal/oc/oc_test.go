@@ -96,23 +96,6 @@ func TestPickVariant(t *testing.T) {
 	}
 }
 
-func TestCheckWorkdir(t *testing.T) {
-	home := "/home/u"
-	for _, d := range []string{"/", "/home/u", "/home", "/tmp", "/mnt/c", "/home/u/.ssh", "/home/u/.config/x", "/home/u/.aws"} {
-		if _, err := CheckWorkdir(d, home); err == nil {
-			t.Errorf("%s should be refused", d)
-		}
-	}
-	for _, d := range []string{"/home/u/projects/app", "/home/u/.configuration-tool", "/srv/repo"} {
-		if _, err := CheckWorkdir(d, home); err != nil {
-			t.Errorf("%s should be allowed: %v", d, err)
-		}
-	}
-	if w, err := CheckWorkdir("/mnt/c/Users/u/proj", home); err != nil || w == "" {
-		t.Errorf("windows path: want warning, got %q %v", w, err)
-	}
-}
-
 func TestNormalizeHost(t *testing.T) {
 	ok := map[string]string{
 		"api.example.com":                    "api.example.com",
@@ -257,11 +240,11 @@ func TestGitProtectMounts(t *testing.T) {
 	exec.Command("git", "-C", repo, "config", "core.hooksPath", ".husky").Run()
 
 	got := strings.Join(GitProtectMounts(repo, ExecGit), " ")
-	for _, want := range []string{
-		repo + "/.git/hooks:" + repo + "/.git/hooks:ro",
-		repo + "/.git/config:" + repo + "/.git/config:ro",
-		repo + "/.husky:" + repo + "/.husky:ro",
-	} {
+	ro := func(parts ...string) string {
+		p := filepath.Join(append([]string{repo}, parts...)...)
+		return p + ":" + ContainerPath(p) + ":ro"
+	}
+	for _, want := range []string{ro(".git", "hooks"), ro(".git", "config"), ro(".husky")} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}
@@ -280,6 +263,23 @@ func TestGitProtectMounts(t *testing.T) {
 	}
 }
 
+func TestGitProtectMountsWithoutGit(t *testing.T) {
+	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
+	dir := t.TempDir()
+	if got := GitProtectMounts(dir, noGit); len(got) != 0 {
+		t.Errorf("no .git: want no mounts, got %v", got)
+	}
+	os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
+	os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[core]\n"), 0o644)
+	got := strings.Join(GitProtectMounts(dir, noGit), " ")
+	for _, sub := range []string{"hooks", "config"} {
+		p := filepath.Join(dir, ".git", sub)
+		if !strings.Contains(got, p+":"+ContainerPath(p)+":ro") {
+			t.Errorf("missing read-only %s in %q", sub, got)
+		}
+	}
+}
+
 func TestSplitEnv(t *testing.T) {
 	in := "# keys\nOC_LLM_API_KEY=abc\nTAVILY_API_KEY=tvly-1\n  TAVILY_API_KEY_OLD=x\nTAVILY_API_KEY\n\nOTHER=1"
 	sb, fe := SplitEnv(in, FetchEnvKeys)
@@ -291,5 +291,12 @@ func TestSplitEnv(t *testing.T) {
 	}
 	if strings.Contains(sb, "tvly-1") {
 		t.Error("search key leaked into the sandbox env")
+	}
+}
+
+func TestSplitEnvCRLF(t *testing.T) {
+	sb, fe := SplitEnv("OC_LLM_API_KEY=abc\r\nTAVILY_API_KEY=tvly-1\r\n", FetchEnvKeys)
+	if sb != "OC_LLM_API_KEY=abc\n" || fe != "TAVILY_API_KEY=tvly-1\n" {
+		t.Errorf("CRLF not stripped: %q %q", sb, fe)
 	}
 }

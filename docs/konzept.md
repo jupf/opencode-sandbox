@@ -28,11 +28,22 @@ Der Fetcher ist aus der Sandbox über `http://oc-fetch:8000/mcp` erreichbar, son
 - Erst nach 11 Stunden (knapp unter dem 12-Stunden-Tool-Timeout von OpenCode, `APPROVE_TIMEOUT` im Fetcher) gibt der Fetcher auf und schließt den Dialog. Der Agent bekommt dann eine eigene Meldung: `NO_ANSWER` („Nutzer war nicht da, keine Ablehnung, später erneut versuchen oder nachfragen“). Ein Klick auf „Deny“ ergibt dagegen `DENIED` („nicht erneut versuchen“), unzulässige URLs ergeben `BLOCKED`.
 - Bricht OpenCode den Aufruf ab, verschwindet der Dialog ebenfalls. Jede Entscheidung steht im Log (`oc fetchlog`), `oc doctor` zeigt, wie freigegeben wird.
 - In OpenCode selbst fragen `research_fetch` und `research_search` nicht noch einmal (`allow` in der Managed Config), damit man nicht doppelt bestätigt.
-- Es werden keine Windows-Prozesse (PowerShell o.ä.) gestartet.
+- Unter Linux/WSL werden keine Windows-Prozesse (PowerShell o.ä.) gestartet. Unter nativem Windows zeigt `oc.exe` den Dialog selbst, siehe [Windows](#windows).
 
 `curl`, `pip` und Co. landen im Shell-Tool am Proxy. Was nicht auf der Liste steht, wird mit 403 abgewiesen, und `oc blocked` zeigt, was gefehlt hat. Programme, die den Proxy ignorieren, kommen gar nicht raus, denn das Netz `oc-internal` hat keine Route nach außen und keine externe DNS-Auflösung.
 
 Java ignoriert `HTTPS_PROXY`. Deshalb sind Proxy und CA direkt in `net.properties`, die Maven-`settings.xml` und den JDK-Truststore eingebaut.
+
+## Windows
+
+Unter Windows läuft `oc.exe` nativ und steuert Docker Desktop. Proxy, Fetcher, Netzwerke und die Sandbox selbst sind dieselben Linux-Container wie unter Linux. Anders sind nur die Teile auf dem Host:
+
+- **Freigabe-Dialog:** `oc.exe` zeigt selbst ein Windows-Meldungsfenster (`MessageBoxW` aus `user32.dll`). Es startet dafür **kein weiteres Programm**, auch keine PowerShell. Die Brücke zum Fetcher ist dieselbe wie unter Linux (`docker exec`). Werte aus der Sandbox werden von Steuerzeichen und Unicode-Richtungszeichen befreit, damit eine URL Teile von sich weder verstecken noch umdrehen kann. „Nein“ ist der Standard-Button. Zieht der Fetcher eine Anfrage zurück, schließt `oc` das Fenster. Das Fenster ist DPI-bewusst und bleibt bei Skalierung scharf.
+- **Prozesse:** `oc.exe` startet nur `docker.exe`. Schließt man das Terminal-Fenster, entfernt `oc` noch den Session-Container (`docker rm -f`), sonst liefe er ohne Terminal weiter.
+- **Benutzer im Container:** Unter Windows gibt es keine UID zum Durchreichen. Docker Desktop zeigt Windows-Ordner im Container als für alle beschreibbar an, deshalb läuft die Sandbox als UID 1000 statt als root. Notfalls überschreibt `OC_DOCKER_ARGS="--user 0:0"` das.
+- **Registry:** Nur `oc setup` und `oc uninstall` schreiben, und zwar nur unter `HKCU`: den Benutzer-PATH (`HKCU\Environment`) und die Kontextmenü-Einträge (`HKCU\Software\Classes\Directory\shell\opencode-sandbox` und `…\Directory\Background\shell\opencode-sandbox`). Kein Autostart, keine Dienste, keine Admin-Rechte. Geschrieben wird über die Windows-API, nicht über `reg.exe`.
+
+**AV/EDR-Einschätzung:** Das einzige nennenswerte Risiko ist `oc.exe` selbst, ein **unsigniertes Go-Programm** im Benutzerordner. Heuristische Scanner markieren Go-Programme gelegentlich fälschlich, und Firmen mit AppLocker oder WDAC können unbekannte Programme in `%LOCALAPPDATA%` ganz blockieren. Abhilfe ist eine Code-Signatur der Firma in der CI (siehe [Ideen](ideen.md)). Das Kontextmenü startet `oc.exe` nur, wenn man es anklickt.
 
 ## Managed Config und Policies
 
@@ -64,6 +75,7 @@ Außerdem gesetzt: `experimental.permission.save` deny, d.h. kein „Allow alway
 - **LSP-Server**: OpenCode 2 nimmt den Config-Schlüssel `lsp` zwar an, startet aber keine Language-Server, bietet keine LSP-Tools und liefert keine LSP-Diagnosen. So steht es im v1→v2-Migrationsguide. Im Container nachgeprüft: Mit `"lsp": true` bzw. einem expliziten Server-Eintrag gibt es weder ein `lsp`-Tool noch Diagnosen nach einem Edit. Ein Einbau ins Image bringt deshalb nichts. Stattdessen nutzt der Agent die Compiler, Linter und Typechecker des Projekts (`tsc`, `eslint`, `mvn compile`, `gradle build`, `dotnet build`), die in den Image-Varianten vorhanden sind.
 - **Das Sandbox-Home** wird von allen Projekten geteilt (Caches, Sessions). Ein Agent in Projekt A könnte also den npm- oder m2-Cache für Projekt B manipulieren, allerdings nur innerhalb der Sandbox.
 - **Fetcher**: Über die URL selbst (Pfad, Query-String) lässt sich immer noch etwas exfiltrieren. Dagegen hilft nur, die URL im Dialog wirklich zu lesen, deshalb wird sie vollständig angezeigt (max. 2048 Zeichen, Hostnamen als Punycode).
-- **Windows-Pfade** (`/mnt/c/...`) funktionieren, sind aber langsam. Projekte sollten im WSL-Dateisystem liegen.
+- **Windows-Pfade** (`/mnt/c/...` in der WSL, `C:\...` mit `oc.exe`) funktionieren, sind im Container aber langsam. In der WSL sollten Projekte im WSL-Dateisystem liegen.
+- **Windows nativ** ist bisher nur per Unit-Tests und CI (Windows-Runner) geprüft, noch nicht mit Docker Desktop auf einem echten Rechner. Projekte im WSL-Dateisystem (`\\wsl.localhost\…`) kann `oc.exe` nicht öffnen.
 - Docker Desktop ist ab 250 Mitarbeitern oder 10 Mio. Umsatz lizenzpflichtig. Alternative: Docker Engine direkt in der WSL.
 - Der lokale Build nutzt den Legacy-Builder. Mit BuildKit (`docker buildx`, bei Docker Desktop Standard) werden nur die Stages der gewählten Variante gebaut.

@@ -5,13 +5,16 @@ OC_DEFAULT_REGISTRY ?=
 LDFLAGS := -s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=$(VERSION) \
 	-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=$(OC_DEFAULT_REGISTRY)
 GO      ?= go
-PLATFORMS := linux/amd64 linux/arm64
+PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 GO_IMAGE  ?= golang:1.27
 
-.PHONY: hooks leaks build test vet dist clean docker-build docker-test docker-dist
+.PHONY: hooks leaks build build-windows test vet dist clean docker-build docker-test docker-dist
 
 build:            ## bin/oc for this machine
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/oc ./cmd/oc
+
+build-windows:    ## bin/oc.exe for Windows (x64, Docker Desktop)
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/oc.exe ./cmd/oc
 
 test:
 	$(GO) test -count=1 ./...
@@ -19,17 +22,18 @@ test:
 vet:
 	test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
 	$(GO) vet ./...
+	GOOS=windows $(GO) vet ./...
 
 dist:             ## static binaries + SHA256SUMS in dist/
 	mkdir -p dist
 	for p in $(PLATFORMS); do \
-	  os=$${p%/*}; arch=$${p#*/}; \
-	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/oc-$$os-$$arch ./cmd/oc || exit 1; \
+	  os=$${p%/*}; arch=$${p#*/}; ext=; [ $$os = windows ] && ext=.exe; \
+	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/oc-$$os-$$arch$$ext ./cmd/oc || exit 1; \
 	done
 	cd dist && sha256sum oc-* > SHA256SUMS
 
 clean:
-	$(RM) bin/oc dist/oc-* dist/SHA256SUMS
+	$(RM) bin/oc bin/oc.exe dist/oc-* dist/SHA256SUMS
 
 # same targets without a local Go installation
 DOCKER_GO = docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp -e GOFLAGS=-buildvcs=false \

@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package oc
 
@@ -8,14 +8,12 @@ import (
 	"path/filepath"
 )
 
-// Placeholder for platforms that are not supported yet (native Windows,
-// macOS). The package compiles everywhere; `oc` refuses to run sandboxes.
-// A Windows implementation needs: %APPDATA% paths, C:\ → /c/... path
-// mapping, no --user, and docker started as a child process.
+// Placeholder for platforms that are not supported yet (macOS, BSD). The
+// package compiles everywhere; `oc` refuses to run sandboxes.
 
 const PlatformSupported = false
 
-var errUnsupported = errors.New("this platform is not supported yet – use oc inside WSL2 or Linux")
+var errUnsupported = errors.New("this platform is not supported yet – use oc on Linux, in WSL2 or on Windows")
 
 func defaultConfigDir(func(string) (string, bool)) string {
 	d, _ := os.UserConfigDir()
@@ -29,6 +27,22 @@ func defaultDataDir(func(string) (string, bool)) string {
 
 func ContainerPath(host string) string { return host }
 
+func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
+
+const pathsFoldCase = false
+
+const (
+	dockerMissingHint = "docker not found"
+	dockerDownHint    = "docker daemon not reachable"
+	setupUsage        = ""
+)
+
+func (a *App) Setup() error     { return errUnsupported }
+func (a *App) Uninstall() error { return errUnsupported }
+
+func startedByDoubleClick() bool { return false }
+func ownConsoleWindow() bool     { return false }
+
 func UserArgs() []string { return nil }
 
 func execDocker(string, []string) error { return errUnsupported }
@@ -36,5 +50,7 @@ func execDocker(string, []string) error { return errUnsupported }
 func isTerminal(*os.File) bool { return false }
 
 func DialogAsk(string) (AskFunc, string) { return nil, "not supported on this platform" }
+
+func DialogInfo(string) string { return "none (not supported on this platform) – use 'oc approvals'" }
 
 func runDocker(string, []string) (int, error) { return 1, errUnsupported }

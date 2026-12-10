@@ -45,9 +45,41 @@ less install.sh && bash install.sh
 
 Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Verbindung ab, wird kein halbes Skript ausgeführt.
 
+## Windows (Docker Desktop)
+
+`oc` läuft auch nativ unter Windows, ohne eigene WSL-Distribution. Die Container laufen in Docker Desktop, `oc.exe` ruft dessen `docker.exe` auf. Was Docker Desktop intern für seine Linux-VM nutzt (WSL2 oder Hyper-V), verwaltet Docker Desktop selbst.
+
+Voraussetzungen:
+
+| Was | Wofür |
+|---|---|
+| Docker Desktop | Pflicht, im Modus „Linux containers“ (Standard). Lizenzpflichtig ab 250 Mitarbeitenden oder 10 Mio. $ Umsatz |
+| Git für Windows | Empfohlen. Ohne Git schützt `oc` nur ein `.git` direkt im gestarteten Ordner |
+
+Installation:
+
+1. `oc-windows-amd64.exe` von derselben Ablage herunterladen wie den Installer (bzw. `oc-windows-arm64.exe` auf ARM-Geräten).
+2. Doppelklicken oder in einem Terminal `oc-windows-amd64.exe setup` ausführen. Beim ersten Start einer heruntergeladenen Datei warnt Windows SmartScreen („Unbekannter Herausgeber“), dann „Weitere Informationen“ → „Trotzdem ausführen“.
+3. `oc setup` kopiert sich nach `%LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe`, trägt diesen Ordner in den **Benutzer-PATH** ein, legt den **Kontextmenü-Eintrag** an, erstellt die Config und zieht die Images. Alles nur für den eigenen Benutzer (HKCU), ohne Admin-Rechte und ohne PowerShell.
+4. Ein **neues** Terminal öffnen, API-Key in `%APPDATA%\opencode-sandbox\env` eintragen, `oc doctor`, dann im Projektordner `oc`.
+
+**Kontextmenü:** Rechtsklick auf einen Ordner oder in einen Ordner hinein → „Open OpenCode sandbox here“. Unter Windows 11 steht der Eintrag unter „Weitere Optionen anzeigen“ (oder Shift+F10). Es öffnet sich ein Terminal mit der Session. Bei einem Fehler bleibt das Fenster offen, bis man Enter drückt.
+
+**Update:** neue `oc-windows-*.exe` herunterladen und wieder `setup` ausführen. Das ersetzt `oc.exe` auch dann, wenn gerade eine Session läuft. Images aktualisiert `oc pull`.
+
+**Deinstallation:** `oc uninstall` entfernt Kontextmenü und PATH-Eintrag. Den Ordner `%LOCALAPPDATA%\Programs\opencode-sandbox` löscht man danach von Hand, ein laufendes Programm kann sich nicht selbst löschen. Config und Daten bleiben liegen.
+
+Unterschiede zu Linux/WSL:
+
+- **Pfade:** `C:\Users\me\proj` heißt im Container `/c/Users/me/proj`. `oc` verweigert Laufwerkswurzeln, das Benutzerprofil selbst, `AppData`, `.ssh` und Co., die Systemordner und Netzwerkpfade (auch `\\wsl.localhost\…`).
+- **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Sandbox-Home und Daten unter `%LOCALAPPDATA%\opencode-sandbox\`.
+- **Freigabe-Dialog:** ein Windows-Meldungsfenster mit „Ja“ (erlauben) und „Nein“ (ablehnen), „Nein“ ist Standard. Es öffnet sich mittig, `OC_DIALOG_POSITION` hat keine Wirkung. Siehe [Konzept](konzept.md#windows).
+- **Performance:** Ordner unter `C:\` sind im Container langsamer als ein Linux-Dateisystem, spürbar bei `npm install` oder großen Builds.
+- **In einer WSL** kann man statt einer zweiten Installation `alias oc=oc.exe` setzen. Das funktioniert für Projekte unter `/mnt/c/…`, nicht für Projekte im WSL-Dateisystem. Wer dort arbeitet, installiert die Linux-Version mit `install.sh`.
+
 ## Konfiguration
 
-Alles liegt unter `~/.config/opencode-sandbox/`. `oc init` bzw. der Installer legt die Dateien aus Vorlagen an und überschreibt nichts.
+Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). `oc init` bzw. der Installer legt die Dateien aus Vorlagen an und überschreibt nichts.
 
 - `env`: `OC_LLM_API_KEY` und optional `TAVILY_API_KEY` für die Websuche. Der Tavily-Key landet nur im Fetcher-Container, nicht in der Sandbox. Nach einer Änderung `oc down && oc up`.
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OC_*` haben Vorrang). Die wichtigsten Schlüssel:
@@ -67,6 +99,7 @@ Alles liegt unter `~/.config/opencode-sandbox/`. `oc init` bzw. der Installer le
 |---|---|
 | `oc` / `oc run "…"` / `oc -c` | OpenCode im aktuellen Verzeichnis (alle OpenCode-Argumente gehen durch) |
 | `oc shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
+| `oc open <ordner>` | OpenCode in einem anderen Ordner starten (nutzt das Kontextmenü unter Windows) |
 | `oc allow <host>` | Host freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch) |
 | `oc disallow <host>` | Freigabe wieder entfernen |
 | `oc blocked [2h]` | Welche Hosts hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
@@ -76,6 +109,7 @@ Alles liegt unter `~/.config/opencode-sandbox/`. `oc init` bzw. der Installer le
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
 | `oc version` | Version des Wrappers |
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher verwalten |
+| `oc setup` / `oc uninstall` | Nur Windows: `oc.exe` für den Benutzer einrichten bzw. entfernen (PATH, Kontextmenü) |
 
 ### Varianten
 

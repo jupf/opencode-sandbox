@@ -27,6 +27,20 @@ jobs:
       - name: shellcheck
         run: shellcheck -S warning install.sh scripts/git-hooks/pre-commit image/*.sh image/java/*.sh proxy/*.sh
 
+  test-windows:
+    # the native Windows build (Docker Desktop): unit tests incl. the
+    # Windows-only parts; dialog and setup need a real desktop
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      - name: build oc.exe
+        run: go build -trimpath -o oc.exe ./cmd/oc
+
   gitleaks:
     runs-on: ubuntu-latest
     steps:

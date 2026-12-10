@@ -46,7 +46,7 @@ In `ci/` liegen drei Beispiele, die dasselbe tun: `oc` testen und bauen, die Ima
 | `ci/Jenkinsfile.example` | wie GitLab, mit Smoke-Test | wie GitLab | wie GitLab |
 
 Dabei passiert:
-- Die Binaries `oc-linux-amd64` und `oc-linux-arm64` plus `SHA256SUMS` werden veröffentlicht (`…/oc/<version>/` und `…/oc/latest/`).
+- Die Binaries `oc-linux-amd64`, `oc-linux-arm64`, `oc-windows-amd64.exe` und `oc-windows-arm64.exe` plus `SHA256SUMS` werden veröffentlicht (`…/oc/<version>/` und `…/oc/latest/`).
 - In `install.sh` wird die Download-URL eingesetzt (Platzhalter `__OC_DOWNLOAD_URL__`).
 - Die Registry-Adresse kommt als `OC_DEFAULT_REGISTRY` ins Binary, `oc pull` braucht also keine Settings.
 - LLM-URL, CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
@@ -73,15 +73,15 @@ Tests und Linter:
 make docker-test
 ```
 
-Release-Binaries für Linux amd64/arm64 inklusive `SHA256SUMS` landen in `dist/`:
+Release-Binaries für Linux und Windows (je amd64/arm64) inklusive `SHA256SUMS` landen in `dist/`:
 
 ```bash
 make docker-dist
 ```
 
-Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`.
+Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`. `make build-windows` baut `bin/oc.exe`. `make vet` prüft auch den Windows-Build.
 
-**Plattformen:** Bisher wird nur Linux (inkl. WSL2) unterstützt. Alles Plattformspezifische steckt in `internal/oc/platform_linux.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die `--user`-Argumente und der Start von `docker`. Für Windows kommt später eine `platform_windows.go` dazu. Andere Plattformen kompilieren schon, `oc` verweigert dort aber den Start.
+**Plattformen:** Linux (inkl. WSL2) und Windows (Docker Desktop). Alles Plattformspezifische steckt in `internal/oc/platform_linux.go` bzw. `platform_windows.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die Prüfung des Arbeitsordners, die `--user`-Argumente und der Start von `docker`. Dazu kommen unter Windows `dialog_windows.go` (Freigabe-Dialog über `user32.dll`) und `setup_windows.go` (`oc setup`/`oc uninstall`, Registry über `advapi32.dll`). Alles nur mit der Standardbibliothek (`syscall`). Die reinen Windows-Pfadfunktionen liegen ohne Build-Tag in `winpath.go`, ihre Tests laufen also auch unter Linux. Die CI führt alle Tests zusätzlich auf einem Windows-Runner aus. macOS kompiliert, `oc` verweigert dort aber den Start.
 
 **Settings:** Die `settings`-Datei bleibt im Format `KEY=value` und wird geparst, nicht mehr ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OC_*`) haben Vorrang.
 
@@ -100,13 +100,13 @@ Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make
 - Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin.
 - Der Go-Wrapper besteht dieselben Ende-zu-Ende-Tests: `init`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `init`, `pull`, zweiter Lauf als Update, danach `oc doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
 
-**Noch nicht getestet**: Docker Desktop unter Windows/WSL2 (zenity über WSLg nur mit 125 % Skalierung ausprobiert), die Host-Freigabe zusammen mit OpenCode in der TUI, die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Tavily-Suche, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die Websuche, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
+**Noch nicht getestet**: `oc.exe` nativ unter Windows mit Docker Desktop (Dialog, `oc setup`, Kontextmenü; bisher nur Unit-Tests und CI-Build), Docker Desktop unter Windows/WSL2 (zenity über WSLg nur mit 125 % Skalierung ausprobiert), die Host-Freigabe zusammen mit OpenCode in der TUI, die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Tavily-Suche, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die Websuche, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
 
 ## Repo-Struktur
 
 ```
 cmd/oc/                      Wrapper (main)
-internal/oc/                 Wrapper-Logik + Tests (platform_linux.go = Plattform-Teil)
+internal/oc/                 Wrapper-Logik + Tests (platform_*.go = Plattform-Teil, *_windows.go = Windows)
 Makefile                     build / test / dist (auch per docker-*)
 install.sh                   Installer (curl | bash von der Datei-Ablage, oder Build aus dem Checkout)
 image/                       Sandbox-Image (Varianten als Build-Targets)

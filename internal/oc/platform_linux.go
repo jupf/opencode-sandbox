@@ -50,6 +50,37 @@ func xdgDir(lookup func(string) (string, bool), env, fallback string) string {
 // sessions and git worktree paths stay meaningful.
 func ContainerPath(host string) string { return host }
 
+// checkWorkdir refuses directories that must never be mounted (see CheckWorkdir).
+func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
+
+// pathsFoldCase: Linux paths are case-sensitive.
+const pathsFoldCase = false
+
+const (
+	dockerMissingHint = "docker not found (Docker Desktop with WSL integration enabled?)"
+	dockerDownHint    = "docker daemon not reachable"
+)
+
+// setupUsage is the help line for `oc setup` (Windows only).
+const setupUsage = ""
+
+// Setup is the Windows installer step; on Linux install.sh does the job.
+func (a *App) Setup() error {
+	a.info("'oc setup' is only needed on Windows – on Linux/WSL, install.sh installs and updates oc")
+	return nil
+}
+
+// Uninstall explains how to remove oc on Linux.
+func (a *App) Uninstall() error {
+	exe, _ := os.Executable()
+	a.info("on Linux/WSL: remove %s (config stays in %s)", exe, a.S.ConfigDir)
+	return nil
+}
+
+// startedByDoubleClick and ownConsoleWindow only apply to Windows.
+func startedByDoubleClick() bool { return false }
+func ownConsoleWindow() bool     { return false }
+
 // UserArgs runs the container as the calling user, so files created in the
 // project belong to that user.
 func UserArgs() []string {
@@ -107,6 +138,18 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 		close(done)
 		return err == nil
 	}, ""
+}
+
+// DialogInfo describes the approval dialog for `oc doctor`.
+func DialogInfo(stateDir string) string {
+	ask, why := DialogAsk(stateDir)
+	if ask == nil {
+		return "none (" + why + ") – use 'oc approvals'"
+	}
+	if _, err := exec.LookPath("xdotool"); err == nil && os.Getenv("DISPLAY") != "" && stateDir != "" {
+		return "zenity (X11, reopens at its last position)"
+	}
+	return "zenity (Wayland; xdotool + OC_DIALOG_POSITION=1 keep its position)"
 }
 
 // keepDialogPosition moves the dialog window of pid to the saved position,

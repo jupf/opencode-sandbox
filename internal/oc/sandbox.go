@@ -67,7 +67,7 @@ func ExecGit(dir string, args ...string) (string, error) {
 // ProjectRoot returns the git top level of dir, or dir itself.
 func ProjectRoot(dir string, git GitRunner) string {
 	if top, err := git(dir, "rev-parse", "--show-toplevel"); err == nil && top != "" {
-		return top
+		return filepath.Clean(top)
 	}
 	return dir
 }
@@ -77,24 +77,43 @@ func ProjectRoot(dir string, git GitRunner) string {
 // core.fsmonitor, aliases, ...) and a repo-internal core.hooksPath (husky).
 // Worktrees and submodules (where .git is a file) are skipped for now.
 func GitProtectMounts(wd string, git GitRunner) []string {
+	var args []string
+	ro := func(p string) { args = append(args, "-v", p+":"+ContainerPath(p)+":ro") }
 	top, err := git(wd, "rev-parse", "--show-toplevel")
 	if err != nil || top == "" {
-		return nil
+		// no git on the host (or a broken repo): protect a .git directory
+		// in the mounted directory anyway – a git installed later would run
+		// hooks planted now
+		gd := filepath.Join(wd, ".git")
+		if fi, err := os.Stat(gd); err == nil && fi.IsDir() {
+			hooks := filepath.Join(gd, "hooks")
+			_ = os.MkdirAll(hooks, 0o755)
+			ro(hooks)
+			if fileExists(filepath.Join(gd, "config")) {
+				ro(filepath.Join(gd, "config"))
+			}
+		}
+		return args
 	}
+	top = filepath.Clean(top) // Git for Windows prints C:/x/y
 	gd, err := git(wd, "rev-parse", "--absolute-git-dir")
-	if err != nil || gd != filepath.Join(top, ".git") {
+	if err != nil || !samePath(filepath.Clean(gd), filepath.Join(top, ".git")) {
 		return nil
 	}
+	// use the spelling of wd (drive letter case on Windows)
+	if samePath(top, wd) {
+		top = wd
+	} else if hasPathPrefix(wd, top) {
+		top = wd[:len(top)]
+	} else {
+		return nil
+	}
+	gd = filepath.Join(top, ".git")
 	if fi, err := os.Stat(gd); err != nil || !fi.IsDir() {
 		return nil
 	}
-	if top != wd && !strings.HasPrefix(wd, top+"/") {
-		return nil
-	}
-	var args []string
-	ro := func(p string) { args = append(args, "-v", p+":"+ContainerPath(p)+":ro") }
 	// only relevant if the git dir is inside the mount
-	if strings.HasPrefix(gd, wd+"/") {
+	if hasPathPrefix(gd, wd) {
 		hooks := filepath.Join(gd, "hooks")
 		_ = os.MkdirAll(hooks, 0o755)
 		ro(hooks)
@@ -103,14 +122,30 @@ func GitProtectMounts(wd string, git GitRunner) []string {
 		}
 	}
 	if hp, err := git(top, "config", "--get", "core.hooksPath"); err == nil && hp != "" {
+		hp = filepath.Clean(hp)
 		if !filepath.IsAbs(hp) {
 			hp = filepath.Join(top, hp)
 		}
-		if fi, err := os.Stat(hp); err == nil && fi.IsDir() && strings.HasPrefix(hp, wd+"/") {
+		if fi, err := os.Stat(hp); err == nil && fi.IsDir() && hasPathPrefix(hp, wd) {
 			ro(hp)
 		}
 	}
 	return args
+}
+
+// samePath compares paths, case-insensitively where the file system is
+// (Windows).
+func samePath(a, b string) bool {
+	if pathsFoldCase {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// hasPathPrefix reports whether p is below dir (not dir itself).
+func hasPathPrefix(p, dir string) bool {
+	dir = strings.TrimRight(dir, string(filepath.Separator))
+	return len(p) > len(dir) && samePath(p[:len(dir)], dir) && os.IsPathSeparator(p[len(dir)])
 }
 
 // RunOptions describes one sandbox container.
@@ -214,6 +249,7 @@ var FetchEnvKeys = []string{"TAVILY_API_KEY"}
 func SplitEnv(content string, fetchKeys []string) (sandbox, fetch string) {
 	var sb, fe strings.Builder
 	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimRight(line, "\r") // edited with a Windows editor
 		key, _, _ := strings.Cut(strings.TrimSpace(line), "=")
 		isFetch := false
 		for _, k := range fetchKeys {

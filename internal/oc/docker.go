@@ -22,11 +22,15 @@ type Docker struct {
 func FindDocker(stdout, stderr io.Writer) (*Docker, error) {
 	p, err := exec.LookPath("docker")
 	if err != nil {
-		return nil, errors.New("docker not found (Docker Desktop with WSL integration enabled?)")
+		return nil, errors.New(dockerMissingHint)
 	}
 	d := &Docker{Path: p, Stdout: stdout, Stderr: stderr}
-	if err := d.Quiet("info"); err != nil {
-		return nil, errors.New("docker daemon not reachable")
+	out, err := d.Output(false, "info", "--format", "{{.OSType}}")
+	if err != nil {
+		return nil, errors.New(dockerDownHint)
+	}
+	if ostype := strings.TrimSpace(out); ostype != "" && ostype != "linux" {
+		return nil, fmt.Errorf("docker runs %s containers – switch Docker Desktop to Linux containers", ostype)
 	}
 	return d, nil
 }
