@@ -341,13 +341,13 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.httpd = http.server.HTTPServer(("127.0.0.1", 0), H)
         port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.saved = (server.TAVILY_URL, server._target, os.environ.get("TAVILY_API_KEY"), server.approvals)
+        self.saved = (server.TAVILY_URL, server._target, os.environ.get("OC_SEARCH_API_KEY"), server.approvals)
         server.TAVILY_URL = f"http://search.test:{port}/search"
 
         async def local_target(p):
             return server.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
         server._target = local_target
-        os.environ["TAVILY_API_KEY"] = "tvly-test"
+        os.environ["OC_SEARCH_API_KEY"] = "tvly-test"
         self.questions = []
         test_questions = self.questions
 
@@ -367,9 +367,9 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.httpd.shutdown()
         server.TAVILY_URL, server._target, key, server.approvals = self.saved
         if key is None:
-            os.environ.pop("TAVILY_API_KEY", None)
+            os.environ.pop("OC_SEARCH_API_KEY", None)
         else:
-            os.environ["TAVILY_API_KEY"] = key
+            os.environ["OC_SEARCH_API_KEY"] = key
 
     async def test_search_asks_then_calls_api(self):
         out = await server.search("python  asyncio\ntimeout", self.ctx, max_results=50)
@@ -389,7 +389,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests, [])
 
     async def test_no_key(self):
-        os.environ["TAVILY_API_KEY"] = ""
+        os.environ["OC_SEARCH_API_KEY"] = ""
         out = await server.search("x", self.ctx)
         self.assertTrue(out.startswith("UNAVAILABLE:"))
         self.assertEqual(self.questions, [])

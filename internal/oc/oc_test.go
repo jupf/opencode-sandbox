@@ -286,12 +286,12 @@ func TestGitProtectMountsWithoutGit(t *testing.T) {
 }
 
 func TestSplitEnv(t *testing.T) {
-	in := "# keys\nOC_LLM_API_KEY=abc\nTAVILY_API_KEY=tvly-1\n  TAVILY_API_KEY_OLD=x\nTAVILY_API_KEY\n\nOTHER=1"
+	in := "# keys\nOC_LLM_API_KEY=abc\nOC_SEARCH_API_KEY=tvly-1\n  OC_SEARCH_API_KEY_OLD=x\nOC_SEARCH_API_KEY\n\nOTHER=1"
 	sb, fe := SplitEnv(in, FetchEnvKeys)
-	if sb != "# keys\nOC_LLM_API_KEY=abc\n  TAVILY_API_KEY_OLD=x\nOTHER=1\n" {
+	if sb != "# keys\nOC_LLM_API_KEY=abc\n  OC_SEARCH_API_KEY_OLD=x\nOTHER=1\n" {
 		t.Errorf("sandbox part = %q", sb)
 	}
-	if fe != "TAVILY_API_KEY=tvly-1\nTAVILY_API_KEY\n" {
+	if fe != "OC_SEARCH_API_KEY=tvly-1\nOC_SEARCH_API_KEY\n" {
 		t.Errorf("fetch part = %q", fe)
 	}
 	if strings.Contains(sb, "tvly-1") {
@@ -300,8 +300,8 @@ func TestSplitEnv(t *testing.T) {
 }
 
 func TestSplitEnvCRLF(t *testing.T) {
-	sb, fe := SplitEnv("OC_LLM_API_KEY=abc\r\nTAVILY_API_KEY=tvly-1\r\n", FetchEnvKeys)
-	if sb != "OC_LLM_API_KEY=abc\n" || fe != "TAVILY_API_KEY=tvly-1\n" {
+	sb, fe := SplitEnv("OC_LLM_API_KEY=abc\r\nOC_SEARCH_API_KEY=tvly-1\r\n", FetchEnvKeys)
+	if sb != "OC_LLM_API_KEY=abc\n" || fe != "OC_SEARCH_API_KEY=tvly-1\n" {
 		t.Errorf("CRLF not stripped: %q %q", sb, fe)
 	}
 }

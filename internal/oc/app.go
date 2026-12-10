@@ -753,18 +753,18 @@ func (a *App) doctorApprovals(d *Docker) {
 	data, _ := os.ReadFile(fetchEnv)
 	hostKey := false
 	for _, l := range strings.Split(string(data), "\n") {
-		if k, v, _ := strings.Cut(l, "="); k == "TAVILY_API_KEY" && strings.TrimSpace(v) != "" {
+		if k, v, _ := strings.Cut(l, "="); k == "OC_SEARCH_API_KEY" && strings.TrimSpace(v) != "" {
 			hostKey = true
 		}
 	}
-	fetcherKey := d.Quiet("exec", FetchName, "sh", "-c", `test -n "$TAVILY_API_KEY"`) == nil
+	fetcherKey := d.Quiet("exec", FetchName, "sh", "-c", `test -n "$OC_SEARCH_API_KEY"`) == nil
 	switch {
 	case fetcherKey:
-		line("research_search:", "ok (TAVILY_API_KEY in the fetcher)")
+		line("research_search:", "ok (OC_SEARCH_API_KEY in the fetcher)")
 	case hostKey:
 		line("research_search:", "key in env file, but not in the running fetcher – restart: oc down && oc up")
 	default:
-		line("research_search:", "off (no TAVILY_API_KEY in the env file)")
+		line("research_search:", "off (no OC_SEARCH_API_KEY in the env file)")
 	}
 	line("fetch approval dialog:", DialogInfo(a.dialogState()))
 }

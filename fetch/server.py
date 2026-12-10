@@ -3,7 +3,7 @@
 Two tools (in OpenCode: research_fetch, research_search):
   * ``fetch``: GET a public http(s) URL and return readable text
   * ``search``: web search via the Tavily API. The API key lives only in this
-    container (TAVILY_API_KEY), never in the sandbox, so the agent cannot call
+    container (OC_SEARCH_API_KEY), never in the sandbox, so the agent cannot call
     the search API (or its URL-fetching extract endpoint) behind our back.
 
 Restrictions (the point of this container):
@@ -562,9 +562,9 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         max_results: number of results, 1-10.
     """
     caller = _client_ip(ctx)
-    key = os.environ.get("TAVILY_API_KEY", "").strip()
+    key = os.environ.get("OC_SEARCH_API_KEY", "").strip()
     if not key:
-        return ("UNAVAILABLE: web search is not configured (TAVILY_API_KEY in "
+        return ("UNAVAILABLE: web search is not configured (OC_SEARCH_API_KEY in "
                 "~/.config/opencode-sandbox/env on the host, then `oc down && oc up`).")
     try:
         query = check_query(query)
