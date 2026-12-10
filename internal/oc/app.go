@@ -449,7 +449,7 @@ func (a *App) Blocked(since string) error {
 	}
 	logs, _ := d.Output(true, "logs", "--since", since, ProxyName)
 	for _, hc := range ParseBlocked(logs) {
-		fmt.Fprintf(a.Stdout, "%7d %s\n", hc.Count, hc.Host)
+		fmt.Fprintf(a.Stdout, "%7d  %s  (last %s)\n", hc.Count, hc.Host, strings.Replace(hc.Last, "T", " ", 1))
 	}
 	return nil
 }

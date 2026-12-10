@@ -120,7 +120,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc open <ordner>` | OpenCode in einem anderen Ordner starten (nutzt das Kontextmenü unter Windows) |
 | `oc allow <host>` | Host freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch) |
 | `oc disallow <host>` | Freigabe wieder entfernen |
-| `oc blocked [2h]` | Welche Hosts hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
+| `oc blocked [2h]` | Welche Hosts (mit Port und letztem Zeitpunkt) hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
 | `oc allowlist` | effektive Allowlist anzeigen |
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
 | `oc approvals` | `research_fetch`/`research_search` in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |

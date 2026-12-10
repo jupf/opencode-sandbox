@@ -145,9 +145,10 @@ func TestParseBlocked(t *testing.T) {
 2026-12-09T20:17:21 172.19.0.4 TCP_TUNNEL/200 CONNECT registry.npmjs.org:443 registry.npmjs.org
 2026-12-09T20:17:22 172.19.0.4 TCP_DENIED/403 GET http://evil.example.org/x?data=1 -
 2026-12-09T20:17:23 172.19.0.4 TCP_DENIED/403 CONNECT example.com:443 -
+2026-12-09T20:17:24 172.19.0.4 TCP_DENIED/403 POST http://llm.example.internal:11434/v1/chat/completions -
 `
 	got := ParseBlocked(logs)
-	want := []HostCount{{"example.com", 2}, {"evil.example.org", 1}}
+	want := []HostCount{{"example.com:443", 2, "2026-12-09T20:17:23"}, {"evil.example.org:80", 1, "2026-12-09T20:17:22"}, {"llm.example.internal:11434", 1, "2026-12-09T20:17:24"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ParseBlocked = %v, want %v", got, want)
 	}
