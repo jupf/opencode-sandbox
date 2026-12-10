@@ -8,3 +8,4 @@ fetch/certs/*
 /bin/oc.exe
 /dist/
 __pycache__/
+/build.conf

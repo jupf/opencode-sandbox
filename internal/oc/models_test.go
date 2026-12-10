@@ -28,7 +28,7 @@ func TestValidateModels(t *testing.T) {
 	}
 }
 
-// The build script turns OC_LLM_MODELS into the managed config's models map.
+// The build script turns LLM_MODELS into the managed config's models map.
 func TestSetModelsScript(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs sh, awk, sed")
@@ -68,5 +68,36 @@ func TestSetModelsScript(t *testing.T) {
 	}
 	if strings.Contains(string(out), "Qwen3 Coder (self-hosted)") {
 		t.Error("example model block not replaced")
+	}
+}
+
+func TestLoadBuildConf(t *testing.T) {
+	repo := t.TempDir()
+	if vals, _, err := LoadBuildConf(repo); err != nil || len(vals) != 0 {
+		t.Errorf("missing build.conf: %v %v", vals, err)
+	}
+	os.WriteFile(filepath.Join(repo, "build.conf"), []byte("# team\r\nLLM_BASE_URL=https://llm.example.internal/v1\r\nLLM_MODELS=\"a=x, b=y@8/4\"\nOC_MEMORY=4g\n"), 0o644)
+	vals, warns, err := LoadBuildConf(repo)
+	if err != nil || vals["LLM_BASE_URL"] != "https://llm.example.internal/v1" || vals["LLM_MODELS"] != "a=x,b=y@8/4" {
+		t.Errorf("got %v %v", vals, err)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "OC_MEMORY") {
+		t.Errorf("want a warning for OC_MEMORY, got %v", warns)
+	}
+}
+
+func TestBuildConfExample(t *testing.T) {
+	repo := t.TempDir()
+	data, err := os.ReadFile(filepath.Join("..", "..", "build.conf.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(repo, "build.conf"), data, 0o644)
+	vals, warns, err := LoadBuildConf(repo)
+	if err != nil || len(warns) != 0 || vals["LLM_BASE_URL"] == "" {
+		t.Fatalf("example: %v %v %v", vals, warns, err)
+	}
+	if err := ValidateModels(vals["LLM_MODELS"], vals["LLM_DEFAULT_MODEL"]); err != nil {
+		t.Error(err)
 	}
 }

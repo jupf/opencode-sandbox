@@ -12,7 +12,7 @@ git clone <repo> ~/opencode-sandbox && ~/opencode-sandbox/install.sh
 
 Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go oder in einem `golang`-Container. Außerdem trägt es `OC_REPO` in die Settings ein, damit `oc build` den Checkout findet. Danach:
 
-- `~/.config/opencode-sandbox/settings` → `OC_LLM_BASE_URL` (OpenAI-kompatibler Endpoint, z.B. `https://llm.example.internal/v1`) und `OC_LLM_MODELS` (siehe [Modelle](getting-started.md#modelle)) für lokale Builds
+- `build.conf.example` nach `build.conf` kopieren (git-ignored) und `LLM_BASE_URL` (OpenAI-kompatibler Endpoint, z.B. `https://llm.example.internal/v1`) sowie `LLM_MODELS` eintragen, siehe [Build-Konfiguration](#build-konfiguration)
 - `env` und `opencode.jsonc` wie in [Getting Started](getting-started.md#konfiguration)
 
 ```bash
@@ -33,6 +33,30 @@ Danach im Projekt starten:
 cd ~/projekte/mein-projekt && oc
 ```
 
+## Build-Konfiguration
+
+Was beim Bauen fest ins Image kommt, liegt im Repo, nicht in den User-Settings: Wer Images aus der Registry zieht, braucht davon nichts.
+
+| Was | Wo |
+|---|---|
+| LLM-URL, Modelle, Standardmodell | `build.conf` (Vorlage `build.conf.example`, git-ignored) bzw. CI-Variablen gleichen Namens |
+| Firmen-CA | `image/certs/*.crt` bzw. CI-Secret |
+| Allowlist des Teams | `proxy/allowlist.d/*.txt` |
+
+`build.conf` (Format `KEY=value`, wird geparst, nicht ausgeführt):
+
+```
+LLM_BASE_URL=https://llm.example.internal/v1
+LLM_MODELS=coder=Qwen/Qwen3-Coder-30B-A3B-Instruct@131072/16384,fast=qwen2.5-coder:7b
+LLM_DEFAULT_MODEL=coder
+```
+
+- `LLM_MODELS`: `schlüssel=modelID[@kontext/ausgabe]`, mehrere mit Komma. `modelID` ist genau das, was der Server unter `/v1/models` auflistet. Kontext und Ausgabe (Tokens) sind optional, sollten aber zum Server passen (bei vLLM `--max-model-len`). In OpenCode heißen die Modelle `selfhosted/<schlüssel>`, wechseln geht mit `/models` oder `oc -m selfhosted/fast`.
+- `LLM_DEFAULT_MODEL`: Standard, sonst der erste Schlüssel.
+- `oc build` prüft die Werte und reicht sie als `--build-arg` durch. `image/opencode/set-models.sh` schreibt die Modelle in die Managed Config. Ohne `build.conf` bleiben die Beispielwerte, `oc build` warnt dann.
+- Nach einer Änderung `oc build`. Neue Sessions nutzen das neue Image.
+- `OC_LLM_BASE_URL` in den User-Settings wird noch gelesen, wenn `build.conf` keine URL hat, mit einer Warnung.
+
 ## Veröffentlichen per CI
 
 Die Idee: Eine Person (oder die CI) baut Images und Binary mit den Team-Einstellungen (LLM-URL, Firmen-CA, Allowlist) und veröffentlicht sie. Alle anderen installieren mit einem Befehl, siehe [Getting Started](getting-started.md).
@@ -49,7 +73,7 @@ Dabei passiert:
 - Die Binaries `oc-linux-amd64`, `oc-linux-arm64`, `oc-windows-amd64.exe` und `oc-windows-arm64.exe` plus `SHA256SUMS` werden veröffentlicht (`…/oc/<version>/` und `…/oc/latest/`).
 - In `install.sh` wird die Download-URL eingesetzt (Platzhalter `__OC_DOWNLOAD_URL__`).
 - Die Registry-Adresse kommt als `OC_DEFAULT_REGISTRY` ins Binary, `oc pull` braucht also keine Settings.
-- LLM-URL, Modelle (`LLM_MODELS`, `LLM_DEFAULT_MODEL`, gleiches Format wie `OC_LLM_MODELS`), CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
+- LLM-URL und Modelle (`LLM_BASE_URL`, `LLM_MODELS`, `LLM_DEFAULT_MODEL`, dieselben Namen wie in `build.conf`), CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
 
 Die Datei-Ablage sollte ohne Login lesbar sein, sonst funktioniert der `curl`-Befehl nicht. Die Registry darf einen Login verlangen, dann `docker login <registry>` vor `oc pull`.
 

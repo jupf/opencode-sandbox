@@ -27,13 +27,9 @@ type Settings struct {
 	CPUs           string // OC_CPUS
 	Pids           string // OC_PIDS
 	TmpSize        string // OC_TMP_SIZE
-	LLMBaseURL     string // OC_LLM_BASE_URL, build arg for local builds
-	// OC_LLM_MODELS (key=modelID[@context/output],...) and OC_LLM_DEFAULT_MODEL
-	// (a key): build args for local builds, see image/opencode/set-models.sh
-	LLMModels       string
-	LLMDefaultModel string
-	DockerArgs      []string
-	Fetch           bool // OC_FETCH (default 1): start the research fetcher
+	LLMBaseURL     string // OC_LLM_BASE_URL: deprecated, moved to build.conf (still read by oc build)
+	DockerArgs     []string
+	Fetch          bool // OC_FETCH (default 1): start the research fetcher
 	// OC_FETCH_TRUST_ALLOWLIST (default 1): research_fetch of a host on the
 	// proxy allowlist is allowed without a dialog
 	FetchTrustAllowlist bool
@@ -44,21 +40,19 @@ type Settings struct {
 
 // settingKeys are the keys accepted in the settings file and environment.
 var settingKeys = map[string]func(*Settings, string){
-	"OC_REPO":              func(s *Settings, v string) { s.Repo = v },
-	"OC_REGISTRY":          func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
-	"OC_VERSION":           func(s *Settings, v string) { s.Version = v },
-	"OC_VARIANT":           func(s *Settings, v string) { s.Variant = v },
-	"OC_DEFAULT_VARIANT":   func(s *Settings, v string) { s.DefaultVariant = v },
-	"OC_MEMORY":            func(s *Settings, v string) { s.Memory = v },
-	"OC_CPUS":              func(s *Settings, v string) { s.CPUs = v },
-	"OC_PIDS":              func(s *Settings, v string) { s.Pids = v },
-	"OC_TMP_SIZE":          func(s *Settings, v string) { s.TmpSize = v },
-	"OC_LLM_BASE_URL":      func(s *Settings, v string) { s.LLMBaseURL = v },
-	"OC_LLM_MODELS":        func(s *Settings, v string) { s.LLMModels = strings.ReplaceAll(v, " ", "") },
-	"OC_LLM_DEFAULT_MODEL": func(s *Settings, v string) { s.LLMDefaultModel = v },
-	"OC_DOCKER_ARGS":       func(s *Settings, v string) { s.DockerArgs = strings.Fields(v) },
-	"OC_FETCH":             func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
-	"OC_DIALOG_POSITION":   func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
+	"OC_REPO":            func(s *Settings, v string) { s.Repo = v },
+	"OC_REGISTRY":        func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
+	"OC_VERSION":         func(s *Settings, v string) { s.Version = v },
+	"OC_VARIANT":         func(s *Settings, v string) { s.Variant = v },
+	"OC_DEFAULT_VARIANT": func(s *Settings, v string) { s.DefaultVariant = v },
+	"OC_MEMORY":          func(s *Settings, v string) { s.Memory = v },
+	"OC_CPUS":            func(s *Settings, v string) { s.CPUs = v },
+	"OC_PIDS":            func(s *Settings, v string) { s.Pids = v },
+	"OC_TMP_SIZE":        func(s *Settings, v string) { s.TmpSize = v },
+	"OC_LLM_BASE_URL":    func(s *Settings, v string) { s.LLMBaseURL = v },
+	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = strings.Fields(v) },
+	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
+	"OC_DIALOG_POSITION": func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
 	"OC_FETCH_TRUST_ALLOWLIST": func(s *Settings, v string) {
 		s.FetchTrustAllowlist = v != "0" && v != "false"
 	},
@@ -82,6 +76,12 @@ func defaultSettings() *Settings {
 // bash-sourced settings file (comments, `export`, quoted values) but never
 // executes anything. Unknown or malformed lines produce warnings.
 func ParseSettings(r io.Reader) (map[string]string, []string, error) {
+	return parseKV(r, func(k string) bool { _, ok := settingKeys[k]; return ok }, "setting")
+}
+
+// parseKV reads KEY=value lines (comments, `export`, quotes) without
+// executing anything; keys that known rejects produce warnings.
+func parseKV(r io.Reader, known func(string) bool, what string) (map[string]string, []string, error) {
 	values := map[string]string{}
 	var warnings []string
 	sc := bufio.NewScanner(r)
@@ -99,8 +99,8 @@ func ParseSettings(r io.Reader) (map[string]string, []string, error) {
 			warnings = append(warnings, fmt.Sprintf("line %d: not KEY=value, ignored", n))
 			continue
 		}
-		if _, known := settingKeys[key]; !known {
-			warnings = append(warnings, fmt.Sprintf("line %d: unknown setting %s, ignored", n, key))
+		if !known(key) {
+			warnings = append(warnings, fmt.Sprintf("line %d: unknown %s %s, ignored", n, what, key))
 			continue
 		}
 		values[key] = unquote(strings.TrimSpace(val))
@@ -231,21 +231,51 @@ var (
 	modelKey     = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
 
-// ValidateModels checks OC_LLM_MODELS / OC_LLM_DEFAULT_MODEL with the same
+// ValidateModels checks LLM_MODELS / LLM_DEFAULT_MODEL with the same
 // rules as image/opencode/set-models.sh, so `oc build` fails early with a
 // clear message instead of deep inside docker build.
 func ValidateModels(models, def string) error {
 	if models != "" && !modelsFormat.MatchString(models) {
-		return fmt.Errorf("OC_LLM_MODELS must look like key=modelID[@context/output],... (got %q)", models)
+		return fmt.Errorf("LLM_MODELS must look like key=modelID[@context/output],... (got %q)", models)
 	}
 	if def == "" {
 		return nil
 	}
 	if !modelKey.MatchString(def) {
-		return fmt.Errorf("OC_LLM_DEFAULT_MODEL: invalid key %q", def)
+		return fmt.Errorf("LLM_DEFAULT_MODEL: invalid key %q", def)
 	}
 	if models != "" && !strings.Contains(","+models, ","+def+"=") {
-		return fmt.Errorf("OC_LLM_DEFAULT_MODEL=%s is not a key of OC_LLM_MODELS", def)
+		return fmt.Errorf("LLM_DEFAULT_MODEL=%s is not a key of LLM_MODELS", def)
 	}
 	return nil
+}
+
+// BuildConfKeys are the build arguments of the sandbox image that build.conf
+// (repo root, git-ignored; template build.conf.example) can set. They end
+// up in the managed OpenCode config. CI passes the same names as variables.
+var BuildConfKeys = []string{"LLM_BASE_URL", "LLM_MODELS", "LLM_DEFAULT_MODEL"}
+
+// LoadBuildConf reads <repo>/build.conf. A missing file is no error: the
+// image then keeps its example values.
+func LoadBuildConf(repo string) (map[string]string, []string, error) {
+	f, err := os.Open(filepath.Join(repo, "build.conf"))
+	if os.IsNotExist(err) {
+		return map[string]string{}, nil, nil
+	} else if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	known := func(k string) bool {
+		for _, b := range BuildConfKeys {
+			if k == b {
+				return true
+			}
+		}
+		return false
+	}
+	vals, warns, err := parseKV(f, known, "build.conf key")
+	if m, ok := vals["LLM_MODELS"]; ok {
+		vals["LLM_MODELS"] = strings.ReplaceAll(m, " ", "")
+	}
+	return vals, warns, err
 }

@@ -69,12 +69,12 @@ Installation:
 2. Firmen-CA als `*.crt` (PEM) nach `image\certs\`, falls nötig. `oc build` kopiert sie auch für den Fetcher.
 3. `oc.exe` bauen, siehe [`oc.exe` unter Windows bauen](entwicklung.md#der-wrapper-go).
 4. `bin\oc.exe setup`. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Ohne Registry zieht es keine Images.
-5. Neues Terminal öffnen. In `%APPDATA%\opencode-sandbox\settings` `OC_LLM_BASE_URL=https://…/v1` und `OC_LLM_MODELS` setzen (siehe [Modelle](#modelle), beides wird beim Bauen ins Image geschrieben) und in `env` den `OC_LLM_API_KEY` eintragen.
+5. Im Repo `build.conf.example` nach `build.conf` kopieren und LLM-URL und Modelle eintragen (siehe [Build-Konfiguration](entwicklung.md#build-konfiguration)). Dann ein neues Terminal öffnen und in `%APPDATA%\opencode-sandbox\env` den `OC_LLM_API_KEY` eintragen.
 6. LLM-Host freigeben: `oc allow llm.example.internal`.
 7. Im Repo-Ordner die Images bauen: `oc build` (Standard-Variante) bzw. `oc build java node`.
 8. `oc doctor`, dann im Projektordner `oc` oder per Rechtsklick „Open OpenCode sandbox here“.
 
-Ändern sich später die CA, `OC_LLM_BASE_URL` oder `OC_LLM_MODELS`, `oc build` erneut ausführen, danach `oc down` und `oc up`.
+Ändern sich später die CA oder `build.conf`, `oc build` erneut ausführen, danach `oc down` und `oc up`.
 
 **Kontextmenü:** Rechtsklick auf einen Ordner oder in einen Ordner hinein → „Open OpenCode sandbox here“. Unter Windows 11 steht der Eintrag unter „Weitere Optionen anzeigen“ (oder Shift+F10). Es öffnet sich ein Terminal mit der Session. Bei einem Fehler bleibt das Fenster offen, bis man Enter drückt.
 
@@ -102,23 +102,12 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
   - `OC_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Ports
   - `OC_FETCH_TRUST_ALLOWLIST=0`: Abrufe von Allowlist-Hosts trotzdem im Dialog freigeben
   - `OC_DIALOG_POSITION=0`: Dialog nicht über X11 an der letzten Position öffnen
-  - `OC_REGISTRY`, `OC_LLM_BASE_URL`, `OC_LLM_MODELS`, `OC_LLM_DEFAULT_MODEL`: nur für eigene Builds, siehe [Entwicklung](entwicklung.md) und [Modelle](#modelle)
+  - `OC_REGISTRY`: Registry überschreiben bzw. leer für lokal gebaute Images, siehe [Entwicklung](entwicklung.md)
 - `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Konzept](konzept.md#managed-config-und-policies).
 
 ### Modelle
 
-LLM-URL und Modelle werden beim Bauen in die Managed Config des Images geschrieben. Bei Images aus der Team-Registry sind sie schon drin. Für eigene Builds stehen sie in `settings`:
-
-```
-OC_LLM_BASE_URL=https://llm.example.internal/v1
-OC_LLM_MODELS=coder=Qwen/Qwen3-Coder-30B-A3B-Instruct@131072/16384,fast=qwen2.5-coder:7b
-OC_LLM_DEFAULT_MODEL=coder
-```
-
-- Format: `schlüssel=modelID[@kontext/ausgabe]`, mehrere mit Komma getrennt. `modelID` ist genau das, was der Server unter `/v1/models` auflistet. Kontext und Ausgabe (Tokens) sind optional, sollten aber zum Server passen (bei vLLM `--max-model-len`).
-- Standard ist der erste Schlüssel, oder der aus `OC_LLM_DEFAULT_MODEL`. In OpenCode heißen die Modelle `selfhosted/<schlüssel>`, wechseln geht mit `/models` oder `oc -m selfhosted/fast`.
-- Nach einer Änderung `oc build`. Neue Sessions nutzen dann das neue Image.
-- Ohne `OC_LLM_MODELS` bleibt das Beispielmodell aus `image/opencode/managed.jsonc`.
+LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt sie in `build.conf` im Repo ein, siehe [Build-Konfiguration](entwicklung.md#build-konfiguration). Im laufenden OpenCode wechselt man das Modell mit `/models` oder `oc -m selfhosted/<schlüssel>`.
 
 `oc doctor` zeigt, ob alles passt, inklusive Isolation und wie Web-Anfragen freigegeben werden.
 

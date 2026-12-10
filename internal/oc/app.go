@@ -517,8 +517,22 @@ func (a *App) Build(variants []string) error {
 			return fmt.Errorf("unknown variant %q (one of: %s)", v, strings.Join(Variants, " "))
 		}
 	}
-	if err := ValidateModels(a.S.LLMModels, a.S.LLMDefaultModel); err != nil {
+	conf, warns, err := LoadBuildConf(repo)
+	if err != nil {
 		return err
+	}
+	for _, w := range warns {
+		a.info("warning: build.conf %s", w)
+	}
+	if conf["LLM_BASE_URL"] == "" && a.S.LLMBaseURL != "" {
+		a.info("warning: OC_LLM_BASE_URL in settings is deprecated – put LLM_BASE_URL into %s", filepath.Join(repo, "build.conf"))
+		conf["LLM_BASE_URL"] = a.S.LLMBaseURL
+	}
+	if !fileExists(filepath.Join(repo, "build.conf")) && conf["LLM_BASE_URL"] == "" {
+		a.info("warning: no %s – the image gets the example LLM URL and model (template: build.conf.example)", filepath.Join(repo, "build.conf"))
+	}
+	if err := ValidateModels(conf["LLM_MODELS"], conf["LLM_DEFAULT_MODEL"]); err != nil {
+		return fmt.Errorf("build.conf: %w", err)
 	}
 	// the fetcher needs the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
@@ -538,14 +552,10 @@ func (a *App) Build(variants []string) error {
 	}
 	for _, v := range variants {
 		args := []string{"build", "--target", v}
-		if a.S.LLMBaseURL != "" {
-			args = append(args, "--build-arg", "LLM_BASE_URL="+a.S.LLMBaseURL)
-		}
-		if a.S.LLMModels != "" {
-			args = append(args, "--build-arg", "LLM_MODELS="+a.S.LLMModels)
-		}
-		if a.S.LLMDefaultModel != "" {
-			args = append(args, "--build-arg", "LLM_DEFAULT_MODEL="+a.S.LLMDefaultModel)
+		for _, k := range BuildConfKeys {
+			if conf[k] != "" {
+				args = append(args, "--build-arg", k+"="+conf[k])
+			}
 		}
 		args = append(args, "-t", a.S.ImageMain(v), filepath.Join(repo, "image"))
 		if err := d.Run(args...); err != nil {

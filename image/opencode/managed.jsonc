@@ -9,7 +9,7 @@
 // at image build time:
 //   __LLM_BASE_URL__   build arg LLM_BASE_URL
 //   models + "model"   build args LLM_MODELS / LLM_DEFAULT_MODEL (set-models.sh,
-//                      from OC_LLM_MODELS / OC_LLM_DEFAULT_MODEL in the settings)
+//                      from build.conf in the repo or CI variables)
 {
   "$schema": "https://opencode.ai/config.json",
 
