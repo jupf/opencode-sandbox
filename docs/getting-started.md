@@ -65,16 +65,16 @@ Installation:
 
 **Eigener Build aus dem Repo** (ohne Ablage und Registry), in dieser Reihenfolge:
 
-1. Repo **unter Windows** klonen (`git clone …`). `.gitattributes` sorgt dafür, dass die Shell-Skripte Unix-Zeilenenden behalten.
+1. Repo **unter Windows** klonen (`git clone …`). `.gitattributes` sorgt für die richtigen Zeilenenden (Shell-Skripte LF, `.cmd` CRLF).
 2. Firmen-CA als `*.crt` (PEM) nach `image\certs\`, falls nötig. `oc build` kopiert sie auch für den Fetcher.
-3. `oc.exe` bauen, siehe [`oc.exe` unter Windows bauen](entwicklung.md#der-wrapper-go).
-4. `bin\oc.exe setup`. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Ohne Registry zieht es keine Images.
+3. Im Repo-Ordner `build-windows.cmd` ausführen (Doppelklick oder im Terminal). Es baut `bin\oc.exe`, mit Go für Windows oder sonst in einem `golang`-Container von Docker Desktop, und ruft danach `bin\oc.exe setup` auf.
+4. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Ohne Registry zieht es keine Images.
 5. Im Repo `build.conf.example` nach `build.conf` kopieren und die LLM-URL eintragen, außerdem `image\opencode\models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen (siehe [Build-Konfiguration](entwicklung.md#build-konfiguration)). Dann ein neues Terminal öffnen und in `%APPDATA%\opencode-sandbox\env` den `OC_LLM_API_KEY` eintragen.
 6. LLM-Host freigeben: `oc allow llm.example.internal`, läuft der Server nicht auf 80 oder 443, mit Port, z.B. `oc allow llm.example.internal:4000`.
 7. Im Repo-Ordner die Images bauen: `oc build` (Standard-Variante) bzw. `oc build java node`.
 8. `oc doctor`, dann im Projektordner `oc` oder per Rechtsklick „Open OpenCode sandbox here“.
 
-Ändern sich später die CA, `build.conf` oder `models.jsonc`, `oc build` erneut ausführen, danach `oc down` und `oc up`.
+Ändern sich später die CA, `build.conf` oder `models.jsonc`, `oc build` erneut ausführen, danach `oc down` und `oc up`. Nach einem `git pull` außerdem `build-windows.cmd`, denn `oc build` baut nur die Images, nicht `oc.exe`. Laufende Sessions und `oc approvals` danach neu starten: Den Freigabe-Dialog zeigt das `oc.exe`, das die Session gestartet hat.
 
 **Kontextmenü:** Rechtsklick auf einen Ordner oder in einen Ordner hinein → „Open OpenCode sandbox here“. Unter Windows 11 steht der Eintrag unter „Weitere Optionen anzeigen“ (oder Shift+F10). Es öffnet sich ein Terminal mit der Session. Bei einem Fehler bleibt das Fenster offen, bis man Enter drückt.
 
