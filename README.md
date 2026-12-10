@@ -20,7 +20,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 
 ## Schnellstart
 
-Voraussetzungen unter Linux bzw. WSL: Docker und `sudo apt install curl zenity xdotool` (Details in [Getting Started](docs/getting-started.md#installation)). Unter **Windows** geht es auch ohne WSL-Distribution mit Docker Desktop: `oc-windows-amd64.exe` herunterladen und doppelklicken, siehe [Windows](docs/getting-started.md#windows-docker-desktop).
+Voraussetzungen unter Linux bzw. WSL: Docker und `sudo apt install curl zenity xdotool` (Details in [Getting Started](docs/getting-started.md#installation)). Unter **Windows** geht es auch ohne WSL-Distribution mit Docker Desktop: `install.cmd` herunterladen und doppelklicken, siehe [Windows](docs/getting-started.md#windows-docker-desktop).
 
 ```bash
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash

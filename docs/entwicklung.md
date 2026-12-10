@@ -10,7 +10,7 @@ Für alle, die am Repo arbeiten, eigene Images bauen oder die Verteilung im Team
 git clone <repo> ~/opencode-sandbox && ~/opencode-sandbox/install.sh
 ```
 
-Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go oder in einem `golang`-Container. Außerdem trägt es `OC_REPO` in die Settings ein, damit `oc build` den Checkout findet. Danach:
+Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go oder in einem `golang`-Container, und ruft `bin/oc setup` auf. Das trägt `OC_REPO` in die Settings ein, damit `oc build` den Checkout findet. Danach:
 
 - `build.conf.example` nach `build.conf` kopieren (git-ignored) und `LLM_BASE_URL` (OpenAI-kompatibler Endpoint, z.B. `https://llm.example.internal/v1`) eintragen, außerdem `image/opencode/models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen, siehe [Build-Konfiguration](#build-konfiguration)
 - `env` und `opencode.jsonc` wie in [Getting Started](getting-started.md#konfiguration)
@@ -93,7 +93,7 @@ Die Idee: Eine Person (oder die CI) baut Images und Binary mit den Team-Einstell
 
 In `ci/` liegen drei Beispiele, die dasselbe tun: `oc` testen und bauen, die Images bauen und pushen, Binary und Installer veröffentlichen.
 
-| Beispiel | Images | Binary + `install.sh` | Installation |
+| Beispiel | Images | Binary + Installer | Installation (Windows: `install.cmd` von derselben Stelle) |
 |---|---|---|---|
 | `ci/github-actions.example.yml` | ghcr.io | GitHub Release | `curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh \| bash` |
 | `ci/gitlab-ci.example.yml` | beliebige Registry (GitLab, Harbor, Nexus, Artifactory, …) | Datei-Ablage per HTTP PUT (z.B. Nexus Raw, Artifactory Generic) | `curl -fsSL <FILES_URL>/opencode-sandbox/install.sh \| bash` |
@@ -101,13 +101,13 @@ In `ci/` liegen drei Beispiele, die dasselbe tun: `oc` testen und bauen, die Ima
 
 Dabei passiert:
 - Die Binaries `oc-linux-amd64`, `oc-linux-arm64`, `oc-windows-amd64.exe` und `oc-windows-arm64.exe` plus `SHA256SUMS` werden veröffentlicht (`…/oc/<version>/` und `…/oc/latest/`).
-- In `install.sh` wird die Download-URL eingesetzt (Platzhalter `__OC_DOWNLOAD_URL__`).
+- In `install.sh` und `install.cmd` wird die Download-URL eingesetzt (Platzhalter `__OC_DOWNLOAD_URL__`, `make installers OC_DOWNLOAD_URL=<url>`).
 - Die Registry-Adresse kommt als `OC_DEFAULT_REGISTRY` ins Binary, `oc pull` braucht also keine Settings.
 - LLM-URL und Standardmodell (`LLM_BASE_URL`, `LLM_DEFAULT_MODEL`, dieselben Namen wie in `build.conf`), die Modelle (`MODELS_JSONC`, Inhalt von `models.jsonc`), CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
 
 Die Datei-Ablage sollte ohne Login lesbar sein, sonst funktioniert der `curl`-Befehl nicht. Die Registry darf einen Login verlangen, dann `docker login <registry>` vor `oc pull`.
 
-Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Login-Seite statt des Skripts. Deshalb veröffentlichen die Beispiele den Installer als Datei. Ohne CI geht es auch von Hand: `make dist`, `dist/*` irgendwo ablegen und den Installer mit `OC_DOWNLOAD_URL=<url> bash install.sh` starten.
+Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Login-Seite statt des Skripts. Deshalb veröffentlichen die Beispiele den Installer als Datei. Ohne CI geht es auch von Hand: `make dist`, `dist/*` irgendwo ablegen und den Installer mit `OC_DOWNLOAD_URL=<url> bash install.sh` bzw. `set OC_DOWNLOAD_URL=<url>` und `install.cmd` starten.
 
 **Achtung bei öffentlichen Registries:** Die Images enthalten die LLM-URL und die Allowlist des Teams. Für interne Setups die Pakete privat halten oder eine eigene Registry nehmen.
 
@@ -135,7 +135,7 @@ make docker-dist
 
 Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`. `make build-windows` baut `bin/oc.exe`. `make vet` prüft auch den Windows-Build.
 
-**`oc.exe` unter Windows bauen (ohne `make`):** Im Repo-Ordner `build-windows.cmd` ausführen. Es nimmt Go für Windows, falls installiert, sonst einen `golang`-Container in Docker Desktop, setzt Version (`git describe`) und Architektur und ruft danach `bin\oc.exe setup` auf (`--no-setup`: nur bauen). Eine Team-Registry kommt mit `set OC_DEFAULT_REGISTRY=<registry>` davor ins Binary.
+**`oc.exe` unter Windows bauen (ohne `make`):** Im Repo-Ordner `install.cmd` ausführen. Ohne eingesetzte Download-URL baut es aus dem Checkout, mit Go für Windows, falls installiert, sonst in einem `golang`-Container von Docker Desktop. Es setzt Version (`git describe`) und Architektur und ruft danach `bin\oc.exe setup` auf (`--no-setup`: nur bauen). Eine Team-Registry kommt mit `set OC_DEFAULT_REGISTRY=<registry>` davor ins Binary.
 
 Von Hand, mit Go für Windows (`winget install GoLang.Go`):
 
@@ -151,7 +151,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e GOOS=windows -e GOARCH=amd64 -e GOFL
 
 In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-windows`, die Datei liegt dann unter `\\wsl.localhost\<Distro>\…\bin\oc.exe`. Für eine Team-Registry kommt `-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=<registry>` mit in `-ldflags`, sonst setzt man `OC_REGISTRY` in den Settings.
 
-**Plattformen:** Linux (inkl. WSL2) und Windows (Docker Desktop). Alles Plattformspezifische steckt in `internal/oc/platform_linux.go` bzw. `platform_windows.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die Prüfung des Arbeitsordners, die `--user`-Argumente und der Start von `docker`. Dazu kommen unter Windows `dialog_windows.go` (Freigabe-Dialog über `user32.dll`) und `setup_windows.go` (`oc setup`/`oc uninstall`, Registry über `advapi32.dll`). Alles nur mit der Standardbibliothek (`syscall`). Die reinen Windows-Pfadfunktionen liegen ohne Build-Tag in `winpath.go`, ihre Tests laufen also auch unter Linux. Die CI führt alle Tests zusätzlich auf einem Windows-Runner aus. macOS kompiliert, `oc` verweigert dort aber den Start.
+**Plattformen:** Linux (inkl. WSL2) und Windows (Docker Desktop). Alles Plattformspezifische steckt in `internal/oc/platform_linux.go` bzw. `platform_windows.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die Prüfung des Arbeitsordners, die `--user`-Argumente und der Start von `docker`. Dazu kommen unter Windows `taskdialog_windows.go` und `dialog_windows.go` (Freigabe-Dialog über `comctl32.dll`, ersatzweise `user32.dll`) und `setup_windows.go` (der Windows-Teil von `oc setup`/`oc uninstall`, Registry über `advapi32.dll`). Der gemeinsame Ablauf von `oc setup` steht in `setup.go`. Alles nur mit der Standardbibliothek (`syscall`). Die reinen Windows-Pfadfunktionen liegen ohne Build-Tag in `winpath.go`, ihre Tests laufen also auch unter Linux. Die CI führt alle Tests zusätzlich auf einem Windows-Runner aus. macOS kompiliert, `oc` verweigert dort aber den Start.
 
 **Settings:** Die `settings`-Datei hat das Format `KEY=value` und wird geparst, nicht ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OC_*`) haben Vorrang.
 
@@ -179,7 +179,7 @@ cmd/oc/                      Wrapper (main)
 internal/oc/                 Wrapper-Logik + Tests (platform_*.go = Plattform-Teil, *_windows.go = Windows)
 Makefile                     build / test / dist (auch per docker-*)
 install.sh                   Installer (curl | bash von der Datei-Ablage, oder Build aus dem Checkout)
-build-windows.cmd            oc.exe aus dem Checkout bauen und installieren (Windows)
+install.cmd                  Installer für Windows (Download von der Datei-Ablage, oder Build aus dem Checkout)
 image/                       Sandbox-Image (Varianten als Build-Targets)
   opencode/managed.jsonc     Managed Config → /etc/opencode/opencode.jsonc
   java/                      JDK-Truststore + Proxy, Maven settings.xml

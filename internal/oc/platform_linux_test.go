@@ -4,20 +4,29 @@ package oc
 
 import "testing"
 
-func TestOnScreen(t *testing.T) {
+func TestPlaceDialog(t *testing.T) {
+	// 480×300 dialog on a 1920×1080 screen: keeps 160×100 visible
 	for _, tc := range []struct {
 		geo    string
 		x, y   int
+		wx, wy int
 		wanted bool
 	}{
-		{"1920 1080", 700, 450, true},
-		{"1920 1080", 2500, 450, false}, // saved on a second monitor that is gone
-		{"1920 1080", 700, 1050, false},
-		{"", 700, 450, true}, // unknown display size: trust the saved position
+		{"1920 1080", 700, 450, 700, 450, true},
+		{"1920 1080", 1700, 450, 1700, 450, true}, // half out: stays
+		{"1920 1080", 1910, 450, 1760, 450, true}, // a few pixels left: pulled in
+		{"1920 1080", -470, 450, -320, 450, true}, // left
+		{"1920 1080", 700, 1070, 700, 980, true},  // bottom
+		{"1920 1080", 2500, 450, 0, 0, false},     // saved on a second monitor that is gone
+		{"", 2500, 450, 2500, 450, true},          // unknown display size: trust the saved position
 	} {
-		if got := onScreen(tc.geo, tc.x, tc.y); got != tc.wanted {
-			t.Errorf("onScreen(%q, %d, %d) = %v", tc.geo, tc.x, tc.y, got)
+		x, y, ok := placeDialog(tc.geo, tc.x, tc.y, 480, 300)
+		if ok != tc.wanted || ok && (x != tc.wx || y != tc.wy) {
+			t.Errorf("placeDialog(%q, %d, %d) = %d, %d, %v", tc.geo, tc.x, tc.y, x, y, ok)
 		}
+	}
+	if geometryValue("WINDOW=1\nX=3\nY=4\nWIDTH=858\nHEIGHT=407\n", "HEIGHT") != 407 {
+		t.Error("geometryValue")
 	}
 }
 

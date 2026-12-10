@@ -8,7 +8,7 @@ GO      ?= go
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 GO_IMAGE  ?= golang:1.27
 
-.PHONY: hooks leaks build build-windows test vet dist clean docker-build docker-test docker-dist
+.PHONY: hooks leaks build build-windows test vet dist installers clean docker-build docker-test docker-dist
 
 build:            ## bin/oc for this machine
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/oc ./cmd/oc
@@ -32,8 +32,14 @@ dist:             ## static binaries + SHA256SUMS in dist/
 	done
 	cd dist && sha256sum oc-* > SHA256SUMS
 
+installers:       ## dist/install.sh + dist/install.cmd with OC_DOWNLOAD_URL=<where the binaries are>
+	test -n "$(OC_DOWNLOAD_URL)" || { echo "set OC_DOWNLOAD_URL=<url of oc-* and SHA256SUMS>"; exit 1; }
+	mkdir -p dist
+	sed "s#__OC_DOWNLOAD_URL__#$(OC_DOWNLOAD_URL)#" install.sh > dist/install.sh
+	sed "s#__OC_DOWNLOAD_URL__#$(OC_DOWNLOAD_URL)#" install.cmd > dist/install.cmd
+
 clean:
-	$(RM) bin/oc bin/oc.exe dist/oc-* dist/SHA256SUMS
+	$(RM) bin/oc bin/oc.exe dist/oc-* dist/SHA256SUMS dist/install.sh dist/install.cmd
 
 # same targets without a local Go installation
 DOCKER_GO = docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp -e GOFLAGS=-buildvcs=false \

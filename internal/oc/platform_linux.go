@@ -77,14 +77,39 @@ const (
 	dockerDownHint    = "docker daemon not reachable"
 )
 
-// Setup creates the missing config files. Installing the binary is the job
-// of install.sh, which calls `oc setup`.
-func (a *App) Setup() error { return a.createConfig() }
+const exeName = "oc"
 
-// Uninstall explains how to remove oc on Linux.
-func (a *App) Uninstall() error {
-	exe, _ := os.Executable()
-	a.info("on Linux/WSL: remove %s (config stays in %s)", exe, a.S.ConfigDir)
+// installDir: where `oc setup` puts oc (OC_INSTALL_DIR, else ~/.local/bin).
+func installDir() string {
+	if d := os.Getenv("OC_INSTALL_DIR"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "bin")
+}
+
+// setupPlatform: on Linux a shell finds oc through PATH; ~/.local/bin is in
+// it on most distributions once it exists (after a new login).
+func (a *App) setupPlatform(dir, _ string) error {
+	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
+		if samePath(filepath.Clean(p), filepath.Clean(dir)) {
+			return nil
+		}
+	}
+	a.info("%s is not in your PATH yet – open a new terminal, or: export PATH=\"%s:$PATH\"", dir, dir)
+	return nil
+}
+
+func (a *App) uninstallPlatform() error { return nil }
+
+// dialogHints: what is missing for the approval dialog.
+func dialogHints() []string {
+	if _, err := exec.LookPath("zenity"); err != nil {
+		return []string{"warning: zenity not found – approve web research with 'oc approvals' in a second terminal, or install the dialog: sudo apt install zenity xdotool"}
+	}
+	if _, err := exec.LookPath("xdotool"); err != nil {
+		return []string{"tip: with xdotool the approval dialog reopens where you last put it: sudo apt install xdotool"}
+	}
 	return nil
 }
 
@@ -205,10 +230,11 @@ func keepDialogPosition(xdotool string, pid int, posFile string, done <-chan str
 	// windowmove places the frame, getwindowgeometry reports the client area:
 	// measure the difference once, or the dialog creeps with every reopen
 	offX, offY := 0, 0
-	if px, py, ok := loadDialogPosition(posFile); ok && onScreen(x("getdisplaygeometry"), px, py) {
-		x("windowmove", "--sync", wid, strconv.Itoa(px), strconv.Itoa(py))
-		if gx, gy, ok := ParseGeometry(x("getwindowgeometry", "--shell", wid)); ok {
-			offX, offY = gx-px, gy-py
+	if px, py, ok := loadDialogPosition(posFile); ok {
+		geo := x("getwindowgeometry", "--shell", wid)
+		px, py, ok = placeDialog(x("getdisplaygeometry"), px, py, geometryValue(geo, "WIDTH"), geometryValue(geo, "HEIGHT"))
+		if ok { // otherwise no part of it is on the screen: the window manager places it
+			moveDialog(x, wid, px, py, &offX, &offY)
 		}
 	}
 	lastX, lastY, have := 0, 0, false
@@ -229,14 +255,45 @@ func keepDialogPosition(xdotool string, pid int, posFile string, done <-chan str
 	}
 }
 
-// onScreen: a saved position from a larger or removed monitor would put the
-// dialog where nobody sees it – then let the window manager place it.
-func onScreen(displayGeometry string, px, py int) bool {
-	var w, h int
-	if _, err := fmt.Sscanf(displayGeometry, "%d %d", &w, &h); err != nil {
-		return true
+// moveDialog moves the window and measures the offset between frame
+// (windowmove) and client area (getwindowgeometry).
+func moveDialog(x func(...string) string, wid string, px, py int, offX, offY *int) {
+	x("windowmove", "--sync", wid, strconv.Itoa(px), strconv.Itoa(py))
+	if gx, gy, ok := ParseGeometry(x("getwindowgeometry", "--shell", wid)); ok {
+		*offX, *offY = gx-px, gy-py
 	}
-	return px < w-100 && py < h-100
+}
+
+// placeDialog: where a w×h dialog saved at px,py opens on a screen of
+// displayGeometry ("width height", from xdotool). No part of it on the
+// screen (a removed monitor): false, the window manager places it. Pushed
+// almost completely out: pulled back just far enough to grab it again
+// (KeepVisible). Unknown display size: the saved position as it is.
+func placeDialog(displayGeometry string, px, py, w, h int) (int, int, bool) {
+	var sw, sh int
+	if _, err := fmt.Sscanf(displayGeometry, "%d %d", &sw, &sh); err != nil {
+		return px, py, true
+	}
+	if w <= 0 || h <= 0 {
+		w, h = 400, 200
+	}
+	if px >= sw || py >= sh || px+w <= 0 || py+h <= 0 {
+		return 0, 0, false
+	}
+	x, y := KeepVisible(int32(px), int32(py), int32(w), int32(h), 0, 0, int32(sw), int32(sh))
+	return int(x), int(y), true
+}
+
+// geometryValue reads one value (WIDTH, HEIGHT) from
+// `xdotool getwindowgeometry --shell`; 0 if missing.
+func geometryValue(out, key string) int {
+	for _, line := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), key+"="); ok {
+			n, _ := strconv.Atoi(v)
+			return n
+		}
+	}
+	return 0
 }
 
 func loadDialogPosition(posFile string) (int, int, bool) {
@@ -245,7 +302,7 @@ func loadDialogPosition(posFile string) (int, int, bool) {
 		return 0, 0, false
 	}
 	var px, py int
-	if _, err := fmt.Sscanf(string(data), "%d %d", &px, &py); err != nil || px < 0 || py < 0 {
+	if _, err := fmt.Sscanf(string(data), "%d %d", &px, &py); err != nil {
 		return 0, 0, false
 	}
 	return px, py, true

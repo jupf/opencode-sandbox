@@ -1,0 +1,177 @@
+package oc
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// `oc setup` does the same on every platform, for the current user and
+// without admin rights:
+//  1. copies the running oc to installDir() (Linux: ~/.local/bin or
+//     OC_INSTALL_DIR, Windows: %LOCALAPPDATA%\Programs\opencode-sandbox)
+//  2. makes it findable (setupPlatform: Windows adds the folder to the user
+//     PATH and an Explorer context menu entry; Linux checks PATH)
+//  3. remembers the repo checkout (OC_REPO) when run from one, for `oc build`
+//  4. creates the missing config files
+//  5. pulls the images if a registry is set and oc does not come from a
+//     checkout (there: `oc build`); --no-pull skips it
+//  6. checks Docker and the approval dialog and says what is missing
+//
+// install.sh (Linux) and install.cmd (Windows) only get or build the binary and
+// then run `oc setup`. Running it again with a newer oc updates it.
+func (a *App) Setup(args []string) error {
+	noPull := false
+	for _, arg := range args {
+		switch arg {
+		case "--no-pull":
+			noPull = true
+		default:
+			return fmt.Errorf("unknown option %q (oc setup [--no-pull])", arg)
+		}
+	}
+	dir := installDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	dst := filepath.Join(dir, exeName)
+	if err := installSelf(dst); err != nil {
+		return fmt.Errorf("copying oc: %w", err)
+	}
+	a.info("installed %s (%s)", dst, Version)
+	if err := a.setupPlatform(dir, dst); err != nil {
+		return err
+	}
+	if err := a.createConfig(); err != nil {
+		return err
+	}
+	repo := runningFromRepo()
+	if repo != "" {
+		if err := a.rememberRepo(repo); err != nil {
+			return err
+		}
+	}
+	if _, err := a.dockerCLI(); err != nil {
+		a.info("warning: %v", err)
+	} else if a.S.Registry != "" && repo == "" && !noPull {
+		a.info("pulling the sandbox images (first time: a few GB) …")
+		if err := a.Pull(""); err != nil {
+			a.info("warning: pulling the images failed (%v) – maybe 'docker login <registry>' is needed; retry with: oc pull", err)
+		}
+	}
+	for _, hint := range dialogHints() {
+		a.info("%s", hint)
+	}
+	images := "oc pull"
+	if repo != "" {
+		images = "oc build (build.conf in the repo, see build.conf.example)"
+	}
+	fmt.Fprintf(a.Stderr, `
+Done. Next steps:
+  1. API keys into   %s
+  2. LLM host:       oc allow <your-llm-host>[:port]
+  3. images:         %s
+  4. check:          oc doctor
+  5. start:          cd <project> && oc
+`, filepath.Join(a.S.ConfigDir, "env"), images)
+	return nil
+}
+
+// Uninstall undoes setup: the platform part (Windows: context menu and PATH
+// entry), then the installed binary where the system allows it. Config,
+// data, images and project homes stay.
+func (a *App) Uninstall() error {
+	if err := a.uninstallPlatform(); err != nil {
+		return err
+	}
+	dst := filepath.Join(installDir(), exeName)
+	olds, _ := filepath.Glob(dst + ".old-*")
+	for _, o := range olds {
+		_ = os.Remove(o)
+	}
+	if err := os.Remove(dst); err == nil {
+		a.info("removed %s", dst)
+	} else if !os.IsNotExist(err) {
+		a.info("left to delete by hand: %s (%v)", dst, err)
+	}
+	a.info("left in place: config %s, data %s", a.S.ConfigDir, a.S.DataDir)
+	a.info("containers, images and the project homes stay in Docker: 'oc homes' lists them, 'oc homes rm <name>' removes one; 'oc down', then remove the images in Docker")
+	return nil
+}
+
+// runningFromRepo: the repo checkout the running oc was built in
+// (<repo>/bin/oc), or "".
+func runningFromRepo() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if e, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = e
+	}
+	repo := filepath.Dir(filepath.Dir(exe))
+	if filepath.Base(filepath.Dir(exe)) == "bin" && fileExists(filepath.Join(repo, "image", "Dockerfile")) {
+		return repo
+	}
+	return ""
+}
+
+// rememberRepo writes OC_REPO into settings (once), so that `oc build` finds
+// the checkout although the installed binary lives elsewhere.
+func (a *App) rememberRepo(repo string) error {
+	p := filepath.Join(a.S.ConfigDir, "settings")
+	data, _ := os.ReadFile(p)
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "OC_REPO=") {
+			return nil
+		}
+	}
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := fmt.Fprintf(f, "\n# repo checkout for oc build\nOC_REPO=%s\n", repo); err != nil {
+		return err
+	}
+	a.info("noted the repo checkout for 'oc build': OC_REPO=%s", repo)
+	return nil
+}
+
+// installSelf copies the running oc to dst. Linux replaces a running
+// program by rename. Windows cannot, but it can rename the running one: it
+// moves aside and is deleted by the next setup.
+func installSelf(dst string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if e, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = e
+	}
+	olds, _ := filepath.Glob(dst + ".old-*")
+	for _, o := range olds {
+		_ = os.Remove(o) // fails while that version still runs: next time
+	}
+	if samePath(exe, dst) {
+		return nil
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	tmp := dst + ".new"
+	if err := os.WriteFile(tmp, data, 0o755); err != nil {
+		return err
+	}
+	if fileExists(dst) && runtime.GOOS == "windows" {
+		if err := os.Rename(dst, fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+	}
+	return os.Rename(tmp, dst)
+}

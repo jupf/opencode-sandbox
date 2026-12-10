@@ -63,7 +63,7 @@ func (a *App) Main(args []string) error {
 		// oc.exe double-clicked in Explorer (e.g. right after the download):
 		// install instead of starting a sandbox in the Downloads folder, and
 		// keep the window open so the result can be read
-		err := a.Setup()
+		err := a.Setup(nil)
 		if err == nil {
 			fmt.Fprint(a.Stderr, "\nPress Enter to close this window.")
 			_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
@@ -82,7 +82,7 @@ func (a *App) Main(args []string) error {
 	case "open":
 		return a.Open(rest)
 	case "setup":
-		return a.Setup()
+		return a.Setup(rest)
 	case "uninstall":
 		return a.Uninstall()
 	case "allow":
@@ -656,7 +656,6 @@ func (a *App) createConfig() error {
 		}
 		a.info("created %s%s", p, f.note)
 	}
-	a.info("next: API key into %s, 'oc allow <your-llm-host>[:port]', then 'oc pull' (or 'oc build' with build.conf in the repo)", filepath.Join(a.S.ConfigDir, "env"))
 	return nil
 }
 

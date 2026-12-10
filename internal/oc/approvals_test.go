@@ -113,7 +113,7 @@ func TestZenityArgs(t *testing.T) {
 		}
 	}
 	if !strings.Contains(strings.ReplaceAll(strings.ReplaceAll(dialog, "\n", ""), "    ", ""), pangoEscape(req.URL)) ||
-		!strings.Contains(dialog, "Project:</b>\n    /home/u/my-app") || !strings.Contains(dialog, "from <b>my-app</b>") {
+		!strings.Contains(dialog, "Project:</b>\n      /home/u/my-app") || !strings.Contains(dialog, "Read a web page?  –  my-app</span>") {
 		t.Errorf("URL or project not shown: %q", dialog)
 	}
 }
@@ -235,7 +235,7 @@ func TestDialogTextEscapesSandboxValues(t *testing.T) {
 		if strings.Contains(d, `size="99999"`) || strings.Contains(d, "</span><span") || strings.Contains(d, "&amp;<b>") {
 			t.Errorf("sandbox value not escaped: %q", d)
 		}
-		if strings.Count(d, "<b>") != 4 || strings.Count(d, "<span") != 4 {
+		if strings.Count(d, "<b>") != 3 || strings.Count(d, "<span") != 2 {
 			t.Errorf("unexpected markup: %q", d)
 		}
 	}
@@ -261,7 +261,7 @@ func TestDialogShowsWaiting(t *testing.T) {
 			t.Errorf("%s: %q", name, txt)
 		}
 	}
-	if d := dialogText(ApprovalRequest{Kind: "fetch", Project: "/p"}); strings.Contains(d, "waiting<") || strings.Contains(d, "<i>") {
+	if d := dialogText(ApprovalRequest{Kind: "fetch", Project: "/p"}); strings.Contains(d, "waiting") {
 		t.Errorf("nothing waiting, but shown: %q", d)
 	}
 	if ProjectName("/home/u/app/") != "app" || ProjectName(`C:\x\y`) != "y" || ProjectName("") != "" {
