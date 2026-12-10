@@ -69,12 +69,12 @@ Installation:
 2. Firmen-CA als `*.crt` (PEM) nach `image\certs\`, falls nötig. `oc build` kopiert sie auch für den Fetcher.
 3. `oc.exe` bauen, siehe [`oc.exe` unter Windows bauen](entwicklung.md#der-wrapper-go).
 4. `bin\oc.exe setup`. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Ohne Registry zieht es keine Images.
-5. Im Repo `build.conf.example` nach `build.conf` kopieren und LLM-URL und Modelle eintragen (siehe [Build-Konfiguration](entwicklung.md#build-konfiguration)). Dann ein neues Terminal öffnen und in `%APPDATA%\opencode-sandbox\env` den `OC_LLM_API_KEY` eintragen.
-6. LLM-Host freigeben: `oc allow llm.example.internal`.
+5. Im Repo `build.conf.example` nach `build.conf` kopieren und die LLM-URL eintragen, außerdem `image\opencode\models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen (siehe [Build-Konfiguration](entwicklung.md#build-konfiguration)). Dann ein neues Terminal öffnen und in `%APPDATA%\opencode-sandbox\env` den `OC_LLM_API_KEY` eintragen.
+6. LLM-Host freigeben: `oc allow llm.example.internal`, läuft der Server nicht auf 80 oder 443, mit Port, z.B. `oc allow llm.example.internal:4000`.
 7. Im Repo-Ordner die Images bauen: `oc build` (Standard-Variante) bzw. `oc build java node`.
 8. `oc doctor`, dann im Projektordner `oc` oder per Rechtsklick „Open OpenCode sandbox here“.
 
-Ändern sich später die CA oder `build.conf`, `oc build` erneut ausführen, danach `oc down` und `oc up`.
+Ändern sich später die CA, `build.conf` oder `models.jsonc`, `oc build` erneut ausführen, danach `oc down` und `oc up`.
 
 **Kontextmenü:** Rechtsklick auf einen Ordner oder in einen Ordner hinein → „Open OpenCode sandbox here“. Unter Windows 11 steht der Eintrag unter „Weitere Optionen anzeigen“ (oder Shift+F10). Es öffnet sich ein Terminal mit der Session. Bei einem Fehler bleibt das Fenster offen, bis man Enter drückt.
 
@@ -107,7 +107,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 
 ### Modelle
 
-LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt sie in `build.conf` im Repo ein, siehe [Build-Konfiguration](entwicklung.md#build-konfiguration). Im laufenden OpenCode wechselt man das Modell mit `/models` oder `oc -m selfhosted/<schlüssel>`.
+LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](entwicklung.md#build-konfiguration). Im laufenden OpenCode wechselt man das Modell mit `/models` oder `oc -m selfhosted/<schlüssel>`.
 
 `oc doctor` zeigt, ob alles passt, inklusive Isolation und wie Web-Anfragen freigegeben werden.
 
@@ -118,9 +118,9 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc` / `oc run "…"` / `oc -c` | OpenCode im aktuellen Verzeichnis (alle OpenCode-Argumente gehen durch) |
 | `oc shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
 | `oc open <ordner>` | OpenCode in einem anderen Ordner starten (nutzt das Kontextmenü unter Windows) |
-| `oc allow <host>` | Host freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch) |
+| `oc allow <host>[:port]` | Host freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch). Ohne Port gelten nur 80 und 443, mit Port (`host:4000`) nur dieser Port. Eine URL geht auch, ihr Port wird übernommen |
 | `oc disallow <host>` | Freigabe wieder entfernen |
-| `oc blocked [2h]` | Welche Hosts hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
+| `oc blocked [2h]` | Welche Hosts (mit Port und letztem Zeitpunkt) hat der Proxy abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt |
 | `oc allowlist` | effektive Allowlist anzeigen |
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
 | `oc approvals` | `research_fetch`/`research_search` in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |

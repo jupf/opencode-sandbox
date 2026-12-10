@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -99,10 +100,13 @@ func TestPickVariant(t *testing.T) {
 func TestNormalizeHost(t *testing.T) {
 	ok := map[string]string{
 		"api.example.com":                    "api.example.com",
-		"https://API.example.com:8443/v1/x":  "api.example.com",
+		"https://API.example.com:8443/v1/x":  "api.example.com:8443",
+		"https://API.example.com/v1/x":       "api.example.com",
+		"llm.example.internal:4000":          "llm.example.internal:4000",
 		".example.com":                       ".example.com",
 		"10.0.0.0/8":                         "10.0.0.0/8",
-		"http://192.168.1.10:8000/v1/models": "192.168.1.10",
+		"10.0.0.0/8:4000":                    "10.0.0.0/8:4000",
+		"http://192.168.1.10:8000/v1/models": "192.168.1.10:8000",
 		"mock-llm":                           "mock-llm",
 	}
 	for in, want := range ok {
@@ -111,7 +115,7 @@ func TestNormalizeHost(t *testing.T) {
 			t.Errorf("NormalizeHost(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "*.example.com", "exa mple.com", "-bad.com", "a..b", "x;rm -rf /"} {
+	for _, bad := range []string{"", "*.example.com", "exa mple.com", "-bad.com", "a..b", "x;rm -rf /", "a.com:0", "a.com:65536", "a.com:04000", "a.com:x", "a.com:"} {
 		if got, err := NormalizeHost(bad); err == nil {
 			t.Errorf("NormalizeHost(%q) = %q, want error", bad, got)
 		}
@@ -145,9 +149,10 @@ func TestParseBlocked(t *testing.T) {
 2026-12-09T20:17:21 172.19.0.4 TCP_TUNNEL/200 CONNECT registry.npmjs.org:443 registry.npmjs.org
 2026-12-09T20:17:22 172.19.0.4 TCP_DENIED/403 GET http://evil.example.org/x?data=1 -
 2026-12-09T20:17:23 172.19.0.4 TCP_DENIED/403 CONNECT example.com:443 -
+2026-12-09T20:17:24 172.19.0.4 TCP_DENIED/403 POST http://llm.example.internal:11434/v1/chat/completions -
 `
 	got := ParseBlocked(logs)
-	want := []HostCount{{"example.com", 2}, {"evil.example.org", 1}}
+	want := []HostCount{{"example.com:443", 2, "2026-12-09T20:17:23"}, {"evil.example.org:80", 1, "2026-12-09T20:17:22"}, {"llm.example.internal:11434", 1, "2026-12-09T20:17:24"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ParseBlocked = %v, want %v", got, want)
 	}
@@ -298,5 +303,34 @@ func TestSplitEnvCRLF(t *testing.T) {
 	sb, fe := SplitEnv("OC_LLM_API_KEY=abc\r\nTAVILY_API_KEY=tvly-1\r\n", FetchEnvKeys)
 	if sb != "OC_LLM_API_KEY=abc\n" || fe != "TAVILY_API_KEY=tvly-1\n" {
 		t.Errorf("CRLF not stripped: %q %q", sb, fe)
+	}
+}
+
+// reload-allowlist splits the allowlists into Squid ACL files; host:port
+// entries become their own ACL pair limited to that port.
+func TestReloadAllowlistScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh, awk, sed")
+	}
+	base, user, out := t.TempDir(), t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(base, "00.txt"), []byte(".example.com\na.example.com\n10.0.0.0/8\n"), 0o644)
+	os.WriteFile(filepath.Join(user, "user.txt"), []byte("# me\nLLM.example.internal:4000  # litellm\n192.168.1.5:30000\nplain.org\nbad_host:80\nx.org:99999\n.wild.org:8443\n"), 0o644)
+	cmd := exec.Command("sh", filepath.Join("..", "..", "proxy", "reload-allowlist.sh"))
+	cmd.Env = append(os.Environ(), "ALLOWLIST_DIRS="+base+" "+user, "ALLOWLIST_OUT="+out)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	read := func(n string) string { b, _ := os.ReadFile(filepath.Join(out, n)); return string(b) }
+	if got := read("allow-domains.txt"); got != ".example.com\nplain.org\n" {
+		t.Errorf("domains: %q", got)
+	}
+	if got := read("allow-ips.txt"); got != "10.0.0.0/8\n" {
+		t.Errorf("ips: %q", got)
+	}
+	want := "acl allow_hp1 dstdomain .wild.org\nacl allow_hp1_port port 8443\nhttp_access allow allow_hp1 allow_hp1_port\n" +
+		"acl allow_hp2 dst 192.168.1.5\nacl allow_hp2_port port 30000\nhttp_access allow allow_hp2 allow_hp2_port\n" +
+		"acl allow_hp3 dstdomain llm.example.internal\nacl allow_hp3_port port 4000\nhttp_access allow allow_hp3 allow_hp3_port\n"
+	if got := read("allow-ports.conf"); got != want {
+		t.Errorf("ports conf:\n%s\nwant:\n%s", got, want)
 	}
 }

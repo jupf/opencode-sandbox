@@ -2,6 +2,9 @@ package oc
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -223,35 +226,110 @@ func PickVariant(s *Settings, projectRoot string) (string, error) {
 	return v, nil
 }
 
-var (
-	modelItem    = `[A-Za-z0-9_.-]+=[A-Za-z0-9._:/+-]+(@[0-9]+/[0-9]+)?`
-	modelsFormat = regexp.MustCompile(`^` + modelItem + `(,` + modelItem + `)*$`)
-	modelKey     = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var modelKey = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// ModelsFile is the git-ignored models file of the image build (OpenCode
+// "models" map of the selfhosted provider, JSONC); ModelsExample its template.
+const (
+	ModelsFile    = "image/opencode/models.jsonc"
+	ModelsExample = "image/opencode/models.example.jsonc"
 )
 
-// ValidateModels checks LLM_MODELS / LLM_DEFAULT_MODEL with the same
-// rules as image/opencode/set-models.sh, so `oc build` fails early with a
-// clear message instead of deep inside docker build.
-func ValidateModels(models, def string) error {
-	if models != "" && !modelsFormat.MatchString(models) {
-		return fmt.Errorf("LLM_MODELS must look like key=modelID[@context/output],... (got %q)", models)
+// ModelKeys parses a models file (JSONC: an object of model objects) and
+// returns its keys in file order. It checks what OpenCode cannot tell us
+// before a long image build: valid JSON, each entry an object with a
+// modelID, keys usable as selfhosted/<key>.
+func ModelKeys(data []byte) ([]string, error) {
+	data = StripJSONC(data)
+	if !json.Valid(data) {
+		var v any
+		err := json.Unmarshal(data, &v)
+		var se *json.SyntaxError
+		if errors.As(err, &se) {
+			line := 1 + bytes.Count(data[:se.Offset], []byte("\n"))
+			return nil, fmt.Errorf("line %d: %v (comments are fine, trailing commas are not)", line, err)
+		}
+		return nil, err
 	}
-	if def == "" {
-		return nil
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, errors.New("must be an object of models: { \"key\": { \"modelID\": ... } }")
 	}
-	if !modelKey.MatchString(def) {
-		return fmt.Errorf("LLM_DEFAULT_MODEL: invalid key %q", def)
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if _, err := dec.Token(); err != nil { // {
+		return nil, err
 	}
-	if models != "" && !strings.Contains(","+models, ","+def+"=") {
-		return fmt.Errorf("LLM_DEFAULT_MODEL=%s is not a key of LLM_MODELS", def)
+	var keys []string
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		k := t.(string)
+		var e struct {
+			ModelID string `json:"modelID"`
+		}
+		if err := dec.Decode(&e); err != nil {
+			return nil, fmt.Errorf("model %q: must be an object", k)
+		}
+		if !modelKey.MatchString(k) {
+			return nil, fmt.Errorf("model key %q: only letters, digits, . _ -", k)
+		}
+		if e.ModelID == "" {
+			return nil, fmt.Errorf("model %q: modelID missing (what the server lists under /v1/models)", k)
+		}
+		keys = append(keys, k)
 	}
-	return nil
+	if len(keys) == 0 {
+		return nil, errors.New("no models")
+	}
+	return keys, nil
+}
+
+// StripJSONC blanks // and /* */ comments outside strings (newlines are
+// kept, so JSON error offsets still give the right line).
+func StripJSONC(data []byte) []byte {
+	out := make([]byte, len(data))
+	copy(out, data)
+	inStr, esc := false, false
+	for i := 0; i < len(out); i++ {
+		c := out[i]
+		switch {
+		case inStr:
+			if esc {
+				esc = false
+			} else if c == '\\' {
+				esc = true
+			} else if c == '"' {
+				inStr = false
+			}
+		case c == '"':
+			inStr = true
+		case c == '/' && i+1 < len(out) && out[i+1] == '/':
+			for ; i < len(out) && out[i] != '\n'; i++ {
+				out[i] = ' '
+			}
+		case c == '/' && i+1 < len(out) && out[i+1] == '*':
+			end := bytes.Index(out[i+2:], []byte("*/"))
+			stop := len(out)
+			if end >= 0 {
+				stop = i + 2 + end + 2
+			}
+			for ; i < stop; i++ {
+				if out[i] != '\n' {
+					out[i] = ' '
+				}
+			}
+			i--
+		}
+	}
+	return out
 }
 
 // BuildConfKeys are the build arguments of the sandbox image that build.conf
 // (repo root, git-ignored; template build.conf.example) can set. They end
 // up in the managed OpenCode config. CI passes the same names as variables.
-var BuildConfKeys = []string{"LLM_BASE_URL", "LLM_MODELS", "LLM_DEFAULT_MODEL"}
+var BuildConfKeys = []string{"LLM_BASE_URL", "LLM_DEFAULT_MODEL"}
 
 // LoadBuildConf reads <repo>/build.conf. A missing file is no error: the
 // image then keeps its example values.
@@ -271,9 +349,5 @@ func LoadBuildConf(repo string) (map[string]string, []string, error) {
 		}
 		return false
 	}
-	vals, warns, err := parseKV(f, known, "build.conf key")
-	if m, ok := vals["LLM_MODELS"]; ok {
-		vals["LLM_MODELS"] = strings.ReplaceAll(m, " ", "")
-	}
-	return vals, warns, err
+	return parseKV(f, known, "build.conf key")
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,24 +15,37 @@ import (
 var (
 	hostRe = regexp.MustCompile(`^\.?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 	ipRe   = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$`)
+	// CIDR, optionally with port: the "/" is no URL path there
+	cidrPortRe = regexp.MustCompile(`^[0-9.]+/[0-9]{1,2}(:[0-9]+)?$`)
 )
 
-// NormalizeHost turns user input ("https://api.example.com:8443/v1") into an
-// allowlist entry ("api.example.com"). ".example.com" means the domain plus
-// all subdomains; IPv4 addresses and CIDRs are accepted too.
+// NormalizeHost turns user input into an allowlist entry:
+// "https://API.example.com/v1" -> "api.example.com" (ports 80 and 443,
+// Safe_ports in proxy/squid.conf), "http://llm.example.com:4000/v1" or
+// "llm.example.com:4000" -> "llm.example.com:4000" (that port only).
+// ".example.com" means the domain plus all subdomains; IPv4 addresses and
+// CIDRs are accepted too.
 func NormalizeHost(in string) (string, error) {
 	h := strings.TrimSpace(in)
 	h = strings.TrimPrefix(h, "http://")
 	h = strings.TrimPrefix(h, "https://")
-	if i := strings.IndexByte(h, '/'); i >= 0 && !ipRe.MatchString(h) {
+	if i := strings.IndexByte(h, '/'); i >= 0 && !cidrPortRe.MatchString(h) {
 		h = h[:i]
 	}
+	port := ""
 	if i := strings.IndexByte(h, ':'); i >= 0 {
-		h = h[:i]
+		h, port = h[:i], h[i+1:]
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return "", fmt.Errorf("not a port: %s", in)
+		}
 	}
 	h = strings.ToLower(h)
 	if !hostRe.MatchString(h) && !ipRe.MatchString(h) {
 		return "", fmt.Errorf("not a host name / IP: %s", in)
+	}
+	if port != "" {
+		h += ":" + port
 	}
 	return h, nil
 }
@@ -104,18 +118,20 @@ func RemoveHosts(path string, hosts []string) ([]string, error) {
 	return removed, os.WriteFile(path, []byte(out), 0o644)
 }
 
-// HostCount is one line of `oc blocked`.
+// HostCount is one line of `oc blocked`: host:port, count, last time.
 type HostCount struct {
 	Host  string
 	Count int
+	Last  string
 }
 
-// ParseBlocked extracts denied hosts from the proxy access log. Line format
-// (squid.conf logformat "sandbox"):
+// ParseBlocked extracts denied host:port pairs from the proxy access log.
+// The port matters: the proxy also refuses allowlisted hosts on ports
+// outside Safe_ports (squid.conf). Line format (logformat "sandbox"):
 //
 //	2026-12-09T20:17:20 172.19.0.4 TCP_DENIED/403 CONNECT example.com:443 -
 func ParseBlocked(logs string) []HostCount {
-	counts := map[string]int{}
+	byHost := map[string]*HostCount{}
 	sc := bufio.NewScanner(strings.NewReader(logs))
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -123,20 +139,34 @@ func ParseBlocked(logs string) []HostCount {
 		if len(f) < 5 || !strings.Contains(f[2], "DENIED") {
 			continue
 		}
-		h := f[4]
+		h, port := f[4], ""
 		if i := strings.Index(h, "://"); i >= 0 {
+			port = map[string]string{"http": "80", "https": "443"}[h[:i]]
 			h = h[i+3:]
 		}
-		if i := strings.IndexAny(h, "/:"); i >= 0 {
+		if i := strings.IndexByte(h, '/'); i >= 0 {
 			h = h[:i]
 		}
-		if h != "" {
-			counts[h]++
+		if i := strings.LastIndexByte(h, ':'); i >= 0 {
+			h, port = h[:i], h[i+1:]
 		}
+		if h == "" {
+			continue
+		}
+		if port != "" {
+			h += ":" + port
+		}
+		hc := byHost[h]
+		if hc == nil {
+			hc = &HostCount{Host: h}
+			byHost[h] = hc
+		}
+		hc.Count++
+		hc.Last = f[0]
 	}
-	res := make([]HostCount, 0, len(counts))
-	for h, c := range counts {
-		res = append(res, HostCount{h, c})
+	res := make([]HostCount, 0, len(byHost))
+	for _, hc := range byHost {
+		res = append(res, *hc)
 	}
 	sort.Slice(res, func(i, j int) bool {
 		if res[i].Count != res[j].Count {

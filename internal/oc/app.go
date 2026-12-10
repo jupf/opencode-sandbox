@@ -379,7 +379,7 @@ func (a *App) reloadProxy() {
 // Allow adds hosts to the personal allowlist and reloads the proxy.
 func (a *App) Allow(hosts []string) error {
 	if len(hosts) == 0 {
-		return errors.New("usage: oc allow <host|.domain|ip[/cidr]>...")
+		return errors.New("usage: oc allow <host|.domain|ip[/cidr]>[:port]...")
 	}
 	norm := make([]string, 0, len(hosts))
 	for _, h := range hosts {
@@ -438,7 +438,7 @@ func (a *App) Allowlist() error {
 		return errors.New("proxy not running (oc up)")
 	}
 	return d.Run("exec", ProxyName, "sh", "-c",
-		`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt || true`)
+		`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt; cat /run/squid/allow-ports.txt 2>/dev/null; true`)
 }
 
 // Blocked shows which hosts the proxy denied.
@@ -449,7 +449,7 @@ func (a *App) Blocked(since string) error {
 	}
 	logs, _ := d.Output(true, "logs", "--since", since, ProxyName)
 	for _, hc := range ParseBlocked(logs) {
-		fmt.Fprintf(a.Stdout, "%7d %s\n", hc.Count, hc.Host)
+		fmt.Fprintf(a.Stdout, "%7d  %s  (last %s)\n", hc.Count, hc.Host, strings.Replace(hc.Last, "T", " ", 1))
 	}
 	return nil
 }
@@ -525,8 +525,8 @@ func (a *App) Build(variants []string) error {
 	if !fileExists(filepath.Join(repo, "build.conf")) && conf["LLM_BASE_URL"] == "" {
 		a.info("warning: no %s – the image gets the example LLM URL and model (template: build.conf.example)", filepath.Join(repo, "build.conf"))
 	}
-	if err := ValidateModels(conf["LLM_MODELS"], conf["LLM_DEFAULT_MODEL"]); err != nil {
-		return fmt.Errorf("build.conf: %w", err)
+	if err := checkModels(repo, conf); err != nil {
+		return err
 	}
 	// the fetcher needs the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
@@ -558,6 +558,35 @@ func (a *App) Build(variants []string) error {
 	}
 	a.info("built. Restart infra with: oc down && oc up")
 	return nil
+}
+
+// checkModels validates image/opencode/models.jsonc (if any) and
+// LLM_DEFAULT_MODEL, and fills in the first model as default.
+func checkModels(repo string, conf map[string]string) error {
+	def := conf["LLM_DEFAULT_MODEL"]
+	data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(ModelsFile)))
+	if os.IsNotExist(err) {
+		if def != "" && def != "coder" {
+			return fmt.Errorf("build.conf: LLM_DEFAULT_MODEL=%s, but there is no %s (template: %s)", def, ModelsFile, ModelsExample)
+		}
+		return nil
+	} else if err != nil {
+		return err
+	}
+	keys, err := ModelKeys(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", ModelsFile, err)
+	}
+	if def == "" {
+		conf["LLM_DEFAULT_MODEL"] = keys[0]
+		return nil
+	}
+	for _, k := range keys {
+		if k == def {
+			return nil
+		}
+	}
+	return fmt.Errorf("build.conf: LLM_DEFAULT_MODEL=%s is not a model in %s (%s)", def, ModelsFile, strings.Join(keys, ", "))
 }
 
 // Pull pulls the images from the registry.
@@ -616,7 +645,7 @@ func (a *App) createConfig() error {
 		}
 		a.info("created %s%s", p, f.note)
 	}
-	a.info("next: API key into %s, 'oc allow <your-llm-host>', then 'oc pull' (or 'oc build' with build.conf in the repo)", filepath.Join(a.S.ConfigDir, "env"))
+	a.info("next: API key into %s, 'oc allow <your-llm-host>[:port]', then 'oc pull' (or 'oc build' with build.conf in the repo)", filepath.Join(a.S.ConfigDir, "env"))
 	return nil
 }
 
@@ -737,7 +766,8 @@ func (a *App) usage() {
   oc shell                  bash in the same sandbox (debugging)
   oc open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
 
-  oc allow <host>...        allow egress to a host (.domain = incl. subdomains)
+  oc allow <host>[:port]... allow egress to a host (.domain = incl. subdomains;
+                            without port: 80 and 443 only)
   oc disallow <host>...     remove a host from your personal allowlist
   oc allowlist              show the effective allowlist
   oc blocked [since]        hosts the proxy denied (default: last 2h)

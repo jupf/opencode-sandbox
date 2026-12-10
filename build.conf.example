@@ -3,16 +3,13 @@
 # the same names as variables / build args. The values end up in the managed
 # OpenCode config of the image – users who pull images never need this file.
 #
+# The models themselves (IDs, limits, capabilities, variants) are in
+# image/opencode/models.jsonc (git-ignored; template models.example.jsonc).
+#
 # After a change: oc build (and push the images if you publish them).
 
 # Your self-hosted, OpenAI-compatible LLM endpoint (also: oc allow <host>)
 LLM_BASE_URL=https://llm.example.internal/v1
 
-# Models of that server: key=modelID[@context/output], comma-separated.
-# modelID = what the server lists under /v1/models; context/output in tokens
-# (optional, match the server, e.g. vLLM --max-model-len). In OpenCode the
-# models are called selfhosted/<key>. Empty = the example model of the image.
-LLM_MODELS=coder=Qwen/Qwen3-Coder-30B-A3B-Instruct@131072/16384
-
-# Default model (a key of LLM_MODELS), default: the first one
+# Default model: a key of models.jsonc (default: the first one)
 #LLM_DEFAULT_MODEL=coder

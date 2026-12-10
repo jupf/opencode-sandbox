@@ -1,0 +1,41 @@
+// Models of your self-hosted LLM server for the sandbox image.
+//
+// Copy to models.jsonc (same folder, git-ignored) and adjust; `oc build`
+// puts it into the image. Without models.jsonc the image gets this example.
+//
+// The content is the "models" map of the OpenCode provider "selfhosted", 1:1
+// (OpenCode config schema: https://opencode.ai/config.json, providers.*.models).
+// The key is the model's name in OpenCode: "coder" -> selfhosted/coder.
+// The default model is LLM_DEFAULT_MODEL in build.conf (default: first key).
+// Comments are allowed, trailing commas are not.
+{
+  "coder": {
+    // exactly what the server lists under /v1/models
+    "modelID": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+    "name": "Qwen3 Coder (self-hosted)",
+    // tokens – match the server (e.g. vLLM --max-model-len)
+    "limit": { "context": 131072, "output": 16384 }
+  }
+
+  // A model with capabilities and variants (remove the // to use it, and
+  // put a comma after the "coder" entry above):
+  //
+  // "thinker": {
+  //   "modelID": "Qwen/Qwen3-32B",
+  //   "name": "Qwen3 32B (self-hosted)",
+  //   "limit": { "context": 32768, "output": 8192 },
+  //   // what the model can do – OpenCode cannot ask a self-hosted server
+  //   "capabilities": {
+  //     "tools": true,
+  //     "input": ["text", "image"],
+  //     "output": ["text"],
+  //     "reasoning": { "supported": true, "toggle": true }
+  //   },
+  //   // request settings for every call (sent in the request body)
+  //   "body": { "temperature": 0.6 },
+  //   // selectable as selfhosted/thinker#fast
+  //   "variants": [
+  //     { "id": "fast", "body": { "chat_template_kwargs": { "enable_thinking": false } } }
+  //   ]
+  // }
+}

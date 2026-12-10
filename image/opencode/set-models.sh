@@ -1,50 +1,50 @@
 #!/bin/sh
-# Sets the models of the managed OpenCode config at image build time.
+# Puts the models into the managed OpenCode config at image build time.
 #
-#   LLM_MODELS         key=modelID[@context/output],...   e.g.
-#                      coder=Qwen/Qwen3-Coder-30B-A3B-Instruct@131072/16384,fast=qwen2.5-coder:7b
-#   LLM_DEFAULT_MODEL  key of the default model (default: the first one)
+#   set-models.sh <config> <models dir>
 #
-# Both empty: the config stays as it is (example model). The models block
-# sits between the ">>> models" and "<<< models" comment lines of the config.
+# <models dir>/models.jsonc (from image/opencode/models.jsonc, git-ignored)
+# or, if missing, models.example.jsonc replaces everything between the
+# ">>> models" and "<<< models" comment lines of the config, as the "models"
+# map of the selfhosted provider (1:1, see models.example.jsonc).
+#
+#   LLM_DEFAULT_MODEL  key of the default model; required with models.jsonc
+#                      (`oc build` passes the first key if build.conf has none)
+#
+# `oc build` validates models.jsonc properly (JSON, keys) before the build;
+# this script only does cheap checks for CI builds.
 set -eu
 cfg=$1
-models=${LLM_MODELS:-}
+dir=$2
 default=${LLM_DEFAULT_MODEL:-}
 
-if [ -n "$models" ]; then
-  item='[A-Za-z0-9_.-]+=[A-Za-z0-9._:/+-]+(@[0-9]+/[0-9]+)?'
-  if ! printf '%s\n' "$models" | grep -Eq "^$item(,$item)*\$"; then
-    echo "LLM_MODELS must look like key=modelID[@context/output],... (got: $models)" >&2
-    exit 1
-  fi
-  default=${default:-${models%%=*}}
-  case ",$models" in
-    *",$default="*) ;;
-    *) echo "LLM_DEFAULT_MODEL=$default is not a key of LLM_MODELS" >&2; exit 1 ;;
-  esac
-  json=$(printf '%s\n' "$models" | awk -F, '{
-    for (i = 1; i <= NF; i++) {
-      k = substr($i, 1, index($i, "=") - 1); v = substr($i, index($i, "=") + 1); lim = ""
-      p = index(v, "@")
-      if (p) { split(substr(v, p + 1), l, "/"); v = substr(v, 1, p - 1)
-               lim = sprintf(", \"limit\": { \"context\": %d, \"output\": %d }", l[1], l[2]) }
-      printf "%s\"%s\": { \"modelID\": \"%s\", \"name\": \"%s\"%s }", (i > 1 ? ", " : ""), k, v, v, lim
-    }
-  }')
-  awk -v m="$json" '
-    />>> models/ { print "      \"models\": { " m " }"; skip = 1; next }
-    /<<< models/ { skip = 0; next }
-    skip { next }
-    { print }' "$cfg" > "$cfg.new"
-  mv "$cfg.new" "$cfg"
+models=$dir/models.jsonc
+if [ ! -f "$models" ]; then
+  models=$dir/models.example.jsonc
+  default=${default:-coder}
+elif [ -z "$default" ]; then
+  echo "models.jsonc needs LLM_DEFAULT_MODEL (build.conf / build arg)" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$default" | grep -Eq '^[A-Za-z0-9_.-]+$'; then
+  echo "LLM_DEFAULT_MODEL: invalid key $default" >&2
+  exit 1
+fi
+if ! grep -Eq "^[[:space:]]*\"$default\"[[:space:]]*:" "$models"; then
+  echo "LLM_DEFAULT_MODEL=$default is not a key in $(basename "$models")" >&2
+  exit 1
 fi
 
-if [ -n "$default" ]; then
-  if ! printf '%s\n' "$default" | grep -Eq '^[A-Za-z0-9_.-]+$'; then
-    echo "LLM_DEFAULT_MODEL: invalid key $default" >&2
-    exit 1
-  fi
-  sed -i "s#^\(  \"model\": \"selfhosted/\)[^\"]*\"#\1$default\"#" "$cfg"
-fi
-grep -q '"model": "selfhosted/' "$cfg"
+awk -v f="$models" '
+  />>> models/ {
+    print "      \"models\":"
+    while ((getline l < f) > 0) print "      " l
+    close(f); skip = 1; next
+  }
+  /<<< models/ { skip = 0; next }
+  skip { next }
+  { print }' "$cfg" > "$cfg.new"
+mv "$cfg.new" "$cfg"
+
+sed -i "s#^\(  \"model\": \"selfhosted/\)[^\"]*\"#\1$default\"#" "$cfg"
+grep -q "\"model\": \"selfhosted/$default\"" "$cfg"

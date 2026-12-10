@@ -9,8 +9,10 @@
 #   REGISTRY_USER / REGISTRY_PASSWORD   (masked)
 #   CORP_CA_PEM         corporate root CA (file variable, optional – see image/certs)
 #   LLM_BASE_URL        e.g. https://llm.example.internal/v1 (managed OpenCode config)
-#   LLM_MODELS          optional, key=modelID[@context/output],... (+ LLM_DEFAULT_MODEL)
-#   LLM_HOST            LLM server host name, baked into the proxy allowlist
+#   MODELS_JSONC        optional file variable: image/opencode/models.jsonc
+#                       (template models.example.jsonc)
+#   LLM_DEFAULT_MODEL   default model, a key of MODELS_JSONC (required with it)
+#   LLM_HOST            LLM server host[:port] (port unless 80/443), proxy allowlist
 #   REPO_HOST           repository manager host (package mirrors), proxy allowlist
 #   FILES_URL           static file hosting that accepts HTTP PUT uploads, e.g. a
 #                       Nexus raw / Artifactory generic repository:
@@ -59,6 +61,7 @@ oc-binary:
     - echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
     - cp "$CORP_CA_PEM" image/certs/corp-root.crt
     - cp "$CORP_CA_PEM" fetch/certs/corp-root.crt
+    - if [ -n "${MODELS_JSONC:-}" ]; then cp "$MODELS_JSONC" image/opencode/models.jsonc; fi
     - printf '%s\n%s\n' "$LLM_HOST" "$REPO_HOST" > proxy/allowlist.d/10-team.txt
 
 infra:
@@ -83,7 +86,6 @@ sandbox:
       docker build --target "$VARIANT"
       --build-arg OPENCODE_VERSION="$OPENCODE_VERSION"
       --build-arg LLM_BASE_URL="$LLM_BASE_URL"
-      --build-arg LLM_MODELS="${LLM_MODELS:-}"
       --build-arg LLM_DEFAULT_MODEL="${LLM_DEFAULT_MODEL:-}"
       -t "$IMAGE_PREFIX/opencode-sandbox:$VARIANT"
       -t "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$VARIANT"
