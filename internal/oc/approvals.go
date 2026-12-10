@@ -271,9 +271,11 @@ func isYes(s string) bool {
 // (see dialogText). No timeout: the question stays until answered or
 // withdrawn by the fetcher.
 func ZenityArgs(req ApprovalRequest) []string {
-	title := "oc: read a web page?"
+	// the title is the request type: GTK shows it large and bold in the
+	// header bar, and it names the window in the taskbar
+	title := "Read a web page?"
 	if req.IsSearch() {
-		title = "oc: search the web?"
+		title = "Search the web?"
 	}
 	return []string{"--question", "--title", title,
 		"--text", dialogText(req), "--ok-label", "Allow", "--cancel-label", "Deny",
@@ -294,20 +296,18 @@ func Describe(req ApprovalRequest) string {
 // lines below its label, long unbroken values (URLs, paths) hard-wrapped –
 // GTK only wraps at spaces and would otherwise widen the window to the
 // length of the URL.
-// The request type is the large bold headline, so it can be seen at a glance.
-// Values come from the sandbox and are always escaped (pangoEscape): they can
+// The request type is the window title (see ZenityArgs). Values come from the sandbox and are always escaped (pangoEscape): they can
 // never add markup of their own.
 func dialogText(req ApprovalRequest) string {
 	type field struct{ label, value string }
-	head, tool := "Read a web page", "research_fetch"
+	tool := "research_fetch"
 	fields := []field{{"Project", req.Project}, {"Host", req.Host}, {"URL", req.URL}}
 	if req.IsSearch() {
-		head, tool = "Search the web", "research_search"
+		tool = "research_search"
 		fields = []field{{"Project", req.Project}, {"Search", req.Query}, {"Sent to", req.Host}}
 	}
 	var b strings.Builder
-	b.WriteString(`<span size="x-large" weight="bold">` + head + "</span>\n")
-	b.WriteString(`<span size="small">The agent asks for this (` + tool + ").</span>\n")
+	b.WriteString(`<span size="small">Requested by the agent via ` + tool + " (oc sandbox).</span>\n")
 	for _, f := range fields {
 		b.WriteString("\n<b>" + f.label + ":</b>\n")
 		for _, l := range hardWrap(f.value, dialogWrap) {

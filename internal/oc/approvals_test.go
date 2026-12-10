@@ -101,7 +101,7 @@ func TestZenityArgs(t *testing.T) {
 	if strings.Contains(joined, "--timeout") {
 		t.Error("the dialog must wait until answered")
 	}
-	for _, want := range []string{"--question", "--default-cancel", "oc: read a web page?"} {
+	for _, want := range []string{"--question", "--default-cancel", "Read a web page?"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, args)
 		}
@@ -273,11 +273,11 @@ func TestDialogTextEscapesSandboxValues(t *testing.T) {
 		if strings.Contains(d, `size="99999"`) || strings.Contains(d, "</span><span") || strings.Contains(d, "&amp;<b>") {
 			t.Errorf("sandbox value not escaped: %q", d)
 		}
-		if strings.Count(d, "<b>") != 3 || strings.Count(d, "<span") != 2 {
+		if strings.Count(d, "<b>") != 3 || strings.Count(d, "<span") != 1 {
 			t.Errorf("unexpected markup: %q", d)
 		}
 	}
-	if !strings.Contains(dialogText(ApprovalRequest{Kind: "search"}), "Search the web</span>") {
-		t.Error("search headline missing")
+	if !strings.Contains(strings.Join(ZenityArgs(ApprovalRequest{Kind: "search"}), " "), "--title Search the web?") {
+		t.Error("search title missing")
 	}
 }
