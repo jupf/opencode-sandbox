@@ -21,7 +21,7 @@ import (
 //     checkout (there: `oc build`); --no-pull skips it
 //  6. checks Docker and the approval dialog and says what is missing
 //
-// install.sh (Linux) and build-windows.cmd only get or build the binary and
+// install.sh (Linux) and install.cmd (Windows) only get or build the binary and
 // then run `oc setup`. Running it again with a newer oc updates it.
 func (a *App) Setup(args []string) error {
 	noPull := false

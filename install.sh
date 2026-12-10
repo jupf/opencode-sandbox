@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Gets the OpenCode sandbox wrapper `oc` (download or build) and runs
-# `oc setup`, which installs it into ~/.local/bin – like build-windows.cmd.
+# `oc setup`, which installs it into ~/.local/bin – like install.cmd on Windows.
 # Run it inside WSL2 (Docker Desktop with WSL integration enabled) or on Linux.
 #
 # For your team: CI publishes this script next to the binaries (any static

@@ -36,6 +36,7 @@ oc-test:
 # oc wrapper binaries -> $FILES_URL/opencode-sandbox/oc/<version>/ and .../latest/
 # plus the installer for your team:
 #   curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash
+#   Windows: download $FILES_URL/opencode-sandbox/install.cmd and double-click it
 oc-binary:
   image: golang:1.27
   stage: build
@@ -49,8 +50,8 @@ oc-binary:
             "$FILES_URL/opencode-sandbox/oc/$dir/$(basename "$f")"
         done
       done
-    - sed "s#__OC_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/oc/latest#" install.sh > dist/install.sh
-    - curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file dist/install.sh "$FILES_URL/opencode-sandbox/install.sh"
+    - make installers OC_DOWNLOAD_URL="$FILES_URL/opencode-sandbox/oc/latest"
+    - for f in install.sh install.cmd; do curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "dist/$f" "$FILES_URL/opencode-sandbox/$f"; done
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG

@@ -157,15 +157,17 @@ pipeline {
               docker push "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$v"
             done
             # oc wrapper binaries + installer -> $FILES_URL
-            # colleagues: curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash
+            # colleagues: curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash (Windows: install.cmd)
             for dir in "$(echo "$GIT_COMMIT" | cut -c1-8)" latest; do
               for f in dist/*; do
                 curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "$f" \
                   "$FILES_URL/opencode-sandbox/oc/$dir/$(basename "$f")"
               done
             done
-            sed "s#__OC_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/oc/latest#" install.sh > dist/install.sh
-            curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file dist/install.sh "$FILES_URL/opencode-sandbox/install.sh"
+            for f in install.sh install.cmd; do
+              sed "s#__OC_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/oc/latest#" "$f" > "dist/$f"
+              curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "dist/$f" "$FILES_URL/opencode-sandbox/$f"
+            done
           '''
         }
       }
