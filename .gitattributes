@@ -1,0 +1,7 @@
+# LF everywhere, also in a checkout with Git for Windows (core.autocrlf=true):
+# the shell scripts, squid.conf and allowlists end up in Linux images, where
+# CRLF breaks them ("/bin/sh^M: not found").
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.exe binary
