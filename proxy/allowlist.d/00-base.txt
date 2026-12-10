@@ -6,11 +6,8 @@
 # --- LLM / tools -------------------------------------------------------------
 # llm.example.internal          your self-hosted LLM server
 # repo.example.internal         your repository manager / registry
-# web search API of the configured provider (image/opencode/managed.jsonc):
-api.tavily.com
-# api.exa.ai
-# api.firecrawl.dev
-# api.parallel.ai
+# (no web search API here: research_search runs in the fetcher container,
+# which has its own egress – the search key never enters the sandbox)
 
 # --- package registries --------------------------------------------------------
 # Better: route these through a repository manager (Nexus, Artifactory, …) with

@@ -202,3 +202,30 @@ func ContainerName(dir string, pid int) string {
 	}
 	return fmt.Sprintf("oc-%s-%d", base, pid)
 }
+
+// FetchEnvKeys are the env-file keys that only the research fetcher gets: the
+// search API key must not be in the sandbox, or the agent could use the
+// search API (Tavily can also fetch arbitrary URLs) without any approval.
+var FetchEnvKeys = []string{"TAVILY_API_KEY"}
+
+// SplitEnv splits a docker env file into the part for the sandbox and the
+// part with fetchKeys (lines "KEY=value" or bare "KEY"). Comments and blank
+// lines stay in the sandbox part.
+func SplitEnv(content string, fetchKeys []string) (sandbox, fetch string) {
+	var sb, fe strings.Builder
+	for _, line := range strings.Split(content, "\n") {
+		key, _, _ := strings.Cut(strings.TrimSpace(line), "=")
+		isFetch := false
+		for _, k := range fetchKeys {
+			if key == k {
+				isFetch = true
+			}
+		}
+		if isFetch {
+			fe.WriteString(strings.TrimSpace(line) + "\n")
+		} else if line != "" {
+			sb.WriteString(line + "\n")
+		}
+	}
+	return sb.String(), fe.String()
+}

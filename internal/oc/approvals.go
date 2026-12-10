@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -20,8 +21,9 @@ import (
 // only the host can start that, the sandbox has no access to the fetcher's
 // socket. One JSON object per line:
 //
-//	fetcher -> host: {"id": 1, "url": "https://...", "host": "docs.example.com", "client": "172.18.0.5"}
-//	host -> fetcher: {"id": 1, "allow": true}
+//	fetcher -> host: {"id": 1, "kind": "fetch", "url": "https://...", "host": "docs.example.com", "client": "172.18.0.5"}
+//	fetcher -> host: {"id": 2, "kind": "search", "query": "...", "host": "api.tavily.com", "client": "172.18.0.5"}
+//	host -> fetcher: {"id": 1, "allow": true}            ("auto": true = allowed without asking)
 //	fetcher -> host: {"id": 1, "cancel": true}   (nobody waits any more: close the dialog)
 //
 // Like OpenCode's own permission prompts, a question stays open until it is
@@ -31,7 +33,9 @@ import (
 // ApprovalRequest is one question from the fetcher.
 type ApprovalRequest struct {
 	ID     int    `json:"id"`
+	Kind   string `json:"kind"` // "fetch" or "search"
 	URL    string `json:"url"`
+	Query  string `json:"query"`
 	Host   string `json:"host"`
 	Client string `json:"client"` // IP of the calling sandbox
 	Cancel bool   `json:"cancel"`
@@ -39,9 +43,13 @@ type ApprovalRequest struct {
 	Project string `json:"-"`
 }
 
+// IsSearch reports whether the request is a web search (research_search).
+func (r ApprovalRequest) IsSearch() bool { return r.Kind == "search" }
+
 type approvalAnswer struct {
 	ID    int  `json:"id"`
 	Allow bool `json:"allow"`
+	Auto  bool `json:"auto,omitempty"`
 }
 
 // AskFunc asks the human; anything but an explicit yes is a no. It must
@@ -50,7 +58,8 @@ type AskFunc func(ctx context.Context, req ApprovalRequest) bool
 
 // ServeApprovals answers requests read from r on w until r ends. Questions
 // are asked one after another; a cancel message withdraws the open one.
-func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) error {
+// auto (may be nil) allows a request without asking.
+func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc, auto func(ApprovalRequest) bool) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	queue := make(chan ApprovalRequest, 64)
@@ -65,6 +74,14 @@ func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) 
 			if withdrawn[req.ID] {
 				delete(withdrawn, req.ID)
 				mu.Unlock()
+				continue
+			}
+			if auto != nil && auto(req) {
+				mu.Unlock()
+				if err := enc.Encode(approvalAnswer{ID: req.ID, Allow: true, Auto: true}); err != nil {
+					done <- err
+					return
+				}
 				continue
 			}
 			actx, cancel := context.WithCancel(ctx)
@@ -124,10 +141,14 @@ func (a *App) approvalBridge(ctx context.Context, d *Docker, ask AskFunc, logf f
 		req.Project = ProjectForIP(d, req.Client)
 		return inner(ctx, req)
 	}
+	var auto func(ApprovalRequest) bool
+	if a.S != nil && a.S.FetchTrustAllowlist {
+		auto = func(req ApprovalRequest) bool { return !req.IsSearch() && a.proxyAllows(d, req.Host) }
+	}
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := bridgeOnce(ctx, d, ask)
+		err := bridgeOnce(ctx, d, ask, auto)
 		if ctx.Err() != nil {
 			return
 		}
@@ -148,7 +169,7 @@ func (a *App) approvalBridge(ctx context.Context, d *Docker, ask AskFunc, logf f
 	}
 }
 
-func bridgeOnce(ctx context.Context, d *Docker, ask AskFunc) error {
+func bridgeOnce(ctx context.Context, d *Docker, ask AskFunc, auto func(ApprovalRequest) bool) error {
 	cmd := exec.CommandContext(ctx, d.Path, "exec", "-i", FetchName, "python", "-I", "/app/approve_bridge.py")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -163,7 +184,7 @@ func bridgeOnce(ctx context.Context, d *Docker, ask AskFunc) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	serr := ServeApprovals(ctx, stdout, stdin, ask)
+	serr := ServeApprovals(ctx, stdout, stdin, ask, auto)
 	_ = stdin.Close()
 	werr := cmd.Wait()
 	if msg := strings.TrimSpace(stderr.String()); msg != "" {
@@ -203,7 +224,7 @@ func (a *App) Approvals() error {
 		}
 		stop() // no more input: stop serving instead of denying everything
 	}()
-	a.info("waiting for research_fetch requests – answer y/N, Ctrl-C to stop")
+	a.info("waiting for research_fetch / research_search requests – answer y/N, Ctrl-C to stop")
 	a.approvalBridge(ctx, d, TerminalAsk(a.Stdout, lines), a.info)
 	return nil
 }
@@ -220,8 +241,7 @@ func TerminalAsk(out io.Writer, lines <-chan string) AskFunc {
 				drained = true
 			}
 		}
-		fmt.Fprintf(out, "\n%s research_fetch wants to read:\n  project: %s\n  host:    %s\n  url:     %s\nallow? [y/N] ",
-			time.Now().Format("15:04:05"), req.Project, req.Host, req.URL)
+		fmt.Fprintf(out, "\n%s %s\nallow? [y/N] ", time.Now().Format("15:04:05"), Describe(req))
 		select {
 		case l := <-lines:
 			allow := isYes(l)
@@ -246,15 +266,105 @@ func isYes(s string) bool {
 	return false
 }
 
-// ZenityArgs builds the zenity command line for one request. --no-markup:
-// the URL comes from the sandbox and must not be interpreted as Pango markup.
-// No timeout: the question stays until answered or withdrawn by the fetcher.
+// ZenityArgs builds the zenity command line for one request. The text uses
+// Pango markup for the headline; every value from the sandbox is escaped
+// (see dialogText). No timeout: the question stays until answered or
+// withdrawn by the fetcher.
 func ZenityArgs(req ApprovalRequest) []string {
-	text := fmt.Sprintf("The agent wants to read a web page (research_fetch):\n\nProject:  %s\nHost:     %s\nURL:      %s\n\n"+
-		"Allow this one request?\nThe agent waits until you answer.", req.Project, req.Host, req.URL)
-	return []string{"--question", "--no-markup", "--title", "oc: allow web access?",
-		"--text", text, "--ok-label", "Allow", "--cancel-label", "Deny",
-		"--default-cancel", "--width", "640"}
+	// the title is the request type: GTK shows it large and bold in the
+	// header bar, and it names the window in the taskbar
+	title := "Read a web page?"
+	if req.IsSearch() {
+		title = "Search the web?"
+	}
+	return []string{"--question", "--title", title,
+		"--text", dialogText(req), "--ok-label", "Allow", "--cancel-label", "Deny",
+		"--default-cancel", "--width", "720"}
+}
+
+// Describe is the question shown in the terminal (`oc approvals`).
+func Describe(req ApprovalRequest) string {
+	if req.IsSearch() {
+		return fmt.Sprintf("SEARCH THE WEB (research_search)\n"+
+			"  Project:  %s\n  Search:   %s\n  Sent to:  %s", req.Project, req.Query, req.Host)
+	}
+	return fmt.Sprintf("READ A WEB PAGE (research_fetch)\n"+
+		"  Project:  %s\n  Host:     %s\n  URL:      %s", req.Project, req.Host, req.URL)
+}
+
+// dialogText lays the question out for a GUI dialog: every value on its own
+// lines below its label, long unbroken values (URLs, paths) hard-wrapped –
+// GTK only wraps at spaces and would otherwise widen the window to the
+// length of the URL.
+// The request type is the window title (see ZenityArgs). Values come from the sandbox and are always escaped (pangoEscape): they can
+// never add markup of their own.
+func dialogText(req ApprovalRequest) string {
+	type field struct{ label, value string }
+	tool := "research_fetch"
+	fields := []field{{"Project", req.Project}, {"Host", req.Host}, {"URL", req.URL}}
+	if req.IsSearch() {
+		tool = "research_search"
+		fields = []field{{"Project", req.Project}, {"Search", req.Query}, {"Sent to", req.Host}}
+	}
+	var b strings.Builder
+	b.WriteString(`<span size="small">Requested by the agent via ` + tool + " (oc sandbox).</span>\n")
+	for _, f := range fields {
+		b.WriteString("\n<b>" + f.label + ":</b>\n")
+		for _, l := range hardWrap(f.value, dialogWrap) {
+			b.WriteString("    " + pangoEscape(l) + "\n")
+		}
+	}
+	b.WriteString("\nAllow this one request? The agent waits until you answer.")
+	return b.String()
+}
+
+// pangoEscape makes text safe inside Pango markup.
+func pangoEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(s)
+}
+
+const dialogWrap = 72
+
+// hardWrap breaks s into lines of at most n runes, at spaces where possible
+// and inside overlong words (URLs, paths) where not – there preferably after
+// a separator such as "/".
+func hardWrap(s string, n int) []string {
+	var lines []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			lines = append(lines, string(cur))
+			cur = cur[:0]
+		}
+	}
+	for _, w := range strings.Fields(s) {
+		r := []rune(w)
+		if len(cur) > 0 && len(cur)+1+len(r) > n {
+			flush()
+		}
+		if len(cur) > 0 {
+			cur = append(cur, ' ')
+		}
+		for len(cur)+len(r) > n {
+			k := n - len(cur)
+			// prefer breaking after a separator (paths, query strings)
+			for j := k; j > k/2; j-- {
+				if strings.ContainsRune("/-?&=._", r[j-1]) {
+					k = j
+					break
+				}
+			}
+			cur = append(cur, r[:k]...)
+			r = r[k:]
+			flush()
+		}
+		cur = append(cur, r...)
+	}
+	flush()
+	if len(lines) == 0 {
+		lines = []string{"-"}
+	}
+	return lines
 }
 
 // ExitCode is returned by commands that want oc to exit with a specific code
@@ -297,4 +407,57 @@ func ContainerForIP(out, ip string) string {
 		}
 	}
 	return ""
+}
+
+// proxyAllows reports whether host is on the proxy's effective allowlist
+// (cached for 30 s). The sandbox reaches those hosts with curl anyway, so a
+// dialog for them adds clicks, not safety (OC_FETCH_TRUST_ALLOWLIST=0 turns
+// this off).
+func (a *App) proxyAllows(d *Docker, host string) bool {
+	a.allowMu.Lock()
+	defer a.allowMu.Unlock()
+	if time.Since(a.allowAt) > 30*time.Second {
+		a.allowDomains, a.allowIPs = nil, nil
+		out, err := d.Output(false, "exec", ProxyName, "sh", "-c",
+			"cat /run/squid/allow-domains.txt; echo --; cat /run/squid/allow-ips.txt")
+		if err != nil {
+			return false // proxy not reachable: ask the human
+		}
+		domains, ips, _ := strings.Cut(out, "--")
+		a.allowDomains, a.allowIPs = strings.Fields(domains), strings.Fields(ips)
+		a.allowAt = time.Now()
+	}
+	return AllowlistMatch(host, a.allowDomains, a.allowIPs)
+}
+
+// AllowlistMatch applies Squid's rules: "example.com" matches only that
+// host, ".example.com" the domain and all subdomains; IP literals match IP
+// and CIDR entries.
+func AllowlistMatch(host string, domains, ips []string) bool {
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if host == "" {
+		return false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		for _, e := range ips {
+			if p, err := netip.ParsePrefix(e); err == nil && p.Contains(ip) {
+				return true
+			}
+			if a, err := netip.ParseAddr(e); err == nil && a == ip {
+				return true
+			}
+		}
+		return false
+	}
+	for _, d := range domains {
+		d = strings.ToLower(d)
+		if strings.HasPrefix(d, ".") {
+			if host == d[1:] || strings.HasSuffix(host, d) {
+				return true
+			}
+		} else if host == d {
+			return true
+		}
+	}
+	return false
 }

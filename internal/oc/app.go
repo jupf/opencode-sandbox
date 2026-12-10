@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	templates "github.com/jupf/opencode-sandbox/config"
@@ -29,6 +30,12 @@ type App struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	docker *Docker
+
+	// proxy allowlist cache for research_fetch approvals (see proxyAllows)
+	allowMu      sync.Mutex
+	allowAt      time.Time
+	allowDomains []string
+	allowIPs     []string
 }
 
 func (a *App) info(format string, args ...any) {
@@ -175,9 +182,12 @@ func (a *App) Run(shell bool, args []string) error {
 		Extra:      a.S.DockerArgs,
 		Command:    ContainerCommand(shell, args),
 	}
-	if p := filepath.Join(a.S.ConfigDir, "env"); fileExists(p) {
-		opts.EnvFile = p
+	// the env file without the search API keys (those go to the fetcher only)
+	sandboxEnv, _, err := a.splitEnvFiles()
+	if err != nil {
+		return err
 	}
+	opts.EnvFile = sandboxEnv
 	if p := filepath.Join(home, ".gitconfig"); home != "" && fileExists(p) {
 		opts.GitConfig = p
 	}
@@ -269,7 +279,12 @@ func (a *App) Up() error {
 		return err
 	}
 	if a.S.Fetch {
-		return a.startInfra(d, FetchName, a.S.ImageFetch(), "--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp")
+		_, fetchEnv, err := a.splitEnvFiles()
+		if err != nil {
+			return err
+		}
+		return a.startInfra(d, FetchName, a.S.ImageFetch(), "--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp",
+			"--env-file", fetchEnv)
 	}
 	return nil
 }
@@ -583,6 +598,33 @@ func (a *App) Doctor() error {
 	return a.Blocked("10m")
 }
 
+// splitEnvFiles writes the user's env file as two files under DataDir/run:
+// one for the sandbox without the search API keys, one for the fetcher with
+// only those. Both are rewritten on every call (0600).
+func (a *App) splitEnvFiles() (sandbox, fetch string, err error) {
+	dir := filepath.Join(a.S.DataDir, "run")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", err
+	}
+	var content []byte
+	if data, err := os.ReadFile(filepath.Join(a.S.ConfigDir, "env")); err == nil {
+		content = data
+	} else if !os.IsNotExist(err) {
+		return "", "", err
+	}
+	sb, fe := SplitEnv(string(content), FetchEnvKeys)
+	sandbox, fetch = filepath.Join(dir, "sandbox.env"), filepath.Join(dir, "fetch.env")
+	for p, data := range map[string]string{sandbox: sb, fetch: fe} {
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			return "", "", err
+		}
+		if err := os.Chmod(p, 0o600); err != nil {
+			return "", "", err
+		}
+	}
+	return sandbox, fetch, nil
+}
+
 // doctorApprovals reports how research_fetch requests get approved.
 func (a *App) doctorApprovals(d *Docker) {
 	line := func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
@@ -591,6 +633,28 @@ func (a *App) doctorApprovals(d *Docker) {
 		return
 	}
 	line("fetch approval bridge:", "ok")
+	_, fetchEnv, _ := a.splitEnvFiles()
+	data, _ := os.ReadFile(fetchEnv)
+	hostKey := false
+	for _, l := range strings.Split(string(data), "\n") {
+		if k, v, _ := strings.Cut(l, "="); k == "TAVILY_API_KEY" && strings.TrimSpace(v) != "" {
+			hostKey = true
+		}
+	}
+	fetcherKey := d.Quiet("exec", FetchName, "sh", "-c", `test -n "$TAVILY_API_KEY"`) == nil
+	switch {
+	case fetcherKey:
+		line("research_search:", "ok (TAVILY_API_KEY in the fetcher)")
+	case hostKey:
+		line("research_search:", "key in env file, but not in the running fetcher – restart: oc down && oc up")
+	default:
+		line("research_search:", "off (no TAVILY_API_KEY in the env file)")
+	}
+	if a.S.FetchTrustAllowlist {
+		line("fetch of allowlisted hosts:", "allowed without dialog (OC_FETCH_TRUST_ALLOWLIST=0 to ask)")
+	} else {
+		line("fetch of allowlisted hosts:", "dialog like any other host")
+	}
 	if ask, why := DialogAsk(); ask != nil {
 		line("fetch approval dialog:", "zenity")
 	} else {

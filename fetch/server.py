@@ -1,6 +1,10 @@
 """Research fetcher MCP server for the OpenCode sandbox.
 
-One tool, ``fetch``: GET a public http(s) URL and return readable text.
+Two tools (in OpenCode: research_fetch, research_search):
+  * ``fetch``: GET a public http(s) URL and return readable text
+  * ``search``: web search via the Tavily API. The API key lives only in this
+    container (TAVILY_API_KEY), never in the sandbox, so the agent cannot call
+    the search API (or its URL-fetching extract endpoint) behind our back.
 
 Restrictions (the point of this container):
   * every URL is approved by the human ON THE HOST before it is fetched (see
@@ -24,9 +28,11 @@ the endpoint directly. The approval therefore happens here, in the fetcher:
   * `oc` on the host runs `docker exec -i oc-fetch python approve_bridge.py`,
     which connects stdin/stdout to that socket. Only someone with access to the
     Docker daemon – the host user, not the sandbox – can do that.
-  * Before each fetch the server sends {"id": n, "url": ..., "host": ...,
-    "client": <IP of the calling sandbox>} to the newest bridge (`oc` maps the
-    IP to the session container and shows its project) and waits for {"id": n, "allow": true|false}. `oc` shows a
+  * Before each fetch/search the server sends {"id": n, "kind": "fetch"|"search",
+    "url": ..., "host": ..., "query": ..., "client": <IP of the calling sandbox>}
+    to the newest bridge (`oc` maps the IP to the session container and shows
+    its project). `oc` may answer fetches of hosts on the proxy allowlist
+    itself ({"auto": true}); searches always go to the human. and waits for {"id": n, "allow": true|false}. `oc` shows a
     dialog on the host (or a prompt in `oc approvals`). If the request is
     cancelled (MCP client gave up), the server sends {"id": n, "cancel": true}
     and `oc` closes the dialog.
@@ -61,6 +67,8 @@ USER_AGENT = "opencode-sandbox-research/0.2 (+docs lookup)"
 DEFAULT_MAX_CHARS = 20_000
 APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
 APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
+TAVILY_URL = "https://api.tavily.com/search"
+MAX_QUERY_LEN = 400
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("oc-fetch")
@@ -69,9 +77,10 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # would log the pinned IP 
 mcp = FastMCP(
     "research",
     instructions=(
-        "Fetch public documentation/API pages that are not reachable from the "
-        "sandbox network. GET only. Every URL is confirmed by the user on the "
-        "host. Use it for reading docs, never for sending data."
+        "Read public web pages (fetch) and search the web (search). These are the "
+        "only ways to the web: the sandbox network reaches only package registries. "
+        "The user confirms requests on the host. Use them for reading docs, never "
+        "for sending data."
     ),
     # 0.0.0.0: reached as oc-fetch:8000 from the sandbox network (with the
     # default 127.0.0.1, FastMCP rejects that Host header)
@@ -125,18 +134,19 @@ class Approvals:
             await self._changed.wait_for(lambda: bool(self._bridges))
             return self._bridges[-1]  # newest: e.g. `oc approvals` started after the session
 
-    async def ask(self, url: str, host: str, client: str = "") -> bool:
-        """Ask the host and wait – without a time limit of its own (see APPROVE_TIMEOUT)."""
+    async def ask(self, question: dict) -> tuple[bool, bool]:
+        """Ask the host and wait – without a time limit of its own (see
+        APPROVE_TIMEOUT). Returns (allowed, decided automatically by `oc`)."""
         if self._turn.locked():
-            log.info("queued behind another approval: %s", url)
+            log.info("queued behind another approval: %s", question.get("url") or question.get("query"))
         async with self._turn:
             while True:
                 bridge = await self._newest_bridge()
                 self._next_id += 1
                 try:
-                    return await bridge.request(self._next_id, url, host, client)
+                    return await bridge.request(self._next_id, question)
                 except ConnectionError:
-                    log.info("approval bridge went away, asking the next one: %s", url)
+                    log.info("approval bridge went away, asking the next one")
 
 
 @dataclass
@@ -145,16 +155,16 @@ class _Bridge:
     writer: asyncio.StreamWriter
 
     def __post_init__(self) -> None:
-        self._pending: dict[int, asyncio.Future[bool]] = {}
+        self._pending: dict[int, asyncio.Future[tuple[bool, bool]]] = {}
 
     def _send(self, msg: dict) -> None:
         self.writer.write((json.dumps(msg) + "\n").encode())
 
-    async def request(self, rid: int, url: str, host: str, client: str = "") -> bool:
-        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+    async def request(self, rid: int, question: dict) -> tuple[bool, bool]:
+        fut: asyncio.Future[tuple[bool, bool]] = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
         try:
-            self._send({"id": rid, "url": url, "host": host, "client": client})
+            self._send({**question, "id": rid})
             await self.writer.drain()
             return await fut
         except asyncio.CancelledError:
@@ -174,13 +184,13 @@ class _Bridge:
             while line := await self.reader.readline():
                 try:
                     msg = json.loads(line)
-                    rid, allow = int(msg["id"]), msg.get("allow") is True
+                    rid, allow, auto = int(msg["id"]), msg.get("allow") is True, msg.get("auto") is True
                 except (ValueError, KeyError, TypeError):
                     log.warning("approval bridge: bad message %r", line[:200])
                     continue
                 fut = self._pending.get(rid)
                 if fut and not fut.done():
-                    fut.set_result(allow)
+                    fut.set_result((allow, auto and allow))
         except OSError:
             pass
         for fut in self._pending.values():
@@ -267,15 +277,16 @@ def check_url(url: str, resolve=_resolve) -> Target:
     return resolve_target(parse_url(url), resolve)
 
 
-def pinned_request(client: httpx.AsyncClient, t: Target) -> httpx.Request:
-    """A GET to the checked IP; Host header and TLS SNI/certificate check use the name."""
+def pinned_request(client: httpx.AsyncClient, t: Target, method: str = "GET", **kwargs) -> httpx.Request:
+    """A request to the checked IP; Host header and TLS SNI/certificate check use the name."""
     parts = urlsplit(t.url)
     ip = f"[{t.ip}]" if ":" in t.ip else t.ip
     netloc = ip if parts.port is None else f"{ip}:{t.port}"
     pinned = parts._replace(netloc=netloc).geturl()
     host_header = t.host if parts.port is None else f"{t.host}:{t.port}"
-    return client.build_request("GET", pinned, headers={"Host": host_header},
-                                extensions={"sni_hostname": t.host})
+    headers = {"Host": host_header, **kwargs.pop("headers", {})}
+    return client.build_request(method, pinned, headers=headers,
+                                extensions={"sni_hostname": t.host}, **kwargs)
 
 
 def _duration(seconds: float) -> str:
@@ -286,22 +297,27 @@ def _duration(seconds: float) -> str:
     return f"{seconds:g} s"
 
 
-async def _approve(p: Parsed, caller: str = "") -> None:
-    log.info("asking the host: %s (from %s)", p.url, caller or "?")
+async def _approve(question: dict) -> None:
+    what = question.get("url") or f"search {question.get('query')!r}"
+    log.info("asking the host: %s (from %s)", what, question.get("client") or "?")
     try:
-        allowed = await asyncio.wait_for(approvals.ask(p.url, p.host, caller), APPROVE_TIMEOUT or None)
+        allowed, auto = await asyncio.wait_for(approvals.ask(question), APPROVE_TIMEOUT or None)
     except asyncio.TimeoutError:
-        log.info("no answer: %s", p.url)
+        log.info("no answer: %s", what)
         raise NoAnswer(f"the user did not answer the approval request on the host within {_duration(APPROVE_TIMEOUT)} "
                        "(probably away from the computer). This is not a denial: you may retry the "
-                       "same URL later or ask the user.") from None
+                       "same request later or ask the user.") from None
     except asyncio.CancelledError:
-        log.info("cancelled while waiting for approval: %s", p.url)
+        log.info("cancelled while waiting for approval: %s", what)
         raise
-    log.info("%s: %s", "approved" if allowed else "denied", p.url)
+    log.info("%s: %s", "approved (host on the proxy allowlist)" if auto else "approved" if allowed else "denied", what)
     if not allowed:
-        raise Denied("the user denied this URL on the host. Do not retry it; continue without it "
+        raise Denied("the user denied this request on the host. Do not retry it; continue without it "
                      "or ask the user what to use instead.")
+
+
+def _fetch_question(p: Parsed, caller: str) -> dict:
+    return {"kind": "fetch", "url": p.url, "host": p.host, "client": caller}
 
 
 async def _target(p: Parsed) -> Target:
@@ -313,7 +329,7 @@ async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
                                  headers={"User-Agent": USER_AGENT,
                                           "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
         p = parse_url(url)
-        await _approve(p, caller)  # before any DNS lookup
+        await _approve(_fetch_question(p, caller))  # before any DNS lookup
         approved_host = p.host
         t = await _target(p)
         for _ in range(MAX_REDIRECTS + 1):
@@ -324,7 +340,7 @@ async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
                     log.info("redirect -> %s", url)
                     p = parse_url(url)
                     if p.host != approved_host:  # a new host needs a new approval
-                        await _approve(p, caller)
+                        await _approve(_fetch_question(p, caller))
                         approved_host = p.host
                     t = await _target(p)
                     continue
@@ -390,6 +406,70 @@ async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> s
         header += f"(truncated to {max_chars} characters)\n"
     log.info("ok %s %s %d chars", resp.status_code, final_url, len(text))
     return header + "\n" + text
+
+
+def check_query(query: str) -> str:
+    query = " ".join(query.split())  # newlines/tabs -> spaces, shown as one line
+    if not query:
+        raise Blocked("empty search query")
+    if len(query) > MAX_QUERY_LEN:
+        raise Blocked(f"search query longer than {MAX_QUERY_LEN} characters")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in query):
+        raise Blocked("control characters in search query")
+    return query
+
+
+def format_results(data: dict, query: str) -> str:
+    results = data.get("results") or []
+    if not results:
+        return f"No results for: {query}"
+    lines = [f"Search results for: {query}", ""]
+    for i, r in enumerate(results, 1):
+        lines.append(f"{i}. {r.get('title') or '(no title)'}\n   {r.get('url', '')}\n   {(r.get('content') or '').strip()[:600]}")
+    lines.append("")
+    lines.append("Read a result with the fetch tool (research_fetch).")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def search(query: str, ctx: Context, max_results: int = 5) -> str:
+    """Search the web and return titles, URLs and snippets.
+
+    The user confirms every search on the host (they see the query), so a call
+    can take a while. Results starting with DENIED: the user said no, do not
+    retry. NO_ANSWER: the user was away, not a denial. BLOCKED/UNAVAILABLE: not
+    possible (bad query, no search API key configured).
+
+    Args:
+        query: what to search for (plain words, max 400 characters).
+        max_results: number of results, 1-10.
+    """
+    caller = _client_ip(ctx)
+    key = os.environ.get("TAVILY_API_KEY", "").strip()
+    if not key:
+        return ("UNAVAILABLE: web search is not configured (TAVILY_API_KEY in "
+                "~/.config/opencode-sandbox/env on the host, then `oc down && oc up`).")
+    try:
+        query = check_query(query)
+        p = parse_url(TAVILY_URL)
+        await _approve({"kind": "search", "url": "", "host": p.host, "query": query, "client": caller})
+        t = await _target(p)
+        body = {"query": query, "max_results": max(1, min(int(max_results), 10)),
+                "search_depth": "basic", "include_answer": False}
+        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False) as client:
+            resp = await client.send(pinned_request(client, t, "POST", json=body, headers={
+                "Authorization": f"Bearer {key}", "User-Agent": USER_AGENT}))
+        if resp.status_code != 200:
+            log.warning("search error %s: %s", resp.status_code, resp.text[:200])
+            return f"ERROR: search API answered HTTP {resp.status_code}"
+        log.info("search ok: %r", query)
+        return format_results(resp.json(), query)
+    except Blocked as e:
+        log.warning("search blocked %r: %s", query, e)
+        return f"{e.prefix}: {e}"
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("search error %r: %s", query, e)
+        return f"ERROR: {e}"
 
 
 async def main() -> None:

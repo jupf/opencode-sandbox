@@ -10,8 +10,8 @@
   "$schema": "https://opencode.ai/config.json",
 
   // Inside the sandbox the agent may work freely in the mounted directory.
-  // The asks from the managed config (webfetch, websearch, research_fetch)
-  // always win, also with --auto.
+  // Web access (research_fetch, research_search) is approved on the host and
+  // cannot be changed here; the built-in webfetch/websearch are off.
   "permissions": [
     { "action": "*",                  "resource": "*",          "effect": "allow" },
     { "action": "external_directory", "resource": "*",          "effect": "ask" },

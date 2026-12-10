@@ -46,20 +46,15 @@
   },
   "model": "selfhosted/coder",
 
-  // Web search provider. Built into OpenCode: exa, firecrawl, parallel, tavily,
-  // tinyfish – each needs its API key in the env file (e.g. TAVILY_API_KEY,
-  // EXA_API_KEY) and its API host on the proxy allowlist. Change the provider
-  // here AND in the websearch.use policy below, or set "websearch": false.
-  "websearch": { "provider": "tavily" },
-
   "mcp": {
     "servers": {
-      // Research fetcher: runs in its own container (oc-fetch) with wider egress,
-      // GET only, no private IP ranges. This is how the agent reads docs on
-      // sites that are NOT on the proxy allowlist. Every URL is approved by the
-      // human ON THE HOST (dialog or `oc approvals`) – enforced in the fetcher,
-      // so calling http://oc-fetch:8000/mcp directly from the shell does not
-      // get around it.
+      // Research fetcher: runs in its own container (oc-fetch) with wider egress.
+      // The agent's only way to the web: research_fetch (GET, public IPs only)
+      // and research_search (Tavily; the API key is only in the fetcher). Every
+      // request is approved by the human ON THE HOST (dialog or `oc approvals`)
+      // – enforced in the fetcher, so calling http://oc-fetch:8000/mcp directly
+      // from the shell does not get around it. Fetches of hosts on the proxy
+      // allowlist pass without a dialog (OC_FETCH_TRUST_ALLOWLIST=0 to ask).
       "research": {
         "type": "remote",
         "url": "http://oc-fetch:8000/mcp",
@@ -67,8 +62,7 @@
         // a call waits until the user answers on the host (like a permission
         // prompt). The fetcher answers NO_ANSWER after 11 h, before this.
         "timeout": { "execution": 43200000 },
-        // expose research_fetch as a normal tool (not via Code Mode), so the
-        // permission prompt shows the URL directly
+        // expose the tools as normal tools (not via Code Mode)
         "codemode": false
       }
     }
@@ -81,28 +75,22 @@
     { "action": "provider.use",     "resource": "*",       "effect": "deny" },
     { "action": "provider.use",     "resource": "selfhosted", "effect": "allow" },
     { "action": "integration.use",  "resource": "opencode", "effect": "deny" },
-    { "action": "websearch.use",    "resource": "*",       "effect": "deny" },
-    { "action": "websearch.use",    "resource": "tavily",  "effect": "allow" },
 
-    // --auto / auto-approve must never cover tools that send data out:
-    // these keep asking even with `opencode --auto` (tested). Shell stays
-    // auto-approvable – inside the sandbox the proxy is the guard for it.
-    // (research_fetch is not listed: its approval happens on the host.)
-    { "action": "experimental.tool.auto", "resource": "webfetch:*",       "effect": "deny" },
-    { "action": "experimental.tool.auto", "resource": "websearch:*",      "effect": "deny" },
+    // Built-in web tools off: research_fetch / research_search replace them.
+    // webfetch would only reach the proxy allowlist; websearch would need the
+    // search API key inside the sandbox, where the shell could use it without
+    // any approval. With every provider denied, websearch is not offered.
+    { "action": "websearch.use",    "resource": "*",          "effect": "deny" },
+    { "action": "tool.use",         "resource": "webfetch:*", "effect": "deny" },
 
-    // no "Allow always" for the remaining prompts: every URL is approved on
-    // its own (affects only rules that ask – in the sandbox mostly the ones above)
+    // no "Allow always" for prompts that remain (e.g. external_directory)
     { "action": "experimental.permission.save", "resource": "*", "effect": "deny" }
   ],
 
-  // Rules are ordered, the last matching rule wins. Anything that sends data
-  // out of the sandbox needs an explicit approval.
-  // research_*: no second prompt in OpenCode – the fetcher asks on the host
-  // for every URL, and that is the check the sandbox cannot get around.
+  // Rules are ordered, the last matching rule wins.
+  // research_*: no second prompt in OpenCode – the fetcher asks on the host,
+  // and that is the check the sandbox cannot get around.
   "permissions": [
-    { "action": "webfetch",   "resource": "*", "effect": "ask" },
-    { "action": "websearch",  "resource": "*", "effect": "ask" },
     { "action": "research_*", "resource": "*", "effect": "allow" }
   ]
 }

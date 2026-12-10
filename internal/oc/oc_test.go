@@ -279,3 +279,17 @@ func TestGitProtectMounts(t *testing.T) {
 		t.Errorf("non-repo: want no mounts, got %v", got)
 	}
 }
+
+func TestSplitEnv(t *testing.T) {
+	in := "# keys\nOC_LLM_API_KEY=abc\nTAVILY_API_KEY=tvly-1\n  TAVILY_API_KEY_OLD=x\nTAVILY_API_KEY\n\nOTHER=1"
+	sb, fe := SplitEnv(in, FetchEnvKeys)
+	if sb != "# keys\nOC_LLM_API_KEY=abc\n  TAVILY_API_KEY_OLD=x\nOTHER=1\n" {
+		t.Errorf("sandbox part = %q", sb)
+	}
+	if fe != "TAVILY_API_KEY=tvly-1\nTAVILY_API_KEY\n" {
+		t.Errorf("fetch part = %q", fe)
+	}
+	if strings.Contains(sb, "tvly-1") {
+		t.Error("search key leaked into the sandbox env")
+	}
+}

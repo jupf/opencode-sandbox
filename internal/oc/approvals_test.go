@@ -29,7 +29,7 @@ func TestServeApprovals(t *testing.T) {
 	var out bytes.Buffer
 	var mu sync.Mutex
 	done := make(chan error)
-	go func() { done <- ServeApprovals(context.Background(), pr, lockedWriter{&out, &mu}, ask) }()
+	go func() { done <- ServeApprovals(context.Background(), pr, lockedWriter{&out, &mu}, ask, nil) }()
 	fmt.Fprint(pw, in)
 	<-answered
 	<-answered
@@ -101,13 +101,20 @@ func TestZenityArgs(t *testing.T) {
 	if strings.Contains(joined, "--timeout") {
 		t.Error("the dialog must wait until answered")
 	}
-	for _, want := range []string{"--question", "--no-markup", "--default-cancel"} {
+	for _, want := range []string{"--question", "--default-cancel", "Read a web page?"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, args)
 		}
 	}
-	if !strings.Contains(joined, req.URL) || !strings.Contains(joined, "Project:  /home/u/my-app") {
-		t.Errorf("URL or project not shown: %q", args)
+	var dialog string
+	for i, a := range args {
+		if a == "--text" {
+			dialog = args[i+1]
+		}
+	}
+	if !strings.Contains(strings.ReplaceAll(strings.ReplaceAll(dialog, "\n", ""), "    ", ""), pangoEscape(req.URL)) ||
+		!strings.Contains(dialog, "Project:</b>\n    /home/u/my-app") {
+		t.Errorf("URL or project not shown: %q", dialog)
 	}
 }
 
@@ -125,7 +132,7 @@ func TestServeApprovalsCancel(t *testing.T) {
 		return true
 	}
 	done := make(chan error)
-	go func() { done <- ServeApprovals(context.Background(), pr, lockedWriter{&out, &outMu}, ask) }()
+	go func() { done <- ServeApprovals(context.Background(), pr, lockedWriter{&out, &outMu}, ask, nil) }()
 	fmt.Fprintln(pw, `{"id":1,"url":"u","host":"slow.example"}`)
 	if h := <-asked; h != "slow.example" {
 		t.Fatal(h)
@@ -161,7 +168,7 @@ func TestServeApprovalsCancelBeforeAsked(t *testing.T) {
 	}
 	go func() { time.Sleep(30 * time.Millisecond); close(release) }()
 	var out bytes.Buffer
-	if err := ServeApprovals(context.Background(), strings.NewReader(in), &out, ask); err != nil {
+	if err := ServeApprovals(context.Background(), strings.NewReader(in), &out, ask, nil); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(hosts, ",") != "a" {
@@ -178,4 +185,99 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.b.Write(p)
+}
+
+func TestServeApprovalsAuto(t *testing.T) {
+	in := `{"id":1,"kind":"fetch","url":"https://docs.example.com/","host":"docs.example.com"}` + "\n" +
+		`{"id":2,"kind":"search","query":"q","host":"docs.example.com"}` + "\n"
+	var asked []string
+	ask := func(_ context.Context, r ApprovalRequest) bool { asked = append(asked, r.Kind); return false }
+	auto := func(r ApprovalRequest) bool { return !r.IsSearch() && r.Host == "docs.example.com" }
+	pr, pw := io.Pipe()
+	var out bytes.Buffer
+	var mu sync.Mutex
+	done := make(chan error)
+	go func() { done <- ServeApprovals(context.Background(), pr, lockedWriter{&out, &mu}, ask, auto) }()
+	fmt.Fprint(pw, in)
+	time.Sleep(30 * time.Millisecond)
+	pw.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	want := "{\"id\":1,\"allow\":true,\"auto\":true}\n{\"id\":2,\"allow\":false}\n"
+	if out.String() != want || strings.Join(asked, ",") != "search" {
+		t.Errorf("answers %q asked %v", out.String(), asked)
+	}
+}
+
+func TestAllowlistMatch(t *testing.T) {
+	domains := []string{"registry.npmjs.org", ".maven.apache.org", "react.dev"}
+	ips := []string{"10.1.2.3", "192.168.0.0/16", "192.0.2.255/32"}
+	for host, want := range map[string]bool{
+		"registry.npmjs.org": true, "REGISTRY.npmjs.org.": true, "evil.registry.npmjs.org": false,
+		"maven.apache.org": true, "repo.maven.apache.org": true, "evilmaven.apache.org": false,
+		"react.dev": true, "react.dev.evil.example": false, "example.com": false, "": false,
+		"10.1.2.3": true, "10.1.2.4": false, "192.168.5.5": true, "[::1]": false,
+	} {
+		if got := AllowlistMatch(host, domains, ips); got != want {
+			t.Errorf("AllowlistMatch(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+func TestDescribeSearch(t *testing.T) {
+	d := Describe(ApprovalRequest{Kind: "search", Query: "golang context", Host: "api.tavily.com", Project: "/p"})
+	for _, want := range []string{"SEARCH THE WEB", "Search:   golang context", "api.tavily.com", "/p"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("missing %q in %q", want, d)
+		}
+	}
+}
+
+func TestHardWrap(t *testing.T) {
+	long := "https://evil.example/c?d=" + strings.Repeat("A", 200)
+	lines := hardWrap(long, 72)
+	if strings.Join(lines, "") != long {
+		t.Errorf("content changed: %q", lines)
+	}
+	for _, l := range lines {
+		if len([]rune(l)) > 72 {
+			t.Errorf("line too long: %d", len(l))
+		}
+	}
+	words := hardWrap("spring boot configuration properties relaxed binding environment variables spring boot", 30)
+	for _, l := range words {
+		if len(l) > 30 || strings.HasPrefix(l, " ") || strings.HasSuffix(l, " ") {
+			t.Errorf("bad line %q", l)
+		}
+	}
+	if got := strings.Join(words, " "); got != "spring boot configuration properties relaxed binding environment variables spring boot" {
+		t.Errorf("words changed: %q", got)
+	}
+	path := hardWrap("/home/julian/projekte/kunde/monorepo/services/backend-api-gateway", 40)
+	if path[0] != "/home/julian/projekte/kunde/monorepo/" {
+		t.Errorf("path not broken after a slash: %q", path)
+	}
+	if got := hardWrap("", 10); len(got) != 1 {
+		t.Errorf("empty value: %q", got)
+	}
+}
+
+func TestDialogTextEscapesSandboxValues(t *testing.T) {
+	evil := `</span><span size="99999">x</span>&amp;<b>`
+	for _, req := range []ApprovalRequest{
+		{Kind: "fetch", URL: "https://e.example/" + evil, Host: "e.example", Project: "/p/" + evil},
+		{Kind: "search", Query: evil, Host: "api.tavily.com", Project: "/p"},
+	} {
+		d := dialogText(req)
+		if strings.Contains(d, `size="99999"`) || strings.Contains(d, "</span><span") || strings.Contains(d, "&amp;<b>") {
+			t.Errorf("sandbox value not escaped: %q", d)
+		}
+		if strings.Count(d, "<b>") != 3 || strings.Count(d, "<span") != 1 {
+			t.Errorf("unexpected markup: %q", d)
+		}
+	}
+	if !strings.Contains(strings.Join(ZenityArgs(ApprovalRequest{Kind: "search"}), " "), "--title Search the web?") {
+		t.Error("search title missing")
+	}
 }

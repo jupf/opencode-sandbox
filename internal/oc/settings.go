@@ -29,6 +29,9 @@ type Settings struct {
 	LLMBaseURL     string // OC_LLM_BASE_URL, build arg for local builds
 	DockerArgs     []string
 	Fetch          bool // OC_FETCH (default 1): start the research fetcher
+	// OC_FETCH_TRUST_ALLOWLIST (default 1): research_fetch of a host on the
+	// proxy allowlist is allowed without a dialog
+	FetchTrustAllowlist bool
 }
 
 // settingKeys are the keys accepted in the settings file and environment.
@@ -45,6 +48,9 @@ var settingKeys = map[string]func(*Settings, string){
 	"OC_LLM_BASE_URL":    func(s *Settings, v string) { s.LLMBaseURL = v },
 	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = strings.Fields(v) },
 	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
+	"OC_FETCH_TRUST_ALLOWLIST": func(s *Settings, v string) {
+		s.FetchTrustAllowlist = v != "0" && v != "false"
+	},
 }
 
 func defaultSettings() *Settings {
@@ -55,6 +61,8 @@ func defaultSettings() *Settings {
 		Pids:           "4096",
 		TmpSize:        "4g",
 		Fetch:          true,
+
+		FetchTrustAllowlist: true,
 	}
 }
 
