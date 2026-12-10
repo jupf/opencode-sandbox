@@ -20,7 +20,7 @@ var (
 )
 
 // NormalizeHost turns user input into an allowlist entry:
-// "https://API.example.com/v1" -> "api.example.com" (default ports, see
+// "https://API.example.com/v1" -> "api.example.com" (ports 80 and 443,
 // Safe_ports in proxy/squid.conf), "http://llm.example.com:4000/v1" or
 // "llm.example.com:4000" -> "llm.example.com:4000" (that port only).
 // ".example.com" means the domain plus all subdomains; IPv4 addresses and

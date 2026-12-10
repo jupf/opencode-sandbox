@@ -17,7 +17,7 @@
 //   REGISTRY_PATH  e.g. ai-tools
 //   LLM_BASE_URL   e.g. https://llm.example.internal/v1 (managed OpenCode config)
 //   LLM_DEFAULT_MODEL  default model, a key of models.jsonc
-//   LLM_HOST       LLM server host name (proxy allowlist)
+//   LLM_HOST       LLM server host[:port] (proxy allowlist; port unless 80/443)
 //   REPO_HOST      repository manager host for package mirrors (proxy allowlist)
 //   FILES_URL      static file hosting that accepts HTTP PUT uploads, e.g. a
 //                  Nexus raw / Artifactory generic repository

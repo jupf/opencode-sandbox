@@ -12,7 +12,7 @@
 #   MODELS_JSONC        optional file variable: image/opencode/models.jsonc
 #                       (template models.example.jsonc)
 #   LLM_DEFAULT_MODEL   default model, a key of MODELS_JSONC (required with it)
-#   LLM_HOST            LLM server host name, baked into the proxy allowlist
+#   LLM_HOST            LLM server host[:port] (port unless 80/443), proxy allowlist
 #   REPO_HOST           repository manager host (package mirrors), proxy allowlist
 #   FILES_URL           static file hosting that accepts HTTP PUT uploads, e.g. a
 #                       Nexus raw / Artifactory generic repository:

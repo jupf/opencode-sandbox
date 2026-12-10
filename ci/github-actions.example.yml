@@ -11,7 +11,7 @@
 #               MODELS_JSONC   optional, content of image/opencode/models.jsonc
 #                              (multi-line; template models.example.jsonc)
 #               LLM_DEFAULT_MODEL  default model, a key of MODELS_JSONC (required with it)
-#               LLM_HOST       LLM server host name (proxy allowlist)
+#               LLM_HOST       LLM server host[:port] (proxy allowlist; port unless 80/443)
 #   Secrets:    CORP_CA_PEM    corporate root CA, PEM (optional)
 #
 # Note: images built here contain your LLM URL and allowlist. For a private

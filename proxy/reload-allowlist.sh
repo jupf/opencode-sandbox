@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build Squid ACL files from the allowlists and reconfigure Squid if running.
 # Lines: "example.com" (exact host), ".example.com" (host + subdomains),
-# "10.1.2.3" or "10.0.0.0/8" (IP / CIDR), each on the default ports
+# "10.1.2.3" or "10.0.0.0/8" (IP / CIDR), each on ports 80 and 443 only
 # (Safe_ports in squid.conf); "example.com:4000" or "10.1.2.3:4000" = that
 # host on that one port only. '#' starts a comment.
 set -eu

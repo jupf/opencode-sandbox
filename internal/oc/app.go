@@ -767,7 +767,7 @@ func (a *App) usage() {
   oc open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
 
   oc allow <host>[:port]... allow egress to a host (.domain = incl. subdomains;
-                            without port: 80, 443, 8000-9999)
+                            without port: 80 and 443 only)
   oc disallow <host>...     remove a host from your personal allowlist
   oc allowlist              show the effective allowlist
   oc blocked [since]        hosts the proxy denied (default: last 2h)
