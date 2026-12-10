@@ -103,7 +103,7 @@ Unterschiede zu Linux/WSL:
 
 Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). `oc setup` (ruft auch der Installer auf) legt fehlende Dateien aus Vorlagen an und überschreibt nichts. Für eine frische Datei die alte umbenennen und `oc setup` erneut ausführen.
 
-- `env`: `OC_LLM_API_KEY` und optional `OC_SEARCH_API_KEY`, der API-Key des Suchanbieters für `research_search` (derzeit Tavily). Der Such-Key landet nur im Fetcher-Container, nicht in der Sandbox. Nach einer Änderung `oc down && oc up`.
+- `env`: `OC_LLM_API_KEY` und optional die Websuche für `research_search`: `OC_SEARCH_PROVIDER` (`tavily`, `brave`, `exa` oder `kagi`, Standard `tavily`) und `OC_SEARCH_API_KEY`, der API-Key dieses Anbieters. Beide landen nur im Fetcher-Container, nicht in der Sandbox. Nach einer Änderung `oc down && oc up`.
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OC_*` haben Vorrang). Die wichtigsten Schlüssel:
   - `OC_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
   - `OC_MEMORY`, `OC_CPUS`: Ressourcen der Sandbox

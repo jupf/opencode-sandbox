@@ -751,16 +751,20 @@ func (a *App) doctorApprovals(d *Docker) {
 	line("fetch approval bridge:", "ok")
 	_, fetchEnv, _ := a.splitEnvFiles()
 	data, _ := os.ReadFile(fetchEnv)
-	hostKey := false
+	hostKey, provider := false, "tavily"
 	for _, l := range strings.Split(string(data), "\n") {
-		if k, v, _ := strings.Cut(l, "="); k == "OC_SEARCH_API_KEY" && strings.TrimSpace(v) != "" {
+		k, v, _ := strings.Cut(strings.TrimSpace(l), "=")
+		switch v = strings.TrimSpace(v); {
+		case k == "OC_SEARCH_API_KEY" && v != "":
 			hostKey = true
+		case k == "OC_SEARCH_PROVIDER" && v != "":
+			provider = strings.ToLower(v)
 		}
 	}
 	fetcherKey := d.Quiet("exec", FetchName, "sh", "-c", `test -n "$OC_SEARCH_API_KEY"`) == nil
 	switch {
 	case fetcherKey:
-		line("research_search:", "ok (OC_SEARCH_API_KEY in the fetcher)")
+		line("research_search:", "ok (provider "+provider+", OC_SEARCH_API_KEY in the fetcher)")
 	case hostKey:
 		line("research_search:", "key in env file, but not in the running fetcher – restart: oc down && oc up")
 	default:

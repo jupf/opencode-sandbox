@@ -243,8 +243,8 @@ func ContainerName(dir string, pid int) string {
 
 // FetchEnvKeys are the env-file keys that only the research fetcher gets: the
 // search API key must not be in the sandbox, or the agent could use the
-// search API (Tavily can also fetch arbitrary URLs) without any approval.
-var FetchEnvKeys = []string{"OC_SEARCH_API_KEY"}
+// search API (most can also fetch arbitrary URLs) without any approval.
+var FetchEnvKeys = []string{"OC_SEARCH_API_KEY", "OC_SEARCH_PROVIDER"}
 
 // SplitEnv splits a docker env file into the part for the sandbox and the
 // part with fetchKeys (lines "KEY=value" or bare "KEY"). Comments and blank

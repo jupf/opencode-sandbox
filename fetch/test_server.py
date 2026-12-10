@@ -325,24 +325,32 @@ class Search(unittest.IsolatedAsyncioTestCase):
         test = self
 
         class H(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                test.requests.append((self.headers.get("Authorization"), self.headers.get("Host"), body))
-                out = json.dumps({"results": [{"title": "Docs", "url": "https://docs.example.com/x",
-                                               "content": "snippet"}]}).encode()
+            def answer(self, body):
+                test.requests.append((dict(self.headers), self.path, body))
+                out = json.dumps(test.response).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(out)))
                 self.end_headers()
                 self.wfile.write(out)
 
+            def do_POST(self):
+                self.answer(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+
+            def do_GET(self):
+                self.answer(None)
+
             def log_message(self, *a):
                 pass
         self.httpd = http.server.HTTPServer(("127.0.0.1", 0), H)
         port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.saved = (server.TAVILY_URL, server._target, os.environ.get("OC_SEARCH_API_KEY"), server.approvals)
-        server.TAVILY_URL = f"http://search.test:{port}/search"
+        self.response = {"results": [{"title": "Docs", "url": "https://docs.example.com/x", "content": "snippet"}]}
+        self.saved = (dict(server.SEARCH_URLS), server._target, server.approvals,
+                      {k: os.environ.get(k) for k in ("OC_SEARCH_API_KEY", "OC_SEARCH_PROVIDER")})
+        for name in server.SEARCH_URLS:
+            server.SEARCH_URLS[name] = f"http://search.test:{port}/{name}"
+        os.environ.pop("OC_SEARCH_PROVIDER", None)
 
         async def local_target(p):
             return server.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
@@ -365,22 +373,67 @@ class Search(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         self.httpd.shutdown()
-        server.TAVILY_URL, server._target, key, server.approvals = self.saved
-        if key is None:
-            os.environ.pop("OC_SEARCH_API_KEY", None)
-        else:
-            os.environ["OC_SEARCH_API_KEY"] = key
+        urls, server._target, server.approvals, env = self.saved
+        server.SEARCH_URLS.update(urls)
+        for k, v in env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
     async def test_search_asks_then_calls_api(self):
         out = await server.search("python  asyncio\ntimeout", self.ctx, max_results=50)
         self.assertEqual(self.questions[0]["kind"], "search")
         self.assertEqual(self.questions[0]["query"], "python asyncio timeout")
         self.assertEqual(self.questions[0]["client"], "172.18.0.9")
-        auth, host, body = self.requests[0]
-        self.assertEqual(auth, "Bearer tvly-test")
-        self.assertTrue(host.startswith("search.test"))
+        headers, path, body = self.requests[0]
+        self.assertEqual(path, "/tavily")
+        self.assertEqual(headers["Authorization"], "Bearer tvly-test")
+        self.assertTrue(headers["Host"].startswith("search.test"))
         self.assertEqual(body["max_results"], 10)
         self.assertIn("https://docs.example.com/x", out)
+
+    async def test_providers(self):
+        cases = {
+            "brave": ({"web": {"results": [{"title": "<strong>Docs</strong>", "url": "https://b.example/x",
+                                            "description": "a <strong>hit</strong>"}]}},
+                      "X-Subscription-Token", "tvly-test"),
+            "exa": ({"results": [{"title": "Docs", "url": "https://e.example/x", "highlights": ["one", "two"]}]},
+                    "x-api-key", "tvly-test"),
+            "kagi": ({"data": {"search": [{"title": "Docs", "url": "https://k.example/x", "snippet": "hit"}],
+                               "related_search": [{"list": ["x"]}]}},
+                     "Authorization", "Bearer tvly-test"),
+        }
+        for name, (response, header, value) in cases.items():
+            with self.subTest(name):
+                self.requests.clear()
+                self.response = response
+                os.environ["OC_SEARCH_PROVIDER"] = name.upper()
+                out = await server.search("python asyncio", self.ctx, max_results=3)
+                headers, path, body = self.requests[0]
+                self.assertTrue(path.startswith("/" + name), path)
+                self.assertEqual(headers[header], value)
+                self.assertIn(".example/x", out)
+                self.assertIn("1. Docs", out)
+                self.assertNotIn("<strong>", out)
+                self.assertNotIn("2. ", out)
+        self.assertEqual(self.requests[0][2]["limit"], 3)
+        self.response = cases["brave"][0]
+        os.environ["OC_SEARCH_PROVIDER"] = "brave"
+        await server.search("python asyncio", self.ctx, max_results=3)
+        self.assertEqual(self.requests[-1][1], "/brave?q=python+asyncio&count=3")
+        self.assertIsNone(self.requests[-1][2])
+
+    async def test_unknown_provider(self):
+        os.environ["OC_SEARCH_PROVIDER"] = "bing"
+        out = await server.search("x", self.ctx)
+        self.assertTrue(out.startswith("UNAVAILABLE:"), out)
+        self.assertEqual(self.questions, [])
+
+    async def test_odd_answer_is_no_results(self):
+        self.response = {"results": "nope"}
+        out = await server.search("x", self.ctx)
+        self.assertTrue(out.startswith("No results"), out)
 
     async def test_denied_search_does_not_call_api(self):
         self.fake.answer = False

@@ -300,8 +300,8 @@ func TestSplitEnv(t *testing.T) {
 }
 
 func TestSplitEnvCRLF(t *testing.T) {
-	sb, fe := SplitEnv("OC_LLM_API_KEY=abc\r\nOC_SEARCH_API_KEY=tvly-1\r\n", FetchEnvKeys)
-	if sb != "OC_LLM_API_KEY=abc\n" || fe != "OC_SEARCH_API_KEY=tvly-1\n" {
+	sb, fe := SplitEnv("OC_LLM_API_KEY=abc\r\nOC_SEARCH_API_KEY=tvly-1\r\nOC_SEARCH_PROVIDER=brave\r\n", FetchEnvKeys)
+	if sb != "OC_LLM_API_KEY=abc\n" || fe != "OC_SEARCH_API_KEY=tvly-1\nOC_SEARCH_PROVIDER=brave\n" {
 		t.Errorf("CRLF not stripped: %q %q", sb, fe)
 	}
 }
