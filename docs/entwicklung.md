@@ -55,7 +55,6 @@ LLM_DEFAULT_MODEL=coder
 - `LLM_DEFAULT_MODEL`: Standard, sonst der erste Schlüssel.
 - `oc build` prüft die Werte und reicht sie als `--build-arg` durch. `image/opencode/set-models.sh` schreibt die Modelle in die Managed Config. Ohne `build.conf` bleiben die Beispielwerte, `oc build` warnt dann.
 - Nach einer Änderung `oc build`. Neue Sessions nutzen das neue Image.
-- `OC_LLM_BASE_URL` in den User-Settings wird noch gelesen, wenn `build.conf` keine URL hat, mit einer Warnung.
 
 ## Veröffentlichen per CI
 
@@ -83,7 +82,7 @@ Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Lo
 
 ## Der Wrapper (Go)
 
-`oc` ist ein einzelnes, statisch gelinktes Go-Binary ohne Abhängigkeiten außer der Standardbibliothek. Es ruft die `docker`-CLI auf, deshalb gelten Docker-Desktop-Kontexte, `DOCKER_HOST` und Registry-Logins wie gewohnt. Die Config-Vorlagen stecken im Binary, `oc init` braucht also keinen Repo-Checkout.
+`oc` ist ein einzelnes, statisch gelinktes Go-Binary ohne Abhängigkeiten außer der Standardbibliothek. Es ruft die `docker`-CLI auf, deshalb gelten Docker-Desktop-Kontexte, `DOCKER_HOST` und Registry-Logins wie gewohnt. Die Config-Vorlagen stecken im Binary, `oc setup` braucht also keinen Repo-Checkout.
 
 Bauen ohne lokales Go:
 

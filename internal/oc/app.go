@@ -105,8 +105,6 @@ func (a *App) Main(args []string) error {
 		return a.Logs(FetchName, optArg(rest, "1h"))
 	case "approvals":
 		return a.Approvals()
-	case "init":
-		return a.Init()
 	case "build":
 		return a.Build(rest)
 	case "pull":
@@ -182,7 +180,7 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	userConfig := filepath.Join(a.S.ConfigDir, "opencode.jsonc")
 	if _, err := os.Stat(userConfig); err != nil {
-		return fmt.Errorf("no %s – run 'oc init'", userConfig)
+		return fmt.Errorf("no %s – run 'oc setup'", userConfig)
 	}
 	opts := RunOptions{
 		Name:       ContainerName(cwd, os.Getpid()),
@@ -524,10 +522,6 @@ func (a *App) Build(variants []string) error {
 	for _, w := range warns {
 		a.info("warning: build.conf %s", w)
 	}
-	if conf["LLM_BASE_URL"] == "" && a.S.LLMBaseURL != "" {
-		a.info("warning: OC_LLM_BASE_URL in settings is deprecated – put LLM_BASE_URL into %s", filepath.Join(repo, "build.conf"))
-		conf["LLM_BASE_URL"] = a.S.LLMBaseURL
-	}
 	if !fileExists(filepath.Join(repo, "build.conf")) && conf["LLM_BASE_URL"] == "" {
 		a.info("warning: no %s – the image gets the example LLM URL and model (template: build.conf.example)", filepath.Join(repo, "build.conf"))
 	}
@@ -590,10 +584,11 @@ func (a *App) Pull(variant string) error {
 	return nil
 }
 
-// Init ---------------------------------------------------------------------------
+// Config -------------------------------------------------------------------------
 
-// Init creates the user config from the embedded templates (never overwrites).
-func (a *App) Init() error {
+// createConfig creates the user config from the embedded templates (never
+// overwrites). Part of `oc setup` on every platform.
+func (a *App) createConfig() error {
 	allow := filepath.Join(a.S.ConfigDir, "allowlist.d")
 	for _, dir := range []string{allow, filepath.Join(a.S.DataDir, "home")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -621,7 +616,7 @@ func (a *App) Init() error {
 		}
 		a.info("created %s%s", p, f.note)
 	}
-	a.info("next: edit env + settings, 'oc allow <your-llm-host>', then 'oc build' or 'oc pull'")
+	a.info("next: API key into %s, 'oc allow <your-llm-host>', then 'oc pull' (or 'oc build' with build.conf in the repo)", filepath.Join(a.S.ConfigDir, "env"))
 	return nil
 }
 
@@ -750,14 +745,16 @@ func (a *App) usage() {
   oc fetchlog [since]       follow the research fetcher log
   oc approvals              approve research_fetch URLs in this terminal
 
-  oc init                   create config in %s
+  oc setup                  create missing config in %s
+                            (Windows: also install oc.exe, PATH, Explorer menu)
+  oc uninstall              Windows: remove PATH entry and Explorer menu
   oc build [variant...]     build images locally from the repo checkout
   oc pull [variant]         pull images from OC_REGISTRY
   oc up | down | status     manage proxy + fetcher containers
   oc doctor                 check sandbox network isolation
   oc version                version of this wrapper
-%s
+
 Variants: %s (default: %s; per project via .opencode/sandbox
 containing "variant=java", or OC_VARIANT=... oc)
-`, Version, a.S.ConfigDir, setupUsage, strings.Join(Variants, " "), a.S.DefaultVariant)
+`, Version, a.S.ConfigDir, strings.Join(Variants, " "), a.S.DefaultVariant)
 }

@@ -18,7 +18,7 @@ import (
 //   - adds that folder to the user PATH (HKCU\Environment)
 //   - adds "Open OpenCode sandbox here" to the Explorer context menu of
 //     folders and folder backgrounds (HKCU\Software\Classes\Directory\...)
-//   - creates the config and pulls the images like install.sh
+//   - creates the missing config files and pulls the images
 //
 // Registry access goes through the Windows API (advapi32), not reg.exe or
 // PowerShell. Running `oc setup` again with a newer oc.exe updates it.
@@ -73,7 +73,7 @@ func (a *App) Setup() error {
 		}
 	}
 	a.info("Explorer: right-click a folder → %q (Windows 11: under \"Show more options\")", menuLabel)
-	if err := a.Init(); err != nil {
+	if err := a.createConfig(); err != nil {
 		return err
 	}
 	if _, err := a.dockerCLI(); err != nil {

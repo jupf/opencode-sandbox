@@ -1,4 +1,4 @@
-// Package templates embeds the config templates that `oc init` writes to
+// Package templates embeds the config templates that `oc setup` writes to
 // the user's config directory, so the binary works without a repo checkout.
 package templates
 

@@ -93,7 +93,7 @@ Unterschiede zu Linux/WSL:
 
 ## Konfiguration
 
-Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). `oc init` bzw. der Installer legt die Dateien aus Vorlagen an und überschreibt nichts.
+Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). `oc setup` (ruft auch der Installer auf) legt fehlende Dateien aus Vorlagen an und überschreibt nichts. Für eine frische Datei die alte umbenennen und `oc setup` erneut ausführen.
 
 - `env`: `OC_LLM_API_KEY` und optional `TAVILY_API_KEY` für die Websuche. Der Tavily-Key landet nur im Fetcher-Container, nicht in der Sandbox. Nach einer Änderung `oc down && oc up`.
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OC_*` haben Vorrang). Die wichtigsten Schlüssel:
@@ -127,7 +127,8 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
 | `oc version` | Version des Wrappers |
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher verwalten |
-| `oc setup` / `oc uninstall` | Nur Windows: `oc.exe` für den Benutzer einrichten bzw. entfernen (PATH, Kontextmenü) |
+| `oc setup` | Fehlende Config-Dateien anlegen (überschreibt nichts). Unter Windows zusätzlich `oc.exe` für den Benutzer installieren (PATH, Kontextmenü) |
+| `oc uninstall` | Nur Windows: PATH-Eintrag und Kontextmenü entfernen |
 
 ### Varianten
 
