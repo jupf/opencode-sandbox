@@ -23,5 +23,6 @@ OC_MEMORY=8g
 # GDK_SCALE=2 in your shell environment). 0 = let the system place it.
 #OC_DIALOG_POSITION=1
 
-# Extra docker run args, e.g. publish a dev server port to the host
-#OC_DOCKER_ARGS="-p 127.0.0.1:3000:3000"
+# Extra docker run args, e.g. environment variables. Publishing ports (-p)
+# does not work: the session network is internal.
+#OC_DOCKER_ARGS="-e FOO=bar"

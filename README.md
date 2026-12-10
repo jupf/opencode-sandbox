@@ -45,7 +45,7 @@ Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, si
 | [Getting Started](docs/getting-started.md) | Voraussetzungen, Installation (Linux/WSL und Windows), Konfiguration, Befehle, Image-Varianten |
 | [Konzept](docs/konzept.md) | Netzwerk und Proxy, Recherche mit Freigabe auf dem Host, Managed Config und Policies, bekannte Grenzen |
 | [Entwicklung](docs/entwicklung.md) | Repo-Checkout und eigene Builds, Veröffentlichen per CI, der Go-Wrapper, was getestet ist, Repo-Struktur |
-| [Ideen](docs/ideen.md) | `oc update`, Signatur für Windows |
+| [Ideen](docs/ideen.md) | `oc update`, Ports zum Host, Signatur für Windows |
 
 ## Lizenz
 

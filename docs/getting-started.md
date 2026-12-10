@@ -65,7 +65,7 @@ Installation:
 
 **Eigener Build aus dem Repo** (ohne Ablage und Registry), in dieser Reihenfolge:
 
-1. Repo **unter Windows** klonen (`git clone …`). Ein Checkout von vor der `.gitattributes`-Datei frisch klonen, sonst können die Shell-Skripte Windows-Zeilenenden haben und die Container starten nicht.
+1. Repo **unter Windows** klonen (`git clone …`). `.gitattributes` sorgt dafür, dass die Shell-Skripte Unix-Zeilenenden behalten.
 2. Firmen-CA als `*.crt` (PEM) nach `image\certs\`, falls nötig. `oc build` kopiert sie auch für den Fetcher.
 3. `oc.exe` bauen, siehe [`oc.exe` unter Windows bauen](entwicklung.md#der-wrapper-go).
 4. `bin\oc.exe setup`. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Ohne Registry zieht es keine Images.
@@ -85,7 +85,7 @@ Installation:
 Unterschiede zu Linux/WSL:
 
 - **Pfade:** `C:\Users\me\proj` heißt im Container `/c/Users/me/proj`. `oc` verweigert Laufwerkswurzeln, das Benutzerprofil selbst, `AppData`, `.ssh` und Co., die Systemordner und Netzwerkpfade.
-- **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Daten unter `%LOCALAPPDATA%\opencode-sandbox\`. Das **Sandbox-Home** jedes Projekts (OpenCode-Sitzungen und -Datenbank, Caches) liegt in einem Docker-Volume `oc-home-<projekt>-<hash>`, nicht in einem Windows-Ordner: Über die Dateifreigabe von Docker Desktop funktioniert das Locking von SQLite nicht, und mehrere gleichzeitige Sessions haben die Datenbank zerstört („database disk image is malformed“). Ansehen geht mit `oc shell`, auflisten mit `oc homes`, zurücksetzen mit `oc homes rm <name>` (Sessions des Projekts beendet).
+- **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Daten unter `%LOCALAPPDATA%\opencode-sandbox\`. Das **Sandbox-Home** jedes Projekts (OpenCode-Sitzungen und -Datenbank, Caches) liegt in einem Docker-Volume `oc-home-<projekt>-<hash>`, nicht in einem Windows-Ordner: Über die Dateifreigabe von Docker Desktop funktioniert das Locking von SQLite nicht, gleichzeitige Sessions würden die Datenbank zerstören („database disk image is malformed“). Ansehen geht mit `oc shell`, auflisten mit `oc homes`, zurücksetzen mit `oc homes rm <name>` (Sessions des Projekts beendet).
 - **Freigabe-Dialog:** ein Windows-Meldungsfenster mit „Ja“ (erlauben) und „Nein“ (ablehnen), „Nein“ ist Standard. Es öffnet sich dort, wo man es zuletzt hingeschoben hat (`OC_DIALOG_POSITION=0`: immer mittig). Siehe [Konzept](konzept.md#windows).
 - **Performance:** Ordner unter `C:\` sind im Container langsamer als ein Linux-Dateisystem, spürbar bei `npm install` oder großen Builds.
 - **Projekte in einer WSL-Distribution** (`\\wsl.localhost\Ubuntu\home\…`, z.B. per Kontextmenü im Explorer): Docker Desktop kann solche Ordner von Windows aus nicht mounten. `oc.exe` startet die Session deshalb über `wsl.exe -d <Distro> --exec docker …` mit dem Linux-Pfad. Voraussetzung: In Docker Desktop ist unter Settings → Resources → **WSL integration** diese Distribution eingeschaltet. In der Distribution braucht es kein eigenes `oc`. Solche Projekte sind im Container deutlich schneller als Ordner unter `C:\`, und der Pfad im Container ist derselbe wie mit der Linux-Version.
@@ -99,7 +99,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OC_*` haben Vorrang). Die wichtigsten Schlüssel:
   - `OC_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
   - `OC_MEMORY`, `OC_CPUS`: Ressourcen der Sandbox
-  - `OC_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Ports
+  - `OC_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Umgebungsvariablen (`-e FOO=bar`)
   - `OC_DIALOG_POSITION=0`: Dialog nicht an der letzten Position öffnen (Linux: nicht über X11)
   - `OC_REGISTRY`: Registry überschreiben bzw. leer für lokal gebaute Images, siehe [Entwicklung](entwicklung.md)
 - `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Konzept](konzept.md#managed-config-und-policies).
@@ -145,8 +145,4 @@ So wählt `oc` die Variante:
 - **Pro Projekt**: Datei `.opencode/sandbox` mit der Zeile `variant=java`
 - **Einmalig**: `OC_VARIANT=node oc`
 
-Dev-Server-Port zum Host durchreichen, z.B. so:
-
-```bash
-OC_DOCKER_ARGS="-p 127.0.0.1:3000:3000" oc
-```
+Ports zum Host durchreichen (`-p`) geht nicht: Das Netz der Session ist intern, Docker veröffentlicht dort keine Ports. Einen Dev-Server startet man deshalb auf dem Host, siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).

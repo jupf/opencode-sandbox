@@ -25,7 +25,7 @@ oc build full
 
 Firmen-CA (nur nötig bei TLS-Inspection durch Firewall/Proxy oder internen Zertifikaten): die Root-CA als `*.crt` nach `image/certs/` legen, **bevor** gebaut wird. `oc build` kopiert sie auch nach `fetch/certs/`.
 
-Modell-IDs stehen in `image/opencode/managed.jsonc` (siehe [Konzept](konzept.md#managed-config-und-policies)). Die Modell-ID muss zu dem passen, was der Server unter `/v1/models` liefert.
+Die `modelID` in `models.jsonc` muss zu dem passen, was der Server unter `/v1/models` liefert.
 
 Danach im Projekt starten:
 
@@ -153,7 +153,7 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 
 **Plattformen:** Linux (inkl. WSL2) und Windows (Docker Desktop). Alles Plattformspezifische steckt in `internal/oc/platform_linux.go` bzw. `platform_windows.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die Prüfung des Arbeitsordners, die `--user`-Argumente und der Start von `docker`. Dazu kommen unter Windows `dialog_windows.go` (Freigabe-Dialog über `user32.dll`) und `setup_windows.go` (`oc setup`/`oc uninstall`, Registry über `advapi32.dll`). Alles nur mit der Standardbibliothek (`syscall`). Die reinen Windows-Pfadfunktionen liegen ohne Build-Tag in `winpath.go`, ihre Tests laufen also auch unter Linux. Die CI führt alle Tests zusätzlich auf einem Windows-Runner aus. macOS kompiliert, `oc` verweigert dort aber den Start.
 
-**Settings:** Die `settings`-Datei bleibt im Format `KEY=value` und wird geparst, nicht mehr ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OC_*`) haben Vorrang.
+**Settings:** Die `settings`-Datei hat das Format `KEY=value` und wird geparst, nicht ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OC_*`) haben Vorrang.
 
 **Registry:** `OC_DEFAULT_REGISTRY` (Make-Variable, wird beim Bauen eingesetzt) legt fest, woher `oc pull` die Images holt. `OC_REGISTRY` in Settings oder Umgebung überschreibt das. `OC_REGISTRY=` (leer) schaltet auf lokal gebaute Images um.
 
@@ -162,16 +162,15 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 - Direkter Zugriff und externe DNS-Auflösung aus der Sandbox sind blockiert. Über den Proxy kommt man nur auf Allowlist-Hosts.
 - OpenCode 2.5.0 spricht über den Proxy mit einem OpenAI-kompatiblen Mock-Server. Der API-Key kommt aus der env-Datei, die TUI startet.
 - `curl https://example.com` im Shell-Tool ergibt `CONNECT tunnel failed, response 403`.
-- `research_fetch` erscheint als Tool. Ohne Freigabe wird es abgelehnt, auch wenn eine Projekt-`opencode.json` es erlauben will. *(Stand vor der Host-Freigabe, mit OpenCode 2.5.0.)*
 - Host-Freigabe (Linux, Docker 29, ohne OpenCode): Ein direkter MCP-Aufruf per `curl` aus der Sandbox kommt nicht ohne Freigabe durch. Ohne laufendes `oc` wartet die Anfrage und wird beantwortet, sobald `oc approvals` startet. „n“ und „y“ werden korrekt umgesetzt, eine vorher getippte Eingabe gibt nichts frei. Ohne Antwort kommt nach `APPROVE_TIMEOUT` (im Test 6 s) `NO_ANSWER`, und der zenity-Dialog (Xvfb) bzw. die Terminal-Frage wird geschlossen. Der Dialog lehnt per Enter ab und gibt mit „Allow“ frei, der Exit-Code der Session kommt durch. Unit-Tests für den Fetcher prüfen u.a., dass vor der Freigabe kein DNS-Lookup passiert und die Verbindung an die geprüfte IP mit korrektem TLS-Hostnamen geht.
 - Netz pro Session (Docker 29, mit Platzhalter-Containern für Proxy und Fetcher): Eine Session erreicht `oc-proxy` und `oc-fetch` per Name, eine zweite Session weder per IP noch per Name. Ein Dienst auf dem Host (`0.0.0.0`) ist über die Gateway-Adresse nicht erreichbar (mit `inhibit_ipv4`, ohne war er es). Nach einem Neustart des Fetchers hängt er wieder in den laufenden Session-Netzen, `ProjectForIP` findet das Projekt über die Session-Netze. Unit-Tests: Reihenfolge der Freigaben (bei einer Session bleiben, nach `APPROVE_STREAK` wechseln), Limit wartender Anfragen pro Session, Redirect-Prüfung nach Origin, Log ohne Query-Werte, Home pro Projekt.
 - `research_search` (ohne echten Tavily-Zugang): Die Suche erscheint im Dialog mit Suchbegriff und Projekt, nach „y“ geht der Aufruf an die API (im Test gegen einen lokalen Fake-Server mit Key-Header und gekappter Ergebniszahl), nach „n“ gar nicht. Ohne Key kommt `UNAVAILABLE`. Die env-Datei wird so aufgeteilt, dass der Tavily-Key nicht in der Sandbox landet (Unit-Test).
 - Der Fetcher blockiert `10.0.0.1`, `169.254.169.254` und `localhost`. Öffentliche Seiten kommen als Markdown zurück.
 - Unter `full` laufen Node 24, npm, JDK 21, Maven (Download über den Proxy), .NET 10 (`dotnet new` und `build`), `psql` und `sqlcmd`.
 - Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin.
-- Der Go-Wrapper besteht dieselben Ende-zu-Ende-Tests: `init`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `init`, `pull`, zweiter Lauf als Update, danach `oc doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
+- Ende-zu-Ende-Tests des Wrappers: `setup`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `setup`, `pull`, zweiter Lauf als Update, danach `oc doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
 
-**Noch nicht getestet**: `oc.exe` nativ unter Windows mit Docker Desktop (Dialog, `oc setup`, Kontextmenü, WSL-Projekte über `wsl.exe`; bisher nur Unit-Tests und CI-Build), Docker Desktop unter Windows/WSL2 (zenity über WSLg nur mit 125 % Skalierung ausprobiert), die Host-Freigabe zusammen mit OpenCode in der TUI, die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Tavily-Suche, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die Websuche, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
+**Noch nicht getestet**: `oc.exe` nativ unter Windows mit Docker Desktop (Dialog und seine Position, Home-Volumes, `oc setup`, Kontextmenü, WSL-Projekte über `wsl.exe`; nur Unit-Tests und CI-Build), Docker Desktop unter Windows/WSL2 (zenity über WSLg nur mit 125 % Skalierung ausprobiert), die Host-Freigabe und die Session-Netze zusammen mit OpenCode in der TUI, die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Tavily-Suche, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
 
 ## Repo-Struktur
 

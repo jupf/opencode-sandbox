@@ -33,6 +33,8 @@ Der Fetcher ist aus der Sandbox über `http://oc-fetch:8000/mcp` erreichbar, son
 
 `curl`, `pip` und Co. landen im Shell-Tool am Proxy. Was nicht auf der Liste steht, wird mit 403 abgewiesen, und `oc blocked` zeigt, was gefehlt hat. Ports: Ein Eintrag ohne Port (`llm.example.internal`) gilt nur für 80 und 443 (`Safe_ports` in `proxy/squid.conf`). Jeder andere Port muss ausdrücklich in der Allowlist stehen: Ein Eintrag mit Port (`llm.example.internal:4000`, per `oc allow` oder in `proxy/allowlist.d/`) gibt den Host nur auf genau diesem Port frei, z.B. für LiteLLM (4000), Ollama (11434) oder SGLang (30000). `oc blocked` zeigt deshalb Host und Port. Programme, die den Proxy ignorieren, kommen gar nicht raus, denn das Netz der Session hat keine Route nach außen und keine externe DNS-Auflösung.
 
+Java ignoriert `HTTPS_PROXY`. Deshalb sind Proxy und CA direkt in `net.properties`, die Maven-`settings.xml` und den JDK-Truststore eingebaut.
+
 ### Netz pro Session
 
 Jede Session bekommt ein eigenes internes Netz (`<container>-net`, `--internal`), Proxy und Fetcher werden beim Start der Session in dieses Netz gehängt und am Ende wieder abgekoppelt. Sessions sehen sich deshalb gegenseitig nicht: Ein Dev-Server, Debugger (`--inspect`, JDWP) oder eine Datenbank in Projekt A ist aus Projekt B nicht erreichbar. Das Netz wird mit `com.docker.network.bridge.inhibit_ipv4=true` angelegt, die Bridge hat damit keine IP auf dem Host. Ohne das wäre die Gateway-Adresse (z.B. `172.18.0.1`) der Host selbst, und jeder Dienst, der dort auf `0.0.0.0` lauscht, wäre aus der Sandbox erreichbar (mit Docker 29 nachgestellt). Netze von Sessions, die ohne Aufräumen beendet wurden, entfernt das nächste `oc`. Docker hat standardmäßig Adressbereiche für rund 30 Bridge-Netze, das begrenzt die Zahl gleichzeitiger Sessions.
@@ -40,8 +42,6 @@ Jede Session bekommt ein eigenes internes Netz (`<container>-net`, `--internal`)
 ### Home pro Projekt
 
 `/home/dev` ist pro Projekt getrennt (Projekt = Git-Wurzel, sonst der Ordner): unter Linux ein Ordner `~/.local/share/opencode-sandbox/homes/<projekt>-<hash>`, unter Windows ein Docker-Volume `oc-home-<projekt>-<hash>`. Ein gemeinsames Home würde jedem Projekt die OpenCode-Datenbank mit den Verläufen aller anderen Projekte zeigen, Plugins/Agents/Commands in `~/.config/opencode` und Shell-rc-Dateien wären für alle künftigen Sessions schreibbar, und Caches, die beim Lesen nicht neu geprüft werden (`~/.m2`, Gradle, `~/.nuget/packages`), ließen sich vergiften. Der Preis: Pakete werden pro Projekt neu geladen und belegen mehrfach Platz. `oc homes` zeigt die Homes, `oc homes rm` löscht eins.
-
-Java ignoriert `HTTPS_PROXY`. Deshalb sind Proxy und CA direkt in `net.properties`, die Maven-`settings.xml` und den JDK-Truststore eingebaut.
 
 ## Windows
 
@@ -72,7 +72,7 @@ Policies sind harte allow/deny-Regeln, die letzte passende gewinnt. Policies aus
 
 **Modelle begrenzen**: Weil die `baseURL` fest ist, können zusätzliche Modell-Einträge nur gegen den eigenen Server laufen. Die tatsächliche Modell-Allowlist ist also das, was der Server ausliefert. Sollen auf einem Server mehr Modelle laufen, als OpenCode nutzen darf, gehört die Begrenzung auf die Serverseite, z.B. ein Gateway wie LiteLLM mit API-Keys, die auf bestimmte Modelle beschränkt sind. Mit `OPENCODE_DISABLE_PROJECT_CONFIG=1` lassen sich Projekt-Configs ganz abschalten, dann kann auch kein Repo Modelle eintragen. Das kostet aber projektspezifische Agents und Commands und ist deshalb nicht aktiv.
 
-Außerdem gesetzt: `experimental.permission.save` deny, d.h. kein „Allow always“, jede URL wird einzeln bestätigt. Dazu `integration.use opencode` deny. Das „Allow always“-Verhalten habe ich nicht interaktiv in der TUI getestet.
+Außerdem gesetzt: `experimental.permission.save` deny, d.h. kein „Allow always“ bei Rückfragen in OpenCode, und `integration.use opencode` deny. Das „Allow always“-Verhalten ist nicht interaktiv in der TUI getestet.
 
 ## Bekannte Grenzen und offene Punkte
 
@@ -86,6 +86,6 @@ Außerdem gesetzt: `experimental.permission.save` deny, d.h. kein „Allow alway
 - **Downloads im Image**: OpenCode und `sqlcmd` werden gegen fest im Dockerfile eingetragene SHA256-Hashes geprüft. Die Basis-Images (Debian, Node, Temurin, .NET, uv) sind per Tag eingebunden, nicht per Digest. Ein Digest-Pin bräuchte ein Werkzeug wie Renovate, sonst bleiben Sicherheitsupdates liegen.
 - **Fetcher**: Über die URL selbst (Pfad, Query-String) lässt sich immer noch etwas exfiltrieren. Dagegen hilft nur, die URL im Dialog wirklich zu lesen, deshalb wird sie vollständig angezeigt (max. 2048 Zeichen, Hostnamen als Punycode).
 - **Windows-Pfade** (`/mnt/c/...` in der WSL, `C:\...` mit `oc.exe`) funktionieren, sind im Container aber langsam. In der WSL sollten Projekte im WSL-Dateisystem liegen.
-- **Windows nativ** ist bisher nur per Unit-Tests und CI (Windows-Runner) geprüft, noch nicht mit Docker Desktop auf einem echten Rechner. Für Projekte im WSL-Dateisystem nimmt `oc.exe` an, dass die Distribution Windows-Laufwerke unter `/mnt` einbindet (Standard).
+- **Windows nativ** ist nur per Unit-Tests und CI (Windows-Runner) geprüft, noch nicht mit Docker Desktop auf einem echten Rechner. Für Projekte im WSL-Dateisystem nimmt `oc.exe` an, dass die Distribution Windows-Laufwerke unter `/mnt` einbindet (Standard).
 - Docker Desktop ist ab 250 Mitarbeitern oder 10 Mio. Umsatz lizenzpflichtig. Alternative: Docker Engine direkt in der WSL.
-- Der lokale Build nutzt den Legacy-Builder. Mit BuildKit (`docker buildx`, bei Docker Desktop Standard) werden nur die Stages der gewählten Variante gebaut.
+- **Ports zum Host** (`-p` in `OC_DOCKER_ARGS`) gehen nicht: Docker veröffentlicht auf internen Netzen keine Ports, und die Bridge hat absichtlich keine Host-IP. Ein Dev-Server, den man im Browser sehen will, läuft deshalb auf dem Host, siehe [Ideen](ideen.md).
