@@ -160,17 +160,44 @@ var (
 	procGetCurrentThreadId    = kernel32.NewProc("GetCurrentThreadId")
 )
 
-// ownConsole: oc is the only process in its console, i.e. Windows opened the
-// terminal window just for oc (double-click, Explorer context menu). Measured
-// at start, before docker joins the console.
+// ownConsole: oc was started by Explorer (double-click, context menu) and is
+// the only process in its console, i.e. Windows opened the terminal window
+// just for oc. Measured at start, before docker joins the console. The
+// parent check matters: WSL interop (oc.exe from a WSL shell) also gives oc
+// a console of its own.
 var ownConsole = func() bool {
 	if procGetConsoleProcessList.Find() != nil {
 		return false
 	}
 	var pids [4]uint32
 	n, _, _ := procGetConsoleProcessList.Call(uintptr(unsafe.Pointer(&pids[0])), uintptr(len(pids)))
-	return n == 1
+	return n == 1 && strings.EqualFold(parentExeName(), "explorer.exe")
 }()
+
+// parentExeName returns the file name of the parent process ("" if unknown).
+func parentExeName() string {
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return ""
+	}
+	defer syscall.CloseHandle(snap)
+	self := uint32(os.Getpid())
+	var e syscall.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	procs := map[uint32]syscall.ProcessEntry32{}
+	for err = syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
+		procs[e.ProcessID] = e
+	}
+	me, ok := procs[self]
+	if !ok {
+		return ""
+	}
+	parent, ok := procs[me.ParentProcessID]
+	if !ok {
+		return ""
+	}
+	return syscall.UTF16ToString(parent.ExeFile[:])
+}
 
 func ownConsoleWindow() bool { return ownConsole }
 
