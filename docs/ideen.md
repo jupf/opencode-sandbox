@@ -29,3 +29,10 @@ Heute gibt es im Fetcher **eine** Warteschlange (siehe [Freigabe auf dem Host](k
 - **Idee:** eine Warteschlange pro anfragender Sandbox (Schlüssel: Client-IP bzw. Session-Container). Jede Session bekommt ihren eigenen Dialog, mehrere Fenster gleichzeitig sind möglich, keine Session wartet auf eine andere.
 - **Optional:** die Frage an das `oc` der eigenen Session schicken statt an das neueste. Dazu meldet sich jede Bridge mit ihrem Containernamen an. `oc approvals` bliebe der Fallback für alle.
 - **Aufwand:** überschaubar, im Fetcher ein Lock pro Client statt eines globalen, im Host-Teil parallele Dialoge statt einer seriellen Abarbeitung.
+
+## Windows: Signatur und schöneres Kontextmenü
+
+- **Code-Signatur:** `oc-windows-*.exe` in der CI mit dem Firmenzertifikat signieren (`signtool` bzw. `osslsigncode`). Das nimmt die SmartScreen-Warnung beim Download und senkt das Risiko, dass AV/EDR oder AppLocker/WDAC das unbekannte Programm blockieren.
+- **Icon und Versionsinfo** im Binary (eine `.syso`-Ressource), damit Kontextmenü und Taskleiste ein eigenes Symbol zeigen.
+- **Windows 11 Kurzmenü:** Ganz oben im neuen Kontextmenü erscheinen nur Einträge von Apps mit Paket-Identität (signiertes MSIX mit `IExplorerCommand`). Erst sinnvoll, wenn es ohnehin signiert wird.
+- **Dialog-Position merken** wie unter WSL mit xdotool: ginge mit einem eigenen Fenster statt `MessageBoxW`, ist aber deutlich mehr Code.

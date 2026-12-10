@@ -5,7 +5,7 @@
 Status: Prototyp. Getestet unter Linux mit Docker 29, siehe [Was getestet ist](docs/entwicklung.md#was-getestet-ist-docker-29-linux).
 
 ```
-WSL2 / Linux
+WSL2 / Linux / Windows (Docker Desktop)
  └─ oc  (Wrapper, Go-Binary)
      └─ docker run opencode-sandbox:<variante>          Netz: oc-internal (internal, keine Route raus)
           ├─ <projekt>        ← nur $PWD, read-write (gleicher Pfad wie auf dem Host)
@@ -20,7 +20,7 @@ WSL2 / Linux
 
 ## Schnellstart
 
-Voraussetzungen unter Linux bzw. WSL: Docker und `sudo apt install curl zenity xdotool` (Details in [Getting Started](docs/getting-started.md#installation)).
+Voraussetzungen unter Linux bzw. WSL: Docker und `sudo apt install curl zenity xdotool` (Details in [Getting Started](docs/getting-started.md#installation)). Unter **Windows** geht es auch ohne WSL-Distribution mit Docker Desktop: `oc-windows-amd64.exe` herunterladen und doppelklicken, siehe [Windows](docs/getting-started.md#windows-docker-desktop).
 
 ```bash
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
@@ -42,10 +42,10 @@ Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, si
 
 | Dokument | Inhalt |
 |---|---|
-| [Getting Started](docs/getting-started.md) | Voraussetzungen, Installation, Konfiguration, Befehle, Image-Varianten |
+| [Getting Started](docs/getting-started.md) | Voraussetzungen, Installation (Linux/WSL und Windows), Konfiguration, Befehle, Image-Varianten |
 | [Konzept](docs/konzept.md) | Netzwerk und Proxy, Recherche mit Freigabe auf dem Host, Managed Config und Policies, bekannte Grenzen |
 | [Entwicklung](docs/entwicklung.md) | Repo-Checkout und eigene Builds, Veröffentlichen per CI, der Go-Wrapper, was getestet ist, Repo-Struktur |
-| [Ideen](docs/ideen.md) | `oc update`, Freigabe-Warteschlange pro Session |
+| [Ideen](docs/ideen.md) | `oc update`, Freigabe-Warteschlange pro Session, Signatur für Windows |
 
 ## Lizenz
 

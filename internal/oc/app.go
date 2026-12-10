@@ -1,12 +1,12 @@
 package oc
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -65,6 +65,17 @@ func (a *App) Main(args []string) error {
 	if len(args) > 1 {
 		rest = args[1:]
 	}
+	if cmd == "" && startedByDoubleClick() {
+		// oc.exe double-clicked in Explorer (e.g. right after the download):
+		// install instead of starting a sandbox in the Downloads folder, and
+		// keep the window open so the result can be read
+		err := a.Setup()
+		if err == nil {
+			fmt.Fprint(a.Stderr, "\nPress Enter to close this window.")
+			_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+		}
+		return a.pauseOnError(err)
+	}
 	switch cmd {
 	case "help", "-h", "--help":
 		a.usage()
@@ -74,6 +85,12 @@ func (a *App) Main(args []string) error {
 		return nil
 	case "shell":
 		return a.Run(true, rest)
+	case "open":
+		return a.Open(rest)
+	case "setup":
+		return a.Setup()
+	case "uninstall":
+		return a.Uninstall()
 	case "allow":
 		return a.Allow(rest)
 	case "disallow":
@@ -131,7 +148,7 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 	home, _ := os.UserHomeDir()
-	warning, err := CheckWorkdir(cwd, home)
+	warning, err := checkWorkdir(cwd, home)
 	if err != nil {
 		return err
 	}
@@ -214,6 +231,31 @@ func (a *App) Run(shell bool, args []string) error {
 		return ExitCode(code)
 	}
 	return nil
+}
+
+// Open runs OpenCode in dir (the Explorer context menu calls
+// `oc open "<folder>"`). Errors stay on screen until Enter, because the
+// terminal window closes when oc exits.
+func (a *App) Open(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: oc open <directory> [opencode args]")
+	}
+	if err := os.Chdir(args[0]); err != nil {
+		return a.pauseOnError(err)
+	}
+	return a.pauseOnError(a.Run(false, args[1:]))
+}
+
+// pauseOnError shows err and waits for Enter where oc runs in its own
+// terminal window (Windows: started from Explorer). Elsewhere it returns err.
+func (a *App) pauseOnError(err error) error {
+	var code ExitCode
+	if err == nil || errors.As(err, &code) || !ownConsoleWindow() {
+		return err
+	}
+	fmt.Fprintf(a.Stderr, "oc: %v\n\nPress Enter to close this window.", err)
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	return ExitCode(1)
 }
 
 func envDefault(key, def string) string {
@@ -664,15 +706,7 @@ func (a *App) doctorApprovals(d *Docker) {
 	} else {
 		line("fetch of allowlisted hosts:", "dialog like any other host")
 	}
-	if ask, why := DialogAsk(a.dialogState()); ask != nil {
-		if _, err := exec.LookPath("xdotool"); err == nil && os.Getenv("DISPLAY") != "" && a.S.DialogPosition {
-			line("fetch approval dialog:", "zenity (X11, reopens at its last position)")
-		} else {
-			line("fetch approval dialog:", "zenity (Wayland; xdotool + OC_DIALOG_POSITION=1 keep its position)")
-		}
-	} else {
-		line("fetch approval dialog:", "none ("+why+") – use 'oc approvals'")
-	}
+	line("fetch approval dialog:", DialogInfo(a.dialogState()))
 }
 
 func (a *App) usage() {
@@ -681,6 +715,7 @@ func (a *App) usage() {
   oc [opencode args]        run OpenCode in the current directory
   oc run "prompt"           any opencode subcommand works the same way
   oc shell                  bash in the same sandbox (debugging)
+  oc open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
 
   oc allow <host>...        allow egress to a host (.domain = incl. subdomains)
   oc disallow <host>...     remove a host from your personal allowlist
@@ -696,8 +731,8 @@ func (a *App) usage() {
   oc up | down | status     manage proxy + fetcher containers
   oc doctor                 check sandbox network isolation
   oc version                version of this wrapper
-
+%s
 Variants: %s (default: %s; per project via .opencode/sandbox
 containing "variant=java", or OC_VARIANT=... oc)
-`, Version, a.S.ConfigDir, strings.Join(Variants, " "), a.S.DefaultVariant)
+`, Version, a.S.ConfigDir, setupUsage, strings.Join(Variants, " "), a.S.DefaultVariant)
 }

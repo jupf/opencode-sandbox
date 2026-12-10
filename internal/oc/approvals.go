@@ -274,11 +274,7 @@ func isYes(s string) bool {
 func ZenityArgs(req ApprovalRequest) []string {
 	// the title is the request type: GTK shows it large and bold in the
 	// header bar, and it names the window in the taskbar
-	title := "Read a web page?"
-	if req.IsSearch() {
-		title = "Search the web?"
-	}
-	return []string{"--question", "--title", title,
+	return []string{"--question", "--title", dialogTitle(req),
 		"--text", dialogText(req), "--ok-label", "Allow", "--cancel-label", "Deny",
 		"--default-cancel", "--width", "720"}
 }
@@ -293,30 +289,78 @@ func Describe(req ApprovalRequest) string {
 		"  Project:  %s\n  Host:     %s\n  URL:      %s", req.Project, req.Host, req.URL)
 }
 
+// dialogTitle is the request type, used as the window title.
+func dialogTitle(req ApprovalRequest) string {
+	if req.IsSearch() {
+		return "Search the web?"
+	}
+	return "Read a web page?"
+}
+
+type dialogField struct{ label, value string }
+
+// dialogFields: the tool name and the labelled values of a request.
+func dialogFields(req ApprovalRequest) (string, []dialogField) {
+	if req.IsSearch() {
+		return "research_search", []dialogField{{"Project", req.Project}, {"Search", req.Query}, {"Sent to", req.Host}}
+	}
+	return "research_fetch", []dialogField{{"Project", req.Project}, {"Host", req.Host}, {"URL", req.URL}}
+}
+
 // dialogText lays the question out for a GUI dialog: every value on its own
 // lines below its label, long unbroken values (URLs, paths) hard-wrapped –
 // GTK only wraps at spaces and would otherwise widen the window to the
 // length of the URL.
-// The request type is the window title (see ZenityArgs). Values come from the sandbox and are always escaped (pangoEscape): they can
-// never add markup of their own.
+// The request type is the window title (see ZenityArgs). Values come from the
+// sandbox and are always escaped (pangoEscape): they can never add markup of
+// their own.
 func dialogText(req ApprovalRequest) string {
-	type field struct{ label, value string }
-	tool := "research_fetch"
-	fields := []field{{"Project", req.Project}, {"Host", req.Host}, {"URL", req.URL}}
-	if req.IsSearch() {
-		tool = "research_search"
-		fields = []field{{"Project", req.Project}, {"Search", req.Query}, {"Sent to", req.Host}}
-	}
+	tool, fields := dialogFields(req)
 	var b strings.Builder
 	b.WriteString(`<span size="small">Requested by the agent via ` + tool + " (oc sandbox).</span>\n")
 	for _, f := range fields {
 		b.WriteString("\n<b>" + f.label + ":</b>\n")
-		for _, l := range hardWrap(f.value, dialogWrap) {
+		for _, l := range hardWrap(stripInvisible(f.value), dialogWrap) {
 			b.WriteString("    " + pangoEscape(l) + "\n")
 		}
 	}
 	b.WriteString("\nAllow this one request? The agent waits until you answer.")
 	return b.String()
+}
+
+// PlainDialogText is dialogText without markup, for dialogs that show plain
+// text (the Windows message box with its Yes/No buttons).
+func PlainDialogText(req ApprovalRequest) string {
+	tool, fields := dialogFields(req)
+	var b strings.Builder
+	b.WriteString(strings.ToUpper(dialogTitle(req)) + "\n")
+	b.WriteString("Requested by the agent via " + tool + " (oc sandbox).\n")
+	for _, f := range fields {
+		b.WriteString("\n" + f.label + ":\n")
+		for _, l := range hardWrap(stripInvisible(f.value), dialogWrap) {
+			b.WriteString("    " + l + "\n")
+		}
+	}
+	b.WriteString("\nAllow this one request? The agent waits until you answer.\n\nYes = allow, No = deny")
+	return b.String()
+}
+
+// stripInvisible removes control characters and Unicode direction overrides
+// from sandbox values: a URL must not be able to hide or reorder parts of
+// itself in the dialog (e.g. U+202E RIGHT-TO-LEFT OVERRIDE).
+func stripInvisible(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n':
+			return ' '
+		case r < 0x20 || (r >= 0x7f && r < 0xa0):
+			return -1
+		case r == 0x061c || r == 0x200b || r == 0x200e || r == 0x200f || r == 0xfeff,
+			r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // pangoEscape makes text safe inside Pango markup.
