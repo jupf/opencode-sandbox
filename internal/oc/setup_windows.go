@@ -102,7 +102,7 @@ func (a *App) Uninstall() error {
 		a.info("removed %s from your PATH", dir)
 	}
 	a.info("left to delete by hand: %s (oc.exe), config %s, data %s", dir, a.S.ConfigDir, a.S.DataDir)
-	a.info("containers, images and the sandbox home stay in Docker: 'oc down', then remove the images and the volume %s in Docker Desktop (or: docker volume rm %s)", HomeVolume, HomeVolume)
+	a.info("containers, images and the project homes stay in Docker: 'oc homes' lists them, 'oc homes rm <name>' removes one; 'oc down', then remove the images in Docker Desktop")
 	return nil
 }
 

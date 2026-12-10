@@ -4,6 +4,9 @@ package oc
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"syscall"
@@ -22,6 +25,13 @@ var (
 	procEnumThreadWindows = user32.NewProc("EnumThreadWindows")
 	procPostMessageW      = user32.NewProc("PostMessageW")
 	procSetDpiAwareness   = user32.NewProc("SetProcessDpiAwarenessContext")
+	procSetWindowsHookExW = user32.NewProc("SetWindowsHookExW")
+	procUnhookWindowsHook = user32.NewProc("UnhookWindowsHookEx")
+	procCallNextHookEx    = user32.NewProc("CallNextHookEx")
+	procGetWindowRect     = user32.NewProc("GetWindowRect")
+	procSetWindowPos      = user32.NewProc("SetWindowPos")
+	procGetClassNameW     = user32.NewProc("GetClassNameW")
+	procMonitorFromPoint  = user32.NewProc("MonitorFromPoint")
 )
 
 const (
@@ -33,6 +43,13 @@ const (
 	idYes           = 6
 	idNo            = 7
 	wmCommand       = 0x0111
+
+	whCBT          = 5
+	hcbtActivate   = 5
+	hcbtDestroyWnd = 4
+	swpNoSize      = 0x0001
+	swpNoZOrder    = 0x0004
+	swpNoActivate  = 0x0010
 )
 
 var (
@@ -45,9 +62,79 @@ var (
 	})
 )
 
-// DialogAsk returns an AskFunc that shows a Windows message box. stateDir is
-// not used: Windows centres the box on the screen.
-func DialogAsk(string) (AskFunc, string) {
+// Keeping the position: Windows centres a message box on the screen. A CBT
+// hook on the box's thread moves it to where the user last left it when it
+// is first activated, and remembers its position when it is destroyed.
+var (
+	posMu   sync.Mutex
+	posFile string               // "" = position mode off
+	moved   = map[uintptr]bool{} // boxes already placed (activation repeats)
+	cbtHook = syscall.NewCallback(func(code, wparam, lparam uintptr) uintptr {
+		switch int32(code) {
+		case hcbtActivate:
+			placeBox(wparam)
+		case hcbtDestroyWnd:
+			rememberBox(wparam)
+		}
+		r, _, _ := procCallNextHookEx.Call(0, code, wparam, lparam)
+		return r
+	})
+)
+
+type rect struct{ left, top, right, bottom int32 }
+
+// isMessageBox: the dialog window itself (class #32770), not its buttons.
+func isMessageBox(hwnd uintptr) bool {
+	var buf [16]uint16
+	n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	return n > 0 && syscall.UTF16ToString(buf[:n]) == "#32770"
+}
+
+func placeBox(hwnd uintptr) {
+	posMu.Lock()
+	defer posMu.Unlock()
+	if posFile == "" || moved[hwnd] || !isMessageBox(hwnd) {
+		return
+	}
+	moved[hwnd] = true
+	data, err := os.ReadFile(posFile)
+	if err != nil {
+		return
+	}
+	var x, y int32
+	if _, err := fmt.Sscanf(string(data), "%d %d", &x, &y); err != nil || !onMonitor(x+40, y+20) {
+		return // a monitor that is gone: leave the box centred
+	}
+	_, _, _ = procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+}
+
+func rememberBox(hwnd uintptr) {
+	posMu.Lock()
+	defer posMu.Unlock()
+	if !moved[hwnd] {
+		return
+	}
+	delete(moved, hwnd)
+	var r rect
+	if ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r))); ok == 0 || posFile == "" {
+		return
+	}
+	_ = os.WriteFile(posFile, []byte(fmt.Sprintf("%d %d\n", r.left, r.top)), 0o600)
+}
+
+// onMonitor: the point is on a connected monitor (MonitorFromPoint takes a
+// POINT by value: x in the low, y in the high 32 bits on 64-bit Windows).
+func onMonitor(x, y int32) bool {
+	if unsafe.Sizeof(uintptr(0)) != 8 {
+		return false
+	}
+	m, _, _ := procMonitorFromPoint.Call(uintptr(uint32(x))|uintptr(uint32(y))<<32, 0) // MONITOR_DEFAULTTONULL
+	return m != 0
+}
+
+// DialogAsk returns an AskFunc that shows a Windows message box. With
+// stateDir set, the box reopens where it was last closed.
+func DialogAsk(stateDir string) (AskFunc, string) {
 	if err := procMessageBoxW.Find(); err != nil {
 		return nil, "no Windows desktop (" + err.Error() + ")"
 	}
@@ -57,6 +144,12 @@ func DialogAsk(string) (AskFunc, string) {
 			_, _, _ = procSetDpiAwareness.Call(^uintptr(3)) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 		}
 	})
+	posMu.Lock()
+	posFile = ""
+	if stateDir != "" {
+		posFile = filepath.Join(stateDir, "dialog-position")
+	}
+	posMu.Unlock()
 	return func(ctx context.Context, req ApprovalRequest) bool {
 		// stripInvisible removed all control characters, so no NUL either
 		title, err1 := syscall.UTF16PtrFromString(dialogTitle(req))
@@ -71,6 +164,11 @@ func DialogAsk(string) (AskFunc, string) {
 			runtime.LockOSThread()
 			id, _, _ := procGetCurrentThreadId.Call()
 			tid <- id
+			if procSetWindowsHookExW.Find() == nil {
+				if hook, _, _ := procSetWindowsHookExW.Call(whCBT, cbtHook, 0, id); hook != 0 {
+					defer procUnhookWindowsHook.Call(hook)
+				}
+			}
 			r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)),
 				mbYesNo|mbIconQuestion|mbDefButton2|mbSetForeground|mbTopmost)
 			answer <- r == idYes
@@ -97,9 +195,12 @@ func DialogAsk(string) (AskFunc, string) {
 }
 
 // DialogInfo describes the approval dialog for `oc doctor`.
-func DialogInfo(string) string {
-	if _, why := DialogAsk(""); why != "" {
+func DialogInfo(stateDir string) string {
+	if _, why := DialogAsk(stateDir); why != "" {
 		return "none (" + why + ") – use 'oc approvals'"
 	}
-	return "Windows message box (shown by oc.exe itself)"
+	if stateDir == "" {
+		return "Windows message box (shown by oc.exe itself, centred)"
+	}
+	return "Windows message box (shown by oc.exe itself, reopens at its last position)"
 }

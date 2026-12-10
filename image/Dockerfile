@@ -26,23 +26,39 @@ FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-src
 
 # --- download + verify the OpenCode binary ----------------------------------
 FROM debian:${DEBIAN_VERSION}-slim AS opencode-dl
+# Downloads are checked against hashes pinned HERE, not against a checksum
+# file from the same server as the download (that only catches broken
+# downloads, not a replaced release). Changing a version means changing its
+# hashes: sha256sum of the files from the release page.
 ARG OPENCODE_VERSION=2.5.0
+ARG OPENCODE_SHA256_AMD64=2f98ccdfaeb230b02cefc2088cf550bd35bc4e25118d1e4def4da953acd3e128
+ARG OPENCODE_SHA256_ARM64=23ca0076a63c187405eb16a659cb4de319200b16d022915baa84fda5f759836c
+ARG SQLCMD_VERSION=1.11.0
+ARG SQLCMD_SHA256_AMD64=2e41111d2e00782d50b9f8887bf603890af1e85e308708703e4ce27dc3c410e7
+ARG SQLCMD_SHA256_ARM64=9e8540e7d8e6d9941a73846b7cf9bbbe20d20b2abb9b0f0fa43fdc35ea9f157f
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl bzip2 \
     && rm -rf /var/lib/apt/lists/*
 RUN set -eu; \
-    case "${TARGETARCH:-amd64}" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) echo "unsupported arch ${TARGETARCH}"; exit 1 ;; esac; \
-    base="https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}"; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) arch=x64;   sum="${OPENCODE_SHA256_AMD64}" ;; \
+      arm64) arch=arm64; sum="${OPENCODE_SHA256_ARM64}" ;; \
+      *) echo "unsupported arch ${TARGETARCH}"; exit 1 ;; esac; \
     file="opencode-linux-${arch}.tar.gz"; \
     cd /tmp; \
-    curl -fsSLO "${base}/${file}"; \
-    curl -fsSLO "${base}/SHA256SUMS"; \
-    grep " ${file}\$" SHA256SUMS | sha256sum -c -; \
+    curl -fsSLO "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/${file}"; \
+    echo "${sum}  ${file}" | sha256sum -c -; \
     mkdir -p /out && tar -xzf "${file}" -C /out && chmod 0755 /out/opencode
 RUN set -eu; \
-    case "${TARGETARCH:-amd64}" in amd64) a=amd64 ;; arm64) a=arm64 ;; esac; \
-    curl -fsSL "https://github.com/microsoft/go-sqlcmd/releases/download/v1.11.0/sqlcmd-linux-${a}.tar.bz2" \
-      | tar -xj -C /out sqlcmd
+    case "${TARGETARCH:-amd64}" in \
+      amd64) a=amd64; sum="${SQLCMD_SHA256_AMD64}" ;; \
+      arm64) a=arm64; sum="${SQLCMD_SHA256_ARM64}" ;; \
+      *) echo "unsupported arch ${TARGETARCH}"; exit 1 ;; esac; \
+    file="sqlcmd-linux-${a}.tar.bz2"; \
+    cd /tmp; \
+    curl -fsSLO "https://github.com/microsoft/go-sqlcmd/releases/download/v${SQLCMD_VERSION}/${file}"; \
+    echo "${sum}  ${file}" | sha256sum -c -; \
+    tar -xjf "${file}" -C /out sqlcmd
 
 # --- base --------------------------------------------------------------------
 FROM debian:${DEBIAN_VERSION}-slim AS base
@@ -116,8 +132,8 @@ ENV HOME=/home/dev \
 # The sandbox user: uid/gid 1000 "dev" (Windows / Docker Desktop always runs
 # the session as 1000:1000; on Linux oc uses the host uid, which has a name
 # here only if it is 1000).
-# HOME is replaced at runtime: a bind mount on Linux, the docker volume
-# opencode-sandbox-home on Windows. A new volume is filled from here, so the
+# HOME is replaced at runtime, one per project: a directory on Linux, the volume
+# oc-home-<project> on Windows. A new volume is filled from here, so the
 # dirs the sandbox user writes to exist and belong to dev (the opencode.jsonc
 # mount below .config/opencode would otherwise create it owned by root).
 RUN groupadd --gid 1000 dev \

@@ -55,8 +55,7 @@
       // and research_search (Tavily; the API key is only in the fetcher). Every
       // request is approved by the human ON THE HOST (dialog or `oc approvals`)
       // – enforced in the fetcher, so calling http://oc-fetch:8000/mcp directly
-      // from the shell does not get around it. Fetches of hosts on the proxy
-      // allowlist pass without a dialog (OC_FETCH_TRUST_ALLOWLIST=0 to ask).
+      // from the shell does not get around it.
       "research": {
         "type": "remote",
         "url": "http://oc-fetch:8000/mcp",

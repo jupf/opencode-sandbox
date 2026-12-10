@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/netip"
 	"os"
 	"os/exec"
 	"strconv"
@@ -24,8 +23,13 @@ import (
 //
 //	fetcher -> host: {"id": 1, "kind": "fetch", "url": "https://...", "host": "docs.example.com", "client": "172.18.0.5"}
 //	fetcher -> host: {"id": 2, "kind": "search", "query": "...", "host": "api.tavily.com", "client": "172.18.0.5"}
-//	host -> fetcher: {"id": 1, "allow": true}            ("auto": true = allowed without asking)
+//	host -> fetcher: {"id": 1, "allow": true}
 //	fetcher -> host: {"id": 1, "cancel": true}   (nobody waits any more: close the dialog)
+//
+// The fetcher asks one question at a time. It stays with one session for up
+// to a few questions in a row before it switches to the next session with
+// waiting requests (see Approvals in fetch/server.py); "waiting_same" and
+// "waiting_other" count the requests still waiting behind this one.
 //
 // Like OpenCode's own permission prompts, a question stays open until it is
 // answered; the time limit (and the NO_ANSWER result for the agent) is in the
@@ -40,6 +44,9 @@ type ApprovalRequest struct {
 	Host   string `json:"host"`
 	Client string `json:"client"` // IP of the calling sandbox
 	Cancel bool   `json:"cancel"`
+	// requests still waiting after this one: from the same session, from others
+	WaitingSame  int `json:"waiting_same"`
+	WaitingOther int `json:"waiting_other"`
 	// Project is filled in on the host from Client (see ProjectForIP).
 	Project string `json:"-"`
 }
@@ -50,7 +57,6 @@ func (r ApprovalRequest) IsSearch() bool { return r.Kind == "search" }
 type approvalAnswer struct {
 	ID    int  `json:"id"`
 	Allow bool `json:"allow"`
-	Auto  bool `json:"auto,omitempty"`
 }
 
 // AskFunc asks the human; anything but an explicit yes is a no. It must
@@ -59,8 +65,7 @@ type AskFunc func(ctx context.Context, req ApprovalRequest) bool
 
 // ServeApprovals answers requests read from r on w until r ends. Questions
 // are asked one after another; a cancel message withdraws the open one.
-// auto (may be nil) allows a request without asking.
-func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc, auto func(ApprovalRequest) bool) error {
+func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	queue := make(chan ApprovalRequest, 64)
@@ -75,14 +80,6 @@ func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc, 
 			if withdrawn[req.ID] {
 				delete(withdrawn, req.ID)
 				mu.Unlock()
-				continue
-			}
-			if auto != nil && auto(req) {
-				mu.Unlock()
-				if err := enc.Encode(approvalAnswer{ID: req.ID, Allow: true, Auto: true}); err != nil {
-					done <- err
-					return
-				}
 				continue
 			}
 			actx, cancel := context.WithCancel(ctx)
@@ -142,14 +139,10 @@ func (a *App) approvalBridge(ctx context.Context, d *Docker, ask AskFunc, logf f
 		req.Project = ProjectForIP(d, req.Client)
 		return inner(ctx, req)
 	}
-	var auto func(ApprovalRequest) bool
-	if a.S != nil && a.S.FetchTrustAllowlist {
-		auto = func(req ApprovalRequest) bool { return !req.IsSearch() && a.proxyAllows(d, req.Host) }
-	}
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := bridgeOnce(ctx, d, ask, auto)
+		err := bridgeOnce(ctx, d, ask)
 		if ctx.Err() != nil {
 			return
 		}
@@ -170,7 +163,7 @@ func (a *App) approvalBridge(ctx context.Context, d *Docker, ask AskFunc, logf f
 	}
 }
 
-func bridgeOnce(ctx context.Context, d *Docker, ask AskFunc, auto func(ApprovalRequest) bool) error {
+func bridgeOnce(ctx context.Context, d *Docker, ask AskFunc) error {
 	cmd := exec.CommandContext(ctx, d.Path, "exec", "-i", FetchName, "python", "-I", "/app/approve_bridge.py")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -185,7 +178,7 @@ func bridgeOnce(ctx context.Context, d *Docker, ask AskFunc, auto func(ApprovalR
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	serr := ServeApprovals(ctx, stdout, stdin, ask, auto)
+	serr := ServeApprovals(ctx, stdout, stdin, ask)
 	_ = stdin.Close()
 	werr := cmd.Wait()
 	if msg := strings.TrimSpace(stderr.String()); msg != "" {
@@ -268,63 +261,124 @@ func isYes(s string) bool {
 }
 
 // ZenityArgs builds the zenity command line for one request. The text uses
-// Pango markup for the headline; every value from the sandbox is escaped
-// (see dialogText). No timeout: the question stays until answered or
-// withdrawn by the fetcher.
+// Pango markup; every value from the sandbox is escaped (see dialogText). No
+// timeout: the question stays until answered or withdrawn by the fetcher.
 func ZenityArgs(req ApprovalRequest) []string {
-	// the title is the request type: GTK shows it large and bold in the
-	// header bar, and it names the window in the taskbar
+	// the title names project and request type: it is what the taskbar shows
 	return []string{"--question", "--title", dialogTitle(req),
 		"--text", dialogText(req), "--ok-label", "Allow", "--cancel-label", "Deny",
 		"--default-cancel", "--width", "720"}
 }
 
-// Describe is the question shown in the terminal (`oc approvals`).
-func Describe(req ApprovalRequest) string {
-	if req.IsSearch() {
-		return fmt.Sprintf("SEARCH THE WEB (research_search)\n"+
-			"  Project:  %s\n  Search:   %s\n  Sent to:  %s", req.Project, req.Query, req.Host)
+// ProjectName is the last element of a project path (Linux or Windows).
+func ProjectName(project string) string {
+	p := strings.TrimRight(project, `/\`)
+	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
+		p = p[i+1:]
 	}
-	return fmt.Sprintf("READ A WEB PAGE (research_fetch)\n"+
-		"  Project:  %s\n  Host:     %s\n  URL:      %s", req.Project, req.Host, req.URL)
+	if p == "" {
+		return project
+	}
+	return p
 }
 
-// dialogTitle is the request type, used as the window title.
-func dialogTitle(req ApprovalRequest) string {
+// kindLabel: what the agent wants, in a few words.
+func kindLabel(req ApprovalRequest) string {
 	if req.IsSearch() {
-		return "Search the web?"
+		return "Search the web"
 	}
-	return "Read a web page?"
+	return "Read a web page"
+}
+
+// Describe is the question shown in the terminal (`oc approvals`).
+func Describe(req ApprovalRequest) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s  ·  %s\n", strings.ToUpper(kindLabel(req)), stripInvisible(ProjectName(req.Project)))
+	_, fields := dialogFields(req)
+	for _, f := range fields {
+		fmt.Fprintf(&b, "  %-9s %s\n", f.label+":", stripInvisible(f.value))
+	}
+	if w := waitingText(req); w != "" {
+		b.WriteString("  (" + w + ")\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// dialogTitle: request type and project, e.g. "Read a web page? · my-app".
+func dialogTitle(req ApprovalRequest) string {
+	title := kindLabel(req) + "?"
+	if name := stripInvisible(ProjectName(req.Project)); name != "" {
+		title += " · " + name
+	}
+	return title
 }
 
 type dialogField struct{ label, value string }
 
-// dialogFields: the tool name and the labelled values of a request.
+// dialogFields: the tool name and the labelled values of a request, the
+// most important first.
 func dialogFields(req ApprovalRequest) (string, []dialogField) {
 	if req.IsSearch() {
-		return "research_search", []dialogField{{"Project", req.Project}, {"Search", req.Query}, {"Sent to", req.Host}}
+		return "research_search", []dialogField{{"Search", req.Query}, {"Sent to", req.Host}, {"Project", req.Project}}
 	}
-	return "research_fetch", []dialogField{{"Project", req.Project}, {"Host", req.Host}, {"URL", req.URL}}
+	return "research_fetch", []dialogField{{"Host", req.Host}, {"URL", req.URL}, {"Project", req.Project}}
 }
 
-// dialogText lays the question out for a GUI dialog: every value on its own
-// lines below its label, long unbroken values (URLs, paths) hard-wrapped –
-// GTK only wraps at spaces and would otherwise widen the window to the
-// length of the URL.
-// The request type is the window title (see ZenityArgs). Values come from the
-// sandbox and are always escaped (pangoEscape): they can never add markup of
-// their own.
+// waitingText tells how many requests wait behind this one.
+func waitingText(req ApprovalRequest) string {
+	var parts []string
+	if req.WaitingSame > 0 {
+		parts = append(parts, fmt.Sprintf("%d more from this project", req.WaitingSame))
+	}
+	if req.WaitingOther > 0 {
+		parts = append(parts, fmt.Sprintf("%d from other projects", req.WaitingOther))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ") + " waiting"
+}
+
+// Colours of the headline: fetch and search look different at a glance.
+const (
+	colorFetch  = "#1c71d8"
+	colorSearch = "#9141ac"
+	colorMuted  = "#77767b"
+)
+
+// dialogText lays the question out for a GUI dialog: a coloured headline
+// with the request type, the project name in large type below it, then the
+// values (host and search term large, URL and project path normal), long
+// unbroken values (URLs, paths) hard-wrapped – GTK only wraps at spaces and
+// would otherwise widen the window to the length of the URL.
+// Values come from the sandbox and are always escaped (pangoEscape): they
+// can never add markup of their own.
 func dialogText(req ApprovalRequest) string {
 	tool, fields := dialogFields(req)
+	color := colorFetch
+	if req.IsSearch() {
+		color = colorSearch
+	}
 	var b strings.Builder
-	b.WriteString(`<span size="small">Requested by the agent via ` + tool + " (oc sandbox).</span>\n")
-	for _, f := range fields {
+	b.WriteString(`<span size="x-large" weight="bold" foreground="` + color + `">` +
+		pangoEscape(strings.ToUpper(kindLabel(req))) + "</span>\n")
+	b.WriteString(`<span size="large">from <b>` + pangoEscape(stripInvisible(ProjectName(req.Project))) + "</b></span>\n")
+	for i, f := range fields {
 		b.WriteString("\n<b>" + f.label + ":</b>\n")
-		for _, l := range hardWrap(stripInvisible(f.value), dialogWrap) {
-			b.WriteString("    " + pangoEscape(l) + "\n")
+		lines := hardWrap(stripInvisible(f.value), dialogWrap)
+		for _, l := range lines {
+			if i == 0 { // host / search term: large
+				b.WriteString(`    <span size="large">` + pangoEscape(l) + "</span>\n")
+			} else {
+				b.WriteString("    " + pangoEscape(l) + "\n")
+			}
 		}
 	}
-	b.WriteString("\nAllow this one request? The agent waits until you answer.")
+	if w := waitingText(req); w != "" {
+		b.WriteString("\n<i>" + pangoEscape(w) + "</i>\n")
+	}
+	b.WriteString(`\n<span size="small" foreground="` + colorMuted + `">Requested by the agent via ` + tool +
+		" (oc sandbox). It waits until you answer.</span>")
 	return b.String()
 }
 
@@ -333,15 +387,18 @@ func dialogText(req ApprovalRequest) string {
 func PlainDialogText(req ApprovalRequest) string {
 	tool, fields := dialogFields(req)
 	var b strings.Builder
-	b.WriteString(strings.ToUpper(dialogTitle(req)) + "\n")
-	b.WriteString("Requested by the agent via " + tool + " (oc sandbox).\n")
+	b.WriteString(strings.ToUpper(kindLabel(req)) + "?\n")
+	b.WriteString("from " + stripInvisible(ProjectName(req.Project)) + "\n")
 	for _, f := range fields {
 		b.WriteString("\n" + f.label + ":\n")
 		for _, l := range hardWrap(stripInvisible(f.value), dialogWrap) {
 			b.WriteString("    " + l + "\n")
 		}
 	}
-	b.WriteString("\nAllow this one request? The agent waits until you answer.\n\nYes = allow, No = deny")
+	if w := waitingText(req); w != "" {
+		b.WriteString("\n(" + w + ")\n")
+	}
+	b.WriteString("\nRequested by the agent via " + tool + " (oc sandbox). It waits until you answer.\n\nYes = allow, No = deny")
 	return b.String()
 }
 
@@ -418,19 +475,22 @@ type ExitCode int
 
 func (e ExitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
 
-// ProjectForIP names the project of the sandbox with this IP on the internal
+// ProjectForIP names the project of the sandbox with this IP on its session
 // network: the session container's project label, else its name.
 func ProjectForIP(d *Docker, ip string) string {
 	if ip == "" {
 		return "unknown"
 	}
-	out, err := d.Output(false, "network", "inspect", NetInternal, "-f",
-		`{{range .Containers}}{{.Name}} {{.IPv4Address}} {{.IPv6Address}}{{"\n"}}{{end}}`)
-	if err != nil {
-		return "unknown (" + ip + ")"
+	var out strings.Builder
+	for net := range sessionNets(d) {
+		o, err := d.Output(false, "network", "inspect", net, "-f",
+			`{{range .Containers}}{{.Name}} {{.IPv4Address}} {{.IPv6Address}}{{"\n"}}{{end}}`)
+		if err == nil {
+			out.WriteString(o)
+		}
 	}
-	name := ContainerForIP(out, ip)
-	if name == "" {
+	name := ContainerForIP(out.String(), ip)
+	if name == "" || name == ProxyName || name == FetchName {
 		return "unknown (" + ip + ")"
 	}
 	label, err := d.Output(false, "inspect", "-f", `{{index .Config.Labels "`+ProjectLabel+`"}}`, name)
@@ -452,59 +512,6 @@ func ContainerForIP(out, ip string) string {
 		}
 	}
 	return ""
-}
-
-// proxyAllows reports whether host is on the proxy's effective allowlist
-// (cached for 30 s). The sandbox reaches those hosts with curl anyway, so a
-// dialog for them adds clicks, not safety (OC_FETCH_TRUST_ALLOWLIST=0 turns
-// this off).
-func (a *App) proxyAllows(d *Docker, host string) bool {
-	a.allowMu.Lock()
-	defer a.allowMu.Unlock()
-	if time.Since(a.allowAt) > 30*time.Second {
-		a.allowDomains, a.allowIPs = nil, nil
-		out, err := d.Output(false, "exec", ProxyName, "sh", "-c",
-			"cat /run/squid/allow-domains.txt; echo --; cat /run/squid/allow-ips.txt")
-		if err != nil {
-			return false // proxy not reachable: ask the human
-		}
-		domains, ips, _ := strings.Cut(out, "--")
-		a.allowDomains, a.allowIPs = strings.Fields(domains), strings.Fields(ips)
-		a.allowAt = time.Now()
-	}
-	return AllowlistMatch(host, a.allowDomains, a.allowIPs)
-}
-
-// AllowlistMatch applies Squid's rules: "example.com" matches only that
-// host, ".example.com" the domain and all subdomains; IP literals match IP
-// and CIDR entries.
-func AllowlistMatch(host string, domains, ips []string) bool {
-	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
-	if host == "" {
-		return false
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		for _, e := range ips {
-			if p, err := netip.ParsePrefix(e); err == nil && p.Contains(ip) {
-				return true
-			}
-			if a, err := netip.ParseAddr(e); err == nil && a == ip {
-				return true
-			}
-		}
-		return false
-	}
-	for _, d := range domains {
-		d = strings.ToLower(d)
-		if strings.HasPrefix(d, ".") {
-			if host == d[1:] || strings.HasSuffix(host, d) {
-				return true
-			}
-		} else if host == d {
-			return true
-		}
-	}
-	return false
 }
 
 // ParseGeometry reads X and Y from `xdotool getwindowgeometry --shell`.

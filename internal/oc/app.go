@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -32,12 +31,6 @@ type App struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	docker *Docker
-
-	// proxy allowlist cache for research_fetch approvals (see proxyAllows)
-	allowMu      sync.Mutex
-	allowAt      time.Time
-	allowDomains []string
-	allowIPs     []string
 }
 
 func (a *App) info(format string, args ...any) {
@@ -106,6 +99,8 @@ func (a *App) Main(args []string) error {
 		return a.Logs(FetchName, optArg(rest, "1h"))
 	case "approvals":
 		return a.Approvals()
+	case "homes":
+		return a.Homes(rest)
 	case "build":
 		return a.Build(rest)
 	case "pull":
@@ -173,7 +168,7 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 
-	homeDir, err := sandboxHome(a.S.DataDir)
+	homeDir, err := a.sandboxHome(d, ProjectRoot(cwd, ExecGit))
 	if err != nil {
 		return err
 	}
@@ -212,21 +207,26 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
+	// a network of its own: no other session can reach this one
+	net, err := createSessionNet(d, opts.Name)
+	if err != nil {
+		return fmt.Errorf("session network: %w", err)
+	}
+	defer removeSessionNet(d, net)
+	opts.Network = net
 	runArgs := append(prefix, BuildRunArgs(opts)...)
-	if !a.S.Fetch {
-		return execDocker(dockerPath, runArgs)
-	}
-	ask, why := DialogAsk(a.dialogState())
-	if ask == nil {
-		a.info("research_fetch: no approval dialog (%s) – approve in a second terminal with 'oc approvals'", why)
-		return execDocker(dockerPath, runArgs)
-	}
-	// serve approvals from this session while it runs (silently: the TUI owns
-	// the terminal; decisions are in 'oc fetchlog')
 	ctx, cancel := context.WithCancel(context.Background())
-	go a.approvalBridge(ctx, d, ask, nil)
+	defer cancel()
+	if a.S.Fetch {
+		if ask, why := DialogAsk(a.dialogState()); ask == nil {
+			a.info("research_fetch: no approval dialog (%s) – approve in a second terminal with 'oc approvals'", why)
+		} else {
+			// serve approvals from this session while it runs (silently: the
+			// TUI owns the terminal; decisions are in 'oc fetchlog')
+			go a.approvalBridge(ctx, d, ask, nil)
+		}
+	}
 	code, err := runDocker(dockerPath, runArgs)
-	cancel()
 	if err != nil {
 		return err
 	}
@@ -276,11 +276,7 @@ func fileExists(p string) bool {
 // Infrastructure ---------------------------------------------------------------
 
 func (a *App) ensureNetworks(d *Docker) error {
-	if !d.Exists("network", NetInternal) {
-		if err := d.Quiet("network", "create", "--internal", "--label", "oc-sandbox=1", NetInternal); err != nil {
-			return err
-		}
-	}
+	pruneSessionNets(d)
 	if !d.Exists("network", NetEgress) {
 		if err := d.Quiet("network", "create", "--label", "oc-sandbox=1", NetEgress); err != nil {
 			return err
@@ -296,13 +292,16 @@ func (a *App) startInfra(d *Docker, name, image string, extra ...string) error {
 	_ = d.Quiet("rm", "-f", name)
 	args := []string{"run", "-d", "--name", name, "--label", "oc-sandbox=1", "--restart", "unless-stopped",
 		"--network", NetEgress, "--security-opt", "no-new-privileges",
-		"--memory", "512m", "--pids-limit", "256"}
+		"--memory", "512m", "--pids-limit", "256",
+		// bounded logs (docker's default json-file grows forever)
+		"--log-driver", "local", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"}
 	args = append(args, extra...)
 	args = append(args, image)
 	if out, err := d.Output(true, args...); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 	}
-	return d.Quiet("network", "connect", "--alias", name, NetInternal, name)
+	connectInfra(d, name) // sessions that kept running across oc down / oc up
+	return nil
 }
 
 // Up starts the egress proxy and the research fetcher (if not running).
@@ -335,14 +334,14 @@ func (a *App) Up() error {
 	return nil
 }
 
-// Down stops proxy and fetcher (networks are kept).
+// Down stops proxy and fetcher.
 func (a *App) Down() error {
 	d, err := a.dockerCLI()
 	if err != nil {
 		return err
 	}
 	_ = d.Quiet("rm", "-f", ProxyName, FetchName)
-	a.info("proxy and fetcher stopped (networks kept)")
+	a.info("proxy and fetcher stopped")
 	return nil
 }
 
@@ -685,7 +684,13 @@ func (a *App) Doctor() error {
 		return err
 	}
 	a.info("variant: %s  image: %s", variant, a.S.ImageMain(variant))
-	args := []string{"run", "--rm", "--network", NetInternal}
+	name := fmt.Sprintf("oc-doctor-%d", os.Getpid())
+	net, err := createSessionNet(d, name)
+	if err != nil {
+		return fmt.Errorf("session network: %w", err)
+	}
+	defer removeSessionNet(d, net)
+	args := []string{"run", "--rm", "--name", name, "--network", net}
 	args = append(args, UserArgs()...)
 	args = append(args, "-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
 		"--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
@@ -759,11 +764,6 @@ func (a *App) doctorApprovals(d *Docker) {
 	default:
 		line("research_search:", "off (no TAVILY_API_KEY in the env file)")
 	}
-	if a.S.FetchTrustAllowlist {
-		line("fetch of allowlisted hosts:", "allowed without dialog (OC_FETCH_TRUST_ALLOWLIST=0 to ask)")
-	} else {
-		line("fetch of allowlisted hosts:", "dialog like any other host")
-	}
 	line("fetch approval dialog:", DialogInfo(a.dialogState()))
 }
 
@@ -789,6 +789,7 @@ func (a *App) usage() {
   oc uninstall              Windows: remove PATH entry and Explorer menu
   oc build [variant...]     build images locally from the repo checkout
   oc pull [variant]         pull images from OC_REGISTRY
+  oc homes [rm <name|dir>]  list the project homes (/home/dev of each project), remove one
   oc up | down | status     manage proxy + fetcher containers
   oc doctor                 check sandbox network isolation
   oc version                version of this wrapper

@@ -27,16 +27,16 @@ func defaultDataDir(func(string) (string, bool)) string {
 
 func ContainerPath(host string) string { return host }
 
-// sandboxHome creates the persistent sandbox home (bind-mounted to /home/dev).
-func sandboxHome(dataDir string) (string, error) {
-	home := filepath.Join(dataDir, "home")
-	for _, sub := range []string{".config/opencode", ".local/share", ".cache"} {
-		if err := os.MkdirAll(filepath.Join(home, sub), 0o755); err != nil {
-			return "", err
-		}
-	}
-	return home, nil
+// sandboxHome creates the home of a project (bind-mounted to /home/dev),
+// see home.go. The project path is kept next to it, outside the sandbox's
+// reach.
+func (a *App) sandboxHome(_ *Docker, project string) (string, error) {
+	return dirHome(a.S.DataDir, project)
 }
+
+func (a *App) listHomes(*Docker) ([]HomeEntry, error) { return listDirHomes(a.S.DataDir) }
+
+func (a *App) removeHome(_ *Docker, h HomeEntry) error { return removeDirHome(a.S.DataDir, h.Key) }
 
 func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
 

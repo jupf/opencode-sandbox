@@ -80,13 +80,13 @@ Installation:
 
 **Update:** neue `oc-windows-*.exe` herunterladen und wieder `setup` ausführen. Das ersetzt `oc.exe` auch dann, wenn gerade eine Session läuft. Images aktualisiert `oc pull`.
 
-**Deinstallation:** `oc uninstall` entfernt Kontextmenü und PATH-Eintrag. Den Ordner `%LOCALAPPDATA%\Programs\opencode-sandbox` löscht man danach von Hand, ein laufendes Programm kann sich nicht selbst löschen. Config, Daten und das Volume `opencode-sandbox-home` bleiben liegen.
+**Deinstallation:** `oc uninstall` entfernt Kontextmenü und PATH-Eintrag. Den Ordner `%LOCALAPPDATA%\Programs\opencode-sandbox` löscht man danach von Hand, ein laufendes Programm kann sich nicht selbst löschen. Config, Daten und die Home-Volumes der Projekte (`oc homes`) bleiben liegen.
 
 Unterschiede zu Linux/WSL:
 
 - **Pfade:** `C:\Users\me\proj` heißt im Container `/c/Users/me/proj`. `oc` verweigert Laufwerkswurzeln, das Benutzerprofil selbst, `AppData`, `.ssh` und Co., die Systemordner und Netzwerkpfade.
-- **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Daten unter `%LOCALAPPDATA%\opencode-sandbox\`. Das **Sandbox-Home** (OpenCode-Sitzungen und -Datenbank, Caches) liegt im Docker-Volume `opencode-sandbox-home`, nicht in einem Windows-Ordner: Über die Dateifreigabe von Docker Desktop funktioniert das Locking von SQLite nicht, und mehrere gleichzeitige Sessions haben die Datenbank zerstört („database disk image is malformed“). Ansehen geht mit `oc shell`, zurücksetzen mit `docker volume rm opencode-sandbox-home` (alle Sessions beendet).
-- **Freigabe-Dialog:** ein Windows-Meldungsfenster mit „Ja“ (erlauben) und „Nein“ (ablehnen), „Nein“ ist Standard. Es öffnet sich mittig, `OC_DIALOG_POSITION` hat keine Wirkung. Siehe [Konzept](konzept.md#windows).
+- **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Daten unter `%LOCALAPPDATA%\opencode-sandbox\`. Das **Sandbox-Home** jedes Projekts (OpenCode-Sitzungen und -Datenbank, Caches) liegt in einem Docker-Volume `oc-home-<projekt>-<hash>`, nicht in einem Windows-Ordner: Über die Dateifreigabe von Docker Desktop funktioniert das Locking von SQLite nicht, und mehrere gleichzeitige Sessions haben die Datenbank zerstört („database disk image is malformed“). Ansehen geht mit `oc shell`, auflisten mit `oc homes`, zurücksetzen mit `oc homes rm <name>` (Sessions des Projekts beendet).
+- **Freigabe-Dialog:** ein Windows-Meldungsfenster mit „Ja“ (erlauben) und „Nein“ (ablehnen), „Nein“ ist Standard. Es öffnet sich dort, wo man es zuletzt hingeschoben hat (`OC_DIALOG_POSITION=0`: immer mittig). Siehe [Konzept](konzept.md#windows).
 - **Performance:** Ordner unter `C:\` sind im Container langsamer als ein Linux-Dateisystem, spürbar bei `npm install` oder großen Builds.
 - **Projekte in einer WSL-Distribution** (`\\wsl.localhost\Ubuntu\home\…`, z.B. per Kontextmenü im Explorer): Docker Desktop kann solche Ordner von Windows aus nicht mounten. `oc.exe` startet die Session deshalb über `wsl.exe -d <Distro> --exec docker …` mit dem Linux-Pfad. Voraussetzung: In Docker Desktop ist unter Settings → Resources → **WSL integration** diese Distribution eingeschaltet. In der Distribution braucht es kein eigenes `oc`. Solche Projekte sind im Container deutlich schneller als Ordner unter `C:\`, und der Pfad im Container ist derselbe wie mit der Linux-Version.
 - **Aus einer WSL-Shell heraus** reicht `alias oc=oc.exe` in der `~/.bashrc`, eine zweite Installation ist nicht nötig. Das funktioniert unter `/mnt/c/…` und im WSL-Dateisystem. Umgebungsvariablen wie `OC_VARIANT` kommen nur mit `WSLENV` an, z.B. `export WSLENV=OC_VARIANT`.
@@ -100,8 +100,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
   - `OC_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
   - `OC_MEMORY`, `OC_CPUS`: Ressourcen der Sandbox
   - `OC_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Ports
-  - `OC_FETCH_TRUST_ALLOWLIST=0`: Abrufe von Allowlist-Hosts trotzdem im Dialog freigeben
-  - `OC_DIALOG_POSITION=0`: Dialog nicht über X11 an der letzten Position öffnen
+  - `OC_DIALOG_POSITION=0`: Dialog nicht an der letzten Position öffnen (Linux: nicht über X11)
   - `OC_REGISTRY`: Registry überschreiben bzw. leer für lokal gebaute Images, siehe [Entwicklung](entwicklung.md)
 - `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Konzept](konzept.md#managed-config-und-policies).
 
@@ -124,6 +123,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc allowlist` | effektive Allowlist anzeigen |
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
 | `oc approvals` | `research_fetch`/`research_search` in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
+| `oc homes` / `oc homes rm <name\|ordner>` | Die Homes der Projekte auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen |
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
 | `oc version` | Version des Wrappers |
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher verwalten |
@@ -136,7 +136,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 
 **Python** ist in allen Varianten dabei: Python 3.13 aus Debian, `python`/`python3`, `pip`, `venv`, [`uv`](https://docs.astral.sh/uv/), dazu `build-essential` und `python3-dev` für native Pakete. PyPI steht auf der Allowlist.
 - Projekte nutzen am besten ein venv oder `uv` (`uv venv`, `uv pip install`, `uv run`).
-- Ein einfaches `pip install x` scheitert nicht an PEP 668, sondern installiert nach `~/.local` im persistenten Sandbox-Home (`PIP_BREAK_SYSTEM_PACKAGES=1`). Das System-Python bleibt unverändert, das Root-Dateisystem ist ohnehin read-only. Was dort landet, sehen aber alle Projekte.
+- Ein einfaches `pip install x` scheitert nicht an PEP 668, sondern installiert nach `~/.local` im persistenten Home des Projekts (`PIP_BREAK_SYSTEM_PACKAGES=1`). Das System-Python bleibt unverändert, das Root-Dateisystem ist ohnehin read-only.
 - `uv` lädt keine eigenen Python-Interpreter herunter (`UV_PYTHON_DOWNLOADS=never`), dafür müsste GitHub auf die Allowlist. Andere Python-Versionen kommen deshalb nur über ein eigenes Image.
 
 So wählt `oc` die Variante:

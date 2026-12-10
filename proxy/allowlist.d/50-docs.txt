@@ -1,6 +1,5 @@
 # Documentation sites reachable from the sandbox (e.g. curl in a build).
-# research_fetch reads them without a dialog (OC_FETCH_TRUST_ALLOWLIST=1,
-# default); any other page needs an approval on the host.
+# research_fetch asks on the host for these like for any other page.
 developer.mozilla.org
 www.typescriptlang.org
 nodejs.org

@@ -187,7 +187,7 @@ func TestContainerName(t *testing.T) {
 
 func TestBuildRunArgs(t *testing.T) {
 	o := RunOptions{
-		Name: "oc-app-1", Image: "opencode-sandbox:full", HostDir: "/home/u/app", HomeDir: "/d/home",
+		Name: "oc-app-1", Network: "oc-app-1-net", Image: "opencode-sandbox:full", HostDir: "/home/u/app", HomeDir: "/d/home",
 		UserConfig: "/c/opencode.jsonc", EnvFile: "/c/env", UserArgs: []string{"--user", "1000:1000"},
 		Memory: "8g", Pids: "4096", TmpSize: "4g", Term: "xterm", ColorTerm: "truecolor", TTY: true,
 		Protect: []string{"-v", "/home/u/app/.git/hooks:/home/u/app/.git/hooks:ro"},
@@ -198,7 +198,7 @@ func TestBuildRunArgs(t *testing.T) {
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
 		"run --rm -it --name oc-app-1",
-		"--network oc-internal",
+		"--network oc-app-1-net",
 		"--label oc-sandbox-project=/home/u/app",
 		"--user 1000:1000",
 		"--cap-drop ALL --security-opt no-new-privileges",
@@ -332,5 +332,51 @@ func TestReloadAllowlistScript(t *testing.T) {
 		"acl allow_hp3 dstdomain llm.example.internal\nacl allow_hp3_port port 4000\nhttp_access allow allow_hp3 allow_hp3_port\n"
 	if got := read("allow-ports.conf"); got != want {
 		t.Errorf("ports conf:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestSessionNetworkArgs(t *testing.T) {
+	got := strings.Join(SessionNetworkArgs("oc-app-1"), " ")
+	want := "network create --internal -o com.docker.network.bridge.inhibit_ipv4=true --label oc-sandbox=1 --label oc-sandbox-session-net=oc-app-1 oc-app-1-net"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestHomeKey(t *testing.T) {
+	a, b := HomeKey("/home/u/projects/app"), HomeKey("/home/u/other/app")
+	if a == b || !strings.HasPrefix(a, "app-") || len(a) != len("app-")+12 {
+		t.Errorf("keys %q %q", a, b)
+	}
+	if HomeKey("/home/u/projects/app/") != a {
+		t.Error("trailing slash changes the key")
+	}
+	if k := HomeKey("/x/" + strings.Repeat("ä", 40)); len(k) > 30+13 || strings.ContainsAny(k, "ä/ ") {
+		t.Errorf("unsafe key %q", k)
+	}
+}
+
+func TestDirHomes(t *testing.T) {
+	data := t.TempDir()
+	proj := t.TempDir()
+	home, err := dirHome(data, proj)
+	if err != nil || !fileExists(filepath.Join(home, ".config", "opencode")) {
+		t.Fatalf("dirHome: %v", err)
+	}
+	other, _ := dirHome(data, filepath.Join(data, "gone"))
+	if other == home {
+		t.Fatal("two projects share a home")
+	}
+	homes, err := listDirHomes(data)
+	if err != nil || len(homes) != 2 {
+		t.Fatalf("list: %v %v", homes, err)
+	}
+	for _, h := range homes {
+		if (h.Project == proj) == h.Missing {
+			t.Errorf("missing flag wrong: %+v", h)
+		}
+	}
+	if err := removeDirHome(data, HomeKey(proj)); err != nil || fileExists(home) {
+		t.Errorf("remove: %v", err)
 	}
 }

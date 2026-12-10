@@ -37,3 +37,22 @@ func TestCheckWorkdir(t *testing.T) {
 		t.Errorf("windows path: want warning, got %q %v", w, err)
 	}
 }
+
+func TestDialogEnv(t *testing.T) {
+	for _, tc := range []struct {
+		env  []string
+		want bool // LC_ALL=C.UTF-8 added
+	}{
+		{nil, true},
+		{[]string{"LANG=C"}, true},
+		{[]string{"LANG=de_DE.UTF-8"}, false},
+		{[]string{"LANG=en_US.utf8"}, false},
+		{[]string{"LC_ALL=C", "LANG=de_DE.UTF-8"}, true},
+		{[]string{"LC_ALL=", "LANG=de_DE.UTF-8"}, false},
+	} {
+		got := DialogEnv(append([]string(nil), tc.env...))
+		if added := len(got) > len(tc.env) && got[len(got)-1] == "LC_ALL=C.UTF-8"; added != tc.want {
+			t.Errorf("%v: got %v", tc.env, got)
+		}
+	}
+}

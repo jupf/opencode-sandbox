@@ -1,0 +1,146 @@
+package oc
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Sandbox homes.
+//
+// Every project gets a home of its own (/home/dev in the container): the
+// OpenCode database with the session transcripts, ~/.config/opencode
+// (plugins, agents, commands), shell rc files and the package caches. A
+// shared home would let one project read the transcripts of every other
+// project, plant code that runs in all later sessions, and poison caches
+// that are not re-verified on use (~/.m2, Gradle, ~/.nuget/packages).
+//
+// The project is the git top level of the working directory (else the
+// directory itself), so sessions in subdirectories share one home.
+// Linux: a directory DataDir/homes/<key> (bind mount, owned by the host
+// user who runs the container). Windows: a docker volume oc-home-<key>
+// (SQLite locking does not work on Docker Desktop bind mounts).
+
+// HomeLabel marks a home volume; its value is the project directory.
+const HomeLabel = "oc-sandbox-home"
+
+// HomeKey names the home of a project: readable directory name plus a hash
+// of the full path (case-folded where paths are, i.e. on Windows).
+func HomeKey(project string) string {
+	p := filepath.Clean(project)
+	if pathsFoldCase {
+		p = strings.ToLower(p)
+	}
+	sum := sha256.Sum256([]byte(p))
+	base := nameUnsafe.ReplaceAllString(filepath.Base(project), "-")
+	if len(base) > 30 {
+		base = base[:30]
+	}
+	return base + "-" + hex.EncodeToString(sum[:])[:12]
+}
+
+// HomeEntry is one project home for `oc homes`.
+type HomeEntry struct {
+	Key     string
+	Project string
+	Missing bool // the project directory is gone
+}
+
+// Homes lists the project homes, or removes some (`oc homes rm <key|dir>...`).
+func (a *App) Homes(args []string) error {
+	if len(args) > 0 && args[0] != "rm" {
+		return errors.New("usage: oc homes [rm <name|project dir>...]")
+	}
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	homes, err := a.listHomes(d)
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		for _, h := range homes {
+			gone := ""
+			if h.Missing {
+				gone = "  (project directory gone)"
+			}
+			fmt.Fprintf(a.Stdout, "%-45s %s%s\n", h.Key, h.Project, gone)
+		}
+		if len(homes) == 0 {
+			a.info("no project homes yet")
+		}
+		return nil
+	}
+	if len(args) == 1 {
+		return errors.New("usage: oc homes rm <name|project dir>...")
+	}
+	for _, want := range args[1:] {
+		key := want
+		if strings.ContainsAny(want, `/\`) {
+			if abs, err := filepath.Abs(want); err == nil {
+				key = HomeKey(abs)
+			}
+		}
+		found := false
+		for _, h := range homes {
+			if h.Key == key {
+				found = true
+				if err := a.removeHome(d, h); err != nil {
+					return fmt.Errorf("%s: %w", h.Key, err)
+				}
+				a.info("removed home of %s", h.Project)
+			}
+		}
+		if !found {
+			return fmt.Errorf("no home %q (see oc homes)", want)
+		}
+	}
+	return nil
+}
+
+// dirHome: Linux homes are directories DataDir/homes/<key>, the project path
+// is in DataDir/homes/<key>.project.
+func dirHome(dataDir, project string) (string, error) {
+	key := HomeKey(project)
+	root := filepath.Join(dataDir, "homes")
+	home := filepath.Join(root, key)
+	for _, sub := range []string{".config/opencode", ".local/share", ".cache"} {
+		if err := os.MkdirAll(filepath.Join(home, sub), 0o755); err != nil {
+			return "", err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, key+".project"), []byte(project+"\n"), 0o644); err != nil {
+		return "", err
+	}
+	return home, nil
+}
+
+func listDirHomes(dataDir string) ([]HomeEntry, error) {
+	files, err := filepath.Glob(filepath.Join(dataDir, "homes", "*.project"))
+	if err != nil {
+		return nil, err
+	}
+	var homes []HomeEntry
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		project := strings.TrimSpace(string(data))
+		homes = append(homes, HomeEntry{Key: strings.TrimSuffix(filepath.Base(f), ".project"), Project: project, Missing: !fileExists(project)})
+	}
+	return homes, nil
+}
+
+func removeDirHome(dataDir, key string) error {
+	root := filepath.Join(dataDir, "homes")
+	if err := os.RemoveAll(filepath.Join(root, key)); err != nil {
+		return err
+	}
+	return os.Remove(filepath.Join(root, key+".project"))
+}

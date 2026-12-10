@@ -52,14 +52,58 @@ func winDir(lookup func(string) (string, bool), env string, fallback func() (str
 // ContainerPath maps C:\Users\me\proj to /c/Users/me/proj.
 func ContainerPath(host string) string { return WindowsContainerPath(host) }
 
-// HomeVolume is the docker volume that holds the sandbox home on Windows.
-// A bind mount of %LOCALAPPDATA% goes through Docker Desktop's file sharing,
-// where SQLite locking does not work: OpenCode's database got corrupted
-// ("database disk image is malformed") with sessions running side by side.
-// A volume lives in the ext4 of the Docker VM.
-const HomeVolume = "opencode-sandbox-home"
+// sandboxHome creates the docker volume with the home of a project, see
+// home.go. A bind mount of %LOCALAPPDATA% goes through Docker Desktop's file
+// sharing, where SQLite locking does not work: OpenCode's database got
+// corrupted ("database disk image is malformed"). A volume lives in the ext4
+// of the Docker VM; a new one is filled from the image's /home/dev.
+func (a *App) sandboxHome(d *Docker, project string) (string, error) {
+	name := "oc-home-" + HomeKey(project)
+	if d.Exists("volume", name) {
+		return name, nil
+	}
+	if out, err := d.Output(true, "volume", "create", "--label", "oc-sandbox=1",
+		"--label", HomeLabel+"="+project, name); err != nil {
+		return "", wrapOut(err, out)
+	}
+	return name, nil
+}
 
-func sandboxHome(string) (string, error) { return HomeVolume, nil }
+func (a *App) listHomes(d *Docker) ([]HomeEntry, error) {
+	out, err := d.Output(false, "volume", "ls", "--filter", "label="+HomeLabel,
+		"--format", `{{.Name}}	{{.Label "`+HomeLabel+`"}}`)
+	if err != nil {
+		return nil, err
+	}
+	var homes []HomeEntry
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		name, project, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		homes = append(homes, HomeEntry{Key: strings.TrimPrefix(name, "oc-home-"), Project: project, Missing: !projectExists(project)})
+	}
+	return homes, nil
+}
+
+func (a *App) removeHome(d *Docker, h HomeEntry) error {
+	if out, err := d.Output(true, "volume", "rm", "oc-home-"+h.Key); err != nil {
+		return wrapOut(err, out)
+	}
+	return nil
+}
+
+// projectExists: a WSL project (\\wsl.localhost\...) is only checked when
+// its distribution runs; otherwise it counts as present.
+func projectExists(p string) bool {
+	if _, _, inWSL := ParseWSLPath(p); inWSL {
+		if _, err := os.Stat(p); err != nil && !os.IsNotExist(err) {
+			return true
+		}
+	}
+	_, err := os.Stat(p)
+	return err == nil
+}
 
 func checkWorkdir(dir, home string) (string, error) {
 	return "", CheckWorkdirWindows(dir, WindowsDirs{Home: home, System: []string{

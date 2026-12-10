@@ -105,11 +105,11 @@ class Approval(unittest.IsolatedAsyncioTestCase):
 
     async def test_allow_and_deny(self):
         w, task = await self.bridge(True)
-        self.assertTrue((await self.ap.ask(q("https://x.example/", "x.example")))[0])
+        self.assertTrue(await self.ap.ask(q("https://x.example/", "x.example")))
         w.close(); task.cancel()
         await asyncio.sleep(0.05)
         w, task = await self.bridge(False)
-        self.assertFalse((await self.ap.ask(q("https://x.example/", "x.example")))[0])
+        self.assertFalse(await self.ap.ask(q("https://x.example/", "x.example")))
         w.close(); task.cancel()
 
     async def test_waits_for_a_bridge(self):
@@ -117,7 +117,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.2)
         self.assertFalse(pending.done(), "must wait while no `oc` is running")
         w, task = await self.bridge(True)
-        self.assertTrue((await asyncio.wait_for(pending, 2))[0])
+        self.assertTrue(await asyncio.wait_for(pending, 2))
         w.close(); task.cancel()
 
     async def test_second_request_queues(self):
@@ -128,11 +128,11 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.1)
         self.assertEqual([m["host"] for m in seen], ["a.example"], "only one question at a time")
         w.write((json.dumps({"id": seen[0]["id"], "allow": True}) + "\n").encode())
-        self.assertTrue((await asyncio.wait_for(first, 2))[0])
+        self.assertTrue(await asyncio.wait_for(first, 2))
         await asyncio.sleep(0.1)
         self.assertEqual([m["host"] for m in seen], ["a.example", "b.example"])
         w.write((json.dumps({"id": seen[1]["id"], "allow": False}) + "\n").encode())
-        self.assertFalse((await asyncio.wait_for(second, 2))[0])
+        self.assertFalse(await asyncio.wait_for(second, 2))
         w.close(); task.cancel()
 
     async def test_bridge_goes_away_next_one_is_asked(self):
@@ -143,7 +143,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.1)
         self.assertFalse(pending.done(), "a vanished bridge is not an answer")
         w2, t2 = await self.bridge(True)
-        self.assertTrue((await asyncio.wait_for(pending, 2))[0])
+        self.assertTrue(await asyncio.wait_for(pending, 2))
         w2.close(); t2.cancel()
 
     async def test_timeout_gives_no_answer_and_closes_dialog(self):
@@ -190,18 +190,77 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[0]["client"], "172.18.0.7")
         w.close(); task.cancel()
 
-    async def test_auto_flag_only_counts_with_allow(self):
-        reader, writer = await asyncio.open_unix_connection(self.path)
+    async def answer_all(self, w, seen, allow=True):
+        """Answer every question seen so far that has no answer yet."""
+        for m in seen:
+            if "url" in m and not m.get("_answered"):
+                m["_answered"] = True
+                w.write((json.dumps({"id": m["id"], "allow": allow}) + "\n").encode())
+        await w.drain()
 
-        async def answer(allow, auto):
-            msg = json.loads(await reader.readline())
-            writer.write((json.dumps({"id": msg["id"], "allow": allow, "auto": auto}) + "\n").encode())
-            await writer.drain()
+    async def test_stays_with_one_session_then_switches(self):
+        """Up to APPROVE_STREAK questions in a row from one session, then the
+        next session with waiting requests."""
+        seen = []
+        w, task = await self.bridge(None, seen)
+        old = server.APPROVE_STREAK
+        server.APPROVE_STREAK = 2
+        try:
+            tasks = [asyncio.create_task(self.ap.ask(q(f"https://a{i}.example/", f"a{i}.example", "A"))) for i in range(4)]
+            await asyncio.sleep(0.05)
+            tasks += [asyncio.create_task(self.ap.ask(q(f"https://b{i}.example/", f"b{i}.example", "B"))) for i in range(2)]
+            for _ in range(6):
+                await asyncio.sleep(0.05)
+                await self.answer_all(w, seen)
+            await asyncio.wait_for(asyncio.gather(*tasks), 2)
+            order = [m["host"][0].upper() for m in seen if "url" in m]
+            self.assertEqual("".join(order), "AABBAA")
+            asked = [m for m in seen if "url" in m]
+            # second A: two more A and both B waiting; first B: one more B, two A
+            self.assertEqual((asked[1]["waiting_same"], asked[1]["waiting_other"]), (2, 2))
+            self.assertEqual((asked[2]["waiting_same"], asked[2]["waiting_other"]), (1, 2))
+        finally:
+            server.APPROVE_STREAK = old
+            w.close(); task.cancel()
+
+    async def test_too_many_waiting_from_one_session(self):
+        seen = []
+        w, task = await self.bridge(None, seen)
+        old = server.APPROVE_MAX_WAITING
+        server.APPROVE_MAX_WAITING = 2
+        try:
+            tasks = [asyncio.create_task(self.ap.ask(q(f"https://a{i}.example/", "a.example", "A"))) for i in range(3)]
+            await asyncio.sleep(0.05)  # 1 asked, 2 waiting
+            with self.assertRaises(server.Blocked):
+                await self.ap.ask(q("https://a9.example/", "a.example", "A"))
+            other = asyncio.create_task(self.ap.ask(q("https://b.example/", "b.example", "B")))
+            await asyncio.sleep(0.05)
+            self.assertFalse(other.done(), "another session may still queue")
+            for _ in range(4):
+                await self.answer_all(w, seen)
+                await asyncio.sleep(0.05)
+            await asyncio.wait_for(asyncio.gather(*tasks, other), 2)
+        finally:
+            server.APPROVE_MAX_WAITING = old
+            w.close(); task.cancel()
+
+    async def test_cancelled_while_waiting_frees_the_slot(self):
+        seen = []
+        w, task = await self.bridge(None, seen)
+        first = asyncio.create_task(self.ap.ask(q("https://a.example/", "a.example", "A")))
+        second = asyncio.create_task(self.ap.ask(q("https://b.example/", "b.example", "B")))
         await asyncio.sleep(0.05)
-        for allow, auto, want in [(True, True, (True, True)), (False, True, (False, False)), (True, False, (True, False))]:
-            got, _ = await asyncio.gather(self.ap.ask(q("https://a.example/", "a.example")), answer(allow, auto))
-            self.assertEqual(got, want)
-        writer.close()
+        second.cancel()
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.ap.waiting("A"), (0, 0))
+        await self.answer_all(w, seen)
+        self.assertTrue(await asyncio.wait_for(first, 2))
+        third = asyncio.create_task(self.ap.ask(q("https://c.example/", "c.example", "C")))
+        await asyncio.sleep(0.05)
+        await self.answer_all(w, seen)
+        self.assertTrue(await asyncio.wait_for(third, 2))
+        self.assertEqual([m["host"] for m in seen if "url" in m], ["a.example", "c.example"])
+        w.close(); task.cancel()
 
     async def test_denied_prefix(self):
         w, task = await self.bridge(False)
@@ -209,6 +268,32 @@ class Approval(unittest.IsolatedAsyncioTestCase):
             await server._approve(server._fetch_question(server.parse_url("https://a.example/"), ""))
         self.assertEqual(cm.exception.prefix, "DENIED")
         w.close(); task.cancel()
+
+
+class Redirects(unittest.TestCase):
+    def test_same_origin(self):
+        a = server.origin(server.parse_url("https://docs.example.com/a"))
+        same = lambda u: server.same_origin(a, server.parse_url(u))
+        self.assertTrue(same("https://docs.example.com/b?x=1"))
+        self.assertTrue(same("https://docs.example.com:443/b"))
+        self.assertFalse(same("https://docs.example.com:8443/b"), "other port")
+        self.assertFalse(same("http://docs.example.com/b"), "downgrade to http")
+        self.assertFalse(same("https://other.example.com/b"))
+        h = server.origin(server.parse_url("http://docs.example.com/a"))
+        self.assertTrue(server.same_origin(h, server.parse_url("https://docs.example.com/a")), "upgrade to https")
+        self.assertFalse(server.same_origin(h, server.parse_url("https://docs.example.com:8443/a")))
+
+
+class LogRedaction(unittest.TestCase):
+    def test_query_values_and_fragment_hidden(self):
+        out = server.log_url("https://x.example/p/a?token=SECRET&x=1#frag")
+        self.assertTrue(out.startswith("https://x.example/p/a?token=…&x=… #"), out)
+        self.assertNotIn("SECRET", out)
+        self.assertNotIn("frag", out)
+        self.assertNotEqual(out, server.log_url("https://x.example/p/a?token=OTHER&x=1"))
+        self.assertTrue(server.log_url("https://x.example/").startswith("https://x.example/ #"))
+        self.assertNotIn("SECRET", server.log_url("https://x.example/?SECRET"))
+        self.assertNotIn("secret", server.log_query("my secret"))
 
 
 class Search(unittest.IsolatedAsyncioTestCase):
@@ -252,7 +337,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
 
             async def ask(self, question):
                 test_questions.append(question)
-                return FakeApprovals.answer, False
+                return FakeApprovals.answer
         server.approvals = FakeApprovals()
         self.fake = FakeApprovals
         from types import SimpleNamespace

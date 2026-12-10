@@ -15,11 +15,12 @@ Restrictions (the point of this container):
     for the initial URL and every redirect -> no access to internal/private
     networks; the checked IP is the one we connect to (no DNS rebinding)
   * size, time and redirect limits
-  * every request and every decision is logged to stdout (docker logs oc-fetch)
+  * every request and every decision is logged to stdout (docker logs oc-fetch),
+    URLs without query values and fragment (log_url) – they may hold tokens
 
 Host approval
 -------------
-The MCP endpoint (oc-internal:8000) is reachable from the sandbox, so a
+The MCP endpoint (oc-fetch:8000) is reachable from the sandbox, so a
 permission prompt inside OpenCode alone is no barrier: the agent could call
 the endpoint directly. The approval therefore happens here, in the fetcher:
 
@@ -31,21 +32,30 @@ the endpoint directly. The approval therefore happens here, in the fetcher:
   * Before each fetch/search the server sends {"id": n, "kind": "fetch"|"search",
     "url": ..., "host": ..., "query": ..., "client": <IP of the calling sandbox>}
     to the newest bridge (`oc` maps the IP to the session container and shows
-    its project). `oc` may answer fetches of hosts on the proxy allowlist
-    itself ({"auto": true}); searches always go to the human. and waits for {"id": n, "allow": true|false}. `oc` shows a
+    its project) and waits for {"id": n, "allow": true|false}. `oc` shows a
     dialog on the host (or a prompt in `oc approvals`). If the request is
     cancelled (MCP client gave up), the server sends {"id": n, "cancel": true}
     and `oc` closes the dialog.
   * Like OpenCode's own permission prompts, a request simply waits: for the
-    human, for a bridge (no `oc` running yet) and behind earlier requests (one
-    question at a time). Only after APPROVE_TIMEOUT (default 11 h, just below
-    OpenCode's 12 h tool timeout) the agent gets NO_ANSWER – which, unlike
-    DENIED, tells it the user was away, not against it.
+    human, for a bridge (no `oc` running yet) and behind earlier requests. Only
+    after APPROVE_TIMEOUT (default 11 h, just below OpenCode's 12 h tool
+    timeout) the agent gets NO_ANSWER – which, unlike DENIED, tells it the
+    user was away, not against it.
+  * One question at a time, but each session (client IP) has a queue of its
+    own: the human stays with one session for up to APPROVE_STREAK questions
+    in a row while it has more, then the next session with waiting requests
+    gets its turn. A session can have at most APPROVE_MAX_WAITING requests
+    waiting; more are BLOCKED at once, so one session cannot bury the others.
+    The question tells the host how many requests wait behind it.
+  * A redirect to another origin (scheme, host or port) needs a new approval;
+    only http -> https on the same host (default ports) passes.
 """
 
 from __future__ import annotations
 
 import asyncio
+import collections
+import hashlib
 import ipaddress
 import json
 import logging
@@ -67,12 +77,37 @@ USER_AGENT = "opencode-sandbox-research/0.2 (+docs lookup)"
 DEFAULT_MAX_CHARS = 20_000
 APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
 APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
+APPROVE_STREAK = max(1, int(os.environ.get("APPROVE_STREAK", 3)))  # questions in a row from one session
+APPROVE_MAX_WAITING = max(1, int(os.environ.get("APPROVE_MAX_WAITING", 10)))  # per session
 TAVILY_URL = "https://api.tavily.com/search"
 MAX_QUERY_LEN = 400
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("oc-fetch")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # would log the pinned IP URL; we log ourselves
+
+
+def log_url(url: str) -> str:
+    """A URL for the log: scheme, host, port and path, query values replaced
+    by "…", no fragment, plus a short hash of the full URL (to tell requests
+    apart). Query strings often carry tokens or signed parameters."""
+    digest = hashlib.sha256(url.encode("utf-8", "replace")).hexdigest()[:8]
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return f"<unparsable URL> #{digest}"
+    out = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
+    if parts.query:
+        # keep parameter names ("token=…"), drop values and bare values ("?abc")
+        items = [p.partition("=") for p in parts.query.split("&")[:20]]
+        out += "?" + "&".join(f"{k[:40]}=…" if sep else "…" for k, sep, _ in items)
+    return f"{out} #{digest}"
+
+
+def log_query(query: str) -> str:
+    """A search query for the log: length and hash only (it may hold
+    whatever the agent put in; the user saw it in the dialog)."""
+    return f"<{len(query)} chars #{hashlib.sha256(query.encode('utf-8', 'replace')).hexdigest()[:8]}>"
 
 mcp = FastMCP(
     "research",
@@ -106,13 +141,20 @@ class NoAnswer(Blocked):
 
 
 class Approvals:
-    """Approval requests to the host via bridges connected to a Unix socket."""
+    """Approval requests to the host via bridges connected to a Unix socket.
+
+    One question at a time. Waiting requests are queued per session (client
+    IP); see the module docstring for the order."""
 
     def __init__(self) -> None:
         self._bridges: list[_Bridge] = []
         self._changed = asyncio.Condition()
-        self._turn = asyncio.Lock()  # one question at a time, FIFO
         self._next_id = 0
+        # client -> futures waiting for their turn; dict order = turn order
+        self._queues: dict[str, collections.deque[asyncio.Future[None]]] = {}
+        self._busy = False
+        self._current: str | None = None
+        self._streak = 0
 
     async def handle_bridge(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         bridge = _Bridge(reader, writer)
@@ -134,19 +176,78 @@ class Approvals:
             await self._changed.wait_for(lambda: bool(self._bridges))
             return self._bridges[-1]  # newest: e.g. `oc approvals` started after the session
 
-    async def ask(self, question: dict) -> tuple[bool, bool]:
+    def waiting(self, client: str) -> tuple[int, int]:
+        """Requests waiting for their turn: (from this client, from others)."""
+        same = len(self._queues.get(client, ()))
+        return same, sum(len(q) for c, q in self._queues.items() if c != client)
+
+    def _pick(self) -> str | None:
+        """The client whose request is asked next (see the module docstring)."""
+        ready = [c for c, q in self._queues.items() if q]
+        if not ready:
+            return None
+        if self._current in ready and (self._streak < APPROVE_STREAK or len(ready) == 1):
+            return self._current
+        order = list(self._queues)
+        if self._current in order:  # the next one after the current client
+            i = order.index(self._current)
+            order = order[i + 1:] + order[:i + 1]
+        return next(c for c in order if c in ready and (c != self._current or len(ready) == 1))
+
+    def _dispatch(self) -> None:
+        if self._busy:
+            return
+        client = self._pick()
+        if client is None:
+            return
+        if client == self._current:
+            self._streak += 1
+        else:
+            self._current, self._streak = client, 1
+        self._busy = True
+        self._queues[client].popleft().set_result(None)
+
+    def _release(self) -> None:
+        self._busy = False
+        for c in [c for c, q in self._queues.items() if not q and c != self._current]:
+            del self._queues[c]  # keeps the dict small; order of the rest stays
+        self._dispatch()
+
+    async def ask(self, question: dict) -> bool:
         """Ask the host and wait – without a time limit of its own (see
-        APPROVE_TIMEOUT). Returns (allowed, decided automatically by `oc`)."""
-        if self._turn.locked():
-            log.info("queued behind another approval: %s", question.get("url") or question.get("query"))
-        async with self._turn:
+        APPROVE_TIMEOUT). Raises Blocked if this session already has
+        APPROVE_MAX_WAITING requests waiting."""
+        client = question.get("client") or ""
+        queue = self._queues.setdefault(client, collections.deque())
+        if len(queue) >= APPROVE_MAX_WAITING:
+            raise Blocked(f"{len(queue)} approval requests of this session are already waiting for the user. "
+                          "Wait for their answers before asking for more.")
+        turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        queue.append(turn)
+        if self._busy:
+            log.info("queued (%d waiting from this session): %s", len(queue), question.get("log", "?"))
+        self._dispatch()
+        try:
+            await turn
+        except asyncio.CancelledError:
+            if turn.done() and not turn.cancelled():
+                self._release()  # got the turn just as it was cancelled
+            elif turn in queue:
+                queue.remove(turn)
+            raise
+        try:
+            same, other = self.waiting(client)
+            msg = {k: v for k, v in question.items() if k != "log"}
+            msg.update(waiting_same=same, waiting_other=other)
             while True:
                 bridge = await self._newest_bridge()
                 self._next_id += 1
                 try:
-                    return await bridge.request(self._next_id, question)
+                    return await bridge.request(self._next_id, msg)
                 except ConnectionError:
                     log.info("approval bridge went away, asking the next one")
+        finally:
+            self._release()
 
 
 @dataclass
@@ -155,13 +256,13 @@ class _Bridge:
     writer: asyncio.StreamWriter
 
     def __post_init__(self) -> None:
-        self._pending: dict[int, asyncio.Future[tuple[bool, bool]]] = {}
+        self._pending: dict[int, asyncio.Future[bool]] = {}
 
     def _send(self, msg: dict) -> None:
         self.writer.write((json.dumps(msg) + "\n").encode())
 
-    async def request(self, rid: int, question: dict) -> tuple[bool, bool]:
-        fut: asyncio.Future[tuple[bool, bool]] = asyncio.get_running_loop().create_future()
+    async def request(self, rid: int, question: dict) -> bool:
+        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
         try:
             self._send({**question, "id": rid})
@@ -184,13 +285,13 @@ class _Bridge:
             while line := await self.reader.readline():
                 try:
                     msg = json.loads(line)
-                    rid, allow, auto = int(msg["id"]), msg.get("allow") is True, msg.get("auto") is True
+                    rid, allow = int(msg["id"]), msg.get("allow") is True
                 except (ValueError, KeyError, TypeError):
                     log.warning("approval bridge: bad message %r", line[:200])
                     continue
                 fut = self._pending.get(rid)
                 if fut and not fut.done():
-                    fut.set_result((allow, auto and allow))
+                    fut.set_result(allow)
         except OSError:
             pass
         for fut in self._pending.values():
@@ -298,10 +399,11 @@ def _duration(seconds: float) -> str:
 
 
 async def _approve(question: dict) -> None:
-    what = question.get("url") or f"search {question.get('query')!r}"
+    what = log_url(question["url"]) if question.get("url") else f"search {log_query(question.get('query', ''))}"
+    question = {**question, "log": what}
     log.info("asking the host: %s (from %s)", what, question.get("client") or "?")
     try:
-        allowed, auto = await asyncio.wait_for(approvals.ask(question), APPROVE_TIMEOUT or None)
+        allowed = await asyncio.wait_for(approvals.ask(question), APPROVE_TIMEOUT or None)
     except asyncio.TimeoutError:
         log.info("no answer: %s", what)
         raise NoAnswer(f"the user did not answer the approval request on the host within {_duration(APPROVE_TIMEOUT)} "
@@ -310,7 +412,7 @@ async def _approve(question: dict) -> None:
     except asyncio.CancelledError:
         log.info("cancelled while waiting for approval: %s", what)
         raise
-    log.info("%s: %s", "approved (host on the proxy allowlist)" if auto else "approved" if allowed else "denied", what)
+    log.info("%s: %s", "approved" if allowed else "denied", what)
     if not allowed:
         raise Denied("the user denied this request on the host. Do not retry it; continue without it "
                      "or ask the user what to use instead.")
@@ -318,6 +420,17 @@ async def _approve(question: dict) -> None:
 
 def _fetch_question(p: Parsed, caller: str) -> dict:
     return {"kind": "fetch", "url": p.url, "host": p.host, "client": caller}
+
+
+def origin(p: Parsed) -> tuple[str, str, int]:
+    return urlsplit(p.url).scheme, p.host, p.port
+
+
+def same_origin(approved: tuple[str, str, int], p: Parsed) -> bool:
+    """A redirect target needs no new approval: same scheme, host and port,
+    or the upgrade http://host -> https://host (default ports)."""
+    new = origin(p)
+    return new == approved or (approved == ("http", p.host, 80) and new == ("https", p.host, 443))
 
 
 async def _target(p: Parsed) -> Target:
@@ -330,18 +443,18 @@ async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
                                           "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
         p = parse_url(url)
         await _approve(_fetch_question(p, caller))  # before any DNS lookup
-        approved_host = p.host
+        approved = origin(p)
         t = await _target(p)
         for _ in range(MAX_REDIRECTS + 1):
             resp = await client.send(pinned_request(client, t), stream=True)
             try:
                 if resp.is_redirect:
                     url = urljoin(url, resp.headers.get("location", ""))
-                    log.info("redirect -> %s", url)
+                    log.info("redirect -> %s", log_url(url))
                     p = parse_url(url)
-                    if p.host != approved_host:  # a new host needs a new approval
+                    if not same_origin(approved, p):  # another host, port or scheme: ask again
                         await _approve(_fetch_question(p, caller))
-                        approved_host = p.host
+                        approved = origin(p)
                     t = await _target(p)
                     continue
                 body = bytearray()
@@ -379,14 +492,14 @@ async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> s
         max_chars: truncate the returned text to this many characters.
     """
     caller = _client_ip(ctx)
-    log.info("fetch %s (from %s)", url, caller or "?")
+    log.info("fetch %s (from %s)", log_url(url), caller or "?")
     try:
         resp, final_url = await _get(url, caller)
     except Blocked as e:
-        log.warning("blocked %s: %s", url, e)
+        log.warning("blocked %s: %s", log_url(url), e)
         return f"{e.prefix}: {e}"
     except httpx.HTTPError as e:
-        log.warning("error %s: %s", url, e)
+        log.warning("error %s: %s", log_url(url), e)
         return f"ERROR: {e}"
 
     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -404,7 +517,7 @@ async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> s
     header = f"URL: {final_url}\nStatus: {resp.status_code}\nContent-Type: {ctype}\n"
     if truncated:
         header += f"(truncated to {max_chars} characters)\n"
-    log.info("ok %s %s %d chars", resp.status_code, final_url, len(text))
+    log.info("ok %s %s %d chars", resp.status_code, log_url(final_url), len(text))
     return header + "\n" + text
 
 
@@ -462,13 +575,13 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         if resp.status_code != 200:
             log.warning("search error %s: %s", resp.status_code, resp.text[:200])
             return f"ERROR: search API answered HTTP {resp.status_code}"
-        log.info("search ok: %r", query)
+        log.info("search ok: %s", log_query(query))
         return format_results(resp.json(), query)
     except Blocked as e:
-        log.warning("search blocked %r: %s", query, e)
+        log.warning("search blocked %s: %s", log_query(query), e)
         return f"{e.prefix}: {e}"
     except (httpx.HTTPError, ValueError) as e:
-        log.warning("search error %r: %s", query, e)
+        log.warning("search error %s: %s", log_query(query), e)
         return f"ERROR: {e}"
 
 

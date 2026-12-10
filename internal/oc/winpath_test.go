@@ -78,7 +78,7 @@ func TestPlainDialogText(t *testing.T) {
 			t.Errorf("text contains %q: %q", bad, txt)
 		}
 	}
-	for _, want := range []string{"READ A WEB PAGE?", `C:\Users\me\proj`, "https://evil.example/gpj.exe[2J", "Yes = allow, No = deny"} {
+	for _, want := range []string{"READ A WEB PAGE?", "from proj", `C:\Users\me\proj`, "https://evil.example/gpj.exe[2J", "Yes = allow, No = deny"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q in %q", want, txt)
 		}
@@ -132,9 +132,9 @@ func TestTranslateForWSL(t *testing.T) {
 		t.Errorf("got  %+v\nwant %+v", o, want)
 	}
 	// a docker volume as home stays a volume name
-	v := RunOptions{HostDir: `\\wsl.localhost\Ubuntu\p`, HomeDir: "opencode-sandbox-home"}
+	v := RunOptions{HostDir: `\\wsl.localhost\Ubuntu\p`, HomeDir: "oc-home-p-0123456789ab"}
 	TranslateForWSL(&v)
-	if v.HomeDir != "opencode-sandbox-home" {
+	if v.HomeDir != "oc-home-p-0123456789ab" {
 		t.Errorf("volume home translated to %q", v.HomeDir)
 	}
 	// the project keeps its Linux path inside the container
