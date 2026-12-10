@@ -195,17 +195,21 @@ class Approvals:
         return next(c for c in order if c in ready and (c != self._current or len(ready) == 1))
 
     def _dispatch(self) -> None:
-        if self._busy:
-            return
-        client = self._pick()
-        if client is None:
-            return
-        if client == self._current:
-            self._streak += 1
-        else:
-            self._current, self._streak = client, 1
-        self._busy = True
-        self._queues[client].popleft().set_result(None)
+        while not self._busy:
+            client = self._pick()
+            if client is None:
+                return
+            turn = self._queues[client].popleft()
+            if turn.done():
+                # cancelled, but its task has not run its cleanup yet (a
+                # session ends: all its requests are cancelled at once)
+                continue
+            if client == self._current:
+                self._streak += 1
+            else:
+                self._current, self._streak = client, 1
+            self._busy = True
+            turn.set_result(None)
 
     def _release(self) -> None:
         self._busy = False

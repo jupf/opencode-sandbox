@@ -262,6 +262,25 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m["host"] for m in seen if "url" in m], ["a.example", "c.example"])
         w.close(); task.cancel()
 
+    async def test_session_ends_with_requests_waiting(self):
+        # all requests of a session are cancelled at once when it ends: the
+        # waiting ones must not keep the fetcher busy for everybody else
+        seen = []
+        w, task = await self.bridge(None, seen)
+        first = asyncio.create_task(self.ap.ask(q("https://a.example/", "a.example", "A")))
+        await asyncio.sleep(0.05)
+        second = asyncio.create_task(self.ap.ask(q("https://b.example/", "b.example", "A")))
+        await asyncio.sleep(0.05)
+        first.cancel()
+        second.cancel()
+        await asyncio.gather(first, second, return_exceptions=True)
+        third = asyncio.create_task(self.ap.ask(q("https://c.example/", "c.example", "C")))
+        await asyncio.sleep(0.05)
+        await self.answer_all(w, seen)
+        self.assertTrue(await asyncio.wait_for(third, 2))
+        self.assertEqual([m["host"] for m in seen if "url" in m], ["a.example", "c.example"])
+        w.close(); task.cancel()
+
     async def test_denied_prefix(self):
         w, task = await self.bridge(False)
         with self.assertRaises(server.Denied) as cm:
