@@ -266,47 +266,61 @@ func isYes(s string) bool {
 	return false
 }
 
-// ZenityArgs builds the zenity command line for one request. --no-markup:
-// the URL comes from the sandbox and must not be interpreted as Pango markup.
-// No timeout: the question stays until answered or withdrawn by the fetcher.
+// ZenityArgs builds the zenity command line for one request. The text uses
+// Pango markup for the headline; every value from the sandbox is escaped
+// (see dialogText). No timeout: the question stays until answered or
+// withdrawn by the fetcher.
 func ZenityArgs(req ApprovalRequest) []string {
-	return []string{"--question", "--no-markup", "--title", "oc: allow web access?",
+	title := "oc: read a web page?"
+	if req.IsSearch() {
+		title = "oc: search the web?"
+	}
+	return []string{"--question", "--title", title,
 		"--text", dialogText(req), "--ok-label", "Allow", "--cancel-label", "Deny",
 		"--default-cancel", "--width", "720"}
 }
 
-// Describe is the question shown to the human (dialog and terminal).
+// Describe is the question shown in the terminal (`oc approvals`).
 func Describe(req ApprovalRequest) string {
 	if req.IsSearch() {
-		return fmt.Sprintf("The agent wants to search the web (research_search):\n\n"+
-			"Project:  %s\nSearch:   %s\nSent to:  %s", req.Project, req.Query, req.Host)
+		return fmt.Sprintf("SEARCH THE WEB (research_search)\n"+
+			"  Project:  %s\n  Search:   %s\n  Sent to:  %s", req.Project, req.Query, req.Host)
 	}
-	return fmt.Sprintf("The agent wants to read a web page (research_fetch):\n\n"+
-		"Project:  %s\nHost:     %s\nURL:      %s", req.Project, req.Host, req.URL)
+	return fmt.Sprintf("READ A WEB PAGE (research_fetch)\n"+
+		"  Project:  %s\n  Host:     %s\n  URL:      %s", req.Project, req.Host, req.URL)
 }
 
 // dialogText lays the question out for a GUI dialog: every value on its own
 // lines below its label, long unbroken values (URLs, paths) hard-wrapped –
 // GTK only wraps at spaces and would otherwise widen the window to the
 // length of the URL.
+// The request type is the large bold headline, so it can be seen at a glance.
+// Values come from the sandbox and are always escaped (pangoEscape): they can
+// never add markup of their own.
 func dialogText(req ApprovalRequest) string {
 	type field struct{ label, value string }
-	head := "The agent wants to read a web page (research_fetch)."
+	head, tool := "Read a web page", "research_fetch"
 	fields := []field{{"Project", req.Project}, {"Host", req.Host}, {"URL", req.URL}}
 	if req.IsSearch() {
-		head = "The agent wants to search the web (research_search)."
+		head, tool = "Search the web", "research_search"
 		fields = []field{{"Project", req.Project}, {"Search", req.Query}, {"Sent to", req.Host}}
 	}
 	var b strings.Builder
-	b.WriteString(head + "\n")
+	b.WriteString(`<span size="x-large" weight="bold">` + head + "</span>\n")
+	b.WriteString(`<span size="small">The agent asks for this (` + tool + ").</span>\n")
 	for _, f := range fields {
-		b.WriteString("\n" + f.label + ":\n")
+		b.WriteString("\n<b>" + f.label + ":</b>\n")
 		for _, l := range hardWrap(f.value, dialogWrap) {
-			b.WriteString("    " + l + "\n")
+			b.WriteString("    " + pangoEscape(l) + "\n")
 		}
 	}
 	b.WriteString("\nAllow this one request? The agent waits until you answer.")
 	return b.String()
+}
+
+// pangoEscape makes text safe inside Pango markup.
+func pangoEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(s)
 }
 
 const dialogWrap = 72

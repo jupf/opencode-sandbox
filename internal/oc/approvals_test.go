@@ -101,7 +101,7 @@ func TestZenityArgs(t *testing.T) {
 	if strings.Contains(joined, "--timeout") {
 		t.Error("the dialog must wait until answered")
 	}
-	for _, want := range []string{"--question", "--no-markup", "--default-cancel"} {
+	for _, want := range []string{"--question", "--default-cancel", "oc: read a web page?"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, args)
 		}
@@ -112,8 +112,8 @@ func TestZenityArgs(t *testing.T) {
 			dialog = args[i+1]
 		}
 	}
-	if !strings.Contains(strings.ReplaceAll(strings.ReplaceAll(dialog, "\n", ""), "    ", ""), req.URL) ||
-		!strings.Contains(dialog, "Project:\n    /home/u/my-app") {
+	if !strings.Contains(strings.ReplaceAll(strings.ReplaceAll(dialog, "\n", ""), "    ", ""), pangoEscape(req.URL)) ||
+		!strings.Contains(dialog, "Project:</b>\n    /home/u/my-app") {
 		t.Errorf("URL or project not shown: %q", dialog)
 	}
 }
@@ -227,7 +227,7 @@ func TestAllowlistMatch(t *testing.T) {
 
 func TestDescribeSearch(t *testing.T) {
 	d := Describe(ApprovalRequest{Kind: "search", Query: "golang context", Host: "api.tavily.com", Project: "/p"})
-	for _, want := range []string{"research_search", "Search:   golang context", "api.tavily.com", "/p"} {
+	for _, want := range []string{"SEARCH THE WEB", "Search:   golang context", "api.tavily.com", "/p"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("missing %q in %q", want, d)
 		}
@@ -260,5 +260,24 @@ func TestHardWrap(t *testing.T) {
 	}
 	if got := hardWrap("", 10); len(got) != 1 {
 		t.Errorf("empty value: %q", got)
+	}
+}
+
+func TestDialogTextEscapesSandboxValues(t *testing.T) {
+	evil := `</span><span size="99999">x</span>&amp;<b>`
+	for _, req := range []ApprovalRequest{
+		{Kind: "fetch", URL: "https://e.example/" + evil, Host: "e.example", Project: "/p/" + evil},
+		{Kind: "search", Query: evil, Host: "api.tavily.com", Project: "/p"},
+	} {
+		d := dialogText(req)
+		if strings.Contains(d, `size="99999"`) || strings.Contains(d, "</span><span") || strings.Contains(d, "&amp;<b>") {
+			t.Errorf("sandbox value not escaped: %q", d)
+		}
+		if strings.Count(d, "<b>") != 3 || strings.Count(d, "<span") != 2 {
+			t.Errorf("unexpected markup: %q", d)
+		}
+	}
+	if !strings.Contains(dialogText(ApprovalRequest{Kind: "search"}), "Search the web</span>") {
+		t.Error("search headline missing")
 	}
 }
