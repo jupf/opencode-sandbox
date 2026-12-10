@@ -22,7 +22,18 @@ WSL2 / Linux
 
 Die Idee: Eine Person (oder die CI) baut Images und Binary mit den Team-Einstellungen (LLM-URL, Firmen-CA, Allowlist) und veröffentlicht sie. Alle anderen installieren mit einem Befehl.
 
-Voraussetzung: Docker unter Linux, oder Docker Desktop mit aktivierter WSL-Integration und dann **in der WSL**.
+Voraussetzungen:
+
+| Was | Wofür | Installation (Debian/Ubuntu, auch WSL) |
+|---|---|---|
+| Docker | Pflicht. Docker Engine unter Linux, oder Docker Desktop mit aktivierter WSL-Integration und dann **in der WSL** | – |
+| `curl` | Pflicht für den Installer | `sudo apt install curl` |
+| `zenity` | Empfohlen: Freigabe-Dialog für `research_fetch`/`research_search`. Ohne zenity gibt man mit `oc approvals` in einem zweiten Terminal frei | `sudo apt install zenity` |
+| `xdotool` | Optional: Der Dialog öffnet sich dort, wo man ihn zuletzt hingeschoben hat | `sudo apt install xdotool` |
+| WSLg | Unter WSL für den Dialog. Bei WSL2 unter Windows 11 bzw. mit dem Store-WSL standardmäßig dabei, Test: `echo $WAYLAND_DISPLAY` | `wsl --update` |
+| Go ≥ 1.25 | Nur zum Bauen aus dem Repo, sonst geht es auch per Docker (`make docker-build`) | – |
+
+Kurz: `sudo apt install curl zenity xdotool`.
 
 ```bash
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
@@ -172,7 +183,7 @@ Der Fetcher ist aus der Sandbox über `http://oc-fetch:8000/mcp` erreichbar, son
 
 - Vor jedem Abruf, noch **vor der DNS-Auflösung**, schickt der Fetcher die URL an `oc` auf dem Host (bei einer Suche den Suchbegriff). Die DNS-Auflösung kommt bewusst danach, sonst könnte schon ein Lookup von `<daten>.angreifer.example` Daten verraten.
 - Der Weg dorthin: `oc` startet `docker exec -i oc-fetch python /app/approve_bridge.py`. Das Skript verbindet stdin/stdout mit einem Unix-Socket im `/tmp` des Fetcher-Containers. Das kann nur, wer Docker auf dem Host bedienen darf. Die Sandbox hat weder den Docker-Socket noch Zugriff auf dieses `/tmp`.
-- `oc` zeigt einen **zenity-Dialog** (unter WSL über WSLg, `sudo apt install zenity`) mit Projekt, Host und vollständiger URL bzw. dem Suchbegriff. Die Art der Anfrage („Read a web page“ / „Search the web“) steht als Fenstertitel groß und fett oben im Dialog (und in der Taskleiste). Werte aus der Sandbox werden für die Pango-Formatierung escaped, können also selbst nichts formatieren. Das Projekt ermittelt `oc` aus der IP der anfragenden Sandbox (Label `oc-sandbox-project` am Session-Container). Standard-Button ist „Deny“. Mit `xdotool` (`sudo apt install xdotool`) öffnet sich der Dialog dort, wo man ihn zuletzt hingeschoben hat. `oc` startet ihn dann über X11 (XWayland, bei WSLg dabei) und merkt sich die Position in `~/.local/share/opencode-sandbox/run/dialog-position`. Unter reinem Wayland darf eine App ihre Fensterposition weder lesen noch setzen, ohne `xdotool` platziert deshalb WSLg den Dialog. Bei Windows-Skalierung ab 200 % können X11-Fenster unscharf wirken (XWayland wird hochskaliert). Dann hilft `GDK_SCALE=2` in der Shell-Umgebung, oder man schaltet den Modus mit `OC_DIALOG_POSITION=0` in `settings` ab. Unter WSLg nicht getestet. Leitet eine Seite auf einen anderen Host weiter, wird erneut gefragt.
+- `oc` zeigt einen **zenity-Dialog** (unter WSL über WSLg, `sudo apt install zenity`) mit Projekt, Host und vollständiger URL bzw. dem Suchbegriff. Die Art der Anfrage („Read a web page“ / „Search the web“) steht als Fenstertitel groß und fett oben im Dialog (und in der Taskleiste). Werte aus der Sandbox werden für die Pango-Formatierung escaped, können also selbst nichts formatieren. Das Projekt ermittelt `oc` aus der IP der anfragenden Sandbox (Label `oc-sandbox-project` am Session-Container). Standard-Button ist „Deny“. Mit `xdotool` (`sudo apt install xdotool`) öffnet sich der Dialog dort, wo man ihn zuletzt hingeschoben hat. `oc` startet ihn dann über X11 (XWayland, bei WSLg dabei) und merkt sich die Position in `~/.local/share/opencode-sandbox/run/dialog-position`. Unter reinem Wayland darf eine App ihre Fensterposition weder lesen noch setzen, ohne `xdotool` platziert deshalb WSLg den Dialog. Mit 125 % Windows-Skalierung unter WSLg getestet: scharf. Ab 200 % können X11-Fenster unscharf wirken (XWayland wird hochskaliert, nicht getestet). Dann hilft `GDK_SCALE=2` in der Shell-Umgebung, oder man schaltet den Modus mit `OC_DIALOG_POSITION=0` in `settings` ab. Leitet eine Seite auf einen anderen Host weiter, wird erneut gefragt.
 - Ohne Dialog (kein zenity, kein WSLg) gibt man in einem zweiten Terminal mit `oc approvals` frei. Laufen mehrere `oc`-Prozesse, fragt der Fetcher den zuletzt verbundenen, `oc approvals` übernimmt also, solange es läuft.
 - **Warten statt ablehnen**, wie bei den Rückfragen in OpenCode selbst: Eine Anfrage wartet, bis jemand antwortet. Das gilt auch, wenn gerade kein `oc` läuft (sie wartet dann, bis eins startet), und hinter einer schon offenen Frage (es kommt immer nur ein Dialog). Wer kurz weg ist, findet den Dialog bei der Rückkehr vor, und der Agent hat nicht in der Zwischenzeit aufgegeben.
 - Erst nach 11 Stunden (knapp unter dem 12-Stunden-Tool-Timeout von OpenCode, `APPROVE_TIMEOUT` im Fetcher) gibt der Fetcher auf und schließt den Dialog. Der Agent bekommt dann eine eigene Meldung: `NO_ANSWER` („Nutzer war nicht da, keine Ablehnung, später erneut versuchen oder nachfragen“). Ein Klick auf „Deny“ ergibt dagegen `DENIED` („nicht erneut versuchen“), unzulässige URLs ergeben `BLOCKED`.
@@ -197,7 +208,7 @@ Java ignoriert `HTTPS_PROXY`. Deshalb sind Proxy und CA direkt in `net.propertie
 - Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin.
 - Der Go-Wrapper besteht dieselben Ende-zu-Ende-Tests: `init`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `init`, `pull`, zweiter Lauf als Update, danach `oc doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
 
-**Noch nicht getestet**: Docker Desktop unter Windows/WSL2 (inkl. zenity über WSLg), die Host-Freigabe zusammen mit OpenCode in der TUI, die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Tavily-Suche, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die Websuche, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
+**Noch nicht getestet**: Docker Desktop unter Windows/WSL2 (zenity über WSLg nur mit 125 % Skalierung ausprobiert), die Host-Freigabe zusammen mit OpenCode in der TUI, die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Tavily-Suche, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die Websuche, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
 
 ## Bekannte Grenzen und offene Punkte
 
