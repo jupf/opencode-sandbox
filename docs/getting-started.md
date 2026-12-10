@@ -58,7 +58,7 @@ Voraussetzungen:
 
 Installation:
 
-1. `oc-windows-amd64.exe` von derselben Ablage herunterladen wie den Installer (bzw. `oc-windows-arm64.exe` auf ARM-Geräten).
+1. `oc-windows-amd64.exe` von derselben Ablage herunterladen wie den Installer (bzw. `oc-windows-arm64.exe` auf ARM-Geräten). Ohne Ablage selbst bauen, siehe [`oc.exe` unter Windows bauen](entwicklung.md#der-wrapper-go).
 2. Doppelklicken oder in einem Terminal `oc-windows-amd64.exe setup` ausführen. Beim ersten Start einer heruntergeladenen Datei warnt Windows SmartScreen („Unbekannter Herausgeber“), dann „Weitere Informationen“ → „Trotzdem ausführen“.
 3. `oc setup` kopiert sich nach `%LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe`, trägt diesen Ordner in den **Benutzer-PATH** ein, legt den **Kontextmenü-Eintrag** an, erstellt die Config und zieht die Images. Alles nur für den eigenen Benutzer (HKCU), ohne Admin-Rechte und ohne PowerShell.
 4. Ein **neues** Terminal öffnen, API-Key in `%APPDATA%\opencode-sandbox\env` eintragen, `oc doctor`, dann im Projektordner `oc`.

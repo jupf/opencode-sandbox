@@ -81,6 +81,22 @@ make docker-dist
 
 Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`. `make build-windows` baut `bin/oc.exe`. `make vet` prüft auch den Windows-Build.
 
+**`oc.exe` unter Windows bauen (ohne `make`):** Im Repo-Ordner, in PowerShell oder cmd.
+
+Mit Go für Windows (`winget install GoLang.Go`):
+
+```
+go build -trimpath -ldflags "-s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=dev" -o bin\oc.exe ./cmd/oc
+```
+
+Ohne Go, nur mit Docker Desktop (PowerShell):
+
+```
+docker run --rm -v "${PWD}:/src" -w /src -e GOOS=windows -e GOARCH=amd64 -e GOFLAGS=-buildvcs=false golang:1.27 go build -trimpath -o bin/oc.exe ./cmd/oc
+```
+
+In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-windows`, die Datei liegt dann unter `\\wsl.localhost\<Distro>\…\bin\oc.exe`. Für eine Team-Registry kommt `-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=<registry>` mit in `-ldflags`, sonst setzt man `OC_REGISTRY` in den Settings.
+
 **Plattformen:** Linux (inkl. WSL2) und Windows (Docker Desktop). Alles Plattformspezifische steckt in `internal/oc/platform_linux.go` bzw. `platform_windows.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die Prüfung des Arbeitsordners, die `--user`-Argumente und der Start von `docker`. Dazu kommen unter Windows `dialog_windows.go` (Freigabe-Dialog über `user32.dll`) und `setup_windows.go` (`oc setup`/`oc uninstall`, Registry über `advapi32.dll`). Alles nur mit der Standardbibliothek (`syscall`). Die reinen Windows-Pfadfunktionen liegen ohne Build-Tag in `winpath.go`, ihre Tests laufen also auch unter Linux. Die CI führt alle Tests zusätzlich auf einem Windows-Runner aus. macOS kompiliert, `oc` verweigert dort aber den Start.
 
 **Settings:** Die `settings`-Datei bleibt im Format `KEY=value` und wird geparst, nicht mehr ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OC_*`) haben Vorrang.
