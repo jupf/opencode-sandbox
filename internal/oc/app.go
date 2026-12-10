@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -195,7 +196,7 @@ func (a *App) Run(shell bool, args []string) error {
 	if !a.S.Fetch {
 		return execDocker(d.Path, runArgs)
 	}
-	ask, why := DialogAsk()
+	ask, why := DialogAsk(filepath.Join(a.S.DataDir, "run"))
 	if ask == nil {
 		a.info("research_fetch: no approval dialog (%s) – approve in a second terminal with 'oc approvals'", why)
 		return execDocker(d.Path, runArgs)
@@ -655,8 +656,12 @@ func (a *App) doctorApprovals(d *Docker) {
 	} else {
 		line("fetch of allowlisted hosts:", "dialog like any other host")
 	}
-	if ask, why := DialogAsk(); ask != nil {
-		line("fetch approval dialog:", "zenity")
+	if ask, why := DialogAsk(filepath.Join(a.S.DataDir, "run")); ask != nil {
+		if _, err := exec.LookPath("xdotool"); err == nil && os.Getenv("DISPLAY") != "" {
+			line("fetch approval dialog:", "zenity (X11, reopens at its last position)")
+		} else {
+			line("fetch approval dialog:", "zenity (install xdotool to keep its position)")
+		}
 	} else {
 		line("fetch approval dialog:", "none ("+why+") – use 'oc approvals'")
 	}

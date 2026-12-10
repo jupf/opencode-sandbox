@@ -281,3 +281,13 @@ func TestDialogTextEscapesSandboxValues(t *testing.T) {
 		t.Error("search title missing")
 	}
 }
+
+func TestParseGeometry(t *testing.T) {
+	x, y, ok := ParseGeometry("WINDOW=2097156\nX=412\nY=230\nWIDTH=858\nHEIGHT=407\nSCREEN=0\n")
+	if !ok || x != 412 || y != 230 {
+		t.Errorf("got %d %d %v", x, y, ok)
+	}
+	if _, _, ok := ParseGeometry("WINDOW=1\nX=3\n"); ok {
+		t.Error("missing Y must fail")
+	}
+}

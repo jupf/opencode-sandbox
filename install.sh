@@ -103,6 +103,9 @@ main() {
   if ! command -v zenity >/dev/null; then
     warn "zenity not found – web research (research_fetch) is then approved with 'oc approvals' in a second terminal. For a dialog: sudo apt install zenity"
   fi
+  if command -v zenity >/dev/null && ! command -v xdotool >/dev/null; then
+    say "tip: with xdotool the approval dialog reopens where you last put it: sudo apt install xdotool"
+  fi
 
   cat <<EOF
 
