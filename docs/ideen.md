@@ -22,17 +22,16 @@ Heute aktualisiert man `oc`, indem man den Installer erneut ausführt, und die I
   - Ein stiller Update-Hinweis höchstens einmal am Tag mit kurzem Timeout, damit eine hängende Datei-Ablage den Start nicht blockiert.
 - **Aufwand:** etwa 150 Zeilen plus Tests. Der One-Liner bleibt für Neuinstallation und Reparatur.
 
-## Eine Freigabe-Warteschlange pro Session
+## Ports zum Host
 
-Heute gibt es im Fetcher **eine** Warteschlange (siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) für alle Sessions: Es ist immer nur ein Dialog offen, gefragt wird über das zuletzt gestartete `oc`. Weil Anfragen auf eine Antwort warten (bis zu 11 Stunden), blockiert ein liegengelassener Dialog aus Projekt A auch die Anfragen aus Projekt B.
+Ein Dev-Server in der Sandbox ist vom Host aus nicht erreichbar (siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte)).
 
-- **Idee:** eine Warteschlange pro anfragender Sandbox (Schlüssel: Client-IP bzw. Session-Container). Jede Session bekommt ihren eigenen Dialog, mehrere Fenster gleichzeitig sind möglich, keine Session wartet auf eine andere.
-- **Optional:** die Frage an das `oc` der eigenen Session schicken statt an das neueste. Dazu meldet sich jede Bridge mit ihrem Containernamen an. `oc approvals` bliebe der Fallback für alle.
-- **Aufwand:** überschaubar, im Fetcher ein Lock pro Client statt eines globalen, im Host-Teil parallele Dialoge statt einer seriellen Abarbeitung.
+- **Idee:** `oc port <port>` startet für die laufende Session einen kleinen Weiterleitungs-Container (z.B. `socat`), der im Session-Netz und in einem normalen Netz hängt und den Port nur auf `127.0.0.1` des Hosts veröffentlicht. Er stirbt mit der Session.
+- Wichtig: nur Richtung Host → Sandbox, und nur ausdrücklich freigegebene Ports, sonst wäre das ein Weg aus dem internen Netz.
 
 ## Windows: Signatur und schöneres Kontextmenü
 
 - **Code-Signatur:** `oc-windows-*.exe` in der CI mit dem Firmenzertifikat signieren (`signtool` bzw. `osslsigncode`). Das nimmt die SmartScreen-Warnung beim Download und senkt das Risiko, dass AV/EDR oder AppLocker/WDAC das unbekannte Programm blockieren.
 - **Icon und Versionsinfo** im Binary (eine `.syso`-Ressource), damit Kontextmenü und Taskleiste ein eigenes Symbol zeigen.
 - **Windows 11 Kurzmenü:** Ganz oben im neuen Kontextmenü erscheinen nur Einträge von Apps mit Paket-Identität (signiertes MSIX mit `IExplorerCommand`). Erst sinnvoll, wenn es ohnehin signiert wird.
-- **Dialog-Position merken** wie unter WSL mit xdotool: ginge mit einem eigenen Fenster statt `MessageBoxW`, ist aber deutlich mehr Code.
+- **Eigenes Dialogfenster** statt `MessageBoxW`: Farben und Schriftgrößen wie im zenity-Dialog unter Linux. Deutlich mehr Code.

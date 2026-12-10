@@ -51,16 +51,16 @@ func xdgDir(lookup func(string) (string, bool), env, fallback string) string {
 func ContainerPath(host string) string { return host }
 
 // checkWorkdir refuses directories that must never be mounted (see CheckWorkdir).
-// sandboxHome creates the persistent sandbox home (bind-mounted to /home/dev).
-func sandboxHome(dataDir string) (string, error) {
-	home := filepath.Join(dataDir, "home")
-	for _, sub := range []string{".config/opencode", ".local/share", ".cache"} {
-		if err := os.MkdirAll(filepath.Join(home, sub), 0o755); err != nil {
-			return "", err
-		}
-	}
-	return home, nil
+// sandboxHome creates the home of a project (bind-mounted to /home/dev),
+// see home.go. The project path is kept next to it, outside the sandbox's
+// reach.
+func (a *App) sandboxHome(_ *Docker, project string) (string, error) {
+	return dirHome(a.S.DataDir, project)
 }
+
+func (a *App) listHomes(*Docker) ([]HomeEntry, error) { return listDirHomes(a.S.DataDir) }
+
+func (a *App) removeHome(_ *Docker, h HomeEntry) error { return removeDirHome(a.S.DataDir, h.Key) }
 
 func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
 
@@ -135,11 +135,12 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 	posFile := filepath.Join(stateDir, "dialog-position")
 	return func(ctx context.Context, req ApprovalRequest) bool {
 		cmd := exec.CommandContext(ctx, zenity, ZenityArgs(req)...)
+		cmd.Env = DialogEnv(os.Environ())
 		// stdin/stdout/stderr stay unconnected: the TUI owns the terminal
 		if xdotool == "" {
 			return cmd.Run() == nil // exit 0 = "Allow"; Deny, closed window, withdrawn (killed) = error
 		}
-		cmd.Env = append(os.Environ(), "GDK_BACKEND=x11")
+		cmd.Env = append(cmd.Env, "GDK_BACKEND=x11")
 		if err := cmd.Start(); err != nil {
 			return false
 		}
@@ -149,6 +150,24 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 		close(done)
 		return err == nil
 	}, ""
+}
+
+// DialogEnv: zenity refuses every argument that is not valid in the
+// locale's charset ("This option is not available") – without a UTF-8
+// locale, a project path or URL with an umlaut would make the dialog fail,
+// i.e. deny the request. Without one, C.UTF-8 is added.
+func DialogEnv(env []string) []string {
+	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		for _, e := range env {
+			if v, ok := strings.CutPrefix(e, key+"="); ok && v != "" {
+				if l := strings.ToLower(v); strings.Contains(l, "utf-8") || strings.Contains(l, "utf8") {
+					return env
+				}
+				return append(env, "LC_ALL=C.UTF-8") // the first one set wins, and it is not UTF-8
+			}
+		}
+	}
+	return append(env, "LC_ALL=C.UTF-8")
 }
 
 // DialogInfo describes the approval dialog for `oc doctor`.

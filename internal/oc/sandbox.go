@@ -11,15 +11,17 @@ import (
 
 // Network and container names of the shared sandbox infrastructure.
 const (
-	NetInternal = "oc-internal" // internal network, no route to the outside
-	NetEgress   = "oc-egress"   // normal bridge network for proxy + fetcher
-	ProxyName   = "oc-proxy"
-	FetchName   = "oc-fetch"
-	ProxyURL    = "http://" + ProxyName + ":3128"
-	NoProxy     = FetchName + ",localhost,127.0.0.1"
+	NetEgress = "oc-egress" // normal bridge network for proxy + fetcher
+	ProxyName = "oc-proxy"
+	FetchName = "oc-fetch"
+	ProxyURL  = "http://" + ProxyName + ":3128"
+	NoProxy   = FetchName + ",localhost,127.0.0.1"
 	// ProjectLabel holds the host directory of a session container (shown in
 	// the research_fetch approval dialog).
 	ProjectLabel = "oc-sandbox-project"
+	// SessionNetLabel marks the internal network of one session; its value
+	// is the name of the session container.
+	SessionNetLabel = "oc-sandbox-session-net"
 )
 
 var windowsDriveRoot = regexp.MustCompile(`^/mnt/[a-z]$`)
@@ -151,6 +153,7 @@ func hasPathPrefix(p, dir string) bool {
 // RunOptions describes one sandbox container.
 type RunOptions struct {
 	Name       string
+	Network    string // the session's own internal network (SessionNetwork)
 	Image      string
 	HostDir    string // project directory on the host
 	HomeDir    string // persistent sandbox home: host dir or docker volume name
@@ -181,7 +184,7 @@ func BuildRunArgs(o RunOptions) []string {
 		"run", "--rm", tty, "--name", o.Name, "--hostname", "oc-sandbox",
 		"--label", "oc-sandbox=session", "--label", "oc-sandbox-session=1",
 		"--label", ProjectLabel + "=" + o.HostDir,
-		"--network", NetInternal,
+		"--network", o.Network,
 	}
 	args = append(args, o.UserArgs...)
 	args = append(args,

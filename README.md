@@ -7,15 +7,15 @@ Status: Prototyp. Getestet unter Linux mit Docker 29, siehe [Was getestet ist](d
 ```
 WSL2 / Linux / Windows (Docker Desktop)
  └─ oc  (Wrapper, Go-Binary)
-     └─ docker run opencode-sandbox:<variante>          Netz: oc-internal (internal, keine Route raus)
+     └─ docker run opencode-sandbox:<variante>          Netz: eigenes internes Netz pro Session (keine Route raus)
           ├─ <projekt>        ← nur $PWD, read-write (gleicher Pfad wie auf dem Host)
           │   ├─ .git/hooks   ← read-only
           │   └─ .git/config  ← read-only
-          ├─ /home/dev        ← persistentes Sandbox-Home (OpenCode-State, npm/m2/nuget-Caches)
+          ├─ /home/dev        ← persistentes Home pro Projekt (OpenCode-State, npm/m2/nuget-Caches)
           └─ /etc/opencode    ← Managed Config (nicht überschreibbar)
 
- oc-proxy  (Squid)   oc-internal + oc-egress   Allowlist: LLM-Server, Paket-Registries, Doku-Seiten
- oc-fetch  (MCP)     oc-internal + oc-egress   Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
+ oc-proxy  (Squid)   Session-Netze + oc-egress   Allowlist: LLM-Server, Paket-Registries, Doku-Seiten
+ oc-fetch  (MCP)     Session-Netze + oc-egress   Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
 ```
 
 ## Schnellstart
@@ -45,7 +45,7 @@ Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, si
 | [Getting Started](docs/getting-started.md) | Voraussetzungen, Installation (Linux/WSL und Windows), Konfiguration, Befehle, Image-Varianten |
 | [Konzept](docs/konzept.md) | Netzwerk und Proxy, Recherche mit Freigabe auf dem Host, Managed Config und Policies, bekannte Grenzen |
 | [Entwicklung](docs/entwicklung.md) | Repo-Checkout und eigene Builds, Veröffentlichen per CI, der Go-Wrapper, was getestet ist, Repo-Struktur |
-| [Ideen](docs/ideen.md) | `oc update`, Freigabe-Warteschlange pro Session, Signatur für Windows |
+| [Ideen](docs/ideen.md) | `oc update`, Ports zum Host, Signatur für Windows |
 
 ## Lizenz
 
