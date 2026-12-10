@@ -2,7 +2,7 @@
 
 [OpenCode](https://opencode.ai) 2 in einem Docker-Container. Gemountet wird nur das aktuelle Projektverzeichnis, und ins Netz geht es ausschließlich über einen Allowlist-Proxy. Gedacht für Teams, die OpenCode mit einem **selbst gehosteten LLM** nutzen (vLLM, SGLang, Ollama, llama.cpp, LiteLLM, …) und den Agenten trotzdem nicht frei aufs Dateisystem und ins Netz lassen wollen.
 
-Status: Prototyp. Getestet unter Linux mit Docker 29, siehe [Was getestet ist](docs/entwicklung.md#was-getestet-ist-docker-29-linux).
+Status: Prototyp. Getestet unter Linux mit Docker 29 und unter Windows 11 mit Docker Desktop, siehe [Was getestet ist](docs/entwicklung.md#was-getestet-ist).
 
 ```
 WSL2 / Linux / Windows (Docker Desktop)

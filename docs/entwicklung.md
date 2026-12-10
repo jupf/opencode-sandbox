@@ -157,7 +157,7 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 
 **Registry:** `OC_DEFAULT_REGISTRY` (Make-Variable, wird beim Bauen eingesetzt) legt fest, woher `oc pull` die Images holt. `OC_REGISTRY` in Settings oder Umgebung überschreibt das. `OC_REGISTRY=` (leer) schaltet auf lokal gebaute Images um.
 
-## Was getestet ist (Docker 29, Linux)
+## Was getestet ist
 
 - Direkter Zugriff und externe DNS-Auflösung aus der Sandbox sind blockiert. Über den Proxy kommt man nur auf Allowlist-Hosts.
 - OpenCode 2.5.0 spricht über den Proxy mit einem OpenAI-kompatiblen Mock-Server. Der API-Key kommt aus der env-Datei, die TUI startet.
@@ -168,9 +168,10 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 - Der Fetcher blockiert `10.0.0.1`, `169.254.169.254` und `localhost`. Öffentliche Seiten kommen als Markdown zurück.
 - Unter `full` laufen Node 24, npm, JDK 21, Maven (Download über den Proxy), .NET 10 (`dotnet new` und `build`), `psql` und `sqlcmd`.
 - Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin.
+- Windows 11 mit Docker Desktop (von Hand, mit OpenCode in der TUI): `oc setup` per Doppelklick und aus dem Repo-Build, Kontextmenü, Projekte unter `C:\` und in einer WSL-Distribution, Home-Volumes mit zwei gleichzeitigen Sessions im selben Ordner (keine kaputte Datenbank), Aufräumen beim Schließen des Terminals, Freigabe-Dialog als Aufgabendialog (Allow, Deny, Schließen, Abbruch durch den Agenten schließt ihn), seine Position und das Zurückholen von einem fehlenden Monitor.
 - Ende-zu-Ende-Tests des Wrappers: `setup`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `setup`, `pull`, zweiter Lauf als Update, danach `oc doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
 
-**Noch nicht getestet**: `oc.exe` nativ unter Windows mit Docker Desktop (Dialog und seine Position, Home-Volumes, `oc setup`, Kontextmenü, WSL-Projekte über `wsl.exe`; nur Unit-Tests und CI-Build), Docker Desktop unter Windows/WSL2 (zenity über WSLg nur mit 125 % Skalierung ausprobiert), die Host-Freigabe und die Session-Netze zusammen mit OpenCode in der TUI, die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Tavily-Suche, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
+**Noch nicht getestet**: `install.cmd` (Download-Weg und Build) unter Windows, die Linux-Version in der WSL mit OpenCode in der TUI (Freigabe, Warteschlange, Session-Netze, Home pro Projekt; zenity über WSLg nur mit 125 % Skalierung ausprobiert), die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Tavily-Suche, eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
 
 ## Repo-Struktur
 
@@ -187,8 +188,8 @@ image/                       Sandbox-Image (Varianten als Build-Targets)
 proxy/                       Squid + Allowlist
 fetch/                       Recherche-MCP-Server (Python) + Bridge für die Host-Freigabe, Unit-Tests
 config/                      Vorlagen für ~/.config/opencode-sandbox/ (ins Binary eingebettet)
-ci/github-actions.example.yml  Tests, Images → ghcr.io, oc + install.sh → GitHub Release
-ci/gitlab-ci.example.yml     Tests, Images → Registry, oc + install.sh → Datei-Ablage (GitLab CI)
+ci/github-actions.example.yml  Tests, Images → ghcr.io, oc + Installer → GitHub Release
+ci/gitlab-ci.example.yml     Tests, Images → Registry, oc + Installer → Datei-Ablage (GitLab CI)
 ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
 LICENSE                      MIT
 ```
