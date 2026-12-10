@@ -152,13 +152,16 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 	}
 	posMu.Unlock()
 	if os.Getenv("OC_DIALOG") != "messagebox" && taskDialogAvailable() {
+		tdTrace("approval dialog: task dialog, %s", Version)
 		return taskDialogAsk, ""
 	}
+	tdTrace("approval dialog: message box, %s", Version)
 	return messageBoxAsk, ""
 }
 
 // messageBoxAsk: the fallback without comctl32 v6. Yes = allow, No = deny.
 func messageBoxAsk(ctx context.Context, req ApprovalRequest) bool {
+	tdTrace("message box for request %d", req.ID)
 	{
 		// stripInvisible removed all control characters, so no NUL either
 		title, err1 := syscall.UTF16PtrFromString(dialogTitle(req))

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -86,11 +87,11 @@ var (
 	// message box is used and `oc doctor` shows the error.
 	tdFailed   atomic.Value // string
 	tdCallback = syscall.NewCallback(func(hwnd, msg, wparam, lparam, data uintptr) uintptr {
-		if dialogTrace != nil && msg != tdnTimer {
+		if msg != tdnTimer {
 			var r rect
 			_, _, _ = procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
 			vis, _, _ := procIsWindowVisible.Call(hwnd)
-			dialogTrace("task dialog notification %d: hwnd %#x visible %d rect %v", msg, hwnd, vis, r)
+			tdTrace("task dialog notification %d: hwnd %#x visible %d rect %v", msg, hwnd, vis, r)
 		}
 		switch msg {
 		case tdnCreated:
@@ -171,9 +172,7 @@ func taskDialogAvailable() bool {
 		}
 		tdActCtx, tdIndirect = h, proc
 	})
-	if dialogTrace != nil {
-		dialogTrace("task dialog: actctx %#x, TaskDialogIndirect %#x", tdActCtx, tdIndirect)
-	}
+	tdTrace("task dialog: actctx %#x, TaskDialogIndirect %#x", tdActCtx, tdIndirect)
 	return tdIndirect != 0 && tdFailed.Load() == nil
 }
 
@@ -192,6 +191,8 @@ func (c *tdConfig) u32(off int, v uint32)  { binary.LittleEndian.PutUint32(c[off
 func (c *tdConfig) ptr(off int, v uintptr) { binary.LittleEndian.PutUint64(c[off:], uint64(v)) }
 
 func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
+	tdTrace("request %d (%s, project %q, url %d chars, query %d chars, waiting %d/%d)",
+		req.ID, req.Kind, req.Project, len(req.URL), len(req.Query), req.WaitingSame, req.WaitingOther)
 	instruction, content, footer := TaskDialogText(req)
 	strs := make([]*uint16, 0, 6)
 	u := func(s string) uintptr {
@@ -242,15 +243,11 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 			defer procDeactivateActCt.Call(0, cookie)
 		}
 		var pressed int32
-		if dialogTrace != nil {
-			dialogTrace("calling TaskDialogIndirect")
-		}
+		tdTrace("calling TaskDialogIndirect")
 		hr, _, _ := syscall.SyscallN(tdIndirect, uintptr(unsafe.Pointer(&c[0])), uintptr(unsafe.Pointer(&pressed)), 0, 0)
 		runtime.KeepAlive(strs)
 		runtime.KeepAlive(&buttons)
-		if dialogTrace != nil {
-			dialogTrace("TaskDialogIndirect returned HRESULT 0x%08X, button %d", uint32(hr), pressed)
-		}
+		tdTrace("TaskDialogIndirect returned HRESULT 0x%08X, button %d", uint32(hr), pressed)
 		if hr != 0 {
 			tdFailed.Store(fmt.Sprintf("TaskDialogIndirect failed: HRESULT 0x%08X", uint32(hr)))
 			failed <- true
@@ -274,4 +271,35 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 		}
 		return false
 	}
+}
+
+// Trace lines go to dialogTrace (oc approvals test) and to dialog.log in
+// the user cache dir, so a dialog that never shows can be looked into
+// after a session. The file is kept small.
+var traceMu sync.Mutex
+
+func init() { bridgeTrace = tdTrace }
+
+func tdTrace(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if dialogTrace != nil {
+		dialogTrace("%s", msg)
+	}
+	traceMu.Lock()
+	defer traceMu.Unlock()
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return
+	}
+	p := filepath.Join(dir, "opencode-sandbox", "dialog.log")
+	if fi, err := os.Stat(p); err == nil && fi.Size() > 256*1024 {
+		_ = os.Remove(p)
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s pid %d  %s\n", time.Now().Format("2006-01-02 15:04:05.000"), os.Getpid(), msg)
 }

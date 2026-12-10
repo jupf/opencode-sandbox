@@ -136,13 +136,17 @@ func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) 
 func (a *App) approvalBridge(ctx context.Context, d *Docker, ask AskFunc, logf func(string, ...any)) {
 	inner := ask
 	ask = func(ctx context.Context, req ApprovalRequest) bool {
+		bridgeTrace("request %d from %s: looking up project", req.ID, req.Client)
 		req.Project = ProjectForIP(d, req.Client)
+		bridgeTrace("request %d: project %q", req.ID, req.Project)
 		return inner(ctx, req)
 	}
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
+		bridgeTrace("approval bridge to %s: connecting", FetchName)
 		err := bridgeOnce(ctx, d, ask)
+		bridgeTrace("approval bridge to %s ended: %v", FetchName, err)
 		if ctx.Err() != nil {
 			return
 		}
@@ -222,6 +226,10 @@ func (a *App) Approvals() error {
 	a.approvalBridge(ctx, d, TerminalAsk(a.Stdout, lines), a.info)
 	return nil
 }
+
+// bridgeTrace gets diagnostic lines from the approval bridge (Windows:
+// dialog.log, see tdTrace).
+var bridgeTrace = func(string, ...any) {}
 
 // dialogTrace, when set, gets diagnostic lines from the dialog code
 // (`oc approvals test`).
