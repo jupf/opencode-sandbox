@@ -63,6 +63,19 @@ Installation:
 3. `oc setup` kopiert sich nach `%LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe`, trägt diesen Ordner in den **Benutzer-PATH** ein, legt den **Kontextmenü-Eintrag** an, erstellt die Config und zieht die Images. Alles nur für den eigenen Benutzer (HKCU), ohne Admin-Rechte und ohne PowerShell.
 4. Ein **neues** Terminal öffnen, API-Key in `%APPDATA%\opencode-sandbox\env` eintragen, `oc doctor`, dann im Projektordner `oc`.
 
+**Eigener Build aus dem Repo** (ohne Ablage und Registry), in dieser Reihenfolge:
+
+1. Repo **unter Windows** klonen (`git clone …`). Ein Checkout von vor der `.gitattributes`-Datei frisch klonen, sonst können die Shell-Skripte Windows-Zeilenenden haben und die Container starten nicht.
+2. Firmen-CA als `*.crt` (PEM) nach `image\certs\`, falls nötig. `oc build` kopiert sie auch für den Fetcher.
+3. `oc.exe` bauen, siehe [`oc.exe` unter Windows bauen](entwicklung.md#der-wrapper-go).
+4. `bin\oc.exe setup`. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Ohne Registry zieht es keine Images.
+5. Neues Terminal öffnen. In `%APPDATA%\opencode-sandbox\settings` `OC_LLM_BASE_URL=https://…/v1` setzen (wird beim Bauen ins Image geschrieben) und in `env` den `OC_LLM_API_KEY` eintragen.
+6. LLM-Host freigeben: `oc allow llm.example.internal`.
+7. Im Repo-Ordner die Images bauen: `oc build` (Standard-Variante) bzw. `oc build java node`.
+8. `oc doctor`, dann im Projektordner `oc` oder per Rechtsklick „Open OpenCode sandbox here“.
+
+Ändert sich später die CA oder `OC_LLM_BASE_URL`, `oc build` erneut ausführen, danach `oc down` und `oc up`.
+
 **Kontextmenü:** Rechtsklick auf einen Ordner oder in einen Ordner hinein → „Open OpenCode sandbox here“. Unter Windows 11 steht der Eintrag unter „Weitere Optionen anzeigen“ (oder Shift+F10). Es öffnet sich ein Terminal mit der Session. Bei einem Fehler bleibt das Fenster offen, bis man Enter drückt.
 
 **Update:** neue `oc-windows-*.exe` herunterladen und wieder `setup` ausführen. Das ersetzt `oc.exe` auch dann, wenn gerade eine Session läuft. Images aktualisiert `oc pull`.
