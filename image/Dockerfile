@@ -13,8 +13,8 @@
 #   docker build --target full -t opencode-sandbox:full image/
 
 # Base images are pinned by digest (tag@sha256:...): a tag that is moved or
-# overwritten upstream does not change the build. Renovate proposes new
-# digests and versions as pull requests (see renovate.json).
+# overwritten upstream does not change the build. Dependabot proposes new
+# digests and versions as pull requests (see .github/dependabot.yml).
 
 # --- toolchain sources (only used to COPY binaries from) --------------------
 FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS node-src

@@ -112,27 +112,27 @@ Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Lo
 
 **Achtung bei öffentlichen Registries:** Die Images enthalten die LLM-URL und die Allowlist des Teams. Für interne Setups die Pakete privat halten oder eine eigene Registry nehmen.
 
-## Abhängigkeiten und Renovate
+## Abhängigkeiten und Dependabot
 
 Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 
 | Was | Wo | Pin |
 |---|---|---|
 | Basis-Images (Debian, Node, Temurin, .NET, uv, Python, Alpine) | `image/Dockerfile`, `fetch/Dockerfile`, `proxy/Dockerfile` | `tag@sha256:…` |
-| Build-Container für `oc` (`golang`) | `Makefile` (`GO_IMAGE`), `install.cmd` | `tag@sha256:…` |
-| gitleaks in der CI | `.github/workflows/ci.yml` | `tag@sha256:…` |
+| Tool-Images: `golang` (Build-Container für `oc`), gitleaks | `tools/Dockerfile` | `tag@sha256:…` |
 | GitHub Actions | `.github/workflows/ci.yml` | Commit-SHA, Version als Kommentar |
 | OpenCode, `sqlcmd` | `image/Dockerfile` | Version + SHA256 je Architektur |
 | Python-Pakete des Fetchers | `fetch/requirements.txt` | Versionsbereiche |
 | Go | `go.mod` | Go-Version (keine Module außer der Standardbibliothek) |
 
-[Renovate](https://docs.renovatebot.com/) hält das aktuell, Konfiguration in `renovate.json`. Es läuft als GitHub-App (oder selbst gehostet) auf dem Repo und schlägt Updates als Pull Requests vor, die durch die CI laufen:
+`tools/Dockerfile` wird nie gebaut. Es sammelt die Images, die außerhalb der Image-Builds laufen, damit Dependabot sie wie die Basis-Images findet. `Makefile` (`GO_IMAGE`), `install.cmd`, die CI und der Pre-Commit-Hook lesen das Image dort per Name aus (`FROM <image> AS go` bzw. `AS gitleaks`). Ein neues Tool-Image kommt als weitere `FROM`-Zeile dazu.
+
+[Dependabot](https://docs.github.com/de/code-security/dependabot) hält das aktuell, Konfiguration in `.github/dependabot.yml`. Es ist in GitHub eingebaut, läuft täglich und schlägt Updates als Pull Requests vor, die durch die CI laufen:
 
 - **Kein Automerge.** Jeder Pull Request wird von Hand gemergt, auch reine Digest-Wechsel.
-- **Mindestalter 3 Tage** (`minimumReleaseAge`): Ein Update erscheint erst, wenn die Version bzw. der Tag seit drei Tagen veröffentlicht ist. Ein kompromittierter Tag fällt in der Regel vorher auf und wird zurückgezogen. Die Zeit liefert nur Docker Hub (Zeitpunkt des letzten Pushs des Tags). ghcr.io (uv, gitleaks) und mcr.microsoft.com (.NET) liefern keine, dort greift das Mindestalter nicht und es bleibt nur das Review.
-- Neue Digests derselben Tags kommen gesammelt in einem Pull Request („base image digests“), neue Versionen einzeln. Renovate läuft jeden Tag früh morgens.
-- Images außerhalb von Dockerfiles (`docker run` in der CI, `GO_IMAGE` im `Makefile`, `install.cmd`) findet ein Regex-Manager. Neue Stellen deshalb ebenfalls als `image:tag@sha256:…` eintragen.
-- OpenCode und `sqlcmd` aktualisiert Renovate nicht, weil zur neuen Version die SHA256-Hashes von der Release-Seite gehören. Das geht von Hand: `OPENCODE_VERSION` bzw. `SQLCMD_VERSION` und die Hashes im Dockerfile ändern.
+- **Cooldown 3 Tage:** Ein Update erscheint erst, wenn die neue Version seit drei Tagen veröffentlicht ist. Ein kompromittierter Tag fällt in der Regel vorher auf und wird zurückgezogen. Sicherheitsupdates von Dependabot kommen ohne Wartezeit.
+- Jedes Image bzw. Paket bekommt einen eigenen Pull Request.
+- OpenCode und `sqlcmd` aktualisiert Dependabot nicht, weil zur neuen Version die SHA256-Hashes von der Release-Seite gehören. Das geht von Hand: `OPENCODE_VERSION` bzw. `SQLCMD_VERSION` und die Hashes im Dockerfile ändern. Dasselbe gilt für die `# syntax=`-Zeile in `image/Dockerfile`.
 
 Was ein Review eines Digest-Updates prüfen kann, ist begrenzt: Der Pull Request zeigt nur alten und neuen Digest. Er stellt sicher, dass der Wechsel bewusst passiert und durch die CI läuft, nicht dass das neue Image sauber ist.
 
@@ -223,6 +223,7 @@ config/                      Vorlagen für ~/.config/opencode-sandbox/ und .sand
 ci/github-actions.example.yml  Tests, Images → ghcr.io, oc + Installer → GitHub Release
 ci/gitlab-ci.example.yml     Tests, Images → Registry, oc + Installer → Datei-Ablage (GitLab CI)
 ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
-renovate.json                Renovate (Updates der gepinnten Images, Actions, Pakete)
+tools/Dockerfile             gepinnte Tool-Images (golang, gitleaks), nur für Dependabot, wird nicht gebaut
+.github/dependabot.yml       Updates der gepinnten Images, Actions und Pakete
 LICENSE                      MIT
 ```

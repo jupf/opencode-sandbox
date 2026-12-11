@@ -1,0 +1,35 @@
+# Dependabot keeps the pinned dependencies up to date (see docs/entwicklung.md):
+# base and tool images (tag@sha256), GitHub Actions (commit SHA), the Python
+# packages of the fetcher and Go. Updates come as pull requests that run
+# through CI; nothing is merged automatically. A new release is only
+# proposed once it is 3 days old (cooldown), so a compromised tag that is
+# noticed and withdrawn upstream in that time never shows up here.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories: ["/image", "/fetch", "/proxy", "/tools"]
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+
+  - package-ecosystem: pip
+    directory: /fetch
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
