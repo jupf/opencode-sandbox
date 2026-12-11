@@ -60,6 +60,10 @@ Ein Projekt kann mit `.sandbox/Dockerfile` ein eigenes Image auf Basis seiner Va
 - **Policies bleiben:** Nach dem Projekt-Build hängt `oc` eine eigene Stufe an. Sie löscht `/etc/opencode` und kopiert Managed Config, `opencode`, `tini`, Entrypoint und `/etc/gitconfig` aus dem Basis-Image zurück, dazu `ENTRYPOINT` und `CMD`. Die Härtung beim Start (`--user`, `--cap-drop ALL`, `--read-only`, eigenes Netz, Proxy) setzt `oc` ohnehin selbst, ein Image kann daran nichts ändern.
 - **Grenze:** Was das Dockerfile installiert, läuft später in der Sandbox. Ein freigegebenes Image kann also Werkzeuge mitbringen, die der Agent nutzt. Der Weg nach außen bleibt trotzdem auf Proxy und Fetcher beschränkt.
 
+### Gesperrte Arbeitsordner
+
+`oc` mountet nur den aktuellen Ordner (Symlinks aufgelöst) und verweigert Ordner, die nie in eine Sandbox gehören: `/`, `/home`, `/root`, `/mnt`, `/tmp`, `/var`, `/opt`, `/srv`, `/media` selbst (Unterordner wie `/srv/repo` gehen) sowie Systemordner samt allem darunter: `/run` und `/var/run` (dort liegt `docker.sock`, wer ihn hat, steuert Docker und ist draußen), `/proc`, `/sys`, `/dev`, `/boot`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib*`, `/var/lib/docker`, `/var/lib/containerd`, `/mnt/wsl`, `/mnt/wslg`. Dazu das eigene Home, sein Elternordner und `.ssh`, `.config`, `.gnupg`, `.docker`, `.kube`, `.aws` darin, auch wenn `$HOME` ein Symlink ist. Für Windows-Pfade siehe [Getting Started: Windows](getting-started.md#windows-docker-desktop).
+
 ## Windows
 
 Unter Windows läuft `oc.exe` nativ und steuert Docker Desktop. Proxy, Fetcher, Netzwerke und die Sandbox selbst sind dieselben Linux-Container wie unter Linux. Anders sind nur die Teile auf dem Host:

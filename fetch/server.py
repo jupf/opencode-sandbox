@@ -453,6 +453,16 @@ async def _target(p: Parsed) -> Target:
     return await asyncio.to_thread(resolve_target, p)
 
 
+async def _read_limited(resp: httpx.Response) -> None:
+    """Read a streamed response body, at most MAX_BYTES (Blocked beyond)."""
+    body = bytearray()
+    async for chunk in resp.aiter_bytes():
+        body.extend(chunk)
+        if len(body) > MAX_BYTES:
+            raise Blocked(f"response larger than {MAX_BYTES} bytes")
+    resp._content = bytes(body)  # noqa: SLF001 - keep decoded access (.text, .json())
+
+
 async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
     async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
                                  headers={"User-Agent": USER_AGENT,
@@ -473,12 +483,7 @@ async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
                         approved = origin(p)
                     t = await _target(p)
                     continue
-                body = bytearray()
-                async for chunk in resp.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > MAX_BYTES:
-                        raise Blocked(f"response larger than {MAX_BYTES} bytes")
-                resp._content = bytes(body)  # noqa: SLF001 - keep decoded access
+                await _read_limited(resp)
                 return resp, url
             finally:
                 await resp.aclose()
@@ -640,7 +645,11 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         req = SEARCH_REQUEST[provider](query, max(1, min(int(max_results), 10)), key)
         req["headers"] = {**req["headers"], "User-Agent": USER_AGENT}
         async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False) as client:
-            resp = await client.send(pinned_request(client, t, **req))
+            resp = await client.send(pinned_request(client, t, **req), stream=True)
+            try:
+                await _read_limited(resp)  # the same size limit as for pages
+            finally:
+                await resp.aclose()
         if resp.status_code != 200:
             log.warning("search error %s %s: %s", provider, resp.status_code, resp.text[:200])
             return f"ERROR: search API ({provider}) answered HTTP {resp.status_code}"

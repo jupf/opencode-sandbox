@@ -451,6 +451,16 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(out.startswith("DENIED:"))
         self.assertEqual(self.requests, [])
 
+    async def test_huge_answer_is_blocked(self):
+        saved = server.MAX_BYTES
+        server.MAX_BYTES = 1000
+        try:
+            self.response = {"results": [{"title": "x" * 2000, "url": "https://a.example/", "content": ""}]}
+            out = await server.search("python", self.ctx)
+        finally:
+            server.MAX_BYTES = saved
+        self.assertEqual(out, "BLOCKED: response larger than 1000 bytes")
+
     async def test_no_key(self):
         os.environ["OC_SEARCH_API_KEY"] = ""
         out = await server.search("x", self.ctx)

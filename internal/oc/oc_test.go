@@ -300,6 +300,22 @@ func TestSplitEnv(t *testing.T) {
 	}
 }
 
+func TestSplitEnvLooseSyntax(t *testing.T) {
+	// spaces around "=" or a shell "export": still the search key, it must
+	// not stay in the sandbox part (and the fetcher gets a line docker reads)
+	in := "OC_SEARCH_API_KEY = tvly-1\n  export OC_SEARCH_PROVIDER=brave \nexport OC_LLM_API_KEY=abc\n\tOC_SEARCH_API_KEY\t\n"
+	sb, fe := SplitEnv(in, FetchEnvKeys)
+	if strings.Contains(sb, "tvly") || strings.Contains(sb, "SEARCH") {
+		t.Errorf("search settings left in the sandbox part: %q", sb)
+	}
+	if fe != "OC_SEARCH_API_KEY=tvly-1\nOC_SEARCH_PROVIDER=brave\nOC_SEARCH_API_KEY\n" {
+		t.Errorf("fetch part = %q", fe)
+	}
+	if sb != "export OC_LLM_API_KEY=abc\n" {
+		t.Errorf("sandbox part = %q (other lines stay as written)", sb)
+	}
+}
+
 func TestSplitEnvCRLF(t *testing.T) {
 	sb, fe := SplitEnv("OC_LLM_API_KEY=abc\r\nOC_SEARCH_API_KEY=tvly-1\r\nOC_SEARCH_PROVIDER=brave\r\n", FetchEnvKeys)
 	if sb != "OC_LLM_API_KEY=abc\n" || fe != "OC_SEARCH_API_KEY=tvly-1\nOC_SEARCH_PROVIDER=brave\n" {
