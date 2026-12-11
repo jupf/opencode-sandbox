@@ -119,15 +119,31 @@ func runningFromRepo() string {
 	return ""
 }
 
-// rememberRepo writes OC_REPO into settings (once), so that `oc build` finds
-// the checkout although the installed binary lives elsewhere.
+// rememberRepo writes OC_REPO into settings, so that `oc build` finds the
+// checkout although the installed binary lives elsewhere. An OC_REPO that
+// points elsewhere (an older or moved checkout) is replaced: `oc build`
+// would otherwise keep building from there.
 func (a *App) rememberRepo(repo string) error {
 	p := filepath.Join(a.S.ConfigDir, "settings")
-	data, _ := os.ReadFile(p)
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "OC_REPO=") {
+	data, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	lines := strings.Split(string(data), "\n")
+	for i, line := range lines {
+		k, v, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "export "), "=")
+		if !ok || strings.TrimSpace(k) != "OC_REPO" {
+			continue
+		}
+		if unquote(strings.TrimSpace(v)) == repo {
 			return nil
 		}
+		lines[i] = "OC_REPO=" + repo
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+			return err
+		}
+		a.info("updated the repo checkout for 'oc build': OC_REPO=%s (was %s)", repo, unquote(strings.TrimSpace(v)))
+		return nil
 	}
 	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {

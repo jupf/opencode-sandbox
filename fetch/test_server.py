@@ -35,7 +35,8 @@ class CheckURL(unittest.TestCase):
     def test_bad_urls(self):
         r = fake_resolve({"x.example": ["93.184.216.34"]})
         for url in ["ftp://x.example/", "http://u:p@x.example/", "http://x.example/a b",
-                    "http://x.example/\x00", "http://x.example/" + "a" * 3000, "http:///nohost"]:
+                    "http://x.example/\x00", "http://x.example/" + "a" * 3000, "http:///nohost",
+                    "http://x.example:0/", "http://x.example:99999/", "http://x.example:abc/"]:
             with self.assertRaises(server.Blocked, msg=url):
                 server.check_url(url, r)
 
@@ -72,6 +73,15 @@ class Pinning(unittest.TestCase):
         req = server.pinned_request(client, t)
         self.assertEqual(str(req.url), "http://[2606:2800::1]:8080/")
         self.assertEqual(req.headers["host"], "docs.example.com:8080")
+
+    def test_ipv6_literal_host_header_has_brackets(self):
+        client = httpx.AsyncClient()
+        for url, port, host in [("http://[2606:2800::1]/x", 80, "[2606:2800::1]"),
+                                ("https://[2606:2800::1]:8443/x", 8443, "[2606:2800::1]:8443")]:
+            p = server.parse_url(url)
+            self.assertEqual((p.host, p.port), ("2606:2800::1", port))
+            req = server.pinned_request(client, server.Target(url=url, host=p.host, port=p.port, ip=p.host))
+            self.assertEqual(req.headers["host"], host)
 
 
 class Approval(unittest.IsolatedAsyncioTestCase):
@@ -452,6 +462,152 @@ class Search(unittest.IsolatedAsyncioTestCase):
             out = await server.search(bad, self.ctx)
             self.assertTrue(out.startswith("BLOCKED:"), out)
         self.assertEqual(self.questions, [])
+
+
+class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
+    """The fetch tool against a local HTTP server: redirects, approvals per
+    origin, limits and content types (DNS is replaced: every host -> 127.0.0.1)."""
+
+    async def asyncSetUp(self):
+        import http.server
+        import threading
+        self.requests = []
+        test = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def reply(self, status, ctype, body, headers=()):
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                for k, v in headers:
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                test.requests.append((self.command, self.headers.get("Host"), self.path, dict(self.headers)))
+                port = test.port
+                routes = {
+                    "/page": (200, "text/html; charset=utf-8", b"<html><head><title>T</title></head><body><article>"
+                              + b"<h1>Install guide</h1>" + b"<p>Run the installer with care and patience.</p>" * 20
+                              + b"</article></body></html>"),
+                    "/text": (200, "text/plain", b"x" * 5000),
+                    "/json": (200, "application/json", b'{"a": 1}'),
+                    "/bin": (200, "application/octet-stream", b"\x00\x01" * 10),
+                    "/big": (200, "text/plain", b"y" * 5000),
+                }
+                redirects = {
+                    "/same": "/page",
+                    "/other": f"http://other.test:{port}/page",
+                    "/private": "http://127.0.0.1/admin",
+                    "/meta": "http://169.254.169.254/latest/meta-data",
+                    "/loop": "/loop",
+                    "/ftp": "ftp://docs.test/file",
+                }
+                if self.path in redirects:
+                    self.reply(302, "text/plain", b"", [("Location", redirects[self.path])])
+                elif self.path in routes:
+                    self.reply(*routes[self.path])
+                else:
+                    self.reply(404, "text/plain", b"not found")
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.saved = (server._target, server.approvals, server.MAX_BYTES)
+
+        async def local_target(p):
+            return server.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
+        server._target = local_target
+        self.questions = []
+        self.deny_hosts = set()
+        questions, deny = self.questions, self.deny_hosts
+
+        class FakeApprovals:
+            async def ask(self, question):
+                questions.append(question)
+                return question["host"] not in deny
+        server.approvals = FakeApprovals()
+        from types import SimpleNamespace
+        self.ctx = SimpleNamespace(request_context=SimpleNamespace(
+            request=SimpleNamespace(client=SimpleNamespace(host="172.18.0.9"))))
+
+    async def asyncTearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        server._target, server.approvals, server.MAX_BYTES = self.saved
+
+    def url(self, path, host="docs.test"):
+        return f"http://{host}:{self.port}{path}"
+
+    async def test_html_page_is_extracted(self):
+        out = await server.fetch(self.url("/page"), self.ctx)
+        self.assertTrue(out.startswith(f"URL: {self.url('/page')}\nStatus: 200\nContent-Type: text/html\n"), out[:200])
+        self.assertIn("Install guide", out)
+        self.assertNotIn("<article>", out)
+        self.assertEqual([q["host"] for q in self.questions], ["docs.test"])
+        self.assertEqual(self.questions[0]["client"], "172.18.0.9")
+        method, host, path, headers = self.requests[0]
+        self.assertEqual((method, host, path), ("GET", f"docs.test:{self.port}", "/page"))
+        self.assertEqual(headers["User-Agent"], server.USER_AGENT)
+        self.assertNotIn("Cookie", headers)
+
+    async def test_same_origin_redirect_needs_no_second_approval(self):
+        out = await server.fetch(self.url("/same"), self.ctx)
+        self.assertIn(f"URL: {self.url('/page')}\n", out)
+        self.assertEqual(len(self.questions), 1)
+        self.assertEqual([r[2] for r in self.requests], ["/same", "/page"])
+
+    async def test_redirect_to_another_host_is_asked_again(self):
+        out = await server.fetch(self.url("/other"), self.ctx)
+        self.assertIn(f"URL: {self.url('/page', 'other.test')}\n", out)
+        self.assertEqual([q["host"] for q in self.questions], ["docs.test", "other.test"])
+        self.assertEqual(self.requests[1][1], f"other.test:{self.port}")
+
+    async def test_redirect_to_another_host_denied(self):
+        self.deny_hosts.add("other.test")
+        out = await server.fetch(self.url("/other"), self.ctx)
+        self.assertTrue(out.startswith("DENIED:"), out)
+        self.assertEqual([r[2] for r in self.requests], ["/other"])  # the target was never requested
+
+    async def test_redirect_to_private_or_odd_targets_blocked(self):
+        for path in ["/private", "/meta", "/ftp"]:
+            self.questions.clear()
+            out = await server.fetch(self.url(path), self.ctx)
+            self.assertTrue(out.startswith("BLOCKED:"), f"{path}: {out}")
+            self.assertEqual(len(self.questions), 1, path)  # nothing more to approve
+
+    async def test_redirect_loop(self):
+        out = await server.fetch(self.url("/loop"), self.ctx)
+        self.assertEqual(out, "BLOCKED: too many redirects")
+        self.assertEqual(len(self.requests), server.MAX_REDIRECTS + 1)
+
+    async def test_size_limit(self):
+        server.MAX_BYTES = 1000
+        out = await server.fetch(self.url("/big"), self.ctx)
+        self.assertEqual(out, "BLOCKED: response larger than 1000 bytes")
+
+    async def test_content_types_and_truncation(self):
+        out = await server.fetch(self.url("/bin"), self.ctx)
+        self.assertTrue(out.startswith("Unsupported content type 'application/octet-stream' (20 bytes)"), out)
+        out = await server.fetch(self.url("/json"), self.ctx)
+        self.assertTrue(out.endswith('\n{"a": 1}'), out)
+        out = await server.fetch(self.url("/text"), self.ctx, max_chars=10)  # at least 1000
+        self.assertIn("(truncated to 1000 characters)\n", out)
+        self.assertTrue(out.endswith("\n" + "x" * 1000), out[-50:])
+
+    async def test_http_error_status_is_returned(self):
+        out = await server.fetch(self.url("/missing"), self.ctx)
+        self.assertIn("Status: 404\n", out)
+
+    async def test_denied_page_is_never_requested(self):
+        self.deny_hosts.add("docs.test")
+        out = await server.fetch(self.url("/page"), self.ctx)
+        self.assertTrue(out.startswith("DENIED:"), out)
+        self.assertEqual(self.requests, [])
 
 
 if __name__ == "__main__":

@@ -95,6 +95,7 @@ ARG LLM_DEFAULT_MODEL=
 COPY opencode/managed.jsonc /etc/opencode/opencode.jsonc
 COPY opencode/set-models.sh opencode/models*.jsonc /tmp/models/
 RUN case "$LLM_BASE_URL" in http://*|https://*) ;; *) echo "LLM_BASE_URL must be an http(s) URL"; exit 1 ;; esac; \
+    case "$LLM_BASE_URL" in *[\"\\\#\&[:space:]]*) echo "LLM_BASE_URL: contains \" \\ # & or whitespace"; exit 1 ;; esac; \
     case "$LLM_PROVIDER_NAME" in ""|*[\"\\\#\&]*) echo "LLM_PROVIDER_NAME: empty or contains \" \\ # &"; exit 1 ;; esac; \
     sed -i "s#__LLM_BASE_URL__#${LLM_BASE_URL}#; s#__LLM_PROVIDER_NAME__#${LLM_PROVIDER_NAME}#" /etc/opencode/opencode.jsonc; \
     sh /tmp/models/set-models.sh /etc/opencode/opencode.jsonc /tmp/models || exit 1; rm -r /tmp/models; \

@@ -1,0 +1,229 @@
+package oc
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Tests of the docker-driving commands with the fake docker CLI
+// (fakedocker_test.go).
+
+func TestUpStartsProxyAndFetcher(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("network inspect oc-egress", 1, "") // the egress network is missing
+	a, _ := f.app()
+	os.WriteFile(filepath.Join(a.S.ConfigDir, "env"), []byte("OC_LLM_API_KEY=llm\nOC_SEARCH_API_KEY=search\n"), 0o600)
+	if err := a.Up(); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.calls("network create"); len(c) != 1 || !hasArgs(c[0].Args, "--label", "oc-sandbox=1", NetEgress) {
+		t.Errorf("egress network: %v", c)
+	}
+	runs := f.calls("run -d")
+	if len(runs) != 2 {
+		t.Fatalf("want proxy and fetcher started, got %v", runs)
+	}
+	proxy, fetch := runs[0].Args, runs[1].Args
+	allowDir := filepath.Join(a.S.ConfigDir, "allowlist.d")
+	for _, want := range [][]string{
+		{"--name", ProxyName}, {"--network", NetEgress}, {"--cap-drop", "ALL"},
+		{"-v", allowDir + ":/etc/squid/allowlist.user.d:ro"},
+		{"-v", sessionDir(a.S.DataDir) + ":/etc/squid/sessions:ro"},
+	} {
+		if !hasArgs(proxy, want...) {
+			t.Errorf("proxy run lacks %v: %v", want, proxy)
+		}
+	}
+	if proxy[len(proxy)-1] != a.S.ImageProxy() {
+		t.Errorf("proxy image: %v", proxy)
+	}
+	fetchEnv := filepath.Join(a.S.DataDir, "run", "fetch.env")
+	for _, want := range [][]string{{"--name", FetchName}, {"--read-only"}, {"--env-file", fetchEnv}} {
+		if !hasArgs(fetch, want...) {
+			t.Errorf("fetcher run lacks %v: %v", want, fetch)
+		}
+	}
+	// the search key only reaches the fetcher, the LLM key only the sandbox
+	if data, _ := os.ReadFile(fetchEnv); string(data) != "OC_SEARCH_API_KEY=search\n" {
+		t.Errorf("fetch.env = %q", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(a.S.DataDir, "run", "sandbox.env")); string(data) != "OC_LLM_API_KEY=llm\n" {
+		t.Errorf("sandbox.env = %q", data)
+	}
+	if fi, err := os.Stat(fetchEnv); err == nil && fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase {
+		t.Errorf("fetch.env mode %v", fi.Mode())
+	}
+}
+
+func TestUpKeepsRunningInfra(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}}", 0, "true\n")
+	a, _ := f.app()
+	a.S.Fetch = false
+	if err := a.Up(); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.calls("run"); len(c) != 0 {
+		t.Errorf("started although running: %v", c)
+	}
+	if c := f.calls("network create"); len(c) != 0 {
+		t.Errorf("network created although it exists: %v", c)
+	}
+}
+
+func TestUpReportsDockerOutput(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("run -d", 125, "docker: Error response from daemon: Conflict.\n")
+	a, _ := f.app()
+	err := a.Up()
+	if err == nil || !strings.Contains(err.Error(), "Conflict") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestSessionNetwork(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n") // fetcher not running
+	net, err := createSessionNet(f.d, "oc-app-1")
+	if err != nil || net != "oc-app-1-net" {
+		t.Fatalf("net %q %v", net, err)
+	}
+	if c := f.calls("network create"); len(c) != 1 || !hasArgs(c[0].Args, "--internal") ||
+		!hasArgs(c[0].Args, "-o", "com.docker.network.bridge.inhibit_ipv4=true") {
+		t.Errorf("create: %v", c)
+	}
+	conn := f.calls("network connect")
+	if len(conn) != 1 || conn[0].String() != "network connect --alias oc-proxy oc-app-1-net oc-proxy" {
+		t.Errorf("connect: %v", conn)
+	}
+	f.reset()
+	removeSessionNet(f.d, net)
+	if c := f.calls(""); len(c) != 3 || c[2].String() != "network rm oc-app-1-net" {
+		t.Errorf("remove: %v", c)
+	}
+}
+
+func TestSessionNetworkConnectFails(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}}", 0, "true\n").on("network connect", 1, "Error: endpoint exists\n")
+	if _, err := createSessionNet(f.d, "oc-app-1"); err == nil || !strings.Contains(err.Error(), "endpoint exists") {
+		t.Fatalf("error = %v", err)
+	}
+	if c := f.calls("network rm oc-app-1-net"); len(c) != 1 {
+		t.Error("the half-made network must be removed")
+	}
+}
+
+func TestPruneSessionNets(t *testing.T) {
+	f := newFakeDocker(t)
+	old := strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10)
+	young := strconv.FormatInt(time.Now().Unix(), 10)
+	f.on("network ls", 0, "oc-gone-1-net oc-gone-1\noc-new-2-net oc-new-2\noc-live-3-net oc-live-3\n").
+		on("container inspect oc-gone-1", 1, "").
+		on("container inspect oc-new-2", 1, "").
+		on("network inspect -f {{.Created.Unix}} oc-gone-1-net", 0, old+"\n").
+		on("network inspect -f {{.Created.Unix}} oc-new-2-net", 0, young+"\n")
+	pruneSessionNets(f.d)
+	if c := f.calls("network rm"); len(c) != 1 || c[0].String() != "network rm oc-gone-1-net" {
+		t.Errorf("removed %v (want only the old network of a gone session)", c)
+	}
+}
+
+func TestPruneSessionFiles(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("container inspect oc-gone-1", 1, "").on("container inspect oc-new-2", 1, "")
+	data := t.TempDir()
+	dir := sessionDir(data)
+	os.MkdirAll(dir, 0o755)
+	for _, n := range []string{"oc-gone-1", "oc-new-2", "oc-live-3"} {
+		os.WriteFile(filepath.Join(dir, n+".txt"), []byte(SessionEntry("172.30.0.0/16", "k")), 0o644)
+	}
+	hourAgo := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(dir, "oc-gone-1.txt"), hourAgo, hourAgo)
+	os.Chtimes(filepath.Join(dir, "oc-live-3.txt"), hourAgo, hourAgo)
+	pruneSessionFiles(f.d, data)
+	for n, want := range map[string]bool{"oc-gone-1": false, "oc-new-2": true, "oc-live-3": true} {
+		if got := fileExists(filepath.Join(dir, n+".txt")); got != want {
+			t.Errorf("%s kept = %v, want %v", n, got, want)
+		}
+	}
+}
+
+func TestRegisterSession(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("network inspect -f {{range .IPAM.Config}}", 0, "fd00::/64 172.31.0.0/16 \n").
+		on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n")
+	a, _ := f.app()
+	file := filepath.Join(sessionDir(a.S.DataDir), "oc-app-1.txt")
+
+	// a project without a list of its own: nothing for the proxy to reload
+	unregister, err := a.registerSession(f.d, "oc-app-1", "oc-app-1-net", "app-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(file); string(data) != "172.31.0.0/16 app-123\n" {
+		t.Errorf("session file = %q", data)
+	}
+	unregister()
+	if fileExists(file) || len(f.calls("exec oc-proxy reload-allowlist")) != 0 {
+		t.Error("no reload without a project list, file removed at the end")
+	}
+
+	// with a project list the proxy learns the session at start and end
+	addProjectHosts(a.S.ConfigDir, "app-123", "/p/app", []string{"docs.app.dev"}, time.Now())
+	unregister, err = a.registerSession(f.d, "oc-app-1", "oc-app-1-net", "app-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unregister()
+	if n := len(f.calls("exec oc-proxy reload-allowlist")); n != 2 {
+		t.Errorf("reloads = %d, want 2", n)
+	}
+}
+
+func TestRegisterSessionWithoutIPv4(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("network inspect", 0, "fd00::/64 \n")
+	a, _ := f.app()
+	if _, err := a.registerSession(f.d, "oc-app-1", "oc-app-1-net", "k"); err == nil {
+		t.Error("a network without IPv4 subnet cannot be registered")
+	}
+}
+
+func TestDown(t *testing.T) {
+	f := newFakeDocker(t)
+	a, out := f.app()
+	if err := a.Down(); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.calls("rm -f"); len(c) != 1 || c[0].String() != "rm -f oc-proxy oc-fetch" {
+		t.Errorf("calls %v", c)
+	}
+	if !strings.Contains(out.String(), "stopped") {
+		t.Errorf("out %q", out)
+	}
+}
+
+func TestProjectForIP(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("network ls", 0, "oc-a-1-net oc-a-1\noc-b-2-net oc-b-2\n").
+		on("network inspect oc-a-1-net", 0, "oc-a-1 172.20.0.2/16 \noc-proxy 172.20.0.3/16 \n").
+		on("network inspect oc-b-2-net", 0, "oc-b-2 172.21.0.2/16 fd00::2/64\noc-fetch 172.21.0.4/16 \n").
+		on(`inspect -f {{index .Config.Labels "oc-sandbox-project"}} oc-a-1`, 0, "/home/u/shop\n").
+		on("inspect -f", 0, "<no value>\n")
+	for ip, want := range map[string]string{
+		"172.20.0.2": "/home/u/shop",
+		"fd00::2":    "oc-b-2", // no label: the container name
+		"172.21.0.4": "unknown (172.21.0.4)",
+		"10.9.9.9":   "unknown (10.9.9.9)",
+		"":           "unknown",
+	} {
+		if got := ProjectForIP(f.d, ip); got != want {
+			t.Errorf("ProjectForIP(%q) = %q, want %q", ip, got, want)
+		}
+	}
+}

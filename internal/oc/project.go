@@ -159,9 +159,14 @@ func DockerfileIsEmpty(data []byte) bool {
 	cont := false
 	for _, line := range strings.Split(string(data), "\n") {
 		t := strings.TrimSpace(line)
+		// comments and blank lines neither end nor start a continuation
+		// (a "# note \\" line does not swallow the next instruction)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
 		wasCont := cont
 		cont = strings.HasSuffix(t, "\\")
-		if wasCont || t == "" || strings.HasPrefix(t, "#") {
+		if wasCont {
 			continue
 		}
 		m := dockerInstr.FindStringSubmatch(t)

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -353,6 +354,19 @@ func TestHomeKey(t *testing.T) {
 	}
 	if k := HomeKey("/x/" + strings.Repeat("ä", 40)); len(k) > 30+13 || strings.ContainsAny(k, "ä/ ") {
 		t.Errorf("unsafe key %q", k)
+	}
+	// the key is part of the project image tag: docker tags must start
+	// with [A-Za-z0-9_] and are at most 128 characters
+	tagRe := regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	for _, p := range []string{"/home/u/.dotfiles", "/home/u/-x", "/home/u/...", "/", "/home/u/" + strings.Repeat("a", 200), "/home/u/äöü"} {
+		k := HomeKey(p)
+		_, tag, _ := strings.Cut(ProjectImageTag(k, "ctx", "sha256:base"), ":")
+		if !tagRe.MatchString(tag) || !tagRe.MatchString(tag+"-stage") {
+			t.Errorf("HomeKey(%q) = %q gives the invalid image tag %q", p, k, tag)
+		}
+	}
+	if HomeKey("/a/.dotfiles") == HomeKey("/a/dotfiles") {
+		t.Error("different directories share a key")
 	}
 }
 

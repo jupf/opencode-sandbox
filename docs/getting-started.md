@@ -50,7 +50,7 @@ Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Ver
 1. `oc` kopiert sich nach `~/.local/bin/oc` (Windows: `%LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe`). Das klappt auch, während eine Session läuft.
 2. Damit man es findet: Unter Linux prüft `oc`, ob der Ordner im `PATH` ist, und sagt sonst, was zu tun ist. Unter Windows trägt es den Ordner in den Benutzer-PATH ein und legt den Kontextmenü-Eintrag „Open OpenCode sandbox here“ an.
 3. Fehlende Config-Dateien werden aus Vorlagen angelegt, nichts wird überschrieben.
-4. Läuft `oc` aus einem Repo-Checkout (`<repo>/bin/oc`), merkt es sich den Checkout als `OC_REPO` in `settings`, damit `oc build` ihn findet.
+4. Läuft `oc` aus einem Repo-Checkout (`<repo>/bin/oc`), merkt es sich den Checkout als `OC_REPO` in `settings`, damit `oc build` ihn findet. Ein `setup` aus einem anderen Checkout ersetzt den Eintrag.
 5. Ist eine Registry eingebaut und kommt `oc` nicht aus einem Checkout, zieht es die Images (`--no-pull` lässt das weg). Aus einem Checkout baut man sie mit `oc build`.
 6. Zum Schluss prüft es Docker und den Freigabe-Dialog (Linux: `zenity`, `xdotool`) und nennt, was fehlt, samt den nächsten Schritten.
 

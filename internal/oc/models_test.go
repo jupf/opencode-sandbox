@@ -2,6 +2,8 @@ package oc
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -184,6 +186,106 @@ func TestCheckProviderName(t *testing.T) {
 	for _, n := range []string{`a"b`, `a\b`, "a#b", "a&b", "a\nb"} {
 		if err := checkProviderName(n); err == nil {
 			t.Errorf("%q should be refused", n)
+		}
+	}
+}
+
+func TestCheckBaseURL(t *testing.T) {
+	for _, u := range []string{"", "https://llm.example.internal/v1", "http://10.0.0.5:4000/v1", "https://h/v1?key=x"} {
+		if err := checkBaseURL(u); err != nil {
+			t.Errorf("%q: %v", u, err)
+		}
+	}
+	// sed in image/Dockerfile: "#" ends the expression, "&" inserts the
+	// placeholder; quotes and backslashes break the JSON string
+	for _, u := range []string{"llm.example.internal/v1", "ftp://h/", "https://h/v1?a=1&b=2", "https://h/#x",
+		`https://h/"x`, `https://h/\x`, "https://h/ v1", "https://h/v1\n", "https://h/\tv1"} {
+		if err := checkBaseURL(u); err == nil {
+			t.Errorf("%q should be refused", u)
+		}
+	}
+}
+
+// TestDockerfileConfigStep runs the RUN step of image/Dockerfile that fills
+// in the managed config (with the paths moved to a temp dir): what oc build
+// accepts must end up unchanged in valid JSON, what it refuses must also fail
+// in a CI build without oc.
+func TestDockerfileConfigStep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh, awk, sed")
+	}
+	df, err := os.ReadFile(filepath.Join("..", "..", "image", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var step []string
+	for _, l := range strings.Split(string(df), "\n") {
+		if len(step) == 0 && !strings.HasPrefix(l, `RUN case "$LLM_BASE_URL"`) {
+			continue
+		}
+		step = append(step, strings.TrimSuffix(strings.TrimPrefix(l, "RUN "), "\\"))
+		if !strings.HasSuffix(l, "\\") {
+			break
+		}
+	}
+	if len(step) == 0 {
+		t.Fatal("config step not found in image/Dockerfile")
+	}
+	src := filepath.Join("..", "..", "image", "opencode")
+	run := func(url, name string) (map[string]any, error) {
+		dir := t.TempDir()
+		cfg, models := filepath.Join(dir, "opencode.jsonc"), filepath.Join(dir, "models")
+		os.MkdirAll(models, 0o755)
+		for _, f := range []struct{ from, to string }{
+			{filepath.Join(src, "managed.jsonc"), cfg},
+			{filepath.Join(src, "set-models.sh"), filepath.Join(models, "set-models.sh")},
+			{filepath.Join(src, "models.example.jsonc"), filepath.Join(models, "models.example.jsonc")},
+		} {
+			data, err := os.ReadFile(f.from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(f.to, data, 0o644)
+		}
+		script := strings.NewReplacer("/etc/opencode/opencode.jsonc", cfg, "/tmp/models", models).Replace(strings.Join(step, "\n"))
+		cmd := exec.Command("sh", "-c", script)
+		cmd.Env = append(os.Environ(), "LLM_BASE_URL="+url, "LLM_PROVIDER_NAME="+name, "LLM_DEFAULT_MODEL=")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("%v: %s", err, out)
+		}
+		data, _ := os.ReadFile(cfg)
+		var m map[string]any
+		if err := json.Unmarshal(StripJSONC(data), &m); err != nil {
+			return nil, fmt.Errorf("result is no valid JSON: %v", err)
+		}
+		return m, nil
+	}
+	for _, url := range []string{"https://llm.example.internal/v1", "http://10.0.0.5:4000/v1", "https://h/v1?key=x",
+		"https://h/v1?a=1&b=2", "https://h/#x", `https://h/"x`, "https://h/ v1", "llm/v1"} {
+		m, err := run(url, "Firma LLM")
+		if want := checkBaseURL(url); (want == nil) != (err == nil) {
+			t.Errorf("%q: oc build says %v, the Dockerfile step says %v", url, want, err)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		p, _ := m["providers"].(map[string]any)["selfhosted"].(map[string]any)
+		if got := p["settings"].(map[string]any)["baseURL"]; got != url {
+			t.Errorf("baseURL = %q, want %q", got, url)
+		}
+		if p["name"] != "Firma LLM" {
+			t.Errorf("name = %q", p["name"])
+		}
+	}
+	for _, name := range []string{"Größe (v2) / x", `a"b`, "a&b", "a#b", ""} {
+		_, err := run("https://h/v1", name)
+		want := checkProviderName(name)
+		if name == "" {
+			want = errors.New("the Dockerfile refuses an empty name") // oc build then passes no build arg
+		}
+		if (want == nil) != (err == nil) {
+			t.Errorf("name %q: oc build says %v, the Dockerfile step says %v", name, want, err)
 		}
 	}
 }

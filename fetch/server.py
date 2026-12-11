@@ -354,9 +354,13 @@ def parse_url(url: str) -> Parsed:
     except UnicodeError as e:
         raise Blocked(f"invalid host name: {e}") from e
     try:
-        port = parts.port or (443 if parts.scheme == "https" else 80)
+        port = parts.port
     except ValueError as e:
         raise Blocked(f"invalid port: {e}") from e
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    elif port == 0:  # would silently become the default port
+        raise Blocked("invalid port: 0")
     try:
         literal = ipaddress.ip_address(host)
     except ValueError:
@@ -395,7 +399,8 @@ def pinned_request(client: httpx.AsyncClient, t: Target, method: str = "GET", **
     ip = f"[{t.ip}]" if ":" in t.ip else t.ip
     netloc = ip if parts.port is None else f"{ip}:{t.port}"
     pinned = parts._replace(netloc=netloc).geturl()
-    host_header = t.host if parts.port is None else f"{t.host}:{t.port}"
+    name = f"[{t.host}]" if ":" in t.host else t.host  # an IPv6 literal needs its brackets (RFC 9110)
+    host_header = name if parts.port is None else f"{name}:{t.port}"
     headers = {"Host": host_header, **kwargs.pop("headers", {})}
     return client.build_request(method, pinned, headers=headers,
                                 extensions={"sni_hostname": t.host}, **kwargs)

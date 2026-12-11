@@ -87,6 +87,10 @@ func TestDockerfileIsEmpty(t *testing.T) {
 		"ARG OC_BASE\r\nFROM ${OC_BASE}\r\n":                                 true,
 		"ARG OC_BASE\nFROM ${OC_BASE}\nLABEL a=b\n":                          false,
 		"ARG OC_BASE\nFROM ${OC_BASE}\n\n\n# only comments\n# RUN x \\\n# y": true,
+		// a comment ending in a backslash does not continue onto the next line
+		"ARG OC_BASE\nFROM ${OC_BASE}\n# install tools \\\nRUN apt-get update\n": false,
+		// a comment inside a continued ARG does not end it
+		"ARG A=1 \\\n# note\n  B=2\nFROM x\n": true,
 	} {
 		if got := DockerfileIsEmpty([]byte(df)); got != want {
 			t.Errorf("DockerfileIsEmpty(%q) = %v, want %v", df, got, want)
