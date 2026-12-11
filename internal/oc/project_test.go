@@ -53,6 +53,11 @@ func TestLoadProjectContext(t *testing.T) {
 	if pc, _ := LoadProjectContext(root); pc.Hash != h {
 		t.Error("config must not change the hash")
 	}
+	// neither does the draft
+	writeFile(t, filepath.Join(dir, "draft", "Dockerfile"), "RUN evil\n")
+	if pc, _ := LoadProjectContext(root); pc.Hash != h || len(pc.Files) != 2 {
+		t.Error("the draft must not be part of the context")
+	}
 	writeFile(t, filepath.Join(dir, "files", "a.txt"), "b")
 	if pc, _ := LoadProjectContext(root); pc.Hash == h {
 		t.Error("content change must change the hash")
@@ -215,18 +220,28 @@ func TestLineDiff(t *testing.T) {
 
 func TestProjectMounts(t *testing.T) {
 	root := t.TempDir()
-	if m := ProjectMounts(root, root); m != nil {
-		t.Errorf("no .sandbox: %v", m)
-	}
-	os.MkdirAll(filepath.Join(root, ProjectDir), 0o755)
 	os.MkdirAll(filepath.Join(root, "sub"), 0o755)
-	m := ProjectMounts(root, root)
-	dir := filepath.Join(root, ProjectDir)
-	if len(m) != 2 || m[0] != "-v" || m[1] != dir+":"+ContainerPath(dir)+":ro" {
-		t.Errorf("mounts = %v", m)
+	// creates .sandbox/draft (git-ignored) even in a project without .sandbox
+	m, err := ProjectMounts(root, root)
+	dir, draft := filepath.Join(root, ProjectDir), DraftDir(root)
+	want := []string{"-v", dir + ":" + ContainerPath(dir) + ":ro", "-v", draft + ":" + ContainerPath(draft)}
+	if err != nil || strings.Join(m, " ") != strings.Join(want, " ") {
+		t.Errorf("mounts = %v %v", m, err)
 	}
-	if m := ProjectMounts(filepath.Join(root, "sub"), root); m != nil {
-		t.Errorf(".sandbox outside the mounted dir must not be mounted: %v", m)
+	if data, err := os.ReadFile(filepath.Join(draft, ".gitignore")); err != nil || string(data) != "*\n" {
+		t.Errorf("draft .gitignore = %q %v", data, err)
+	}
+	if m, err := ProjectMounts(filepath.Join(root, "sub"), root); m != nil || err != nil {
+		t.Errorf(".sandbox outside the mounted dir must not be mounted: %v %v", m, err)
+	}
+	// a symlinked draft would make oc write where it points
+	if runtime.GOOS != "windows" {
+		root2 := t.TempDir()
+		os.MkdirAll(filepath.Join(root2, ProjectDir), 0o755)
+		os.Symlink(t.TempDir(), DraftDir(root2))
+		if _, err := ProjectMounts(root2, root2); err == nil {
+			t.Error("symlinked draft accepted")
+		}
 	}
 }
 

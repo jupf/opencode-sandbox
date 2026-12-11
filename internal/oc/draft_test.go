@@ -1,0 +1,179 @@
+package oc
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func readString(t *testing.T, p string) string {
+	t.Helper()
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestLoadDraft(t *testing.T) {
+	root := t.TempDir()
+	if files, err := LoadDraft(root); files != nil || err != nil {
+		t.Fatalf("no draft: %v %v", files, err)
+	}
+	if err := ensureDraftDir(root); err != nil {
+		t.Fatal(err)
+	}
+	dd := DraftDir(root)
+	writeFile(t, filepath.Join(dd, "build.log"), "old log")
+	if files, _ := LoadDraft(root); len(files) != 0 || draftWaiting(root) {
+		t.Errorf(".gitignore and build.log are no draft: %v", files)
+	}
+	writeFile(t, filepath.Join(dd, "Dockerfile"), "RUN x\n")
+	writeFile(t, filepath.Join(dd, "files", "a.sh"), "#!/bin/sh\n")
+	files, err := LoadDraft(root)
+	if err != nil || len(files) != 2 || files[0].Path != "Dockerfile" || files[1].Path != "files/a.sh" || !draftWaiting(root) {
+		t.Errorf("draft = %v %v", files, err)
+	}
+	writeFile(t, filepath.Join(dd, "draft", "x"), "x")
+	if _, err := LoadDraft(root); err == nil {
+		t.Error("draft/draft/ accepted")
+	}
+}
+
+func TestMergeDraft(t *testing.T) {
+	cur := []ContextFile{{Path: "Dockerfile", Data: []byte("old")}, {Path: "config", Data: []byte("variant=java")}}
+	got := mergeDraft(cur, []ContextFile{{Path: "Dockerfile", Data: []byte("new")}, {Path: "allowlist.txt", Data: []byte("x.org")}})
+	var s []string
+	for _, f := range got {
+		s = append(s, f.Path+"="+string(f.Data))
+	}
+	if strings.Join(s, " ") != "Dockerfile=new allowlist.txt=x.org config=variant=java" {
+		t.Errorf("merged = %v", s)
+	}
+}
+
+// applyFixture: a project with an approved image and a draft that changes
+// the Dockerfile and asks for a host.
+func applyFixture(t *testing.T, answer string) (*fakeDocker, *App, *strings.Builder, string) {
+	f := newFakeDocker(t)
+	a, out := f.app()
+	a.S.Registry, a.S.Version, a.S.DefaultVariant = "", "", "full"
+	f.on("image inspect -f {{.Id}} opencode-sandbox:full", 0, "sha256:base\n").
+		on("image inspect opencode-sandbox-project", 1, "").
+		on("inspect -f {{.State.Running}}", 0, "false\n")
+	a.tty, a.Stdin = true, strings.NewReader(answer)
+	root := t.TempDir()
+	sb := filepath.Join(root, ProjectDir)
+	writeFile(t, filepath.Join(sb, "Dockerfile"), "ARG OC_BASE\nFROM ${OC_BASE}\nRUN apt-get install -y graphviz\n")
+	pc, _ := LoadProjectContext(root)
+	if err := saveApproval(a.S.DataDir, HomeKey(root), root, pc, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureDraftDir(root); err != nil {
+		t.Fatal(err)
+	}
+	dd := DraftDir(root)
+	writeFile(t, filepath.Join(dd, "Dockerfile"), "ARG OC_BASE\nFROM ${OC_BASE}\nRUN apt-get install -y graphviz plantuml\n")
+	writeFile(t, filepath.Join(dd, "allowlist.txt"), "repo.example.org\n")
+	writeFile(t, filepath.Join(dd, "files", "setup.sh"), "#!/bin/sh\n")
+	if runtime.GOOS != "windows" {
+		os.Chmod(filepath.Join(dd, "files", "setup.sh"), 0o755)
+	}
+	return f, a, out, root
+}
+
+func TestProjectApply(t *testing.T) {
+	f, a, out, root := applyFixture(t, "y\n")
+	if err := a.ProjectApply(root); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	o := out.String()
+	for _, want := range []string{"*** Dockerfile (changed)", "+ RUN apt-get install -y graphviz plantuml", "+++ allowlist.txt (new)",
+		"+++ files/setup.sh (new)", "full network access", "allow repo.example.org for this project, build the image"} {
+		if !strings.Contains(o, want) {
+			t.Errorf("output lacks %q:\n%s", want, o)
+		}
+	}
+	sb := filepath.Join(root, ProjectDir)
+	if got := readString(t, filepath.Join(sb, "Dockerfile")); !strings.Contains(got, "plantuml") {
+		t.Errorf("Dockerfile not applied: %q", got)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(filepath.Join(sb, "files", "setup.sh")); err != nil || fi.Mode()&0o111 == 0 {
+			t.Errorf("setup.sh: %v %v (executable bit kept)", fi, err)
+		}
+	}
+	// the draft is empty again, its .gitignore stays, the log is new
+	if draftWaiting(root) || !fileExists(filepath.Join(DraftDir(root), ".gitignore")) || fileExists(filepath.Join(DraftDir(root), "files")) {
+		t.Error("draft not cleared")
+	}
+	if log := readString(t, filepath.Join(DraftDir(root), "build.log")); !strings.Contains(log, "RESULT: built opencode-sandbox-project:") {
+		t.Errorf("build.log = %q", log)
+	}
+	// the yes covered the hosts and the image: the next start asks nothing
+	key := HomeKey(root)
+	if got := ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)); strings.Join(got, " ") != "repo.example.org" {
+		t.Errorf("project allowlist = %v", got)
+	}
+	pc, _ := LoadProjectContext(root)
+	if ap := loadApproval(a.S.DataDir, key); ap == nil || ap.Hash != pc.Hash {
+		t.Error("image approval not recorded")
+	}
+	if len(f.calls("build")) != 2 {
+		t.Errorf("builds = %v", f.calls("build"))
+	}
+	a.tty = false // a prompt would now fail
+	if err := a.askProjectRequest(root, key); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestProjectApplyDeclined(t *testing.T) {
+	f, a, out, root := applyFixture(t, "n\n")
+	before := readString(t, filepath.Join(root, ProjectDir, "Dockerfile"))
+	if err := a.ProjectApply(root); err != nil {
+		t.Fatal(err)
+	}
+	if readString(t, filepath.Join(root, ProjectDir, "Dockerfile")) != before || !draftWaiting(root) ||
+		len(f.calls("build")) != 0 || fileExists(filepath.Join(root, ProjectDir, "allowlist.txt")) {
+		t.Errorf("declined but changed something:\n%s", out)
+	}
+}
+
+func TestProjectApplyBuildFails(t *testing.T) {
+	f, a, out, root := applyFixture(t, "y\n")
+	f.on("build", 1, "E: Unable to locate package plantuml\n")
+	if err := a.ProjectApply(root); err == nil {
+		t.Fatal("build failure not reported")
+	}
+	log := readString(t, filepath.Join(DraftDir(root), "build.log"))
+	if !strings.Contains(log, "Unable to locate package plantuml") || !strings.Contains(log, "RESULT: build failed") {
+		t.Errorf("build.log = %q\n%s", log, out)
+	}
+}
+
+func TestProjectApplyNothing(t *testing.T) {
+	f := newFakeDocker(t)
+	a, out := f.app()
+	root := t.TempDir()
+	if err := a.ProjectApply(root); err != nil || !strings.Contains(out.String(), "nothing to apply") {
+		t.Errorf("%v %s", err, out)
+	}
+	// a draft equal to .sandbox is just removed
+	writeFile(t, filepath.Join(root, ProjectDir, "config"), "variant=java\n")
+	writeFile(t, filepath.Join(DraftDir(root), "config"), "variant=java\n")
+	if err := a.ProjectApply(root); err != nil || draftWaiting(root) {
+		t.Errorf("equal draft: %v %s", err, out)
+	}
+	// without a terminal nothing is applied
+	writeFile(t, filepath.Join(DraftDir(root), "config"), "variant=node\n")
+	if isTerminal(os.Stdin) {
+		t.Skip("stdin is a terminal")
+	}
+	if err := a.ProjectApply(root); err == nil || readString(t, ProjectConfigPath(root)) != "variant=java\n" {
+		t.Errorf("applied without a terminal: %v", err)
+	}
+}

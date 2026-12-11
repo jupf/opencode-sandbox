@@ -10,9 +10,10 @@ WSL2 / Linux / Windows (Docker Desktop)
      └─ docker run opencode-sandbox:<variante>          Netz: eigenes internes Netz pro Session (keine Route raus)
           ├─ <projekt>        ← nur $PWD, read-write (gleicher Pfad wie auf dem Host)
           │   ├─ .git/hooks   ← read-only
-          │   └─ .git/config  ← read-only
+          │   ├─ .git/config  ← read-only
+          │   └─ .sandbox/    ← read-only (nur .sandbox/draft/ schreibbar)
           ├─ /home/dev        ← persistentes Home pro Projekt (OpenCode-State, npm/m2/nuget-Caches)
-          └─ /etc/opencode    ← Managed Config (nicht überschreibbar)
+          └─ /etc/opencode    ← Managed Config und Skills (nicht überschreibbar)
 
  oc-proxy  (Squid)   Session-Netze + oc-egress   Allowlist: LLM-Server, Paket-Registries, pro Projekt mehr
  oc-fetch  (MCP)     Session-Netze + oc-egress   Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
@@ -35,6 +36,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 **Images**
 - Varianten `base`, `node`, `java`, `dotnet`, `full`, alle mit Python, `uv`, `psql` und `sqlcmd` ([Varianten](docs/getting-started.md#varianten))
 - Eigenes Image pro Projekt über `.sandbox/Dockerfile`, angelegt mit `oc project init`. Gebaut wird nur nach Freigabe des Inhalts, die Policies des Basis-Images bleiben ([Eigenes Image pro Projekt](docs/getting-started.md#eigenes-image-pro-projekt))
+- Die KI kennt die Sandbox: Skills im Image erklären Netz, Grenzen und alle `oc`-Kommandos. Ein Projekt-Image schreibt sie als Entwurf nach `.sandbox/draft/`, `oc project apply` übernimmt ihn nach einer Rückfrage und baut ([Mit der KI erstellen](docs/getting-started.md#mit-der-ki-erstellen))
 - LLM-Server und Modelle werden beim Build eingesetzt (`build.conf`, `models.jsonc`), Downloads im Image sind gegen fest eingetragene SHA-256-Hashes geprüft ([Build-Konfiguration](docs/entwicklung.md#build-konfiguration))
 
 **Installation und Plattformen**

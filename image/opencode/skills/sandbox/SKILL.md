@@ -1,0 +1,70 @@
+---
+name: sandbox
+description: How this OpenCode sandbox works (network, proxy allowlist, web tools with approval on the host, per-project home, limits) and how the user operates it with the `oc` command line tool on the host. Load it when the user asks how to use the sandbox or `oc`, when a download or command fails because of the network (403, timeouts), when a web tool says DENIED, NO_ANSWER or BLOCKED, or before suggesting anything that needs Docker, ports or other network access.
+---
+
+# Die OpenCode-Sandbox und `oc`
+
+Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc` startet. `oc` läuft **auf dem Host**, nicht bei dir: Du kannst `oc`-Kommandos nicht selbst ausführen. Nenne dem Nutzer das passende Kommando und sag, in welchem Ordner er es aufrufen soll (meist im Projektordner).
+
+## Was du in der Sandbox hast
+
+- **Dateien:** Nur der Ordner, in dem `oc` gestartet wurde, ist eingehängt. Unter Linux hat er im Container denselben Pfad wie auf dem Host. Bei `oc.exe` unter Windows wird aus `C:\x\y` der Pfad `/c/x/y`. Das Projekt ist die Git-Wurzel, sonst der gestartete Ordner.
+- **Schreibschutz:** Das Root-Dateisystem ist read-only. Schreibbar sind der Projektordner, `/home/dev` (dein Home) und `/tmp` (geht beim Ende der Session verloren). `.git/hooks`, `.git/config` und `.sandbox/` sind read-only. Nur `.sandbox/draft/` ist schreibbar, siehe Skill `sandbox-image`.
+- **Home pro Projekt:** `/home/dev` bleibt zwischen den Sessions erhalten, aber getrennt pro Projekt: Caches, `~/.local`, die OpenCode-Datenbank. Ein Paket, das ein anderes Projekt schon geladen hat, ist hier nicht da.
+- **Werkzeuge:** git, ripgrep, fd, jq, make, build-essential, Python 3 mit pip, venv und `uv`, `psql`, `sqlcmd`. Je nach Variante kommen dazu: `node` (Node.js LTS, npm, pnpm, yarn), `java` (JDK 21, Maven, Gradle über den Wrapper), `dotnet` (.NET SDK) oder `full` (alles). Prüfe mit `command -v`, was da ist.
+- **Python:** Nimm ein venv oder `uv`. Ein einfaches `pip install` landet in `~/.local`. `uv` lädt keine Python-Interpreter herunter. Eine andere Python-Version braucht ein Projekt-Image.
+- **Kein Docker, keine Ports:** In der Sandbox gibt es keinen Docker-Socket und keine Privilegien (`--cap-drop ALL`, kein sudo, kein apt-get). Ports lassen sich nicht zum Host durchreichen. Ein Dev-Server ist vom Browser des Nutzers aus nicht erreichbar, er muss auf dem Host laufen.
+- Die Umgebungsvariable `SANDBOX=opencode` zeigt, dass du in der Sandbox bist.
+
+## Netz
+
+- **Programme** (curl, pip, npm, mvn, dotnet, git) gehen über einen Proxy mit Allowlist. Paket-Registries wie PyPI, npm, Maven Central, Gradle und NuGet stehen meist schon darauf. Was nicht darauf steht, bekommt **403** vom Proxy. Programme, die den Proxy ignorieren, kommen gar nicht raus, auch DNS nach außen gibt es nicht.
+- Ein Eintrag ohne Port gilt nur für 80 und 443. Andere Ports müssen ausdrücklich freigegeben werden (`host:port`).
+- **Wenn etwas am Netz scheitert:** Bitte den Nutzer, `oc blocked` auszuführen. Das zeigt die abgewiesenen Hosts mit Port. Freigeben kann nur der Nutzer, mit `oc allow <host>` (nur dieses Projekt) oder `oc allow -g <host>` (alle Projekte). Braucht das Projekt dauerhaft bestimmte Hosts, kannst du sie als Entwurf in `.sandbox/draft/allowlist.txt` vorschlagen (Skill `sandbox-image`).
+- **Web lesen und suchen** geht nur mit den Web-Tools `research_fetch` (eine öffentliche Seite per GET) und `research_search` (Websuche). Die eingebauten Tools `webfetch` und `websearch` sind abgeschaltet. Jeder Aufruf wartet, bis der Nutzer ihn **auf dem Host** freigibt, im Dialog oder mit `oc approvals` in einem zweiten Terminal. Private IPs und interne Netze sind gesperrt. Die Antworten:
+  - `DENIED`: Der Nutzer hat abgelehnt. Nicht noch einmal versuchen, sondern nachfragen.
+  - `NO_ANSWER`: Es kam keine Antwort. Das ist keine Ablehnung, du kannst es später erneut versuchen oder nachfragen.
+  - `BLOCKED`: Die URL ist nicht zulässig (z.B. eine private IP) oder es warten zu viele Anfragen.
+- Frag sparsam und gezielt: Jede URL muss der Nutzer einzeln bestätigen.
+
+## `oc`-Kommandos (auf dem Host)
+
+| Kommando | Zweck |
+|---|---|
+| `oc` | OpenCode im aktuellen Ordner starten. Alle OpenCode-Argumente gehen durch, z.B. `oc -c` (weitermachen), `oc run "…"`, `oc -m selfhosted/<modell>` |
+| `oc shell` | Bash in derselben Sandbox, z.B. zum Ausprobieren |
+| `oc open <ordner>` | OpenCode in einem anderen Ordner starten (Windows: Kontextmenü „Open OpenCode sandbox here“) |
+| `oc allow [-g] <host>[:port]` | Host für dieses Projekt (mit `-g` für alle) freigeben. `.example.com` schließt Subdomains ein, IPs und CIDR gehen auch |
+| `oc disallow [-g] <host>` | Freigabe entfernen |
+| `oc allowlist` | Globale Allowlist und die des Projekts anzeigen |
+| `oc blocked [2h]` | Vom Proxy abgewiesene Hosts anzeigen. Erste Anlaufstelle, wenn ein Download hängt oder 403 kommt |
+| `oc log` / `oc fetchlog` | Proxy- bzw. Web-Tool-Log live mitlesen |
+| `oc approvals` | Anfragen der Web-Tools im Terminal freigeben, wenn kein Dialog erscheint |
+| `oc approvals test` | Einen Beispieldialog zeigen, es wird nichts abgerufen |
+| `oc project` | Variante, Allowlist, Image und wartenden Entwurf des Projekts anzeigen |
+| `oc project init [variante]` | `.sandbox/` mit Vorlagen für `Dockerfile`, `config` und `allowlist.txt` anlegen |
+| `oc project apply` | Deinen Entwurf aus `.sandbox/draft/` übernehmen: zeigt die Änderungen, fragt einmal, baut das Image |
+| `oc build --project` | Das Projekt-Image ohne Cache neu bauen |
+| `oc build [variante…]` / `oc pull [variante]` | Sandbox-Images aus dem Repo bauen bzw. aus der Registry holen |
+| `oc homes` / `oc homes rm <name>` | Die Homes der Projekte anzeigen bzw. eins löschen (z.B. bei kaputten Caches) |
+| `oc doctor` | Prüfen, ob Isolation, Proxy und Web-Tools funktionieren |
+| `oc up` / `oc down` / `oc status` | Proxy und Fetcher starten, stoppen, anzeigen |
+| `oc setup` / `oc uninstall` | Installieren und fehlende Config anlegen bzw. die Installation entfernen |
+| `oc version` / `oc help` | Version bzw. Übersicht |
+
+## Einstellungen des Nutzers
+
+Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). Du siehst sie nicht.
+
+- `env`: `OC_LLM_API_KEY`, für die Websuche `OC_SEARCH_PROVIDER` (`tavily`, `brave`, `exa`, `kagi`) und `OC_SEARCH_API_KEY`. Danach `oc down && oc up`.
+- `settings`: `OC_DEFAULT_VARIANT`, `OC_MEMORY`, `OC_CPUS`, `OC_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OC_DIALOG_POSITION=0`, `OC_REGISTRY`.
+- `opencode.jsonc`: persönliche Agents, Commands, Permissions. Provider, Modelle und die Sicherheitsregeln stehen fest im Image und lassen sich dort nicht ändern.
+- **Variante wählen:** pro Projekt `variant=java` in `.sandbox/config`, einmalig `OC_VARIANT=node oc`, sonst `OC_DEFAULT_VARIANT`. Eine neue Variante gilt erst ab dem nächsten Start.
+
+## Typische Antworten
+
+- „npm/pip/mvn hängt oder gibt 403“: `oc blocked`, dann `oc allow <host>`. Den Befehl danach einfach erneut ausführen, ein Neustart ist nicht nötig.
+- „Mir fehlt ein Werkzeug“: Prüfe zuerst, ob eine andere Variante reicht. Sonst ein Projekt-Image (Skill `sandbox-image`).
+- „Der Dialog kommt nicht“: `oc approvals` in einem zweiten Terminal, `oc doctor` zeigt, wie freigegeben wird.
+- „Modell wechseln“: `/models` in OpenCode oder `oc -m selfhosted/<schlüssel>`.

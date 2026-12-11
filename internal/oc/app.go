@@ -32,6 +32,7 @@ type App struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	docker *Docker
+	tty    bool // tests: answer prompts from Stdin as if it were a terminal
 }
 
 func (a *App) info(format string, args ...any) {
@@ -176,6 +177,13 @@ func (a *App) Run(shell bool, args []string) error {
 	if err := a.askProjectRequest(root, HomeKey(root)); err != nil {
 		return err
 	}
+	if draftWaiting(root) {
+		a.info("a draft is waiting in %s – review and apply it with 'oc project apply'", DraftDir(root))
+	}
+	projectMounts, err := ProjectMounts(cwd, root)
+	if err != nil {
+		return err
+	}
 	if err := a.Up(); err != nil {
 		return err
 	}
@@ -202,7 +210,7 @@ func (a *App) Run(shell bool, args []string) error {
 		Term:       envDefault("TERM", "xterm-256color"),
 		ColorTerm:  envDefault("COLORTERM", "truecolor"),
 		TTY:        isTerminal(os.Stdin) && isTerminal(os.Stdout),
-		Protect:    append(GitProtectMounts(cwd, ExecGit), ProjectMounts(cwd, root)...),
+		Protect:    append(GitProtectMounts(cwd, ExecGit), projectMounts...),
 		Extra:      a.S.DockerArgs,
 		Command:    ContainerCommand(shell, args),
 	}
@@ -950,6 +958,8 @@ func (a *App) usage() {
   oc build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
   oc project                show variant and image of this project
   oc project init [variant] create .sandbox/ with Dockerfile and config templates
+  oc project apply          take over the agent's draft from .sandbox/draft/
+                            (shows the changes, asks once, builds the image)
   oc pull [variant]         pull images from OC_REGISTRY
   oc homes [rm <name|dir>]  list the project homes (/home/dev of each project), remove one
   oc up | down | status     manage proxy + fetcher containers

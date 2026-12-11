@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -74,7 +73,7 @@ func ProjectConfigPath(root string) string {
 	return filepath.Join(root, ProjectDir, projectConfigName)
 }
 
-// LoadProjectContext reads root/.sandbox (without config and allowlist.txt). nil when the
+// LoadProjectContext reads root/.sandbox (without config, allowlist.txt and draft/). nil when the
 // project has no .sandbox/Dockerfile. Symlinks and special files are
 // refused: they could pull files from outside the folder into the build.
 func LoadProjectContext(root string) (*ProjectContext, error) {
@@ -87,45 +86,16 @@ func LoadProjectContext(root string) (*ProjectContext, error) {
 	} else if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: Dockerfile must be a regular file", dir)
 	}
-	pc := &ProjectContext{}
-	total := 0
-	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	files, err := readTree(dir, func(rel string, isDir bool) bool {
+		if isDir {
+			return rel == draftDirName
 		}
-		rel, _ := filepath.Rel(dir, p)
-		rel = filepath.ToSlash(rel)
-		if rel == "." {
-			return nil
-		}
-		if e.IsDir() {
-			return nil
-		}
-		if rel == projectConfigName || rel == projectRequestName {
-			return nil
-		}
-		info, err := e.Info()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s: only regular files allowed in %s (no symlinks)", p, ProjectDir)
-		}
-		total += int(info.Size())
-		if total > maxContextBytes || len(pc.Files) >= maxContextFiles {
-			return fmt.Errorf("%s is too large for a build context (max %d MiB, %d files)", dir, maxContextBytes>>20, maxContextFiles)
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		pc.Files = append(pc.Files, ContextFile{Path: rel, Exec: info.Mode()&0o111 != 0, Data: data})
-		return nil
+		return rel == projectConfigName || rel == projectRequestName
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", ProjectDir, err)
 	}
-	sort.Slice(pc.Files, func(i, j int) bool { return pc.Files[i].Path < pc.Files[j].Path })
+	pc := &ProjectContext{Files: files}
 	pc.Hash = contextHash(pc.Files)
 	return pc, nil
 }
@@ -490,7 +460,7 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 
 // confirmProjectImage shows the changes and asks in the terminal.
 func (a *App) confirmProjectImage(df, changes string) (bool, error) {
-	if !isTerminal(os.Stdin) {
+	if !a.interactive() {
 		return false, fmt.Errorf("%s is new or changed and needs your approval – run 'oc build --project' in a terminal", df)
 	}
 	fmt.Fprintf(a.Stderr, "oc: %s is new or changed since you last approved it:\n\n%s\n", df, changes)
@@ -522,19 +492,25 @@ func (a *App) removeOldProjectImages(d *Docker, key, keep string) {
 }
 
 // ProjectMounts mounts .sandbox read-only when it lies inside the mounted
-// directory, so the agent cannot change what the host builds next time.
-func ProjectMounts(wd, root string) []string {
+// directory, so the agent cannot change what the host builds next time,
+// and .sandbox/draft writable on top, for the agent's drafts. Both are
+// created if missing (the draft's .gitignore keeps them out of git).
+func ProjectMounts(wd, root string) ([]string, error) {
 	dir := filepath.Join(root, ProjectDir)
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		return nil
-	}
 	if rel, err := filepath.Rel(wd, dir); err != nil || strings.HasPrefix(rel, "..") {
-		return nil
+		return nil, nil
 	}
-	return []string{"-v", dir + ":" + ContainerPath(dir) + ":ro"}
+	if err := ensureDraftDir(root); err != nil {
+		return nil, err
+	}
+	draft := DraftDir(root)
+	return []string{
+		"-v", dir + ":" + ContainerPath(dir) + ":ro",
+		"-v", draft + ":" + ContainerPath(draft),
+	}, nil
 }
 
-// Project runs `oc project [init [variant]]`.
+// Project runs `oc project [init [variant] | apply]`.
 func (a *App) Project(args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -544,8 +520,11 @@ func (a *App) Project(args []string) error {
 	if len(args) == 0 {
 		return a.projectStatus(root)
 	}
+	if args[0] == "apply" && len(args) == 1 {
+		return a.ProjectApply(root)
+	}
 	if args[0] != "init" || len(args) > 2 {
-		return errors.New("usage: oc project [init [variant]]")
+		return errors.New("usage: oc project [init [variant] | apply]")
 	}
 	variant := ""
 	if len(args) == 2 {
@@ -604,6 +583,9 @@ func (a *App) projectStatus(root string) error {
 		if miss := missingHosts(hosts, allowed); len(miss) > 0 {
 			line("requested:", strings.Join(miss, " ")+" (not allowed yet)")
 		}
+	}
+	if draftWaiting(root) {
+		line("draft:", "waiting in "+DraftDir(root)+" – review and apply with 'oc project apply'")
 	}
 	base := a.S.ImageMain(variant)
 	pc, err := LoadProjectContext(root)
