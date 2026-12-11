@@ -11,7 +11,7 @@
   "internalChecksFilter": "strict",
   "prConcurrentLimit": 5,
   "schedule": [
-    "* 0-6 * * 1"
+    "* 0-6 * * *"
   ],
   "packageRules": [
     {

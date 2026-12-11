@@ -130,7 +130,7 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 
 - **Kein Automerge.** Jeder Pull Request wird von Hand gemergt, auch reine Digest-Wechsel.
 - **Mindestalter 3 Tage** (`minimumReleaseAge`): Ein Update erscheint erst, wenn die Version bzw. der Tag seit drei Tagen veröffentlicht ist. Ein kompromittierter Tag fällt in der Regel vorher auf und wird zurückgezogen. Die Zeit liefert nur Docker Hub (Zeitpunkt des letzten Pushs des Tags). ghcr.io (uv, gitleaks) und mcr.microsoft.com (.NET) liefern keine, dort greift das Mindestalter nicht und es bleibt nur das Review.
-- Neue Digests derselben Tags kommen gesammelt in einem Pull Request („base image digests“), neue Versionen einzeln. Renovate läuft montags früh.
+- Neue Digests derselben Tags kommen gesammelt in einem Pull Request („base image digests“), neue Versionen einzeln. Renovate läuft jeden Tag früh morgens.
 - Images außerhalb von Dockerfiles (`docker run` in der CI, `GO_IMAGE` im `Makefile`, `install.cmd`) findet ein Regex-Manager. Neue Stellen deshalb ebenfalls als `image:tag@sha256:…` eintragen.
 - OpenCode und `sqlcmd` aktualisiert Renovate nicht, weil zur neuen Version die SHA256-Hashes von der Release-Seite gehören. Das geht von Hand: `OPENCODE_VERSION` bzw. `SQLCMD_VERSION` und die Hashes im Dockerfile ändern.
 
