@@ -6,7 +6,8 @@ LDFLAGS := -s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=$(VERSI
 	-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=$(OC_DEFAULT_REGISTRY)
 GO      ?= go
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
-GO_IMAGE  ?= golang:1.27
+# golang image for the docker-* targets, pinned in tools/Dockerfile
+GO_IMAGE  ?= $(shell awk '$$1=="FROM" && $$4=="go" {print $$2}' tools/Dockerfile)
 
 .PHONY: hooks leaks build build-windows test vet dist installers clean docker-build docker-test docker-dist
 
