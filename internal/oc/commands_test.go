@@ -500,3 +500,46 @@ func TestRunNeedsUserConfig(t *testing.T) {
 		t.Error("session started without config")
 	}
 }
+
+func TestCheckOwnDirs(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	cfg, data := filepath.Join(base, "cfg", "opencode-sandbox"), filepath.Join(base, "data", "opencode-sandbox")
+	os.MkdirAll(cfg, 0o755)
+	os.MkdirAll(data, 0o755)
+	for _, dir := range []string{cfg, data, filepath.Join(data, "homes", "x"), filepath.Join(data, "project-images"),
+		filepath.Join(base, "data"), base} {
+		if err := checkOwnDirs(dir, cfg, data); err == nil {
+			t.Errorf("%s should be refused", dir)
+		}
+	}
+	for _, dir := range []string{filepath.Join(base, "proj"), filepath.Join(base, "data", "opencode-sandbox-tools"), filepath.Join(base, "cfgx")} {
+		if err := checkOwnDirs(dir, cfg, data); err != nil {
+			t.Errorf("%s should be allowed: %v", dir, err)
+		}
+	}
+	// a symlink to the data dir: oc compares resolved paths
+	link := filepath.Join(base, "link")
+	if os.Symlink(data, link) == nil {
+		if err := checkOwnDirs(filepath.Join(base, "data", "opencode-sandbox", "homes"), cfg, link); err == nil {
+			t.Error("data dir given as symlink not recognized")
+		}
+	}
+}
+
+func TestRunRefusesOwnDataDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the temp dir is below %LOCALAPPDATA%, which oc refuses to mount anyway")
+	}
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	a.S.DataDir, _ = filepath.EvalSymlinks(a.S.DataDir)
+	homes := filepath.Join(a.S.DataDir, "homes")
+	os.MkdirAll(homes, 0o755)
+	t.Chdir(homes)
+	if err := a.Run(false, nil); err == nil || !strings.Contains(err.Error(), "oc's own files") {
+		t.Errorf("error = %v", err)
+	}
+	if len(f.calls("")) != 0 {
+		t.Errorf("docker called: %v", f.calls(""))
+	}
+}

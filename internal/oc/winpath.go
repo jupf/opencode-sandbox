@@ -63,6 +63,25 @@ type WindowsDirs struct {
 	System []string // %SystemRoot%, %ProgramFiles%, %ProgramFiles(x86)%, %ProgramData%
 }
 
+// WindowsSystemDirs are the system directories from the environment, with
+// the standard locations where a variable is missing (a stripped-down
+// environment must not turn the protection off).
+func WindowsSystemDirs(getenv func(string) string) []string {
+	var dirs []string
+	for _, v := range []struct{ env, def string }{
+		{"SystemRoot", `C:\Windows`},
+		{"ProgramFiles", `C:\Program Files`},
+		{"ProgramFiles(x86)", `C:\Program Files (x86)`},
+		{"ProgramData", `C:\ProgramData`},
+	} {
+		if d := getenv(v.env); d != "" && !strings.EqualFold(strings.TrimRight(d, `\`), v.def) {
+			dirs = append(dirs, d)
+		}
+		dirs = append(dirs, v.def)
+	}
+	return dirs
+}
+
 // CheckWorkdirWindows is CheckWorkdir for native Windows: it refuses drive
 // roots, network/UNC paths, the user profile itself and its parent, secrets
 // folders in the profile and everything below the system directories.

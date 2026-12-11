@@ -154,6 +154,9 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkOwnDirs(cwd, a.S.ConfigDir, a.S.DataDir); err != nil {
+		return err
+	}
 	if warning != "" {
 		a.info("warning: %s", warning)
 	}
@@ -246,6 +249,28 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	if code != 0 {
 		return ExitCode(code)
+	}
+	return nil
+}
+
+// checkOwnDirs refuses a working directory that is oc's config or data
+// directory, lies below one or contains one – wherever they are
+// (OC_CONFIG_DIR, OC_DATA_DIR). They hold the allowlists, the approvals of
+// project images, every project's home and the session files of the
+// proxy: a sandbox that can write there can approve its own Dockerfile or
+// read other projects' transcripts.
+func checkOwnDirs(dir string, own ...string) error {
+	for _, o := range own {
+		if o == "" {
+			continue
+		}
+		o = filepath.Clean(o)
+		if real, err := filepath.EvalSymlinks(o); err == nil {
+			o = real
+		}
+		if samePath(dir, o) || hasPathPrefix(dir, o) || hasPathPrefix(o, dir) {
+			return fmt.Errorf("refusing to mount '%s' – it holds oc's own files (%s)", dir, o)
+		}
 	}
 	return nil
 }

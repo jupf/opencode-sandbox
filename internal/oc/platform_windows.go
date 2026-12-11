@@ -106,9 +106,7 @@ func projectExists(p string) bool {
 }
 
 func checkWorkdir(dir, home string) (string, error) {
-	return "", CheckWorkdirWindows(dir, WindowsDirs{Home: home, System: []string{
-		os.Getenv("SystemRoot"), os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramData"),
-	}})
+	return "", CheckWorkdirWindows(dir, WindowsDirs{Home: home, System: WindowsSystemDirs(os.Getenv)})
 }
 
 // sandboxDocker: a folder inside a WSL distribution (\\wsl.localhost\...)
