@@ -50,7 +50,7 @@ Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Ver
 1. `oc` kopiert sich nach `~/.local/bin/oc` (Windows: `%LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe`). Das klappt auch, während eine Session läuft.
 2. Damit man es findet: Unter Linux prüft `oc`, ob der Ordner im `PATH` ist, und sagt sonst, was zu tun ist. Unter Windows trägt es den Ordner in den Benutzer-PATH ein und legt den Kontextmenü-Eintrag „Open OpenCode sandbox here“ an.
 3. Fehlende Config-Dateien werden aus Vorlagen angelegt, nichts wird überschrieben.
-4. Läuft `oc` aus einem Repo-Checkout (`<repo>/bin/oc`), merkt es sich den Checkout als `OC_REPO` in `settings`, damit `oc build` ihn findet.
+4. Läuft `oc` aus einem Repo-Checkout (`<repo>/bin/oc`), merkt es sich den Checkout als `OC_REPO` in `settings`, damit `oc build` ihn findet. Ein `setup` aus einem anderen Checkout ersetzt den Eintrag.
 5. Ist eine Registry eingebaut und kommt `oc` nicht aus einem Checkout, zieht es die Images (`--no-pull` lässt das weg). Aus einem Checkout baut man sie mit `oc build`.
 6. Zum Schluss prüft es Docker und den Freigabe-Dialog (Linux: `zenity`, `xdotool`) und nennt, was fehlt, samt den nächsten Schritten.
 
@@ -93,7 +93,7 @@ Installation:
 
 Unterschiede zu Linux/WSL:
 
-- **Pfade:** `C:\Users\me\proj` heißt im Container `/c/Users/me/proj`. `oc` verweigert Laufwerkswurzeln, das Benutzerprofil selbst, `AppData`, `.ssh` und Co., die Systemordner und Netzwerkpfade.
+- **Pfade:** `C:\Users\me\proj` heißt im Container `/c/Users/me/proj`. `oc` verweigert Laufwerkswurzeln, das Benutzerprofil selbst, `AppData`, `.ssh` und Co., die Systemordner (`%SystemRoot%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramData%`, ohne diese Variablen ihre Standardorte unter `C:\`) und Netzwerkpfade.
 - **Config** liegt unter `%APPDATA%\opencode-sandbox\`, Daten unter `%LOCALAPPDATA%\opencode-sandbox\`. Das **Sandbox-Home** jedes Projekts (OpenCode-Sitzungen und -Datenbank, Caches) liegt in einem Docker-Volume `oc-home-<projekt>-<hash>`, nicht in einem Windows-Ordner: Über die Dateifreigabe von Docker Desktop funktioniert das Locking von SQLite nicht, gleichzeitige Sessions würden die Datenbank zerstören („database disk image is malformed“). Ansehen geht mit `oc shell`, auflisten mit `oc homes`, zurücksetzen mit `oc homes rm <name>` (Sessions des Projekts beendet).
 - **Performance:** Ordner unter `C:\` sind im Container langsamer als ein Linux-Dateisystem, spürbar bei `npm install` oder großen Builds.
 - **Projekte in einer WSL-Distribution** (`\\wsl.localhost\Ubuntu\home\…`, z.B. per Kontextmenü im Explorer): Docker Desktop kann solche Ordner von Windows aus nicht mounten. `oc.exe` startet die Session deshalb über `wsl.exe -d <Distro> --exec docker …` mit dem Linux-Pfad. Voraussetzung: In Docker Desktop ist unter Settings → Resources → **WSL integration** diese Distribution eingeschaltet. In der Distribution braucht es kein eigenes `oc`. Solche Projekte sind im Container deutlich schneller als Ordner unter `C:\`, und der Pfad im Container ist derselbe wie mit der Linux-Version.

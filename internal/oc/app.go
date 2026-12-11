@@ -154,6 +154,9 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkOwnDirs(cwd, a.S.ConfigDir, a.S.DataDir); err != nil {
+		return err
+	}
 	if warning != "" {
 		a.info("warning: %s", warning)
 	}
@@ -246,6 +249,28 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	if code != 0 {
 		return ExitCode(code)
+	}
+	return nil
+}
+
+// checkOwnDirs refuses a working directory that is oc's config or data
+// directory, lies below one or contains one – wherever they are
+// (OC_CONFIG_DIR, OC_DATA_DIR). They hold the allowlists, the approvals of
+// project images, every project's home and the session files of the
+// proxy: a sandbox that can write there can approve its own Dockerfile or
+// read other projects' transcripts.
+func checkOwnDirs(dir string, own ...string) error {
+	for _, o := range own {
+		if o == "" {
+			continue
+		}
+		o = filepath.Clean(o)
+		if real, err := filepath.EvalSymlinks(o); err == nil {
+			o = real
+		}
+		if samePath(dir, o) || hasPathPrefix(dir, o) || hasPathPrefix(o, dir) {
+			return fmt.Errorf("refusing to mount '%s' – it holds oc's own files (%s)", dir, o)
+		}
 	}
 	return nil
 }
@@ -611,6 +636,9 @@ func (a *App) Build(variants []string) error {
 	if err := checkProviderName(conf["LLM_PROVIDER_NAME"]); err != nil {
 		return err
 	}
+	if err := checkBaseURL(conf["LLM_BASE_URL"]); err != nil {
+		return err
+	}
 	// the fetcher needs the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
 	for _, c := range certs {
@@ -675,6 +703,23 @@ func (a *App) buildProject(d *Docker) error {
 func checkProviderName(n string) error {
 	if strings.ContainsAny(n, "\"\\#&") || strings.IndexFunc(n, unicode.IsControl) >= 0 {
 		return fmt.Errorf("build.conf: LLM_PROVIDER_NAME must not contain \" \\ # & (got %q)", n)
+	}
+	return nil
+}
+
+// checkBaseURL: like the provider name, the URL is put into a JSON string
+// by sed (delimiter "#", "&" = the matched text), so it must be an http(s)
+// URL without those characters, quotes, backslashes or whitespace. Empty =
+// the image's example URL.
+func checkBaseURL(u string) error {
+	if u == "" {
+		return nil
+	}
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return fmt.Errorf("build.conf: LLM_BASE_URL must start with http:// or https:// (got %q)", u)
+	}
+	if strings.ContainsAny(u, "\"\\#& ") || strings.IndexFunc(u, unicode.IsSpace) >= 0 || strings.IndexFunc(u, unicode.IsControl) >= 0 {
+		return fmt.Errorf("build.conf: LLM_BASE_URL must not contain \" \\ # & or spaces (got %q)", u)
 	}
 	return nil
 }

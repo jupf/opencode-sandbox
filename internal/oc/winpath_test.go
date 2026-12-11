@@ -158,3 +158,23 @@ func TestTaskDialogText(t *testing.T) {
 		t.Errorf("search instruction %q", ins)
 	}
 }
+
+func TestWindowsSystemDirs(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	// nothing set: the standard locations are protected anyway
+	got := WindowsSystemDirs(env(nil))
+	if strings.Join(got, "|") != `C:\Windows|C:\Program Files|C:\Program Files (x86)|C:\ProgramData` {
+		t.Errorf("defaults = %q", got)
+	}
+	// Windows on D: (or moved folders): both the variable and the default
+	got = WindowsSystemDirs(env(map[string]string{"SystemRoot": `D:\Windows`, "ProgramFiles": `C:\Program Files\`}))
+	if strings.Join(got, "|") != `D:\Windows|C:\Windows|C:\Program Files|C:\Program Files (x86)|C:\ProgramData` {
+		t.Errorf("dirs = %q", got)
+	}
+	d := WindowsDirs{Home: `C:\Users\me`, System: WindowsSystemDirs(env(nil))}
+	for _, dir := range []string{`C:\Windows\System32`, `c:\programdata\docker`, `C:\Program Files (x86)\x`} {
+		if err := CheckWorkdirWindows(dir, d); err == nil {
+			t.Errorf("%s should be refused without environment variables", dir)
+		}
+	}
+}

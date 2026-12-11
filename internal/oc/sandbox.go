@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -27,26 +28,58 @@ const (
 var windowsDriveRoot = regexp.MustCompile(`^/mnt/[a-z]$`)
 var windowsDrivePath = regexp.MustCompile(`^/mnt/[a-z]/`)
 
+// workdirRefused are directories that are never mounted themselves (their
+// subdirectories are fine: /home/u/proj, /srv/x, /tmp/build).
+var workdirRefused = []string{"/", "/home", "/root", "/mnt", "/tmp", "/var", "/opt", "/srv", "/media"}
+
+// workdirRefusedTree are system directories that are never mounted, nor
+// anything below them: /run and /var/run hold docker.sock (full control of
+// the Docker engine = out of the sandbox), /proc, /sys and /dev the kernel's
+// view, /mnt/wsl and /mnt/wslg the WSL plumbing, /var/lib/docker the
+// engine's data.
+var workdirRefusedTree = []string{"/run", "/var/run", "/proc", "/sys", "/dev", "/boot", "/etc", "/usr",
+	"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
+	"/var/lib/docker", "/var/lib/containerd", "/mnt/wsl", "/mnt/wslg"}
+
+// homeSecrets are the folders in the home directory that are never mounted.
+var homeSecrets = []string{".ssh", ".config", ".gnupg", ".docker", ".kube", ".aws"}
+
 // CheckWorkdir refuses directories that must never be mounted into the
-// sandbox. dir must be absolute and symlink-resolved. It returns a warning
-// for slow Windows-filesystem paths in WSL.
+// sandbox. dir must be absolute and symlink-resolved; home is compared as
+// given and symlink-resolved (a $HOME that is a symlink must not slip
+// through). It returns a warning for slow Windows-filesystem paths in WSL.
 func CheckWorkdir(dir, home string) (warning string, err error) {
-	refuse := []string{"/", "/home", "/root", "/mnt", "/tmp", "/etc", "/usr", "/var"}
-	if home != "" {
-		refuse = append(refuse, home)
+	refuse := func() (string, error) {
+		return "", fmt.Errorf("refusing to mount '%s' – cd into a project directory first", dir)
 	}
-	for _, r := range refuse {
+	under := func(p, root string) bool { return p == root || strings.HasPrefix(p, root+"/") }
+	for _, r := range workdirRefused {
 		if dir == r {
-			return "", fmt.Errorf("refusing to mount '%s' – cd into a project directory first", dir)
+			return refuse()
+		}
+	}
+	for _, r := range workdirRefusedTree {
+		if under(dir, r) {
+			return "", fmt.Errorf("refusing to mount '%s' (system directory)", dir)
 		}
 	}
 	if windowsDriveRoot.MatchString(dir) {
-		return "", fmt.Errorf("refusing to mount '%s' – cd into a project directory first", dir)
+		return refuse()
 	}
+	homes := []string{}
 	if home != "" {
-		for _, sub := range []string{".ssh", ".config", ".gnupg", ".docker", ".kube", ".aws"} {
-			p := home + "/" + sub // Linux paths, also when checked from oc.exe
-			if dir == p || strings.HasPrefix(dir, p+"/") {
+		homes = append(homes, home)
+		if real, err := filepath.EvalSymlinks(home); err == nil && real != home {
+			homes = append(homes, filepath.ToSlash(real))
+		}
+	}
+	for _, h := range homes {
+		h = strings.TrimRight(h, "/")
+		if dir == h || dir == path.Dir(h) {
+			return refuse()
+		}
+		for _, sub := range homeSecrets {
+			if under(dir, h+"/"+sub) { // Linux paths, also when checked from oc.exe
 				return "", fmt.Errorf("refusing to mount '%s'", dir)
 			}
 		}
@@ -248,12 +281,16 @@ var FetchEnvKeys = []string{"OC_SEARCH_API_KEY", "OC_SEARCH_PROVIDER"}
 
 // SplitEnv splits a docker env file into the part for the sandbox and the
 // part with fetchKeys (lines "KEY=value" or bare "KEY"). Comments and blank
-// lines stay in the sandbox part.
+// lines stay in the sandbox part. A fetch key is recognized also when
+// written loosely ("export KEY = value", as in a shell file) and goes to the
+// fetcher as KEY=value: whatever docker would read as another variable must
+// not keep the key in the sandbox part.
 func SplitEnv(content string, fetchKeys []string) (sandbox, fetch string) {
 	var sb, fe strings.Builder
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimRight(line, "\r") // edited with a Windows editor
-		key, _, _ := strings.Cut(strings.TrimSpace(line), "=")
+		key, val, hasVal := strings.Cut(strings.TrimSpace(line), "=")
+		key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "export "))
 		isFetch := false
 		for _, k := range fetchKeys {
 			if key == k {
@@ -261,7 +298,11 @@ func SplitEnv(content string, fetchKeys []string) (sandbox, fetch string) {
 			}
 		}
 		if isFetch {
-			fe.WriteString(strings.TrimSpace(line) + "\n")
+			if hasVal {
+				fe.WriteString(key + "=" + strings.TrimSpace(val) + "\n")
+			} else {
+				fe.WriteString(key + "\n")
+			}
 		} else if line != "" {
 			sb.WriteString(line + "\n")
 		}

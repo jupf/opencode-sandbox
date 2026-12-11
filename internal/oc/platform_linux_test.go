@@ -2,7 +2,11 @@
 
 package oc
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestPlaceDialog(t *testing.T) {
 	// 480×300 dialog on a 1920×1080 screen: keeps 160×100 visible
@@ -44,6 +48,38 @@ func TestCheckWorkdir(t *testing.T) {
 	}
 	if w, err := CheckWorkdir("/mnt/c/Users/u/proj", home); err != nil || w == "" {
 		t.Errorf("windows path: want warning, got %q %v", w, err)
+	}
+	// system directories, and everything below them: /run and /var/run
+	// hold docker.sock, mounting it means control over the Docker engine
+	for _, d := range []string{"/run", "/run/docker", "/var/run", "/var/run/docker", "/run/user/1000",
+		"/proc", "/proc/1/root", "/sys/fs", "/dev", "/dev/shm", "/boot", "/etc/ssl", "/usr/local/src/x",
+		"/var/lib/docker/volumes/x", "/mnt/wsl", "/mnt/wslg/runtime-dir", "/lib/x", "/var", "/opt", "/srv"} {
+		if _, err := CheckWorkdir(d, home); err == nil {
+			t.Errorf("%s should be refused", d)
+		}
+	}
+	for _, d := range []string{"/opt/app", "/srv/repo", "/var/www/site", "/tmp/build", "/mnt/data/proj", "/runner/work", "/devel/x"} {
+		if _, err := CheckWorkdir(d, home); err != nil {
+			t.Errorf("%s should be allowed: %v", d, err)
+		}
+	}
+}
+
+func TestCheckWorkdirSymlinkedHome(t *testing.T) {
+	// $HOME is a symlink (/home/u -> /data/u): oc compares the resolved
+	// working directory, so the resolved home must count as home too
+	real, _ := filepath.EvalSymlinks(t.TempDir())
+	link := filepath.Join(t.TempDir(), "home-link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	for _, d := range []string{real, real + "/.ssh", real + "/.config/opencode", filepath.Dir(real)} {
+		if _, err := CheckWorkdir(d, link); err == nil {
+			t.Errorf("%s should be refused (home %s -> %s)", d, link, real)
+		}
+	}
+	if _, err := CheckWorkdir(real+"/projects/app", link); err != nil {
+		t.Errorf("project below the home refused: %v", err)
 	}
 }
 

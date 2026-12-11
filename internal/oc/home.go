@@ -36,9 +36,14 @@ func HomeKey(project string) string {
 		p = strings.ToLower(p)
 	}
 	sum := sha256.Sum256([]byte(p))
-	base := nameUnsafe.ReplaceAllString(filepath.Base(project), "-")
+	// the key ends up in docker tags (project images), which must start
+	// with a letter, digit or "_": no leading "." or "-" (~/.dotfiles)
+	base := strings.TrimLeft(nameUnsafe.ReplaceAllString(filepath.Base(project), "-"), ".-")
 	if len(base) > 30 {
 		base = base[:30]
+	}
+	if base == "" {
+		base = "project"
 	}
 	return base + "-" + hex.EncodeToString(sum[:])[:12]
 }
@@ -81,10 +86,8 @@ func (a *App) Homes(args []string) error {
 	}
 	for _, want := range args[1:] {
 		key := want
-		if strings.ContainsAny(want, `/\`) {
-			if abs, err := filepath.Abs(want); err == nil {
-				key = HomeKey(abs)
-			}
+		if strings.ContainsAny(want, `/\`) || want == "." || want == ".." {
+			key = homeKeyOfDir(want)
 		}
 		found := false
 		for _, h := range homes {
@@ -101,6 +104,20 @@ func (a *App) Homes(args []string) error {
 		}
 	}
 	return nil
+}
+
+// homeKeyOfDir is the key of the home a session started in dir uses: the
+// key of its git project (symlinks resolved, like Run does). A directory
+// that is gone keeps its absolute path.
+func homeKeyOfDir(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return HomeKey(dir)
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return HomeKey(ProjectRoot(real, ExecGit))
+	}
+	return HomeKey(abs)
 }
 
 // dirHome: Linux homes are directories DataDir/homes/<key>, the project path

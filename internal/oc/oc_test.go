@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -299,6 +300,22 @@ func TestSplitEnv(t *testing.T) {
 	}
 }
 
+func TestSplitEnvLooseSyntax(t *testing.T) {
+	// spaces around "=" or a shell "export": still the search key, it must
+	// not stay in the sandbox part (and the fetcher gets a line docker reads)
+	in := "OC_SEARCH_API_KEY = tvly-1\n  export OC_SEARCH_PROVIDER=brave \nexport OC_LLM_API_KEY=abc\n\tOC_SEARCH_API_KEY\t\n"
+	sb, fe := SplitEnv(in, FetchEnvKeys)
+	if strings.Contains(sb, "tvly") || strings.Contains(sb, "SEARCH") {
+		t.Errorf("search settings left in the sandbox part: %q", sb)
+	}
+	if fe != "OC_SEARCH_API_KEY=tvly-1\nOC_SEARCH_PROVIDER=brave\nOC_SEARCH_API_KEY\n" {
+		t.Errorf("fetch part = %q", fe)
+	}
+	if sb != "export OC_LLM_API_KEY=abc\n" {
+		t.Errorf("sandbox part = %q (other lines stay as written)", sb)
+	}
+}
+
 func TestSplitEnvCRLF(t *testing.T) {
 	sb, fe := SplitEnv("OC_LLM_API_KEY=abc\r\nOC_SEARCH_API_KEY=tvly-1\r\nOC_SEARCH_PROVIDER=brave\r\n", FetchEnvKeys)
 	if sb != "OC_LLM_API_KEY=abc\n" || fe != "OC_SEARCH_API_KEY=tvly-1\nOC_SEARCH_PROVIDER=brave\n" {
@@ -353,6 +370,19 @@ func TestHomeKey(t *testing.T) {
 	}
 	if k := HomeKey("/x/" + strings.Repeat("ä", 40)); len(k) > 30+13 || strings.ContainsAny(k, "ä/ ") {
 		t.Errorf("unsafe key %q", k)
+	}
+	// the key is part of the project image tag: docker tags must start
+	// with [A-Za-z0-9_] and are at most 128 characters
+	tagRe := regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	for _, p := range []string{"/home/u/.dotfiles", "/home/u/-x", "/home/u/...", "/", "/home/u/" + strings.Repeat("a", 200), "/home/u/äöü"} {
+		k := HomeKey(p)
+		_, tag, _ := strings.Cut(ProjectImageTag(k, "ctx", "sha256:base"), ":")
+		if !tagRe.MatchString(tag) || !tagRe.MatchString(tag+"-stage") {
+			t.Errorf("HomeKey(%q) = %q gives the invalid image tag %q", p, k, tag)
+		}
+	}
+	if HomeKey("/a/.dotfiles") == HomeKey("/a/dotfiles") {
+		t.Error("different directories share a key")
 	}
 }
 
