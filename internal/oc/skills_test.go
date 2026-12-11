@@ -1,0 +1,43 @@
+package oc
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The sandbox skill (image/opencode/skills/sandbox) explains the oc
+// commands to the agent. It must not fall behind the usage text.
+func TestSandboxSkillKnowsAllCommands(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "image", "opencode", "skills", "sandbox", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := string(data)
+	var out strings.Builder
+	a := &App{S: defaultSettings(), Stdout: &out, Stderr: &out}
+	a.usage()
+	cmd := regexp.MustCompile(`^  oc ([a-z]+)(?: ([a-z]+))?`)
+	for _, l := range strings.Split(out.String(), "\n") {
+		m := cmd.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		name := "oc " + m[1]
+		if m[1] == "project" && m[2] != "" {
+			name += " " + m[2]
+		}
+		if !strings.Contains(skill, "`"+name) {
+			t.Errorf("the sandbox skill does not mention %q", name)
+		}
+	}
+	for _, s := range []string{"sandbox", "sandbox-image"} {
+		p := filepath.Join("..", "..", "image", "opencode", "skills", s, "SKILL.md")
+		data, err := os.ReadFile(p)
+		if err != nil || !strings.HasPrefix(string(data), "---\nname: "+s+"\ndescription: ") {
+			t.Errorf("%s: needs front matter with name and description: %v", p, err)
+		}
+	}
+}

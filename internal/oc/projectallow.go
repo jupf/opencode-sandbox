@@ -141,6 +141,12 @@ func ProjectRequest(root string) (hosts, invalid []string, raw []byte) {
 	if err != nil {
 		return nil, nil, nil
 	}
+	hosts, invalid = parseRequest(raw)
+	return hosts, invalid, raw
+}
+
+// parseRequest splits an allowlist.txt into valid hosts and invalid lines.
+func parseRequest(raw []byte) (hosts, invalid []string) {
 	seen := map[string]bool{}
 	for _, l := range strings.Split(string(raw), "\n") {
 		e := entryOf(l)
@@ -157,7 +163,7 @@ func ProjectRequest(root string) (hosts, invalid []string, raw []byte) {
 			hosts = append(hosts, h)
 		}
 	}
-	return hosts, invalid, raw
+	return hosts, invalid
 }
 
 // missingHosts are the requested hosts that the list does not have yet.
@@ -203,7 +209,7 @@ func (a *App) askProjectRequest(root, key string) error {
 	if len(miss) == 0 {
 		return writeState(state, raw)
 	}
-	if !isTerminal(os.Stdin) {
+	if !a.interactive() {
 		a.info("%s asks for %s – not allowed without a terminal (allow with 'oc allow <host>' in the project)", file, strings.Join(miss, ", "))
 		return nil
 	}

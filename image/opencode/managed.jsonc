@@ -69,6 +69,11 @@
     }
   },
 
+  // Skills about the sandbox itself: how it works, the `oc` commands, drafts
+  // for the project image (.sandbox/draft, `oc project apply`). Loaded on
+  // demand; a project image cannot change them (oc restores /etc/opencode).
+  "skills": ["/etc/opencode/skills"],
+
   // --- Policies: hard limits (allow/deny), last matching statement wins --------
   "policies": [
     // only our own provider; everything else (OpenAI, Anthropic, OpenCode Zen,
@@ -92,6 +97,7 @@
   // research_*: no second prompt in OpenCode – the fetcher asks on the host,
   // and that is the check the sandbox cannot get around.
   "permissions": [
-    { "action": "research_*", "resource": "*", "effect": "allow" }
+    { "action": "research_*", "resource": "*", "effect": "allow" },
+    { "action": "skill",      "resource": "sandbox*", "effect": "allow" }
   ]
 }

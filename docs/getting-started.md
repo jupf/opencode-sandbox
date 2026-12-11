@@ -132,8 +132,9 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc log` / `oc fetchlog` | Proxy- bzw. Recherche-Log live mitlesen |
 | `oc approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
 | `oc approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
-| `oc project` | Variante, Allowlist und Image des aktuellen Projekts anzeigen (eigenes Image gebaut? freigegeben?) |
+| `oc project` | Variante, Allowlist und Image des aktuellen Projekts anzeigen (eigenes Image gebaut? freigegeben? wartet ein Entwurf?) |
 | `oc project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile`, `config` und `allowlist.txt` anlegen, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt) |
+| `oc project apply` | Den Entwurf der KI aus `.sandbox/draft/` übernehmen: zeigt die Änderungen, fragt einmal, gibt Hosts frei und baut das Image, siehe [Mit der KI erstellen](#mit-der-ki-erstellen) |
 | `oc build --project` | Image des Projekts neu bauen, ohne Docker-Cache (z.B. für frische Paketversionen) |
 | `oc homes` / `oc homes rm <name\|ordner>` | Die Homes der Projekte auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen |
 | `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
@@ -188,3 +189,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends graphviz \
 - **Freigabe:** Vor dem ersten Build und nach jeder Änderung zeigt `oc` im Terminal, was sich seit der letzten Freigabe geändert hat, und fragt `Build this image? [y/N]`. Ohne Terminal (z.B. in einem Skript) startet nichts, dann einmal `oc build --project` im Terminal aufrufen. Warum, steht unter [Projekt-Images](konzept.md#projekt-images).
 - `/etc/opencode` (Managed Config), `opencode`, Entrypoint und Startbefehl setzt `oc` nach dem Build wieder auf den Stand des Basis-Images. Änderungen daran im Dockerfile wirken nicht.
 - Downloads während des Builds laufen **nicht** über die Allowlist, sondern direkt über die Docker-Engine.
+
+#### Mit der KI erstellen
+
+In der Session ist `.sandbox/` read-only. Die KI kann es lesen, aber nicht ändern. Dafür gibt es den Entwurfsordner `.sandbox/draft/`, der in der Session schreibbar ist:
+
+1. Die KI legt dort die Dateien ab, die neu sind oder sich ändern sollen (`Dockerfile`, `allowlist.txt`, `config`, Dateien für `COPY`), mit denselben Pfaden wie in `.sandbox/`. Wie das geht, weiß sie aus dem Skill `sandbox-image` im Image.
+2. Im Projektordner `oc project apply` ausführen. `oc` zeigt alle Änderungen auf einmal und fragt `Apply these changes (and allow …, build the image)? [y/N]`.
+3. Nach einem „y“ kopiert `oc` die Dateien nach `.sandbox/`, gibt die Hosts aus `allowlist.txt` für das Projekt frei, merkt sich das Image als freigegeben und baut es sofort. Der nächste Start fragt deshalb nicht noch einmal. Der Entwurf ist danach leer.
+4. Die Ausgabe des Builds steht in `.sandbox/draft/build.log`, die letzte Zeile beginnt mit `RESULT:`. Die KI kann sie lesen und bei einem Fehler einen neuen Entwurf schreiben.
+5. `oc` neu starten (z.B. `oc -c`), erst dann läuft die Session mit dem neuen Image.
+
+Beim Start in der Projektwurzel legt `oc` `.sandbox/draft/` mit einer `.gitignore` (`*`) an, falls es fehlt. Git sieht davon nichts. Wartet ein Entwurf, weist `oc` beim Start darauf hin. Löschen kann ein Entwurf nichts, eine Datei in `.sandbox/` entfernt man selbst.
+
+### Fragen an die KI
+
+Das Image bringt zwei Skills mit, die OpenCode bei Bedarf lädt: `sandbox` (wie die Sandbox funktioniert, Netz, Web-Tools, Grenzen und alle `oc`-Kommandos) und `sandbox-image` (Projekt-Image, Variante und Hosts als Entwurf). Man kann die KI also direkt fragen, z.B. „Warum scheitert `npm install`?“ oder „Wie gebe ich einen Host frei?“, und bekommt die passenden `oc`-Kommandos. Ausführen muss man sie selbst auf dem Host, die KI kann `oc` nicht aufrufen. Mit `@sandbox` im Prompt lädt man einen Skill auch von Hand.

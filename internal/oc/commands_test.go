@@ -450,6 +450,8 @@ func TestRunSession(t *testing.T) {
 		{"-v", home + ":/home/dev"},
 		{"-v", filepath.Join(a.S.ConfigDir, "opencode.jsonc") + ":/home/dev/.config/opencode/opencode.jsonc:ro"},
 		{"--env-file", filepath.Join(a.S.DataDir, "run", "sandbox.env")},
+		{"-v", filepath.Join(proj, ProjectDir) + ":" + filepath.Join(proj, ProjectDir) + ":ro"},
+		{"-v", DraftDir(proj) + ":" + DraftDir(proj)},
 		{a.S.ImageMain("full"), "opencode", "run", "hello"},
 	} {
 		if !hasArgs(args, want...) {
