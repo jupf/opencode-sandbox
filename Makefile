@@ -6,7 +6,7 @@ LDFLAGS := -s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=$(VERSI
 	-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=$(OC_DEFAULT_REGISTRY)
 GO      ?= go
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
-GO_IMAGE  ?= golang:1.27
+GO_IMAGE  ?= golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
 
 .PHONY: hooks leaks build build-windows test vet dist installers clean docker-build docker-test docker-dist
 

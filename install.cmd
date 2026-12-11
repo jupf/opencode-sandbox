@@ -99,7 +99,7 @@ if !errorlevel!==0 (
 ) else (
   where docker >nul 2>nul || (echo error: building needs Go or Docker Desktop & popd & exit /b 1)
   echo ==^> building oc.exe !VERSION! ^(%ARCH%^) in a golang container
-  docker run --rm -v "%cd%:/src" -w /src -e CGO_ENABLED=0 -e GOOS=windows -e GOARCH=%ARCH% -e GOFLAGS=-buildvcs=false golang:1.27 go build -trimpath -ldflags "!LDFLAGS!" -o bin/oc.exe ./cmd/oc
+  docker run --rm -v "%cd%:/src" -w /src -e CGO_ENABLED=0 -e GOOS=windows -e GOARCH=%ARCH% -e GOFLAGS=-buildvcs=false golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb go build -trimpath -ldflags "!LDFLAGS!" -o bin/oc.exe ./cmd/oc
 )
 if errorlevel 1 (echo error: build failed & popd & exit /b 1)
 set "BIN=%cd%\bin\oc.exe"

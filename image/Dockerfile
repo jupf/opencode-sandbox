@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 #
 # OpenCode sandbox image.
 #
@@ -12,20 +12,18 @@
 # Example:
 #   docker build --target full -t opencode-sandbox:full image/
 
-ARG DEBIAN_VERSION=trixie
-ARG NODE_VERSION=24
-ARG JAVA_VERSION=21
-ARG DOTNET_VERSION=10.0
-ARG UV_VERSION=0.13.13
+# Base images are pinned by digest (tag@sha256:...): a tag that is moved or
+# overwritten upstream does not change the build. Renovate proposes new
+# digests and versions as pull requests (see renovate.json).
 
 # --- toolchain sources (only used to COPY binaries from) --------------------
-FROM node:${NODE_VERSION}-${DEBIAN_VERSION}-slim AS node-src
-FROM eclipse-temurin:${JAVA_VERSION}-jdk AS java-src
-FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS dotnet-src
-FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-src
+FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS node-src
+FROM eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS java-src
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS dotnet-src
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv-src
 
 # --- download + verify the OpenCode binary ----------------------------------
-FROM debian:${DEBIAN_VERSION}-slim AS opencode-dl
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS opencode-dl
 # Downloads are checked against hashes pinned HERE, not against a checksum
 # file from the same server as the download (that only catches broken
 # downloads, not a replaced release). Changing a version means changing its
@@ -61,7 +59,7 @@ RUN set -eu; \
     tar -xjf "${file}" -C /out sqlcmd
 
 # --- base --------------------------------------------------------------------
-FROM debian:${DEBIAN_VERSION}-slim AS base
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash ca-certificates curl git git-lfs jq less make patch procps \

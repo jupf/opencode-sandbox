@@ -4,7 +4,7 @@
 # internal sandbox network as http://oc-fetch:8000/mcp.
 # Every URL is approved on the host: `oc` connects via
 # `docker exec -i oc-fetch python -I /app/approve_bridge.py` (see server.py).
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 COPY certs/ /usr/local/share/ca-certificates/corp/
 RUN find /usr/local/share/ca-certificates/corp -type f ! -name '*.crt' -delete; update-ca-certificates
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \

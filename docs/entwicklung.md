@@ -112,6 +112,32 @@ Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Lo
 
 **Achtung bei öffentlichen Registries:** Die Images enthalten die LLM-URL und die Allowlist des Teams. Für interne Setups die Pakete privat halten oder eine eigene Registry nehmen.
 
+## Abhängigkeiten und Renovate
+
+Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
+
+| Was | Wo | Pin |
+|---|---|---|
+| Basis-Images (Debian, Node, Temurin, .NET, uv, Python, Alpine) | `image/Dockerfile`, `fetch/Dockerfile`, `proxy/Dockerfile` | `tag@sha256:…` |
+| Build-Container für `oc` (`golang`) | `Makefile` (`GO_IMAGE`), `install.cmd` | `tag@sha256:…` |
+| gitleaks in der CI | `.github/workflows/ci.yml` | `tag@sha256:…` |
+| GitHub Actions | `.github/workflows/ci.yml` | Commit-SHA, Version als Kommentar |
+| OpenCode, `sqlcmd` | `image/Dockerfile` | Version + SHA256 je Architektur |
+| Python-Pakete des Fetchers | `fetch/requirements.txt` | Versionsbereiche |
+| Go | `go.mod` | Go-Version (keine Module außer der Standardbibliothek) |
+
+[Renovate](https://docs.renovatebot.com/) hält das aktuell, Konfiguration in `renovate.json`. Es läuft als GitHub-App (oder selbst gehostet) auf dem Repo und schlägt Updates als Pull Requests vor, die durch die CI laufen:
+
+- **Kein Automerge.** Jeder Pull Request wird von Hand gemergt, auch reine Digest-Wechsel.
+- **Mindestalter 3 Tage** (`minimumReleaseAge`): Ein Update erscheint erst, wenn die Version bzw. der Tag seit drei Tagen veröffentlicht ist. Ein kompromittierter Tag fällt in der Regel vorher auf und wird zurückgezogen. Die Zeit liefert nur Docker Hub (Zeitpunkt des letzten Pushs des Tags). ghcr.io (uv, gitleaks) und mcr.microsoft.com (.NET) liefern keine, dort greift das Mindestalter nicht und es bleibt nur das Review.
+- Neue Digests derselben Tags kommen gesammelt in einem Pull Request („base image digests“), neue Versionen einzeln. Renovate läuft montags früh.
+- Images außerhalb von Dockerfiles (`docker run` in der CI, `GO_IMAGE` im `Makefile`, `install.cmd`) findet ein Regex-Manager. Neue Stellen deshalb ebenfalls als `image:tag@sha256:…` eintragen.
+- OpenCode und `sqlcmd` aktualisiert Renovate nicht, weil zur neuen Version die SHA256-Hashes von der Release-Seite gehören. Das geht von Hand: `OPENCODE_VERSION` bzw. `SQLCMD_VERSION` und die Hashes im Dockerfile ändern.
+
+Was ein Review eines Digest-Updates prüfen kann, ist begrenzt: Der Pull Request zeigt nur alten und neuen Digest. Er stellt sicher, dass der Wechsel bewusst passiert und durch die CI läuft, nicht dass das neue Image sauber ist.
+
+Digest eines Tags von Hand nachschlagen: `docker buildx imagetools inspect <image>:<tag>` (Zeile `Digest:`).
+
 ## Der Wrapper (Go)
 
 `oc` ist ein einzelnes, statisch gelinktes Go-Binary ohne Abhängigkeiten außer der Standardbibliothek. Es ruft die `docker`-CLI auf, deshalb gelten Docker-Desktop-Kontexte, `DOCKER_HOST` und Registry-Logins wie gewohnt. Die Config-Vorlagen stecken im Binary, `oc setup` braucht also keinen Repo-Checkout.
@@ -197,5 +223,6 @@ config/                      Vorlagen für ~/.config/opencode-sandbox/ und .sand
 ci/github-actions.example.yml  Tests, Images → ghcr.io, oc + Installer → GitHub Release
 ci/gitlab-ci.example.yml     Tests, Images → Registry, oc + Installer → Datei-Ablage (GitLab CI)
 ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
+renovate.json                Renovate (Updates der gepinnten Images, Actions, Pakete)
 LICENSE                      MIT
 ```

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Base images, GitHub Actions and Python dependencies stay pinned; updates come as pull requests, never merged automatically. See docs/entwicklung.md.",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "automerge": false,
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "prConcurrentLimit": 5,
+  "schedule": [
+    "* 0-6 * * 1"
+  ],
+  "packageRules": [
+    {
+      "description": "New digests of the same tag: one pull request for all base images",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "digest",
+        "pinDigest"
+      ],
+      "groupName": "base image digests"
+    },
+    {
+      "description": "ghcr.io and mcr.microsoft.com report no release time, so the minimum age cannot be checked there; without this the updates would be held forever",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/**",
+        "mcr.microsoft.com/**"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Images outside Dockerfiles: docker run in the CI workflow, the golang build container in Makefile and install.cmd",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "/^Makefile$/",
+        "/^install\\.cmd$/"
+      ],
+      "matchStrings": [
+        "\\s(?<depName>[a-z0-9][a-z0-9._/-]*):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}
