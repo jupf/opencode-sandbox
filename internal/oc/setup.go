@@ -16,7 +16,7 @@ import (
 //  2. makes it findable (setupPlatform: Windows adds the folder to the user
 //     PATH and an Explorer context menu entry; Linux checks PATH)
 //  3. remembers the repo checkout (OC_REPO) when run from one, for `oc build`
-//  4. creates the missing config files
+//  4. creates the missing config files and (Linux) the bash/fish completion
 //  5. pulls the images if a registry is set and oc does not come from a
 //     checkout (there: `oc build`); --no-pull skips it
 //  6. checks Docker and the approval dialog and says what is missing
@@ -48,6 +48,7 @@ func (a *App) Setup(args []string) error {
 	if err := a.createConfig(); err != nil {
 		return err
 	}
+	a.installCompletions(completionFiles())
 	repo := runningFromRepo()
 	if repo != "" {
 		if err := a.rememberRepo(repo); err != nil {
@@ -87,6 +88,7 @@ func (a *App) Uninstall() error {
 	if err := a.uninstallPlatform(); err != nil {
 		return err
 	}
+	a.removeCompletions(completionFiles())
 	dst := filepath.Join(installDir(), exeName)
 	olds, _ := filepath.Glob(dst + ".old-*")
 	for _, o := range olds {

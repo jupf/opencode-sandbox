@@ -18,6 +18,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "oc: %v\n", err)
 		os.Exit(1)
 	}
+	// no warnings in completion scripts: shells source the output and show
+	// stderr on every first <Tab>
+	if len(os.Args) > 1 && os.Args[1] == "completion" {
+		warnings = nil
+	}
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "oc: warning: %s\n", w)
 	}

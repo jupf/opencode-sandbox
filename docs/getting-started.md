@@ -49,7 +49,7 @@ Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Ver
 
 1. `oc` kopiert sich nach `~/.local/bin/oc` (Windows: `%LOCALAPPDATA%\Programs\opencode-sandbox\oc.exe`). Das klappt auch, während eine Session läuft.
 2. Damit man es findet: Unter Linux prüft `oc`, ob der Ordner im `PATH` ist, und sagt sonst, was zu tun ist. Unter Windows trägt es den Ordner in den Benutzer-PATH ein und legt den Kontextmenü-Eintrag „Open OpenCode sandbox here“ an.
-3. Fehlende Config-Dateien werden aus Vorlagen angelegt, nichts wird überschrieben.
+3. Fehlende Config-Dateien werden aus Vorlagen angelegt, nichts wird überschrieben. Unter Linux kommt die [Tab-Vervollständigung](#tab-vervollständigung) für bash und fish dazu.
 4. Läuft `oc` aus einem Repo-Checkout (`<repo>/bin/oc`), merkt es sich den Checkout als `OC_REPO` in `settings`, damit `oc build` ihn findet. Ein `setup` aus einem anderen Checkout ersetzt den Eintrag.
 5. Ist eine Registry eingebaut und kommt `oc` nicht aus einem Checkout, zieht es die Images (`--no-pull` lässt das weg). Aus einem Checkout baut man sie mit `oc build`.
 6. Zum Schluss prüft es Docker und den Freigabe-Dialog (Linux: `zenity`, `xdotool`) und nennt, was fehlt, samt den nächsten Schritten.
@@ -141,7 +141,18 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc version` | Version des Wrappers |
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher verwalten |
 | `oc setup [--no-pull]` | `oc` für den Benutzer installieren, Config anlegen, Images ziehen, siehe [Was `oc setup` macht](#was-oc-setup-macht) |
-| `oc uninstall` | Installation rückgängig machen: Linux löscht `~/.local/bin/oc`, Windows entfernt PATH-Eintrag und Kontextmenü |
+| `oc uninstall` | Installation rückgängig machen: Linux löscht `~/.local/bin/oc` und die Vervollständigung, Windows entfernt PATH-Eintrag und Kontextmenü |
+| `oc completion bash\|zsh\|fish` | Skript für die Tab-Vervollständigung ausgeben, siehe [Tab-Vervollständigung](#tab-vervollständigung) |
+
+### Tab-Vervollständigung
+
+`oc` vervollständigt seine eigenen Befehle, Unterbefehle (`oc project init`, `oc homes rm`), Varianten und Optionen. Alles andere geht an OpenCode, dort bietet die Shell Dateinamen an.
+
+- **fish:** geht ohne Zutun. fish bringt eine eigene `oc.fish` mit (eigentlich für das OpenShift-CLI `oc`), die `oc completion fish` aufruft. `oc setup` legt zusätzlich `~/.config/fish/completions/oc.fish` an, die dasselbe tut. Wer vorher eine leere `oc.fish` angelegt hat, um Fehlermeldungen loszuwerden: `oc setup` ersetzt die leere Datei.
+- **bash:** `oc setup` schreibt `~/.local/share/bash-completion/completions/oc`, das Paket `bash-completion` lädt sie beim ersten Tab. Ohne das Paket: `eval "$(oc completion bash)"` in `~/.bashrc`.
+- **zsh:** `source <(oc completion zsh)` in `~/.zshrc`, nach `compinit`.
+
+Eine eigene Datei an diesen Stellen, die nicht von `oc` stammt, lässt `oc setup` stehen und sagt das.
 
 ### Varianten
 

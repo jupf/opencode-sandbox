@@ -79,6 +79,8 @@ func (a *App) Main(args []string) error {
 	case "version":
 		fmt.Fprintf(a.Stdout, "oc %s\n", Version)
 		return nil
+	case "completion":
+		return a.Completion(rest)
 	case "shell":
 		return a.Run(true, rest)
 	case "open":
@@ -965,6 +967,8 @@ func (a *App) usage() {
   oc up | down | status     manage proxy + fetcher containers
   oc doctor                 check sandbox network isolation
   oc version                version of this wrapper
+  oc completion bash|zsh|fish  shell completion script (oc setup installs bash
+                            and fish; zsh: source <(oc completion zsh) in .zshrc)
 
 Variants: %s (default: %s; per project via .sandbox/config
 containing "variant=java", or OC_VARIANT=... oc)
