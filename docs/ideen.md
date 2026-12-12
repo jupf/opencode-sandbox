@@ -29,6 +29,23 @@ Ein Dev-Server in der Sandbox ist vom Host aus nicht erreichbar (siehe [Bekannte
 - **Idee:** `oc port <port>` startet für die laufende Session einen kleinen Weiterleitungs-Container (z.B. `socat`), der im Session-Netz und in einem normalen Netz hängt und den Port nur auf `127.0.0.1` des Hosts veröffentlicht. Er stirbt mit der Session.
 - Wichtig: nur Richtung Host → Sandbox, und nur ausdrücklich freigegebene Ports, sonst wäre das ein Weg aus dem internen Netz.
 
+## Docker-Stack des Projekts (`oc stack`)
+
+Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, Frontend), kann der Agent sie in der Sandbox nicht starten: Dort gibt es keinen Docker-Socket. Den Socket hineinzugeben, wäre faktisch root auf dem Host und hebelt die Isolation aus.
+
+- **Idee:** `oc stack up` startet die Compose-Datei des Projekts **auf dem Host**, mit einer Override-Datei, die `oc` erzeugt. Alle Dienste hängen im Netz der Session. Der Agent erreicht sie per Dienstname (`http://web:3000`) mit `curl`, dem Browser (Variante `browser`) und den Tests des Projekts. Der Stack endet mit der Session.
+- **Kein freies Internet für die Dienste:** Der Code darin stammt vom Agenten. Die Dienste hängen deshalb nur an internen Netzen und gehen wie die Sandbox über den Proxy mit Allowlist. Images ziehen und bauen passiert vorher auf dem Host, wie beim Projekt-Image.
+- **Regeln für die Compose-Datei**, durchgesetzt in der Override-Datei bzw. durch Ablehnen:
+  - keine `ports` (die Sandbox erreicht die Dienste ohnehin, der Host braucht sie nicht),
+  - keine `privileged`, `cap_add`, `devices`, `network_mode: host`, `pid`/`ipc: host`, kein Docker-Socket,
+  - Bind-Mounts nur innerhalb des Projektordners, `.git` und `.sandbox` nur read-only,
+  - Speicher- und CPU-Limit wie bei der Session.
+- **Freigabe:** Vor dem ersten Start und nach jeder Änderung an Compose-Datei oder Dockerfiles zeigt `oc` den Diff und fragt einmal, wie beim Projekt-Image.
+- **Steuerung durch den Agenten:** Nach einer Code-Änderung muss der Agent den Stack neu starten können. Dafür gibt es Tools, die wie die Web-Tools über die Bridge auf dem Host laufen: `stack_restart [dienst]` und `stack_logs [dienst]` ohne Rückfrage, `stack_rebuild` nur mit Freigabe auf dem Host, wenn sich Compose-Datei oder Dockerfiles geändert haben.
+- **Nicht vorgesehen:** Docker in der Sandbox selbst (z.B. Testcontainers). Das bräuchte Docker-in-Docker mit Privilegien oder Sysbox auf dem Host.
+- **Bis dahin:** Was ohne Docker läuft (`npm run dev`, `python -m …`), startet der Agent direkt in der Sandbox und testet es dort.
+- **Aufwand:** Compose-Datei lesen und prüfen (`docker compose config`), Override erzeugen, Start und Aufräumen pro Session, Bridge-Tools im Fetcher, Freigabe, Skill, Tests mit dem Fake-`docker`.
+
 ## Windows: Signatur und schöneres Kontextmenü
 
 - **Code-Signatur:** `oc-windows-*.exe` in der CI mit dem Firmenzertifikat signieren (`signtool` bzw. `osslsigncode`). Das nimmt die SmartScreen-Warnung beim Download und senkt das Risiko, dass AV/EDR oder AppLocker/WDAC das unbekannte Programm blockieren.
