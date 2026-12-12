@@ -158,7 +158,7 @@ func TestFinalDockerfile(t *testing.T) {
 		"rm -rf /etc/opencode",
 		"COPY --from=oc-base /etc/opencode /etc/opencode",
 		`ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]`,
-		`CMD ["opencode", "--standalone"]`,
+		`CMD ["/usr/local/bin/opencode", "--standalone"]`,
 	} {
 		if !strings.Contains(df, want) {
 			t.Errorf("final stage lacks %q:\n%s", want, df)

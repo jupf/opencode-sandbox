@@ -17,12 +17,17 @@ import (
 // gateway address (e.g. 172.18.0.1) is the host itself, and every service
 // listening on 0.0.0.0 there would be reachable from an --internal network.
 
+//
+// --ipv6=false: inhibit_ipv4 only covers IPv4. A daemon that gives new
+// networks IPv6 by default (default-network-opts) would otherwise give the
+// bridge an IPv6 address on the host, reachable from the session.
+
 // SessionNetwork is the name of the internal network of a session container.
 func SessionNetwork(container string) string { return container + "-net" }
 
 // SessionNetworkArgs are the `docker network create` arguments for it.
 func SessionNetworkArgs(container string) []string {
-	return []string{"network", "create", "--internal",
+	return []string{"network", "create", "--internal", "--ipv6=false",
 		"-o", "com.docker.network.bridge.inhibit_ipv4=true",
 		"--label", "oc-sandbox=1", "--label", SessionNetLabel + "=" + container,
 		SessionNetwork(container)}

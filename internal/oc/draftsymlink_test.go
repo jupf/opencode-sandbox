@@ -3,6 +3,7 @@ package oc
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -134,5 +135,22 @@ func TestDescribeChangesNamesHiddenContent(t *testing.T) {
 	// everything shown: no list
 	if got := DescribeChanges(nil, []ContextFile{{Path: "Dockerfile", Data: []byte("FROM x\n")}}); strings.Contains(got, "Not shown") {
 		t.Errorf("unexpected list:\n%s", got)
+	}
+}
+
+// A symlink where the user config is mounted would redirect that mount in
+// the container (e.g. over /etc/opencode/opencode.jsonc).
+func TestDirHomeRefusesSymlinkedUserConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows homes are docker volumes")
+	}
+	data := t.TempDir()
+	home, err := dirHome(data, "/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, "/etc/opencode/opencode.jsonc", filepath.Join(home, ".config", "opencode", "opencode.jsonc"))
+	if _, err := dirHome(data, "/work/app"); err == nil || !strings.Contains(err.Error(), "opencode.jsonc") {
+		t.Errorf("want an error, got %v", err)
 	}
 }

@@ -167,6 +167,10 @@ func (a *App) Run(shell bool, args []string) error {
 	if warning != "" {
 		a.info("warning: %s", warning)
 	}
+	if strings.Contains(ContainerPath(cwd), ":") {
+		// docker -v splits source:target:options at ':'
+		return fmt.Errorf("cannot mount '%s': docker does not accept ':' in the path of a mount – rename the folder", cwd)
+	}
 	root := ProjectRoot(cwd, ExecGit)
 	variant, err := PickVariant(a.S, root)
 	if err != nil {

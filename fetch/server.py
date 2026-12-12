@@ -82,6 +82,8 @@ APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
 APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
 APPROVE_STREAK = max(1, int(os.environ.get("APPROVE_STREAK", 3)))  # questions in a row from one session
 APPROVE_MAX_WAITING = max(1, int(os.environ.get("APPROVE_MAX_WAITING", 10)))  # per session
+MCP_MAX_SESSIONS = max(1, int(os.environ.get("MCP_MAX_SESSIONS", 200)))  # open MCP sessions, all sandboxes
+MCP_SESSION_IDLE = max(60.0, float(os.environ.get("MCP_SESSION_IDLE", 30 * 60)))  # seconds
 SEARCH_URLS = {  # OC_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, SEARCH_RESULTS
     "tavily": "https://api.tavily.com/search",
     "brave": "https://api.search.brave.com/res/v1/web/search",
@@ -675,6 +677,13 @@ def build_server() -> FastMCP:
         # default 127.0.0.1, FastMCP rejects that Host header)
         host="0.0.0.0",
         port=8000,
+        # every sandbox reaches this one server: a cap on the open MCP
+        # sessions (and their memory) for all of them, idle ones are closed
+        # after MCP_SESSION_IDLE seconds. One sandbox that opens many can
+        # still make the others wait (503) until those expire, but not
+        # exhaust the container's memory.
+        max_sessions=MCP_MAX_SESSIONS,
+        session_idle_timeout=MCP_SESSION_IDLE,
     )
     server.add_tool(fetch)
     if reason:
