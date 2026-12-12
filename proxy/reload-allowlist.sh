@@ -48,15 +48,17 @@ split_list() {
 }
 
 # dstdomain always with -n (no reverse DNS lookup for URLs with an IP address,
-# see squid.conf).
+# see squid.conf). Every dst ACL only after the port and ip_literal: for a
+# URL with a host name a dst ACL makes Squid resolve that name, also when the
+# request is then denied (DNS exfiltration, see squid.conf).
 # port_acls <ports file> <acl prefix> [src acl]: one ACL pair per host:port
 # entry; entries that are no valid host/IP or port are skipped
 port_acls() {
   awk -F: -v p="$2" -v src="${3:-}" '
     $2 + 0 < 1 || $2 + 0 > 65535 { next }
-    $1 ~ /^[0-9.]+(\/[0-9]+)?$/ { t = "dst" }
-    $1 !~ /^[0-9.]+(\/[0-9]+)?$/ { if ($1 !~ /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/) next; t = "dstdomain -n" }
-    { n++; printf "acl %s%d %s %s\nacl %s%d_port port %d\nhttp_access allow %s%s%d %s%d_port\n", p, n, t, $1, p, n, $2 + 0, (src == "" ? "" : src " "), p, n, p, n }
+    $1 ~ /^[0-9.]+(\/[0-9]+)?$/ { t = "dst"; lit = "ip_literal " }
+    $1 !~ /^[0-9.]+(\/[0-9]+)?$/ { if ($1 !~ /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/) next; t = "dstdomain -n"; lit = "" }
+    { n++; printf "acl %s%d %s %s\nacl %s%d_port port %d\nhttp_access allow %s%s%d_port %s%s%d\n", p, n, t, $1, p, n, $2 + 0, (src == "" ? "" : src " "), p, n, lit, p, n }
   ' "$1"
 }
 
@@ -92,7 +94,7 @@ for s in "$sessions"/*.txt; do
     printf 'acl p%d_dom dstdomain -n "%s"\nhttp_access allow p%d_src p%d_dom\n' "$n" "$p-domains.txt" "$n" "$n" >> "$out/projects.conf"
   fi
   if [ -s "$p-ips.txt" ]; then
-    printf 'acl p%d_ip dst "%s"\nhttp_access allow p%d_src p%d_ip\n' "$n" "$p-ips.txt" "$n" "$n" >> "$out/projects.conf"
+    printf 'acl p%d_ip dst "%s"\nhttp_access allow p%d_src ip_literal p%d_ip\n' "$n" "$p-ips.txt" "$n" "$n" >> "$out/projects.conf"
   fi
 done
 rm -f "$tmp"
