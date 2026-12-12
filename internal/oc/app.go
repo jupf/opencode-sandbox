@@ -187,6 +187,10 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
+	gitMounts, err := GitProtectMounts(cwd, ExecGit)
+	if err != nil {
+		return err
+	}
 	if err := a.Up(); err != nil {
 		return err
 	}
@@ -213,7 +217,7 @@ func (a *App) Run(shell bool, args []string) error {
 		Term:       envDefault("TERM", "xterm-256color"),
 		ColorTerm:  envDefault("COLORTERM", "truecolor"),
 		TTY:        isTerminal(os.Stdin) && isTerminal(os.Stdout),
-		Protect:    append(GitProtectMounts(cwd, ExecGit), projectMounts...),
+		Protect:    append(gitMounts, projectMounts...),
 		Extra:      a.S.DockerArgs,
 		Command:    ContainerCommand(shell, args),
 	}

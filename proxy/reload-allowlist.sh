@@ -40,13 +40,15 @@ split_list() {
     }' > "$2-domains.txt" || true
 }
 
+# dstdomain always with -n (no reverse DNS lookup for URLs with an IP address,
+# see squid.conf).
 # port_acls <ports file> <acl prefix> [src acl]: one ACL pair per host:port
 # entry; entries that are no valid host/IP or port are skipped
 port_acls() {
   awk -F: -v p="$2" -v src="${3:-}" '
     $2 + 0 < 1 || $2 + 0 > 65535 { next }
     $1 ~ /^[0-9.]+(\/[0-9]+)?$/ { t = "dst" }
-    $1 !~ /^[0-9.]+(\/[0-9]+)?$/ { if ($1 !~ /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/) next; t = "dstdomain" }
+    $1 !~ /^[0-9.]+(\/[0-9]+)?$/ { if ($1 !~ /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/) next; t = "dstdomain -n" }
     { n++; printf "acl %s%d %s %s\nacl %s%d_port port %d\nhttp_access allow %s%s%d %s%d_port\n", p, n, t, $1, p, n, $2 + 0, (src == "" ? "" : src " "), p, n, p, n }
   ' "$1"
 }
@@ -80,7 +82,7 @@ for s in "$sessions"/*.txt; do
   echo "acl p${n}_src src $subnet" >> "$out/project-ports.conf"
   port_acls "$p-ports.txt" "p${n}_hp" "p${n}_src" >> "$out/project-ports.conf"
   if [ -s "$p-domains.txt" ]; then
-    printf 'acl p%d_dom dstdomain "%s"\nhttp_access allow p%d_src p%d_dom\n' "$n" "$p-domains.txt" "$n" "$n" >> "$out/projects.conf"
+    printf 'acl p%d_dom dstdomain -n "%s"\nhttp_access allow p%d_src p%d_dom\n' "$n" "$p-domains.txt" "$n" "$n" >> "$out/projects.conf"
   fi
   if [ -s "$p-ips.txt" ]; then
     printf 'acl p%d_ip dst "%s"\nhttp_access allow p%d_src p%d_ip\n' "$n" "$p-ips.txt" "$n" "$n" >> "$out/projects.conf"
