@@ -264,22 +264,38 @@ func DescribeChanges(old []ContextFile, cur []ContextFile) string {
 		om[f.Path] = f
 	}
 	var b strings.Builder
+	var hidden []string // files whose content the diff does not show in full
 	seen := map[string]bool{}
 	for _, f := range cur {
 		seen[f.Path] = true
 		o, had := om[f.Path]
+		// the Dockerfile is always shown in full, also with a NUL byte
+		// (visible prints it as \x00): it is what the build runs
+		dockerfile := f.Path == "Dockerfile"
 		switch {
 		case !had:
 			fmt.Fprintf(&b, "+++ %s (new)\n", visible(f.Path))
-			writeContent(&b, f.Data, "+ ")
+			if why := writeContent(&b, f.Data, "+ ", dockerfile); why != "" {
+				hidden = append(hidden, visible(f.Path)+" ("+why+")")
+			}
 		case !bytes.Equal(o.Data, f.Data):
 			fmt.Fprintf(&b, "*** %s (changed)\n", visible(f.Path))
-			if isText(o.Data) && isText(f.Data) {
-				for _, l := range LineDiff(splitLines(o.Data), splitLines(f.Data), 2) {
+			if (isText(o.Data) && isText(f.Data)) || dockerfile {
+				diff := LineDiff(splitLines(o.Data), splitLines(f.Data), 2)
+				if len(diff) == 1 && strings.HasPrefix(diff[0], tooLargeToDiff) {
+					hidden = append(hidden, visible(f.Path)+" (too large to diff)")
+					if dockerfile {
+						b.WriteString(diff[0] + "\n")
+						writeContent(&b, f.Data, "+ ", true)
+						continue
+					}
+				}
+				for _, l := range diff {
 					b.WriteString(visible(l) + "\n")
 				}
 			} else {
 				fmt.Fprintf(&b, "  (binary, %d -> %d bytes)\n", len(o.Data), len(f.Data))
+				hidden = append(hidden, visible(f.Path)+" (binary)")
 			}
 		case o.Exec != f.Exec:
 			fmt.Fprintf(&b, "*** %s (executable: %t)\n", visible(f.Path), f.Exec)
@@ -288,6 +304,12 @@ func DescribeChanges(old []ContextFile, cur []ContextFile) string {
 	for _, o := range old {
 		if !seen[o.Path] {
 			fmt.Fprintf(&b, "--- %s (removed)\n", visible(o.Path))
+		}
+	}
+	if len(hidden) > 0 {
+		b.WriteString("\n!!! Not shown in full above – look at these files yourself before you answer:\n")
+		for _, h := range hidden {
+			b.WriteString("!!!   " + h + "\n")
 		}
 	}
 	return b.String()
@@ -318,19 +340,23 @@ func visible(s string) string {
 	return b.String()
 }
 
-func writeContent(b *strings.Builder, data []byte, prefix string) {
-	if !isText(data) {
+// writeContent prints a new file. It returns why the content is not shown
+// in full ("" = shown): binary, or longer than maxShownLines (all = no
+// limit, binary data printed as text).
+func writeContent(b *strings.Builder, data []byte, prefix string, all bool) string {
+	if !isText(data) && !all {
 		fmt.Fprintf(b, "  (binary, %d bytes)\n", len(data))
-		return
+		return "binary"
 	}
 	lines := splitLines(data)
 	for i, l := range lines {
-		if i == maxShownLines {
+		if i == maxShownLines && !all {
 			fmt.Fprintf(b, "  ... %d more lines\n", len(lines)-i)
-			break
+			return fmt.Sprintf("first %d of %d lines shown", maxShownLines, len(lines))
 		}
 		b.WriteString(prefix + visible(l) + "\n")
 	}
+	return ""
 }
 
 func isText(data []byte) bool {
@@ -345,11 +371,13 @@ func splitLines(data []byte) []string {
 	return strings.Split(s, "\n")
 }
 
+const tooLargeToDiff = "  (too large to diff"
+
 // LineDiff is a small LCS line diff: changed lines with "- " / "+ ",
 // ctx unchanged lines around them with "  ", gaps as "  ...".
 func LineDiff(a, b []string, ctx int) []string {
 	if len(a)*len(b) > 4_000_000 {
-		return []string{fmt.Sprintf("  (too large to diff: %d -> %d lines)", len(a), len(b))}
+		return []string{fmt.Sprintf("%s: %d -> %d lines)", tooLargeToDiff, len(a), len(b))}
 	}
 	// lcs[i][j] = LCS length of a[i:], b[j:]
 	lcs := make([][]int, len(a)+1)
