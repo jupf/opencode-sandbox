@@ -38,9 +38,9 @@ type Settings struct {
 	// OC_GIT_SCAN (default 1): protect and watch all git repositories below
 	// the project directory, not only its own .git (see gitscan.go)
 	GitScan bool
-	// OC_GITCONFIG: what the sandbox gets of the host's ~/.gitconfig:
+	// OC_GITCONFIG: what the sandbox gets of the host's git config (system and global):
 	// "safe" (default: identity, line endings and other harmless settings,
-	// see safeGitKeys), "full" (the whole file, read-only) or "none"
+	// see safeGitKeys), "full" (all of it) or "none"
 	GitConfig string
 }
 

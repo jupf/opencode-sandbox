@@ -29,7 +29,7 @@ OC_MEMORY=8g
 
 # What the sandbox gets of your git config (system and global): safe
 # (default: name and e-mail, line endings such as core.autocrlf and other
-# harmless settings), full (~/.gitconfig as a whole, read-only – the agent
+# harmless settings), full (all of it – the agent
 # can then read tokens in url.*.insteadOf, credential helpers, ...) or none.
 #OC_GITCONFIG=safe
 

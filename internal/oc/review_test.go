@@ -203,7 +203,7 @@ func TestSafeGitConfig(t *testing.T) {
 		t.Errorf("nothing safe in there, but %q", got)
 	}
 	// values that are no plain word, or could start a new section, are dropped
-	if got := SafeGitConfig([]gitKV{{"user.name", "x\n[core]"}, {"core.autocrlf", "true\n[alias]"}, {"core.eol", "a b"}}); got != "" {
+	if got := SafeGitConfig([]gitKV{{key: "user.name", value: "x\n[core]"}, {key: "core.autocrlf", value: "true\n[alias]"}, {key: "core.eol", value: "a b"}}); got != "" {
 		t.Errorf("unsafe values kept: %q", got)
 	}
 	// git's own listing: system first, global wins, a repository's config does not count
@@ -242,6 +242,11 @@ func TestSandboxGitConfig(t *testing.T) {
 	a.S.GitConfig = "full"
 	if p, _ := a.sandboxGitConfig(home, noGit); p != src {
 		t.Errorf("full: %q", p)
+	}
+	// full with git: everything git reports (system too), not only the file
+	p, _ = a.sandboxGitConfig(home, fromGit)
+	if data, _ := os.ReadFile(p); p == src || !strings.Contains(string(data), "autocrlf = \"true\"") {
+		t.Errorf("full from git: %q, %q", p, data)
 	}
 	a.S.GitConfig = "none"
 	if p, _ := a.sandboxGitConfig(home, noGit); p != "" {
@@ -317,5 +322,44 @@ func TestDoctor(t *testing.T) {
 	// a check in the container failed (exit code of the script): doctor fails
 	if _, err := run(1); err == nil {
 		t.Error("doctor reported success although a check failed")
+	}
+}
+
+// FullGitConfig must give git the same settings back: subsections with
+// dots and capitals, lists, quotes, backslashes, keys without a value.
+func TestFullGitConfigRoundTrip(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	list := "system\x00core.autocrlf\ntrue\x00" +
+		"global\x00user.name\nJane \"JD\" Doe\x00" +
+		"global\x00url.https://Git.Example.com/a.b/.insteadof\ngit@example.com:\x00" +
+		"global\x00alias.lg\nlog --graph ; echo #x\x00" +
+		"global\x00core.sshcommand\nC:\\Program Files\\ssh.exe -i \"k\"\x00" +
+		"global\x00remote.origin.fetch\n+refs/a\x00global\x00remote.origin.fetch\n+refs/b\x00" +
+		"global\x00core.bare\x00" +
+		"global\x00alias.multi\n!f() {\n\techo hi\n}; f\x00" +
+		"global\x00include.path\n~/.gitconfig.work\x00" +
+		"local\x00user.name\nMallory\x00"
+	conf := FullGitConfig(parseGitConfigList(list))
+	if strings.Contains(conf, "Mallory") || strings.Contains(conf, "gitconfig.work") {
+		t.Errorf("local or include kept: %q", conf)
+	}
+	f := filepath.Join(t.TempDir(), "gitconfig")
+	os.WriteFile(f, []byte(conf), 0o644)
+	out, err := exec.Command("git", "config", "--file", f, "--list", "-z").Output()
+	if err != nil {
+		t.Fatalf("git cannot read it: %v\n%s", err, conf)
+	}
+	want := "core.autocrlf\ntrue\x00" +
+		"user.name\nJane \"JD\" Doe\x00" +
+		"url.https://Git.Example.com/a.b/.insteadof\ngit@example.com:\x00" +
+		"alias.lg\nlog --graph ; echo #x\x00" +
+		"core.sshcommand\nC:\\Program Files\\ssh.exe -i \"k\"\x00" +
+		"remote.origin.fetch\n+refs/a\x00remote.origin.fetch\n+refs/b\x00" +
+		"core.bare\x00" +
+		"alias.multi\n!f() {\n\techo hi\n}; f\x00"
+	if string(out) != want {
+		t.Errorf("round trip:\n got %q\nwant %q", out, want)
 	}
 }

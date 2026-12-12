@@ -298,15 +298,11 @@ func (a *App) sandboxGitConfig(home string, git GitRunner) (string, error) {
 	switch a.S.GitConfig {
 	case "none":
 		return "", nil
-	case "full":
-		if home != "" && fileExists(src) {
-			return src, nil
-		}
-		return "", nil
-	case "", "safe":
+	case "", "safe", "full":
 	default:
 		return "", fmt.Errorf("OC_GITCONFIG=%s: must be safe, full or none", a.S.GitConfig)
 	}
+	full := a.S.GitConfig == "full"
 	dir := filepath.Join(a.S.DataDir, "run")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -315,7 +311,16 @@ func (a *App) sandboxGitConfig(home string, git GitRunner) (string, error) {
 	// ~/.config/git/config); without git, read ~/.gitconfig ourselves
 	var conf string
 	if out, err := git(dir, "config", "--list", "--show-scope", "-z"); err == nil {
-		conf = SafeGitConfig(parseGitConfigList(out))
+		if full {
+			conf = FullGitConfig(parseGitConfigList(out))
+		} else {
+			conf = SafeGitConfig(parseGitConfigList(out))
+		}
+	} else if full {
+		if home != "" && fileExists(src) {
+			return src, nil
+		}
+		return "", nil
 	} else if data, err := os.ReadFile(src); err == nil && home != "" {
 		conf = SafeGitConfig(parseGitConfigFile(string(data)))
 	}
@@ -346,8 +351,24 @@ var safeGitKeys = []string{
 
 var gitWord = regexp.MustCompile(`^[A-Za-z0-9_.+-]+$`)
 
-// gitKV is one setting: "section.key" (lower case) and its value.
-type gitKV struct{ key, value string }
+// gitKV is one setting: "section.key" or "section.subsection.key" (section
+// and key in lower case) and its value. bare: the key stands without "=".
+type gitKV struct {
+	key, value string
+	bare       bool
+}
+
+// splitGitKey splits "section.subsection.key"; the subsection may hold dots
+// and is case-sensitive.
+func splitGitKey(key string) (section, sub, name string) {
+	section, rest, _ := strings.Cut(key, ".")
+	if i := strings.LastIndex(rest, "."); i >= 0 {
+		sub, name = rest[:i], rest[i+1:]
+	} else {
+		name = rest
+	}
+	return strings.ToLower(section), sub, strings.ToLower(name)
+}
 
 // parseGitConfigList reads `git config --list --show-scope -z`
 // ("<scope>\0<key>\n<value>\0" ...) and keeps the system and global
@@ -359,8 +380,12 @@ func parseGitConfigList(out string) []gitKV {
 		if scope := strings.TrimSpace(f[i]); scope != "system" && scope != "global" {
 			continue
 		}
-		k, v, _ := strings.Cut(f[i+1], "\n")
-		kvs = append(kvs, gitKV{strings.ToLower(k), v})
+		k, v, hasValue := strings.Cut(f[i+1], "\n")
+		section, sub, name := splitGitKey(k)
+		if sub != "" {
+			section += "." + sub
+		}
+		kvs = append(kvs, gitKV{section + "." + name, v, !hasValue})
 	}
 	return kvs
 }
@@ -392,7 +417,7 @@ func parseGitConfigFile(config string) []gitKV {
 		} else if i := strings.IndexAny(v, "#;"); i >= 0 {
 			v = strings.TrimSpace(v[:i])
 		}
-		kvs = append(kvs, gitKV{section + "." + strings.ToLower(strings.TrimSpace(k)), v})
+		kvs = append(kvs, gitKV{section + "." + strings.ToLower(strings.TrimSpace(k)), v, false})
 	}
 	return kvs
 }
@@ -420,7 +445,7 @@ func SafeGitConfig(kvs []gitKV) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("# written by oc: the harmless part of the git config on the host (OC_GITCONFIG=full mounts ~/.gitconfig whole)\n")
+	b.WriteString("# written by oc: the harmless part of the git config on the host (OC_GITCONFIG=full passes all of it)\n")
 	section := ""
 	for _, key := range safeGitKeys { // grouped by section
 		v, ok := vals[key]
@@ -435,6 +460,41 @@ func SafeGitConfig(kvs []gitKV) string {
 		b.WriteString("\t" + name + " = \"" + v + "\"\n")
 	}
 	return b.String()
+}
+
+var gitName = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+// FullGitConfig writes all settings as a git config file, in their order
+// (later ones win and lists stay lists, as in git). Includes are left out:
+// git has already read them into the list.
+func FullGitConfig(kvs []gitKV) string {
+	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`)
+	var b strings.Builder
+	head := ""
+	for _, kv := range kvs {
+		section, sub, name := splitGitKey(kv.key)
+		if section == "include" || section == "includeif" || !gitName.MatchString(section) || !gitName.MatchString(name) ||
+			strings.ContainsAny(sub, "\n\x00") || strings.ContainsAny(kv.value, "\r\x00") {
+			continue
+		}
+		h := "[" + section + "]"
+		if sub != "" {
+			h = "[" + section + ` "` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(sub) + `"]`
+		}
+		if h != head {
+			head = h
+			b.WriteString(h + "\n")
+		}
+		if kv.bare {
+			b.WriteString("\t" + name + "\n")
+		} else {
+			b.WriteString("\t" + name + ` = "` + esc.Replace(kv.value) + "\"\n")
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "# written by oc: the git config on the host (system and global)\n" + b.String()
 }
 
 // checkOwnDirs refuses a working directory that is oc's config or data
