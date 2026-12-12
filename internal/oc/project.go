@@ -270,30 +270,53 @@ func DescribeChanges(old []ContextFile, cur []ContextFile) string {
 		o, had := om[f.Path]
 		switch {
 		case !had:
-			fmt.Fprintf(&b, "+++ %s (new)\n", f.Path)
+			fmt.Fprintf(&b, "+++ %s (new)\n", visible(f.Path))
 			writeContent(&b, f.Data, "+ ")
 		case !bytes.Equal(o.Data, f.Data):
-			fmt.Fprintf(&b, "*** %s (changed)\n", f.Path)
+			fmt.Fprintf(&b, "*** %s (changed)\n", visible(f.Path))
 			if isText(o.Data) && isText(f.Data) {
 				for _, l := range LineDiff(splitLines(o.Data), splitLines(f.Data), 2) {
-					b.WriteString(l + "\n")
+					b.WriteString(visible(l) + "\n")
 				}
 			} else {
 				fmt.Fprintf(&b, "  (binary, %d -> %d bytes)\n", len(o.Data), len(f.Data))
 			}
 		case o.Exec != f.Exec:
-			fmt.Fprintf(&b, "*** %s (executable: %t)\n", f.Path, f.Exec)
+			fmt.Fprintf(&b, "*** %s (executable: %t)\n", visible(f.Path), f.Exec)
 		}
 	}
 	for _, o := range old {
 		if !seen[o.Path] {
-			fmt.Fprintf(&b, "--- %s (removed)\n", o.Path)
+			fmt.Fprintf(&b, "--- %s (removed)\n", visible(o.Path))
 		}
 	}
 	return b.String()
 }
 
 const maxShownLines = 200
+
+// visible makes text from the project safe to print in the terminal:
+// control characters (ESC, carriage return, backspace, ...) and Unicode
+// direction overrides are shown as \x1b / \u202e instead of being sent.
+// With them a file could overwrite or hide lines of the very diff the user
+// is asked to approve. Tabs stay.
+func visible(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\t':
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case (r >= 0x80 && r < 0xa0) || r == 0x061c || r == 0x200b || r == 0x200e || r == 0x200f || r == 0xfeff ||
+			(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0xfffd:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
 
 func writeContent(b *strings.Builder, data []byte, prefix string) {
 	if !isText(data) {
@@ -306,7 +329,7 @@ func writeContent(b *strings.Builder, data []byte, prefix string) {
 			fmt.Fprintf(b, "  ... %d more lines\n", len(lines)-i)
 			break
 		}
-		b.WriteString(prefix + l + "\n")
+		b.WriteString(prefix + visible(l) + "\n")
 	}
 }
 

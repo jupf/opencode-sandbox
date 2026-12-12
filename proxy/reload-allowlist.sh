@@ -16,6 +16,13 @@ projects=${PROJECT_DIR:-/etc/squid/allowlist.user.d/projects}
 sessions=${SESSION_DIR:-/etc/squid/sessions}
 out=${ALLOWLIST_OUT:-/run/squid}
 
+# One run at a time: two sessions that start together would write the same
+# files, and Squid could load a half-written one.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$out/.reload.lock"
+  flock 9
+fi
+
 # normalize: entries from stdin, one per line, sorted
 normalize() {
   sed -e 's/#.*//' -e 's/[[:space:]]//g' | tr 'A-Z' 'a-z' | grep -v '^$' | sort -u || true

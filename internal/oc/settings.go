@@ -35,6 +35,13 @@ type Settings struct {
 	// OC_DIALOG_POSITION (default 1): with xdotool, run the approval dialog
 	// via X11 and reopen it at its last position (0 = Wayland, no position)
 	DialogPosition bool
+	// OC_GIT_SCAN (default 1): protect and watch all git repositories below
+	// the project directory, not only its own .git (see gitscan.go)
+	GitScan bool
+	// OC_GITCONFIG: what the sandbox gets of the host's git config (system and global):
+	// "safe" (default: identity, line endings and other harmless settings,
+	// see safeGitKeys), "full" (all of it) or "none"
+	GitConfig string
 }
 
 // settingKeys are the keys accepted in the settings file and environment.
@@ -48,9 +55,11 @@ var settingKeys = map[string]func(*Settings, string){
 	"OC_CPUS":            func(s *Settings, v string) { s.CPUs = v },
 	"OC_PIDS":            func(s *Settings, v string) { s.Pids = v },
 	"OC_TMP_SIZE":        func(s *Settings, v string) { s.TmpSize = v },
-	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = strings.Fields(v) },
+	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = SplitArgs(v) },
 	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
 	"OC_DIALOG_POSITION": func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
+	"OC_GIT_SCAN":        func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
+	"OC_GITCONFIG":       func(s *Settings, v string) { s.GitConfig = strings.ToLower(strings.TrimSpace(v)) },
 }
 
 func defaultSettings() *Settings {
@@ -62,6 +71,8 @@ func defaultSettings() *Settings {
 		TmpSize:        "4g",
 		Fetch:          true,
 		DialogPosition: true,
+		GitScan:        true,
+		GitConfig:      "safe",
 	}
 }
 
@@ -99,6 +110,41 @@ func parseKV(r io.Reader, known func(string) bool, what string) (map[string]stri
 		values[key] = unquote(strings.TrimSpace(val))
 	}
 	return values, warnings, sc.Err()
+}
+
+// SplitArgs splits a command line at spaces; single and double quotes
+// group (-e "FOO=a b"). Nothing else is special: no escapes (a backslash is
+// part of a Windows path), nothing is expanded.
+func SplitArgs(v string) []string {
+	var args []string
+	var cur strings.Builder
+	have := false
+	var quote rune
+	for _, r := range v {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '"' || r == '\'':
+			quote, have = r, true
+		case r == ' ' || r == '\t':
+			if have {
+				args = append(args, cur.String())
+				cur.Reset()
+				have = false
+			}
+		default:
+			cur.WriteRune(r)
+			have = true
+		}
+	}
+	if have {
+		args = append(args, cur.String())
+	}
+	return args
 }
 
 func unquote(v string) string {

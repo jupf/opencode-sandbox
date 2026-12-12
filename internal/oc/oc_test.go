@@ -242,7 +242,7 @@ func gitInit(t *testing.T, dir string) {
 
 func gitMounts(t *testing.T, wd string, git GitRunner) []string {
 	t.Helper()
-	got, err := GitProtectMounts(wd, git)
+	got, err := GitProtectMounts(wd, git, true)
 	if err != nil {
 		t.Fatalf("GitProtectMounts(%s): %v", wd, err)
 	}
@@ -313,7 +313,7 @@ func TestGitProtectMountsRefusesSymlinks(t *testing.T) {
 	}
 	refused := func(t *testing.T, wd string, git GitRunner) {
 		t.Helper()
-		got, err := GitProtectMounts(wd, git)
+		got, err := GitProtectMounts(wd, git, true)
 		if err == nil || !strings.Contains(err.Error(), "symlink") {
 			t.Errorf("want a symlink error, got %q, %v", got, err)
 		}

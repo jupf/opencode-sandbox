@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -187,9 +190,21 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	gitMounts, err := GitProtectMounts(cwd, ExecGit)
+	gitMounts, err := GitProtectMounts(cwd, ExecGit, a.S.GitScan)
 	if err != nil {
 		return err
+	}
+	var scan *gitScan
+	if a.S.GitScan {
+		// key of the mounted directory: sessions in subdirectories of one
+		// project see different parts of it
+		var warned bool
+		scan, warned = a.startGitScan(cwd, HomeKey(cwd))
+		if warned && a.interactive() {
+			// the TUI is about to take over the screen
+			fmt.Fprint(a.Stderr, "Press Enter to start the session (Ctrl-C to stop). ")
+			_, _ = bufio.NewReader(a.stdin()).ReadString('\n')
+		}
 	}
 	if err := a.Up(); err != nil {
 		return err
@@ -227,8 +242,8 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 	opts.EnvFile = sandboxEnv
-	if p := filepath.Join(home, ".gitconfig"); home != "" && fileExists(p) {
-		opts.GitConfig = p
+	if opts.GitConfig, err = a.sandboxGitConfig(home, ExecGit); err != nil {
+		return err
 	}
 	dockerPath, prefix, err := sandboxDocker(d, cwd, &opts)
 	if err != nil {
@@ -259,6 +274,11 @@ func (a *App) Run(shell bool, args []string) error {
 		}
 	}
 	code, err := runDocker(dockerPath, runArgs)
+	if scan.end(a) && ownConsoleWindow() {
+		// started from Explorer: the window closes when oc exits
+		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	}
 	if err != nil {
 		return err
 	}
@@ -266,6 +286,215 @@ func (a *App) Run(shell bool, args []string) error {
 		return ExitCode(code)
 	}
 	return nil
+}
+
+// sandboxGitConfig is the file mounted as ~/.gitconfig in the sandbox ("" =
+// none), depending on OC_GITCONFIG. By default only the settings in
+// safeGitKeys: the host's git config often holds more than the agent should
+// read – tokens in url.*.insteadOf or http.extraHeader, credential helpers,
+// internal host names.
+func (a *App) sandboxGitConfig(home string, git GitRunner) (string, error) {
+	src := filepath.Join(home, ".gitconfig")
+	switch a.S.GitConfig {
+	case "none":
+		return "", nil
+	case "", "safe", "full":
+	default:
+		return "", fmt.Errorf("OC_GITCONFIG=%s: must be safe, full or none", a.S.GitConfig)
+	}
+	full := a.S.GitConfig == "full"
+	dir := filepath.Join(a.S.DataDir, "run")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	// git knows best what applies (system and global config, includes,
+	// ~/.config/git/config); without git, read ~/.gitconfig ourselves
+	var conf string
+	if out, err := git(dir, "config", "--list", "--show-scope", "-z"); err == nil {
+		if full {
+			conf = FullGitConfig(parseGitConfigList(out))
+		} else {
+			conf = SafeGitConfig(parseGitConfigList(out))
+		}
+	} else if full {
+		if home != "" && fileExists(src) {
+			return src, nil
+		}
+		return "", nil
+	} else if data, err := os.ReadFile(src); err == nil && home != "" {
+		conf = SafeGitConfig(parseGitConfigFile(string(data)))
+	}
+	if conf == "" {
+		return "", nil
+	}
+	p := filepath.Join(dir, "gitconfig")
+	if err := os.WriteFile(p, []byte(conf), 0o644); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+// safeGitKeys are the git settings the sandbox gets from the host: the
+// identity for commits and what makes git behave there as on the host –
+// above all line endings (with core.autocrlf on the host and not in the
+// sandbox, every file looks modified). Nothing that can hold a secret, a
+// host name or a command.
+var safeGitKeys = []string{
+	"user.name", "user.email",
+	"core.autocrlf", "core.eol", "core.safecrlf", "core.filemode", "core.ignorecase", "core.quotepath",
+	"core.precomposeunicode", "core.symlinks", "core.longpaths",
+	"init.defaultbranch",
+	"pull.rebase", "pull.ff", "push.default", "push.autosetupremote", "fetch.prune",
+	"merge.conflictstyle", "merge.ff", "rebase.autostash", "rebase.autosquash",
+	"diff.algorithm", "diff.renames", "diff.colormoved", "color.ui",
+}
+
+var gitWord = regexp.MustCompile(`^[A-Za-z0-9_.+-]+$`)
+
+// gitKV is one setting: "section.key" or "section.subsection.key" (section
+// and key in lower case) and its value. bare: the key stands without "=".
+type gitKV struct {
+	key, value string
+	bare       bool
+}
+
+// splitGitKey splits "section.subsection.key"; the subsection may hold dots
+// and is case-sensitive.
+func splitGitKey(key string) (section, sub, name string) {
+	section, rest, _ := strings.Cut(key, ".")
+	if i := strings.LastIndex(rest, "."); i >= 0 {
+		sub, name = rest[:i], rest[i+1:]
+	} else {
+		name = rest
+	}
+	return strings.ToLower(section), sub, strings.ToLower(name)
+}
+
+// parseGitConfigList reads `git config --list --show-scope -z`
+// ("<scope>\0<key>\n<value>\0" ...) and keeps the system and global
+// settings: a repository config (should git have found one) does not count.
+func parseGitConfigList(out string) []gitKV {
+	var kvs []gitKV
+	f := strings.Split(out, "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		if scope := strings.TrimSpace(f[i]); scope != "system" && scope != "global" {
+			continue
+		}
+		k, v, hasValue := strings.Cut(f[i+1], "\n")
+		section, sub, name := splitGitKey(k)
+		if sub != "" {
+			section += "." + sub
+		}
+		kvs = append(kvs, gitKV{section + "." + name, v, !hasValue})
+	}
+	return kvs
+}
+
+// parseGitConfigFile reads the plain sections of a git config file
+// ([user], [core]; not [url "..."]). Includes are not followed.
+func parseGitConfigFile(config string) []gitKV {
+	var kvs []gitKV
+	section := ""
+	for _, line := range strings.Split(config, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			section = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "["), "]")))
+			if !gitWord.MatchString(section) {
+				section = "" // subsection or garbage
+			}
+			continue
+		}
+		if section == "" || line == "" || line[0] == '#' || line[0] == ';' {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+			v = v[1 : len(v)-1]
+		} else if i := strings.IndexAny(v, "#;"); i >= 0 {
+			v = strings.TrimSpace(v[:i])
+		}
+		kvs = append(kvs, gitKV{section + "." + strings.ToLower(strings.TrimSpace(k)), v, false})
+	}
+	return kvs
+}
+
+// SafeGitConfig writes the settings in safeGitKeys as a git config file (""
+// if there are none). Later settings win, as in git. Name and e-mail may be
+// any one-line text, everything else must be a plain word (true, input,
+// main, zdiff3, ...).
+func SafeGitConfig(kvs []gitKV) string {
+	vals := map[string]string{}
+	for _, kv := range kvs {
+		if !slices.Contains(safeGitKeys, kv.key) {
+			continue
+		}
+		if strings.HasPrefix(kv.key, "user.") {
+			if kv.value == "" || strings.ContainsAny(kv.value, "\"\\\r\n[]") || strings.IndexFunc(kv.value, unicode.IsControl) >= 0 {
+				continue
+			}
+		} else if !gitWord.MatchString(kv.value) {
+			continue
+		}
+		vals[kv.key] = kv.value
+	}
+	if len(vals) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("# written by oc: the harmless part of the git config on the host (OC_GITCONFIG=full passes all of it)\n")
+	section := ""
+	for _, key := range safeGitKeys { // grouped by section
+		v, ok := vals[key]
+		if !ok {
+			continue
+		}
+		sec, name, _ := strings.Cut(key, ".")
+		if sec != section {
+			section = sec
+			b.WriteString("[" + sec + "]\n")
+		}
+		b.WriteString("\t" + name + " = \"" + v + "\"\n")
+	}
+	return b.String()
+}
+
+var gitName = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+// FullGitConfig writes all settings as a git config file, in their order
+// (later ones win and lists stay lists, as in git). Includes are left out:
+// git has already read them into the list.
+func FullGitConfig(kvs []gitKV) string {
+	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`)
+	var b strings.Builder
+	head := ""
+	for _, kv := range kvs {
+		section, sub, name := splitGitKey(kv.key)
+		if section == "include" || section == "includeif" || !gitName.MatchString(section) || !gitName.MatchString(name) ||
+			strings.ContainsAny(sub, "\n\x00") || strings.ContainsAny(kv.value, "\r\x00") {
+			continue
+		}
+		h := "[" + section + "]"
+		if sub != "" {
+			h = "[" + section + ` "` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(sub) + `"]`
+		}
+		if h != head {
+			head = h
+			b.WriteString(h + "\n")
+		}
+		if kv.bare {
+			b.WriteString("\t" + name + "\n")
+		} else {
+			b.WriteString("\t" + name + ` = "` + esc.Replace(kv.value) + "\"\n")
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "# written by oc: the git config on the host (system and global)\n" + b.String()
 }
 
 // checkOwnDirs refuses a working directory that is oc's config or data
@@ -841,15 +1070,47 @@ func (a *App) createConfig() error {
 // Doctor -------------------------------------------------------------------------
 
 const doctorScript = `
+bad=0
 echo "--- opencode: $(opencode --version)"
-printf "%-40s" "direct (no proxy) https://example.com:"; curl -s -o /dev/null -m 5 --noproxy "*" https://example.com && echo "REACHABLE (bad!)" || echo "blocked (good)"
+printf "%-40s" "direct (no proxy) https://example.com:"; if curl -s -o /dev/null -m 5 --noproxy "*" https://example.com; then echo "REACHABLE (bad!)"; bad=1; else echo "blocked (good)"; fi
 printf "%-40s" "via proxy https://example.com:"; c=$(curl -s -o /dev/null -w "%{http_code}" -m 10 https://example.com); [ "$c" = 000 ] || [ "$c" = 403 ] && echo "blocked (good, not allowlisted)" || echo "HTTP $c (allowlisted?)"
 printf "%-40s" "via proxy https://registry.npmjs.org:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" -m 10 https://registry.npmjs.org/ || echo failed
-printf "%-40s" "DNS example.com inside sandbox:"; getent hosts example.com >/dev/null && echo "resolves (DNS leak possible)" || echo "no external DNS (good)"
+printf "%-40s" "DNS example.com inside sandbox:"; if getent hosts example.com >/dev/null; then echo "RESOLVES (bad: data can leave in DNS queries)"; bad=1; else echo "no external DNS (good)"; fi
 printf "%-40s" "research fetcher http://oc-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://oc-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
+# the host itself: oc listens on OC_PROBE_PORT on all its addresses and counts who gets through
+for ip in $OC_PROBE_ADDRS; do curl -s -o /dev/null -m 3 --noproxy "*" "http://$ip:$OC_PROBE_PORT/" || true; done
+exit $bad
 `
 
-// Doctor checks the network isolation of the sandbox.
+// probeAddrs are the addresses at which a session could reach the host if
+// the bridge of its network had an address there: the gateway docker
+// reports and the first address of each subnet.
+func probeAddrs(d *Docker, network string) []string {
+	out, err := d.Output(false, "network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}} {{end}}", network)
+	if err != nil {
+		return nil
+	}
+	var addrs []string
+	add := func(ip net.IP) {
+		if ip = ip.To4(); ip != nil && !slices.Contains(addrs, ip.String()) {
+			addrs = append(addrs, ip.String())
+		}
+	}
+	for _, f := range strings.Fields(out) {
+		if ip, ipnet, err := net.ParseCIDR(f); err == nil {
+			if first := ip.Mask(ipnet.Mask).To4(); first != nil {
+				first[3]++
+				add(first)
+			}
+		} else if ip := net.ParseIP(f); ip != nil {
+			add(ip)
+		}
+	}
+	return addrs
+}
+
+// Doctor checks the network isolation of the sandbox. It returns an error
+// if the sandbox reaches something it must not.
 func (a *App) Doctor() error {
 	d, err := a.dockerCLI()
 	if err != nil {
@@ -866,23 +1127,61 @@ func (a *App) Doctor() error {
 	}
 	a.info("variant: %s  image: %s", variant, a.S.ImageMain(variant))
 	name := fmt.Sprintf("oc-doctor-%d", os.Getpid())
-	net, err := createSessionNet(d, name)
+	network, err := createSessionNet(d, name)
 	if err != nil {
 		return fmt.Errorf("session network: %w", err)
 	}
-	defer removeSessionNet(d, net)
-	args := []string{"run", "--rm", "--name", name, "--network", net}
+	defer removeSessionNet(d, network)
+	// Can the session reach the host? Without inhibit_ipv4 (older Docker)
+	// the bridge of the network has an address on the host, and everything
+	// listening on 0.0.0.0 there is reachable. oc listens itself and counts.
+	var hits atomic.Int32
+	probePort := 0
+	if ln, err := net.Listen("tcp4", "0.0.0.0:0"); err == nil {
+		defer ln.Close()
+		probePort = ln.Addr().(*net.TCPAddr).Port
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				hits.Add(1)
+				c.Close()
+			}
+		}()
+	}
+	// the same limits as a session (BuildRunArgs)
+	args := []string{"run", "--rm", "--name", name, "--network", network}
 	args = append(args, UserArgs()...)
-	args = append(args, "-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
+	args = append(args, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--read-only", "--tmpfs", "/tmp:mode=1777",
+		"-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
+		"-e", "OC_PROBE_ADDRS="+strings.Join(probeAddrs(d, network), " "), "-e", fmt.Sprintf("OC_PROBE_PORT=%d", probePort),
 		"--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
-	if err := d.Run(args...); err != nil {
-		return err
+	runErr := d.Run(args...)
+	failed := false
+	line := func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
+	switch {
+	case probePort == 0:
+		line("host via the session network:", "not tested (could not listen)")
+	case hits.Load() > 0:
+		line("host via the session network:", "REACHABLE (bad! services on this computer are open to the sandbox – Docker too old for inhibit_ipv4?)")
+		failed = true
+	default:
+		line("host via the session network:", "not reachable (good)")
 	}
 	if a.S.Fetch {
 		a.doctorApprovals(d)
 	}
 	a.info("blocked recently:")
-	return a.Blocked("10m")
+	if err := a.Blocked("10m"); err != nil {
+		return err
+	}
+	if failed || runErr != nil {
+		return errors.New("doctor: a check failed – see the lines marked bad above")
+	}
+	return nil
 }
 
 // splitEnvFiles writes the user's env file as two files under DataDir/run:
@@ -973,9 +1272,11 @@ func (a *App) usage() {
   oc approvals              approve research_fetch URLs in this terminal
   oc approvals test         show a sample approval dialog (nothing is fetched)
 
-  oc setup                  create missing config in %s
-                            (Windows: also install oc.exe, PATH, Explorer menu)
-  oc uninstall              Windows: remove PATH entry and Explorer menu
+  oc setup [--no-pull]      install oc for this user, create missing config in
+                            %s, pull the images
+                            (Windows: also PATH entry and Explorer menu)
+  oc uninstall              remove the installed oc (Windows: PATH entry and
+                            Explorer menu); config and data stay
   oc build [variant...]     build images locally from the repo checkout
   oc build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
   oc project                show variant and image of this project

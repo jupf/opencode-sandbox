@@ -99,10 +99,15 @@ func ExecGit(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// ProjectRoot returns the git top level of dir, or dir itself.
+// ProjectRoot returns the git top level of dir, or dir itself. Git's answer
+// only counts if dir lies in it: a .git/config written in the sandbox could
+// name another project as its work tree (core.worktree), and the session
+// would get that project's home and allowlist.
 func ProjectRoot(dir string, git GitRunner) string {
 	if top, err := git(dir, "rev-parse", "--show-toplevel"); err == nil && top != "" {
-		return filepath.Clean(top)
+		if top = filepath.Clean(top); samePath(top, dir) || hasPathPrefix(dir, top) {
+			return top
+		}
 	}
 	return dir
 }
@@ -120,7 +125,10 @@ func ProjectRoot(dir string, git GitRunner) string {
 // so a .git/hooks that points to ~/.ssh would bring that directory into the
 // session.
 // Worktrees and submodules (where .git is a file) are skipped for now.
-func GitProtectMounts(wd string, git GitRunner) ([]string, error) {
+//
+// nested: also protect the repositories below wd (FindGitDirs): those in
+// subdirectories and the submodules in .git/modules.
+func GitProtectMounts(wd string, git GitRunner, nested bool) ([]string, error) {
 	var args []string
 	mounted := map[string]bool{} // docker refuses two mounts at one path
 	mount := func(p, opt string) {
@@ -133,6 +141,9 @@ func GitProtectMounts(wd string, git GitRunner) ([]string, error) {
 	ro := func(p string) { mount(p, ":ro") }
 	// gitDir protects a .git directory inside the mount
 	gitDir := func(gd string) error {
+		if mounted[gd] {
+			return nil
+		}
 		if err := noSymlink(gd, true); err != nil {
 			return err
 		}
@@ -156,6 +167,23 @@ func GitProtectMounts(wd string, git GitRunner) ([]string, error) {
 		}
 		return nil
 	}
+	// the other repositories below wd; called on every way out
+	others := func() ([]string, error) {
+		if !nested {
+			return args, nil
+		}
+		dirs, _ := FindGitDirs(wd)
+		if len(dirs) > maxGitDirs {
+			return nil, fmt.Errorf("%d git repositories below %s – too many to protect; start oc in one of the projects (or set OC_GIT_SCAN=0 to protect only %s)",
+				len(dirs), wd, filepath.Join(wd, ".git"))
+		}
+		for _, d := range dirs {
+			if err := gitDir(d); err != nil {
+				return nil, err
+			}
+		}
+		return args, nil
+	}
 	top, err := git(wd, "rev-parse", "--show-toplevel")
 	if err != nil || top == "" {
 		// no git on the host (or a broken repo): protect a .git directory
@@ -167,12 +195,12 @@ func GitProtectMounts(wd string, git GitRunner) ([]string, error) {
 				return nil, err
 			}
 		}
-		return args, nil
+		return others()
 	}
 	top = filepath.Clean(top) // Git for Windows prints C:/x/y
 	gd, err := git(wd, "rev-parse", "--absolute-git-dir")
 	if err != nil || !samePath(filepath.Clean(gd), filepath.Join(top, ".git")) {
-		return nil, nil
+		return others()
 	}
 	// use the spelling of wd (drive letter case on Windows)
 	if samePath(top, wd) {
@@ -180,11 +208,11 @@ func GitProtectMounts(wd string, git GitRunner) ([]string, error) {
 	} else if hasPathPrefix(wd, top) {
 		top = wd[:len(top)]
 	} else {
-		return nil, nil
+		return others()
 	}
 	gd = filepath.Join(top, ".git")
 	if fi, err := os.Stat(gd); err != nil || !fi.IsDir() {
-		return nil, nil
+		return others()
 	}
 	// only relevant if the git dir is inside the mount
 	if hasPathPrefix(gd, wd) {
@@ -215,7 +243,7 @@ func GitProtectMounts(wd string, git GitRunner) ([]string, error) {
 			ro(hp)
 		}
 	}
-	return args, nil
+	return others()
 }
 
 // noSymlink checks that p itself is a directory (or a regular file) and no
@@ -363,6 +391,8 @@ var SearchProviders = []string{"tavily", "brave", "exa", "kagi"}
 // not keep the key in the sandbox part.
 func SplitEnv(content string, fetchKeys []string) (sandbox, fetch string) {
 	var sb, fe strings.Builder
+	// a byte order mark (Windows editors) would hide a key in the first line
+	content = strings.TrimPrefix(content, "\ufeff")
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimRight(line, "\r") // edited with a Windows editor
 		key, val, hasVal := strings.Cut(strings.TrimSpace(line), "=")

@@ -126,9 +126,27 @@ func dirHome(dataDir, project string) (string, error) {
 	key := HomeKey(project)
 	root := filepath.Join(dataDir, "homes")
 	home := filepath.Join(root, key)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return "", err
+	}
+	// The sandbox writes this directory. Create the folders one level at a
+	// time and never through a symlink: with .config -> /some/host/path,
+	// MkdirAll would create directories there.
 	for _, sub := range []string{".config/opencode", ".local/share", ".cache"} {
-		if err := os.MkdirAll(filepath.Join(home, sub), 0o755); err != nil {
-			return "", err
+		p := home
+		for _, part := range strings.Split(sub, "/") {
+			p = filepath.Join(p, part)
+			fi, err := os.Lstat(p)
+			switch {
+			case os.IsNotExist(err):
+				if err := os.Mkdir(p, 0o755); err != nil {
+					return "", err
+				}
+			case err != nil:
+				return "", err
+			case !fi.IsDir():
+				return "", fmt.Errorf("%s in the sandbox home is not a directory (a symlink?) – remove it, or reset the home with 'oc homes rm %s'", p, key)
+			}
 		}
 	}
 	if err := os.WriteFile(filepath.Join(root, key+".project"), []byte(project+"\n"), 0o644); err != nil {

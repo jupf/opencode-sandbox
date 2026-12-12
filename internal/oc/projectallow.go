@@ -203,7 +203,7 @@ func (a *App) askProjectRequest(root, key string) error {
 	}
 	file := filepath.Join(root, ProjectDir, projectRequestName)
 	for _, e := range invalid {
-		a.info("warning: %s: not a host, ignored: %s", file, e)
+		a.info("warning: %s: not a host, ignored: %s", file, visible(e))
 	}
 	miss := missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)))
 	if len(miss) == 0 {
