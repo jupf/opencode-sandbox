@@ -25,7 +25,7 @@ jobs:
       - name: fetcher unit tests
         run: pip install -r fetch/requirements.txt && cd fetch && python -m unittest -v test_server
       - name: shellcheck
-        run: shellcheck -S warning install.sh scripts/git-hooks/pre-commit image/*.sh image/java/*.sh image/opencode/*.sh proxy/*.sh
+        run: shellcheck -S warning install.sh scripts/git-hooks/pre-commit image/*.sh image/browser/*.sh image/java/*.sh image/opencode/*.sh proxy/*.sh
 
   test-windows:
     # the native Windows build (Docker Desktop): unit tests incl. the

@@ -33,11 +33,26 @@ func TestSandboxSkillKnowsAllCommands(t *testing.T) {
 			t.Errorf("the sandbox skill does not mention %q", name)
 		}
 	}
-	for _, s := range []string{"sandbox", "sandbox-image"} {
+	for _, s := range []string{"sandbox", "sandbox-image", "sandbox-browser"} {
 		p := filepath.Join("..", "..", "image", "opencode", "skills", s, "SKILL.md")
 		data, err := os.ReadFile(p)
 		if err != nil || !strings.HasPrefix(string(data), "---\nname: "+s+"\ndescription: ") {
 			t.Errorf("%s: needs front matter with name and description: %v", p, err)
+		}
+	}
+}
+
+// Both skills list the variants; a new variant must show up there.
+func TestSkillsKnowAllVariants(t *testing.T) {
+	for _, s := range []string{"sandbox", "sandbox-image"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "image", "opencode", "skills", s, "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range Variants {
+			if !strings.Contains(string(data), "`"+v+"`") {
+				t.Errorf("skill %s does not mention the variant %q", s, v)
+			}
 		}
 	}
 }

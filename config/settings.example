@@ -11,7 +11,7 @@
 # from your registry contain them, own builds read build.conf in the repo
 # checkout (see build.conf.example).
 
-# Default image variant: base | node | java | dotnet | full
+# Default image variant: base | node | java | dotnet | full | browser
 OC_DEFAULT_VARIANT=full
 
 # Resource limits for the OpenCode container

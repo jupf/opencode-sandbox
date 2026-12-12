@@ -541,11 +541,15 @@ func (a *App) projectInit(root, variant string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	dockerfile := templates.ProjectDockerfile
+	if variant == "browser" {
+		dockerfile = templates.ProjectBrowserDockerfile
+	}
 	files := []struct {
 		name string
 		data []byte
 	}{
-		{"Dockerfile", templates.ProjectDockerfile},
+		{"Dockerfile", dockerfile},
 		{projectConfigName, bytes.ReplaceAll(templates.ProjectConfig, []byte("__VARIANT__"), []byte(variant))},
 		{projectRequestName, templates.ProjectAllowlist},
 	}

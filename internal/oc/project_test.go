@@ -76,6 +76,9 @@ func TestDockerfileIsEmpty(t *testing.T) {
 	if !DockerfileIsEmpty(templates.ProjectDockerfile) {
 		t.Error("the init template must count as empty")
 	}
+	if !DockerfileIsEmpty(templates.ProjectBrowserDockerfile) || !usesBase(templates.ProjectBrowserDockerfile) {
+		t.Error("the browser init template must count as empty and use OC_BASE")
+	}
 	for df, want := range map[string]bool{
 		"# syntax=docker/dockerfile:1\nARG OC_BASE\nFROM ${OC_BASE}\n": true,
 		"ARG OC_BASE\nFROM ${OC_BASE}\nRUN apt-get update\n":           false,
@@ -266,6 +269,14 @@ func TestProjectInit(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(root, ProjectDir, "Dockerfile")); string(data) != "mine" {
 		t.Error("init overwrote the Dockerfile")
+	}
+	// browser: the template with the Playwright version block
+	root3 := t.TempDir()
+	if err := a.projectInit(root3, "browser"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root3, ProjectDir, "Dockerfile")); !bytes.Equal(data, templates.ProjectBrowserDockerfile) {
+		t.Error("browser: wrong Dockerfile template")
 	}
 	// without variant: the default
 	root2 := t.TempDir()

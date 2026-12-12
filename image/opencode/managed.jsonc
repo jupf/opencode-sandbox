@@ -65,6 +65,21 @@
         "timeout": { "execution": 43200000 },
         // expose the tools as normal tools (not via Code Mode)
         "codemode": false
+      },
+      // Browser (variant "browser" only; its Dockerfile stage sets disabled
+      // to false): headless Chromium in the sandbox via Playwright MCP. It
+      // reaches dev servers on localhost and, like curl, everything else only
+      // through the proxy allowlist. Fresh profile per session (--isolated).
+      // devtools = video recording (WebM, chapters, action overlays).
+      // Output (screenshots, videos) goes to .playwright-mcp/ in the project,
+      // relative to the workspace (the default cwd).
+      "playwright": {
+        "type": "local",
+        "command": ["playwright-mcp", "--browser", "chromium", "--headless", "--no-sandbox",
+                    "--isolated", "--caps", "devtools", "--viewport-size", "1280x720",
+                    "--output-dir", ".playwright-mcp"],
+        "disabled": true, // >>> browser
+        "codemode": false
       }
     }
   },

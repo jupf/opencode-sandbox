@@ -118,7 +118,8 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 
 | Was | Wo | Pin |
 |---|---|---|
-| Basis-Images (Debian, Node, Temurin, .NET, uv, Python, Alpine) | `image/Dockerfile`, `fetch/Dockerfile`, `proxy/Dockerfile` | `tag@sha256:…` |
+| Basis-Images (Debian, Node, Temurin, .NET, uv, Playwright, Python, Alpine) | `image/Dockerfile`, `fetch/Dockerfile`, `proxy/Dockerfile` | `tag@sha256:…` |
+| Playwright MCP (Variante `browser`) | `image/browser/package.json`, `package-lock.json` | exakte Version, Lockfile mit Integrity-Hashes |
 | Tool-Images: `golang` (Build-Container für `oc`), gitleaks | `tools/Dockerfile` | `tag@sha256:…` |
 | GitHub Actions | `.github/workflows/ci.yml` | Commit-SHA, Version als Kommentar |
 | OpenCode, `sqlcmd` | `image/Dockerfile` | Version + SHA256 je Architektur |
@@ -132,6 +133,7 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 - **Kein Automerge.** Jeder Pull Request wird von Hand gemergt, auch reine Digest-Wechsel.
 - **Cooldown 3 Tage:** Ein Update erscheint erst, wenn die neue Version seit drei Tagen veröffentlicht ist. Ein kompromittierter Tag fällt in der Regel vorher auf und wird zurückgezogen. Sicherheitsupdates von Dependabot kommen ohne Wartezeit.
 - Jedes Image bzw. Paket bekommt einen eigenen Pull Request.
+- **Playwright:** Chromium kommt aus `mcr.microsoft.com/playwright` (`playwright-src` in `image/Dockerfile`), der MCP-Server aus `image/browser/package-lock.json`. Beide sollten dieselbe Playwright-Version haben (der MCP-Server hängt an einer Alpha-Version, deren Chromium-Revision meist gleich ist). Dependabot schlägt sie getrennt vor, also beide zusammen mergen. Passen die Revisionen nicht, warnt der Build (`image/browser/link-browsers.sh`) und nimmt den vorhandenen Chromium.
 - OpenCode und `sqlcmd` aktualisiert Dependabot nicht, weil zur neuen Version die SHA256-Hashes von der Release-Seite gehören. Das geht von Hand: `OPENCODE_VERSION` bzw. `SQLCMD_VERSION` und die Hashes im Dockerfile ändern. Dasselbe gilt für die `# syntax=`-Zeile in `image/Dockerfile`.
 
 Was ein Review eines Digest-Updates prüfen kann, ist begrenzt: Der Pull Request zeigt nur alten und neuen Digest. Er stellt sicher, dass der Wechsel bewusst passiert und durch die CI läuft, nicht dass das neue Image sauber ist.
@@ -196,13 +198,14 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 - `research_search` (ohne echten Suchanbieter): Die Suche erscheint im Dialog mit Suchbegriff und Projekt, nach „y“ geht der Aufruf an die API (im Test gegen einen lokalen Fake-Server, für alle vier Anbieter mit deren Key-Header, Anfrage- und Antwortformat laut API-Doku sowie gekappter Ergebniszahl), nach „n“ gar nicht. Ohne Key oder mit unbekanntem Anbieter kommt `UNAVAILABLE`. Die env-Datei wird so aufgeteilt, dass Such-Key und Anbieter nicht in der Sandbox landen (Unit-Test).
 - Der Fetcher blockiert `10.0.0.1`, `169.254.169.254` und `localhost`. Öffentliche Seiten kommen als Markdown zurück.
 - Unter `full` laufen Node 24, npm, JDK 21, Maven (Download über den Proxy), .NET 10 (`dotnet new` und `build`), `psql` und `sqlcmd`.
+- Browser (Playwright MCP 0.0.87 mit Chromium 160 aus dem Playwright-Image 1.66.0, ohne Netz, `--cap-drop ALL`, UID 1000, mit den Argumenten aus der Managed Config, gesteuert von einem MCP-Client über stdio): Ein Dev-Server auf `127.0.0.1` lädt, Snapshot, Klick und Auswertung funktionieren, ein externer Request scheitert am Proxy (Chromium nimmt den Proxy aus `HTTPS_PROXY`, localhost geht direkt). Ein Video mit Kapitelkarte und eingeblendetem Klick entsteht als WebM in 1280×720, Screenshots landen im Projekt. Ein Projekt-Image nach der Vorlage von `oc project init browser` mit `PLAYWRIGHT_VERSION=1.60.0` legt Chromium 148 neben 160, die Projekt-Tests mit `@playwright/test` 1.60.0 laufen damit. `link-browsers.sh` verlinkt bei fehlender Revision und warnt.
 - OpenCode 2.5.0 mit der Managed Config und einem Mock-LLM: Die Skills `sandbox` und `sandbox-image` aus `/etc/opencode/skills` stehen mit ihrer Beschreibung in der Skill-Liste, die an das Modell geht.
 - Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin.
 - Windows 11 mit Docker Desktop (von Hand, mit OpenCode in der TUI): `oc setup` per Doppelklick und aus dem Repo-Build, Kontextmenü, Projekte unter `C:\` und in einer WSL-Distribution, Home-Volumes mit zwei gleichzeitigen Sessions im selben Ordner (keine kaputte Datenbank), Aufräumen beim Schließen des Terminals, Freigabe-Dialog als Aufgabendialog (Allow, Deny, Schließen, Abbruch durch den Agenten schließt ihn), seine Position und das Zurückholen von einem fehlenden Monitor.
 - Unit-Tests mit einem Fake-`docker` (das Test-Binary spielt die Docker-CLI und protokolliert jeden Aufruf, läuft auch auf dem Windows-Runner): `oc up` (Netz, Proxy-Mounts, Fetcher mit eigener env-Datei), Session-Netze samt Aufräumen, Anmeldung der Session beim Proxy, ein kompletter `oc run` (`docker run`-Argumente, Exit-Code, Aufräumen), Projekt-Images (Build nur nach Freigabe, Build-Kontext, finale Stage, alte Tags weg), `oc project apply` (Diff, eine Frage, Hosts und Image freigegeben, `build.log` auch bei Fehlern, Entwurf geleert), `allow`/`disallow`, `homes`, `build`/`pull` und die Freigabe-Bridge. Der Schritt im `image/Dockerfile`, der die Managed Config füllt, läuft im Test mit den Werten aus `build.conf`. Der Fetcher läuft in Tests gegen einen lokalen HTTP-Server: Redirects (gleicher Origin ohne, anderer Host mit neuer Freigabe, private Ziele blockiert), Größen- und Redirect-Limit, Content-Types.
 - Ende-zu-Ende-Tests des Wrappers: `setup`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `setup`, `pull`, zweiter Lauf als Update, danach `oc doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
 
-**Noch nicht getestet**: `install.cmd` (Download-Weg und Build) unter Windows, die Linux-Version in der WSL mit OpenCode in der TUI (Freigabe, Warteschlange, Session-Netze, Home pro Projekt; zenity über WSLg nur mit 125 % Skalierung ausprobiert), die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Websuche (bei keinem der vier Anbieter), eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
+**Noch nicht getestet**: der komplette Build der Variante `browser` auf Debian (hier ohne Zugang zu den Debian-Paketquellen, getestet auf dem Ubuntu-Playwright-Image), der Browser mit OpenCode und echtem Modell, `install.cmd` (Download-Weg und Build) unter Windows, die Linux-Version in der WSL mit OpenCode in der TUI (Freigabe, Warteschlange, Session-Netze, Home pro Projekt; zenity über WSLg nur mit 125 % Skalierung ausprobiert), die Policies gegen `webfetch`/`websearch` in OpenCode, eine echte Websuche (bei keinem der vier Anbieter), eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
 
 ## Repo-Struktur
 
@@ -214,7 +217,8 @@ install.sh                   Installer (curl | bash von der Datei-Ablage, oder B
 install.cmd                  Installer für Windows (Download von der Datei-Ablage, oder Build aus dem Checkout)
 image/                       Sandbox-Image (Varianten als Build-Targets)
   opencode/managed.jsonc     Managed Config → /etc/opencode/opencode.jsonc
-  opencode/skills/           Skills für die KI (sandbox, sandbox-image) → /etc/opencode/skills
+  opencode/skills/           Skills für die KI (sandbox, sandbox-image, sandbox-browser) → /etc/opencode/skills
+  browser/                   Playwright MCP (package.json + Lockfile) und link-browsers.sh für die Variante browser
   java/                      JDK-Truststore + Proxy, Maven settings.xml
   certs/                     Firmen-CA (*.crt, git-ignored)
 proxy/                       Squid + Allowlist

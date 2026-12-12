@@ -163,7 +163,7 @@ func envOr(lookup func(string) (string, bool), key, def string) string {
 // Image names -----------------------------------------------------------------
 
 // Variants are the build targets of image/Dockerfile.
-var Variants = []string{"base", "node", "java", "dotnet", "full"}
+var Variants = []string{"base", "node", "java", "dotnet", "full", "browser"}
 
 func validVariant(v string) bool {
 	for _, x := range Variants {

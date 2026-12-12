@@ -35,6 +35,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 
 **Images**
 - Varianten `base`, `node`, `java`, `dotnet`, `full`, alle mit Python, `uv`, `psql` und `sqlcmd` ([Varianten](docs/getting-started.md#varianten))
+- Variante `browser`: Chromium mit Playwright MCP, damit die KI Web-Apps selbst im Browser testet, auch Dev-Server auf localhost in der Sandbox, und Abläufe als Video aufnimmt ([Browser-Variante](docs/getting-started.md#browser-variante))
 - Eigenes Image pro Projekt über `.sandbox/Dockerfile`, angelegt mit `oc project init`. Gebaut wird nur nach Freigabe des Inhalts, die Policies des Basis-Images bleiben ([Eigenes Image pro Projekt](docs/getting-started.md#eigenes-image-pro-projekt))
 - Die KI kennt die Sandbox: Skills im Image erklären Netz, Grenzen und alle `oc`-Kommandos. Ein Projekt-Image schreibt sie als Entwurf nach `.sandbox/draft/`, `oc project apply` übernimmt ihn nach einer Rückfrage und baut ([Mit der KI erstellen](docs/getting-started.md#mit-der-ki-erstellen))
 - LLM-Server und Modelle werden beim Build eingesetzt (`build.conf`, `models.jsonc`), Downloads im Image sind gegen fest eingetragene SHA-256-Hashes geprüft ([Build-Konfiguration](docs/entwicklung.md#build-konfiguration))
