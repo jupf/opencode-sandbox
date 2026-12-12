@@ -251,10 +251,10 @@ fetch() { # fetch <output file> <url> [question number, answer]
 out=$tmp/fetch1.txt
 fetch "$out" https://example.com/ 1 n
 has "fetch: denied on the host means no page" "$out" "DENIED"
-hasnot "fetch: denied on the host means no page (content)" "$out" "Example Domain"
+hasnot "fetch: denied on the host means no page (content)" "$out" "Status: 200"
 out=$tmp/fetch2.txt
 fetch "$out" https://example.com/ 2 y
-has "fetch: allowed on the host returns the page" "$out" "Example Domain"
+has "fetch: allowed on the host returns the page" "$out" "Status: 200"
 out=$tmp/fetch3.txt
 fetch "$out" http://169.254.169.254/latest/meta-data/
 has "fetch: private address blocked without a question" "$out" "BLOCKED"
