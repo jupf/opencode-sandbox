@@ -10,7 +10,7 @@ WSL2 / Linux / Windows (Docker Desktop)
      └─ docker run opencode-sandbox:<variante>          Netz: eigenes internes Netz pro Session (keine Route raus)
           ├─ <projekt>        ← nur $PWD, read-write (gleicher Pfad wie auf dem Host)
           │   ├─ .git/hooks   ← read-only
-          │   ├─ .git/config  ← read-only
+          │   ├─ .git/config  ← read-only (dazu .git/commondir)
           │   └─ .sandbox/    ← read-only (nur .sandbox/draft/ schreibbar)
           ├─ /home/dev        ← persistentes Home pro Projekt (OpenCode-State, npm/m2/nuget-Caches)
           └─ /etc/opencode    ← Managed Config und Skills (nicht überschreibbar)
@@ -22,7 +22,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 ## Features
 
 **Isolation**
-- Gemountet wird nur das Projekt, `.git/hooks` und `.git/config` read-only. Container mit eigener UID, `--cap-drop ALL`, read-only Root-Dateisystem ([Konzept](docs/konzept.md))
+- Gemountet wird nur das Projekt, `.git/hooks`, `.git/config` und `.git/commondir` read-only. Container mit eigener UID, `--cap-drop ALL`, read-only Root-Dateisystem ([Konzept](docs/konzept.md))
 - Eigenes internes Netz pro Session ohne Route nach außen und ohne IP auf dem Host: Sessions sehen sich nicht gegenseitig ([Netz pro Session](docs/konzept.md#netz-pro-session))
 - Eigenes Home pro Projekt, damit OpenCode-Verläufe, Configs und Caches nicht zwischen Projekten geteilt werden, verwaltet mit `oc homes` ([Home pro Projekt](docs/konzept.md#home-pro-projekt))
 - Managed Config mit festem LLM-Provider und Policies, die User- und Projekt-Config nicht aushebeln können ([Managed Config](docs/konzept.md#managed-config-und-policies))

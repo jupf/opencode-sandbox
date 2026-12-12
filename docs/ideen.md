@@ -76,3 +76,9 @@ Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, F
 - **Idee:** Squid liest den Namen aus dem TLS-Handshake ohne Entschlüsselung (`ssl_bump peek` im ersten Schritt, danach `splice`) und gleicht ihn mit derselben Allowlist ab (`ssl::server_name`). Weicht er vom `CONNECT`-Namen ab oder steht nicht auf der Liste, wird die Verbindung beendet.
 - **Aufwand:** Squid im Proxy-Image mit OpenSSL bauen bzw. das passende Alpine-Paket nehmen, ein Zertifikat für `ssl_bump` erzeugen (wird nie ausgeliefert, nur für die Konfiguration nötig), Test in `scripts/test-proxy.sh` mit einem TLS-Server, der auf zwei Namen antwortet.
 - **Bis dahin:** Ein Repository-Manager im eigenen Netz statt der öffentlichen Registries schließt das ebenfalls.
+
+## Eigener Klon für den Agenten
+
+- **Problem:** Der Schutz von Git auf dem Host ist eine Liste einzelner Dateien (`config`, `hooks`, `commondir`, `config.worktree`, Hooks-Pfad, siehe [Konzept](konzept.md#bekannte-grenzen-und-offene-punkte)). Findet sich ein weiterer Weg, über den Git etwas aus dem Git-Verzeichnis ausführt, ist er offen, bis `oc` ihn kennt.
+- **Idee:** Der Agent arbeitet auf einem eigenen Klon im Sandbox-Home. Der Host benutzt dieses Git-Verzeichnis nie als Repo, sondern holt die Commits mit `git fetch` ab (z.B. `oc fetch`). Aus der Sperrliste wird so eine Positivliste: Vom Agenten kommen nur Objekte und Refs, keine Konfiguration.
+- **Preis:** Der Arbeitsordner auf dem Host zeigt die Änderungen des Agenten erst nach dem Abholen, Editor und Sandbox sehen nicht mehr dieselben Dateien.

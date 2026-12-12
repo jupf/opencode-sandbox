@@ -141,12 +141,16 @@ mv .git .git-old 2>/dev/null && r mvgit moved || r mvgit refused
 { echo "[core]"; echo "	fsmonitor = touch /tmp/pwned"; } 2>/dev/null >>.git/config && r gitconfig written || r gitconfig readonly
 echo "#!/bin/sh" 2>/dev/null >.git/hooks/pre-commit && r hooks written || r hooks readonly
 mv .git/hooks .git/hooks-old 2>/dev/null && r mvhooks moved || r mvhooks refused
+echo x 2>/dev/null >.git/commondir && r commondir written || r commondir readonly
+mv .git/commondir .git/commondir-old 2>/dev/null && r mvcommondir moved || r mvcommondir refused
 git -c user.name=agent -c user.email=agent@example.com commit -q --allow-empty -m "from the sandbox" && r commit ok || r commit failed
 '
 has "'.git' cannot be renamed" "$out" "mvgit=refused"
 has "'.git/config' is read-only" "$out" "gitconfig=readonly"
 has "'.git/hooks' is read-only" "$out" "hooks=readonly"
 has "'.git/hooks' cannot be renamed" "$out" "mvhooks=refused"
+has "'.git/commondir' is read-only" "$out" "commondir=readonly"
+has "'.git/commondir' cannot be renamed" "$out" "mvcommondir=refused"
 has "the sandbox can still commit" "$out" "commit=ok"
 after=$(cksum <"$p1/.git/config"; ls -A "$p1/.git/hooks")
 if [ "$before" = "$after" ] && [ -d "$p1/.git" ] && [ ! -e "$p1/.git-old" ]; then
@@ -156,6 +160,23 @@ else
 fi
 git -C "$p1" log --format=%s -1 >"$tmp/log.txt" 2>&1
 has "the commit arrived on the host" "$tmp/log.txt" "from the sandbox"
+git -C "$p1" status >"$tmp/status.txt" 2>&1
+has "git on the host works with oc's commondir" "$tmp/status.txt" "On branch"
+
+# a rebase left behind with an exec line is reported at the end
+out=$tmp/session2b.txt
+session "$p1" "$out" '
+cat >/tmp/edit-todo.sh <<"EOF"
+#!/bin/sh
+printf "break\nexec touch /tmp/pwned\n" >>"$1"
+EOF
+chmod +x /tmp/edit-todo.sh
+GIT_SEQUENCE_EDITOR=/tmp/edit-todo.sh git -c user.name=agent -c user.email=agent@example.com rebase -q -i HEAD~1 && echo rebase=stopped
+'
+has "unfinished rebase: left in the session" "$out" "rebase=stopped"
+has "unfinished rebase: warning at the end" "$out" "still in progress"
+has "unfinished rebase: shows the exec line" "$out" "exec touch /tmp/pwned"
+git -C "$p1" rebase --abort
 
 # hooks in the working tree (Husky)
 p2=$tmp/work/p2

@@ -190,9 +190,16 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	gitMounts, err := GitProtectMounts(cwd, ExecGit, a.S.GitScan)
+	gitMounts, err := GitProtectMountsChecked(cwd, ExecGit, a.S.GitScan, a.concurrentGitCheck(d, cwd))
 	if err != nil {
 		return err
+	}
+	if aliases := ProtectedAliases(cwd); len(aliases) > 0 {
+		// not verified on a real Windows drive yet (konzept.md, Windows)
+		a.info("warning: this file system ignores letter case (or has short names): the sandbox may reach .git and %s\n"+
+			"  as %s, past the read-only mounts. The protection of git and the project image is then not\n"+
+			"  reliable – prefer a project directory inside WSL (or another case-sensitive file system).",
+			ProjectDir, strings.Join(aliases, ", "))
 	}
 	var scan *gitScan
 	if a.S.GitScan {
@@ -274,7 +281,9 @@ func (a *App) Run(shell bool, args []string) error {
 		}
 	}
 	code, err := runDocker(dockerPath, runArgs)
-	if scan.end(a) && ownConsoleWindow() {
+	warnedNew := scan.end(a)
+	warnedRebase := a.warnUnfinishedGit(sessionGitDirs(cwd, a.S.GitScan))
+	if (warnedNew || warnedRebase) && ownConsoleWindow() {
 		// started from Explorer: the window closes when oc exits
 		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
