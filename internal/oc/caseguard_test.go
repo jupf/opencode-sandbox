@@ -243,3 +243,29 @@ func TestShortNameGuesses(t *testing.T) {
 		t.Errorf("no name left: %q", got)
 	}
 }
+
+// oc casedir: an empty folder gets the flag, a folder with files is refused
+// (Windows would refuse it too).
+func TestCaseDir(t *testing.T) {
+	f := newFakeNTFS(t)
+	a, errOut := caseTestApp(t)
+	dir := filepath.Join(t.TempDir(), "new", "project")
+	if err := a.CaseDir([]string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.sensitive[dir] || !strings.Contains(errOut.String(), "case-sensitive now") {
+		t.Errorf("flag %v, output %q", f.sensitive[dir], errOut)
+	}
+	// again: nothing to do
+	if err := a.CaseDir([]string{dir}); err != nil {
+		t.Error(err)
+	}
+	full := t.TempDir()
+	os.WriteFile(filepath.Join(full, "file"), nil, 0o644)
+	if err := a.CaseDir([]string{full}); err == nil || !strings.Contains(err.Error(), "not empty") || f.sensitive[full] {
+		t.Errorf("a folder with files: %v", err)
+	}
+	if err := a.CaseDir(nil); err == nil {
+		t.Error("usage error expected")
+	}
+}

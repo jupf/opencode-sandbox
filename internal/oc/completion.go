@@ -49,6 +49,7 @@ func completionTree() []compCmd {
 		{Name: "pull", Desc: "pull images from the registry", Words: Variants},
 		{Name: "homes", Desc: "list the project homes",
 			Subs: []compCmd{{Name: "rm", Desc: "remove a project home"}}},
+		{Name: "casedir", Desc: "create a case-sensitive project folder", Dirs: true},
 		{Name: "up", Desc: "start proxy and fetcher"},
 		{Name: "down", Desc: "stop proxy and fetcher"},
 		{Name: "status", Desc: "status of proxy and fetcher"},

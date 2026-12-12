@@ -112,6 +112,8 @@ func (a *App) Main(args []string) error {
 		return a.Approvals()
 	case "homes":
 		return a.Homes(rest)
+	case "casedir":
+		return a.CaseDir(rest)
 	case "project":
 		return a.Project(rest)
 	case "build":
@@ -1294,6 +1296,7 @@ func (a *App) usage() {
                             (shows the changes, asks once, builds the image)
   oc pull [variant]         pull images from OC_REGISTRY
   oc homes [rm <name|dir>]  list the project homes (/home/dev of each project), remove one
+  oc casedir <folder>      create an empty case-sensitive folder for a project (Windows drives)
   oc up | down | status     manage proxy + fetcher containers
   oc doctor                 check sandbox network isolation
   oc version                version of this wrapper

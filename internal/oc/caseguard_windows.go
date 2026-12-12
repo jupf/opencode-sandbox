@@ -3,6 +3,7 @@
 package oc
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -76,8 +77,11 @@ func platformSetCaseSensitive(dir string) error {
 	return nil
 }
 
-// caseErr adds what the flag needs to Windows' terse answer.
+// caseErr puts Windows' terse answers into words.
 func caseErr(e error) error {
+	if errors.Is(e, syscall.Errno(145)) { // ERROR_DIR_NOT_EMPTY
+		return errors.New("Windows makes only an empty folder case-sensitive")
+	}
 	return fmt.Errorf("%w (needs an NTFS drive and the Windows feature 'Windows Subsystem for Linux')", e)
 }
 

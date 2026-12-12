@@ -37,7 +37,6 @@ OC_MEMORY=8g
 # only its own .git (0 = off, e.g. for a very large tree on a slow disk).
 #OC_GIT_SCAN=1
 
-# On Windows drives (C:\, /mnt/c in WSL) oc makes the folders with protected
-# names (.git, .sandbox) case-sensitive, so that .GIT/config does not lead past
-# the git protection. 0: change no folders, only warn.
+# On Windows drives (C:\, /mnt/c in WSL) oc makes empty folders that hold protected
+# names case-sensitive at session start (see 'oc casedir'). 0: change no folders.
 #OC_CASE_SENSITIVE=1
