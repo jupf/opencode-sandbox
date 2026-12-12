@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -187,9 +189,15 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	gitMounts, err := GitProtectMounts(cwd, ExecGit)
+	gitMounts, err := GitProtectMounts(cwd, ExecGit, a.S.GitScan)
 	if err != nil {
 		return err
+	}
+	var scan *gitScan
+	if a.S.GitScan {
+		// key of the mounted directory: sessions in subdirectories of one
+		// project see different parts of it
+		scan = a.startGitScan(cwd, HomeKey(cwd))
 	}
 	if err := a.Up(); err != nil {
 		return err
@@ -227,8 +235,8 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 	opts.EnvFile = sandboxEnv
-	if p := filepath.Join(home, ".gitconfig"); home != "" && fileExists(p) {
-		opts.GitConfig = p
+	if opts.GitConfig, err = a.sandboxGitConfig(home); err != nil {
+		return err
 	}
 	dockerPath, prefix, err := sandboxDocker(d, cwd, &opts)
 	if err != nil {
@@ -259,6 +267,7 @@ func (a *App) Run(shell bool, args []string) error {
 		}
 	}
 	code, err := runDocker(dockerPath, runArgs)
+	scan.end(a)
 	if err != nil {
 		return err
 	}
@@ -266,6 +275,91 @@ func (a *App) Run(shell bool, args []string) error {
 		return ExitCode(code)
 	}
 	return nil
+}
+
+// sandboxGitConfig is the file mounted as ~/.gitconfig in the sandbox ("" =
+// none), depending on OC_GITCONFIG. By default only the identity for
+// commits: the host's ~/.gitconfig often holds more than the agent should
+// read – tokens in url.*.insteadOf or http.extraHeader, credential helpers,
+// internal host names.
+func (a *App) sandboxGitConfig(home string) (string, error) {
+	src := filepath.Join(home, ".gitconfig")
+	switch a.S.GitConfig {
+	case "none":
+		return "", nil
+	case "full":
+		if home != "" && fileExists(src) {
+			return src, nil
+		}
+		return "", nil
+	case "", "identity":
+	default:
+		return "", fmt.Errorf("OC_GITCONFIG=%s: must be identity, full or none", a.S.GitConfig)
+	}
+	if home == "" {
+		return "", nil
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", nil
+	}
+	id := GitIdentity(string(data))
+	if id == "" {
+		return "", nil
+	}
+	dir := filepath.Join(a.S.DataDir, "run")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, "gitconfig")
+	if err := os.WriteFile(p, []byte(id), 0o644); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+// GitIdentity extracts user.name and user.email from a git config file and
+// returns them as a config file of their own ("" if there are none).
+// Includes are not followed.
+func GitIdentity(config string) string {
+	vals := map[string]string{}
+	inUser := false
+	for _, line := range strings.Split(config, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			inUser = strings.EqualFold(strings.TrimSpace(strings.Trim(line, "[]")), "user")
+			continue
+		}
+		if !inUser || line == "" || line[0] == '#' || line[0] == ';' {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		k = strings.ToLower(strings.TrimSpace(k))
+		if !ok || (k != "name" && k != "email") {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+			v = v[1 : len(v)-1]
+		} else if i := strings.IndexAny(v, "#;"); i >= 0 {
+			v = strings.TrimSpace(v[:i])
+		}
+		// one plain line: nothing that could start another section or key
+		if v == "" || strings.ContainsAny(v, "\"\\\r\n[]") {
+			continue
+		}
+		vals[k] = v
+	}
+	if len(vals) == 0 {
+		return ""
+	}
+	out := "# written by oc: the identity from ~/.gitconfig on the host (OC_GITCONFIG=full mounts the whole file)\n[user]\n"
+	for _, k := range []string{"name", "email"} {
+		if v, ok := vals[k]; ok {
+			out += "\t" + k + " = \"" + v + "\"\n"
+		}
+	}
+	return out
 }
 
 // checkOwnDirs refuses a working directory that is oc's config or data
@@ -841,15 +935,47 @@ func (a *App) createConfig() error {
 // Doctor -------------------------------------------------------------------------
 
 const doctorScript = `
+bad=0
 echo "--- opencode: $(opencode --version)"
-printf "%-40s" "direct (no proxy) https://example.com:"; curl -s -o /dev/null -m 5 --noproxy "*" https://example.com && echo "REACHABLE (bad!)" || echo "blocked (good)"
+printf "%-40s" "direct (no proxy) https://example.com:"; if curl -s -o /dev/null -m 5 --noproxy "*" https://example.com; then echo "REACHABLE (bad!)"; bad=1; else echo "blocked (good)"; fi
 printf "%-40s" "via proxy https://example.com:"; c=$(curl -s -o /dev/null -w "%{http_code}" -m 10 https://example.com); [ "$c" = 000 ] || [ "$c" = 403 ] && echo "blocked (good, not allowlisted)" || echo "HTTP $c (allowlisted?)"
 printf "%-40s" "via proxy https://registry.npmjs.org:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" -m 10 https://registry.npmjs.org/ || echo failed
-printf "%-40s" "DNS example.com inside sandbox:"; getent hosts example.com >/dev/null && echo "resolves (DNS leak possible)" || echo "no external DNS (good)"
+printf "%-40s" "DNS example.com inside sandbox:"; if getent hosts example.com >/dev/null; then echo "RESOLVES (bad: data can leave in DNS queries)"; bad=1; else echo "no external DNS (good)"; fi
 printf "%-40s" "research fetcher http://oc-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://oc-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
+# the host itself: oc listens on OC_PROBE_PORT on all its addresses and counts who gets through
+for ip in $OC_PROBE_ADDRS; do curl -s -o /dev/null -m 3 --noproxy "*" "http://$ip:$OC_PROBE_PORT/" || true; done
+exit $bad
 `
 
-// Doctor checks the network isolation of the sandbox.
+// probeAddrs are the addresses at which a session could reach the host if
+// the bridge of its network had an address there: the gateway docker
+// reports and the first address of each subnet.
+func probeAddrs(d *Docker, network string) []string {
+	out, err := d.Output(false, "network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}} {{end}}", network)
+	if err != nil {
+		return nil
+	}
+	var addrs []string
+	add := func(ip net.IP) {
+		if ip = ip.To4(); ip != nil && !slices.Contains(addrs, ip.String()) {
+			addrs = append(addrs, ip.String())
+		}
+	}
+	for _, f := range strings.Fields(out) {
+		if ip, ipnet, err := net.ParseCIDR(f); err == nil {
+			if first := ip.Mask(ipnet.Mask).To4(); first != nil {
+				first[3]++
+				add(first)
+			}
+		} else if ip := net.ParseIP(f); ip != nil {
+			add(ip)
+		}
+	}
+	return addrs
+}
+
+// Doctor checks the network isolation of the sandbox. It returns an error
+// if the sandbox reaches something it must not.
 func (a *App) Doctor() error {
 	d, err := a.dockerCLI()
 	if err != nil {
@@ -866,23 +992,61 @@ func (a *App) Doctor() error {
 	}
 	a.info("variant: %s  image: %s", variant, a.S.ImageMain(variant))
 	name := fmt.Sprintf("oc-doctor-%d", os.Getpid())
-	net, err := createSessionNet(d, name)
+	network, err := createSessionNet(d, name)
 	if err != nil {
 		return fmt.Errorf("session network: %w", err)
 	}
-	defer removeSessionNet(d, net)
-	args := []string{"run", "--rm", "--name", name, "--network", net}
+	defer removeSessionNet(d, network)
+	// Can the session reach the host? Without inhibit_ipv4 (older Docker)
+	// the bridge of the network has an address on the host, and everything
+	// listening on 0.0.0.0 there is reachable. oc listens itself and counts.
+	var hits atomic.Int32
+	probePort := 0
+	if ln, err := net.Listen("tcp4", "0.0.0.0:0"); err == nil {
+		defer ln.Close()
+		probePort = ln.Addr().(*net.TCPAddr).Port
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				hits.Add(1)
+				c.Close()
+			}
+		}()
+	}
+	// the same limits as a session (BuildRunArgs)
+	args := []string{"run", "--rm", "--name", name, "--network", network}
 	args = append(args, UserArgs()...)
-	args = append(args, "-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
+	args = append(args, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--read-only", "--tmpfs", "/tmp:mode=1777",
+		"-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
+		"-e", "OC_PROBE_ADDRS="+strings.Join(probeAddrs(d, network), " "), "-e", fmt.Sprintf("OC_PROBE_PORT=%d", probePort),
 		"--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
-	if err := d.Run(args...); err != nil {
-		return err
+	runErr := d.Run(args...)
+	failed := false
+	line := func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
+	switch {
+	case probePort == 0:
+		line("host via the session network:", "not tested (could not listen)")
+	case hits.Load() > 0:
+		line("host via the session network:", "REACHABLE (bad! services on this computer are open to the sandbox – Docker too old for inhibit_ipv4?)")
+		failed = true
+	default:
+		line("host via the session network:", "not reachable (good)")
 	}
 	if a.S.Fetch {
 		a.doctorApprovals(d)
 	}
 	a.info("blocked recently:")
-	return a.Blocked("10m")
+	if err := a.Blocked("10m"); err != nil {
+		return err
+	}
+	if failed || runErr != nil {
+		return errors.New("doctor: a check failed – see the lines marked bad above")
+	}
+	return nil
 }
 
 // splitEnvFiles writes the user's env file as two files under DataDir/run:
@@ -973,9 +1137,11 @@ func (a *App) usage() {
   oc approvals              approve research_fetch URLs in this terminal
   oc approvals test         show a sample approval dialog (nothing is fetched)
 
-  oc setup                  create missing config in %s
-                            (Windows: also install oc.exe, PATH, Explorer menu)
-  oc uninstall              Windows: remove PATH entry and Explorer menu
+  oc setup [--no-pull]      install oc for this user, create missing config in
+                            %s, pull the images
+                            (Windows: also PATH entry and Explorer menu)
+  oc uninstall              remove the installed oc (Windows: PATH entry and
+                            Explorer menu); config and data stay
   oc build [variant...]     build images locally from the repo checkout
   oc build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
   oc project                show variant and image of this project

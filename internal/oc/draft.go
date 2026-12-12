@@ -314,7 +314,7 @@ func (a *App) applyRequest(root, key string) error {
 		return nil
 	}
 	for _, e := range invalid {
-		a.info("warning: %s: not a host, ignored: %s", projectRequestName, e)
+		a.info("warning: %s: not a host, ignored: %s", projectRequestName, visible(e))
 	}
 	if miss := missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))); len(miss) > 0 {
 		added, err := addProjectHosts(a.S.ConfigDir, key, root, miss, time.Now())

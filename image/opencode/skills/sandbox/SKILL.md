@@ -10,7 +10,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
 ## Was du in der Sandbox hast
 
 - **Dateien:** Nur der Ordner, in dem `oc` gestartet wurde, ist eingehängt. Unter Linux hat er im Container denselben Pfad wie auf dem Host. Bei `oc.exe` unter Windows wird aus `C:\x\y` der Pfad `/c/x/y`. Das Projekt ist die Git-Wurzel, sonst der gestartete Ordner.
-- **Schreibschutz:** Das Root-Dateisystem ist read-only. Schreibbar sind der Projektordner, `/home/dev` (dein Home) und `/tmp` (geht beim Ende der Session verloren). `.git/hooks`, `.git/config` und `.sandbox/` sind read-only. Nur `.sandbox/draft/` ist schreibbar, siehe Skill `sandbox-image`.
+- **Schreibschutz:** Das Root-Dateisystem ist read-only. Schreibbar sind der Projektordner, `/home/dev` (dein Home) und `/tmp` (geht beim Ende der Session verloren). `.git/hooks`, `.git/config` und `.sandbox/` sind read-only, `.git` lässt sich nicht umbenennen oder ersetzen (auch nicht in Unterordnern und Submodulen). Legst du ein neues Git-Repo an, warnt `oc` den Nutzer am Ende der Session davor: Sag ihm vorher, dass und warum du es angelegt hast. Nur `.sandbox/draft/` ist schreibbar, siehe Skill `sandbox-image`.
 - **Home pro Projekt:** `/home/dev` bleibt zwischen den Sessions erhalten, aber getrennt pro Projekt: Caches, `~/.local`, die OpenCode-Datenbank. Ein Paket, das ein anderes Projekt schon geladen hat, ist hier nicht da.
 - **Werkzeuge:** git, ripgrep, fd, jq, make, build-essential, Python 3 mit pip, venv und `uv`, `psql`, `sqlcmd`. Das ist die Variante `base`. Je nach Variante kommen dazu: `node` (Node.js LTS, npm, pnpm, yarn), `java` (JDK 21, Maven, Gradle über den Wrapper), `dotnet` (.NET SDK), `full` (Node, Java und .NET) oder `browser` (Node.js, Chromium und die Browser-Tools `browser_*`, siehe Skill `sandbox-browser`). Prüfe mit `command -v`, was da ist.
 - **Python:** Nimm ein venv oder `uv`. Ein einfaches `pip install` landet in `~/.local`. `uv` lädt keine Python-Interpreter herunter. Eine andere Python-Version braucht ein Projekt-Image.
@@ -60,7 +60,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
 Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). Du siehst sie nicht.
 
 - `env`: `OC_LLM_API_KEY`, für die Websuche `OC_SEARCH_PROVIDER` (`tavily`, `brave`, `exa`, `kagi`) und `OC_SEARCH_API_KEY`. Ohne Key gibt es das Tool `research_search` gar nicht. Danach `oc down && oc up`.
-- `settings`: `OC_DEFAULT_VARIANT`, `OC_MEMORY`, `OC_CPUS`, `OC_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OC_DIALOG_POSITION=0`, `OC_REGISTRY`.
+- `settings`: `OC_DEFAULT_VARIANT`, `OC_MEMORY`, `OC_CPUS`, `OC_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OC_GITCONFIG` (`identity`, `full`, `none`: du siehst von der `~/.gitconfig` des Nutzers normalerweise nur Name und E-Mail), `OC_GIT_SCAN`, `OC_DIALOG_POSITION=0`, `OC_REGISTRY`.
 - `opencode.jsonc`: persönliche Agents, Commands, Permissions. Provider, Modelle und die Sicherheitsregeln stehen fest im Image und lassen sich dort nicht ändern.
 - **Variante wählen:** pro Projekt `variant=java` in `.sandbox/config`, einmalig `OC_VARIANT=node oc`, sonst `OC_DEFAULT_VARIANT`. Eine neue Variante gilt erst ab dem nächsten Start.
 

@@ -107,7 +107,9 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OC_*` haben Vorrang). Die wichtigsten Schlüssel:
   - `OC_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
   - `OC_MEMORY`, `OC_CPUS`: Ressourcen der Sandbox
-  - `OC_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Umgebungsvariablen (`-e FOO=bar`)
+  - `OC_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Umgebungsvariablen (`-e FOO=bar`). Werte mit Leerzeichen in Anführungszeichen: `OC_DOCKER_ARGS='-e "FOO=a b"'`
+  - `OC_GITCONFIG`: Was die Sandbox von der `~/.gitconfig` bekommt. `identity` (Standard) nur `user.name` und `user.email`, `full` die ganze Datei read-only, `none` nichts. Warum, steht unter [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte)
+  - `OC_GIT_SCAN=0`: nur das eigene `.git` des Projekts schützen und nicht nach weiteren und neuen Repos im Ordner suchen (z.B. bei sehr großen Ordnern auf langsamen Laufwerken)
   - `OC_DIALOG_POSITION=0`: Dialog nicht an der letzten Position öffnen (Linux: nicht über X11)
   - `OC_REGISTRY`: Registry überschreiben bzw. leer für lokal gebaute Images, siehe [Entwicklung](entwicklung.md)
 - `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Konzept](konzept.md#managed-config-und-policies).
@@ -137,7 +139,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 | `oc project apply` | Den Entwurf der KI aus `.sandbox/draft/` übernehmen: zeigt die Änderungen, fragt einmal, gibt Hosts frei und baut das Image, siehe [Mit der KI erstellen](#mit-der-ki-erstellen) |
 | `oc build --project` | Image des Projekts neu bauen, ohne Docker-Cache (z.B. für frische Paketversionen) |
 | `oc homes` / `oc homes rm <name\|ordner>` | Die Homes der Projekte auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen |
-| `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Proxy, Fetcher) |
+| `oc doctor` | Isolation prüfen (direkter Zugriff, DNS, Host über das Session-Netz, Proxy, Fetcher). Endet mit einem Fehler, wenn die Sandbox etwas erreicht, das sie nicht erreichen darf |
 | `oc version` | Version des Wrappers |
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher verwalten |
 | `oc setup [--no-pull]` | `oc` für den Benutzer installieren, Config anlegen, Images ziehen, siehe [Was `oc setup` macht](#was-oc-setup-macht) |

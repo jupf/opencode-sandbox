@@ -4,8 +4,10 @@ Started by `oc` on the host via `docker exec -i oc-fetch python -I /app/approve_
 Only the host (whoever can talk to the Docker daemon) can start it; the
 sandbox has no access to this container's /tmp.
 Protocol (one JSON object per line):
-  fetcher -> host: {"id": 1, "url": "https://...", "host": "docs.example.com"}
+  fetcher -> host: {"id": 1, "kind": "fetch", "url": "https://...", "host": "docs.example.com", "client": "172.18.0.5"}
+  fetcher -> host: {"id": 2, "kind": "search", "query": "...", "host": "api.tavily.com", "client": "172.18.0.5"}
   host -> fetcher: {"id": 1, "allow": true}
+  fetcher -> host: {"id": 1, "cancel": true}   (nobody waits any more)
 """
 
 import os
