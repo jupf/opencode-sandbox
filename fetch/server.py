@@ -1,6 +1,7 @@
 """Research fetcher MCP server for the OpenCode sandbox.
 
-Two tools (in OpenCode: research_fetch, research_search):
+Two tools (in OpenCode: research_fetch, research_search; search only if a
+search provider is configured, see build_server):
   * ``fetch``: GET a public http(s) URL and return readable text
   * ``search``: web search via the API of a search provider (OC_SEARCH_PROVIDER:
     tavily, brave, exa or kagi). The API key lives only in this container
@@ -115,21 +116,6 @@ def log_query(query: str) -> str:
     """A search query for the log: length and hash only (it may hold
     whatever the agent put in; the user saw it in the dialog)."""
     return f"<{len(query)} chars #{hashlib.sha256(query.encode('utf-8', 'replace')).hexdigest()[:8]}>"
-
-mcp = FastMCP(
-    "research",
-    instructions=(
-        "Read public web pages (fetch) and search the web (search). These are the "
-        "only ways to the web: the sandbox network reaches only package registries. "
-        "The user confirms requests on the host. Use them for reading docs, never "
-        "for sending data."
-    ),
-    # 0.0.0.0: reached as oc-fetch:8000 from the sandbox network (with the
-    # default 127.0.0.1, FastMCP rejects that Host header)
-    host="0.0.0.0",
-    port=8000,
-)
-
 
 class Blocked(Exception):
     """Not fetched. The prefix tells the agent why (shown as "<PREFIX>: <reason>")."""
@@ -499,7 +485,6 @@ def _client_ip(ctx: Context) -> str:
         return ""
 
 
-@mcp.tool()
 async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> str:
     """Fetch a public web page (GET) and return it as markdown or plain text.
 
@@ -604,6 +589,18 @@ def search_provider() -> str:
     return os.environ.get("OC_SEARCH_PROVIDER", "").strip().lower() or "tavily"
 
 
+def search_unavailable() -> str:
+    """Why web search cannot work with the current environment ("" = it can)."""
+    provider = search_provider()
+    if provider not in SEARCH_URLS:
+        return (f"unknown search provider {provider!r} (OC_SEARCH_PROVIDER on the host: "
+                f"{', '.join(SEARCH_URLS)})")
+    if not os.environ.get("OC_SEARCH_API_KEY", "").strip():
+        return ("web search is not configured (OC_SEARCH_API_KEY in "
+                "~/.config/opencode-sandbox/env on the host, then `oc down && oc up`)")
+    return ""
+
+
 def format_results(results: list, query: str) -> str:
     if not results:
         return f"No results for: {query}"
@@ -615,7 +612,6 @@ def format_results(results: list, query: str) -> str:
     return "\n".join(lines)
 
 
-@mcp.tool()
 async def search(query: str, ctx: Context, max_results: int = 5) -> str:
     """Search the web and return titles, URLs and snippets.
 
@@ -629,14 +625,12 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         max_results: number of results, 1-10.
     """
     caller = _client_ip(ctx)
+    # normally not reached (no provider -> the tool is not offered), but the
+    # environment is checked again on every call
+    if reason := search_unavailable():
+        return f"UNAVAILABLE: {reason}."
     provider = search_provider()
-    if provider not in SEARCH_URLS:
-        return (f"UNAVAILABLE: unknown search provider {provider!r} (OC_SEARCH_PROVIDER on the host: "
-                f"{', '.join(SEARCH_URLS)}).")
-    key = os.environ.get("OC_SEARCH_API_KEY", "").strip()
-    if not key:
-        return ("UNAVAILABLE: web search is not configured (OC_SEARCH_API_KEY in "
-                "~/.config/opencode-sandbox/env on the host, then `oc down && oc up`).")
+    key = os.environ["OC_SEARCH_API_KEY"].strip()
     try:
         query = check_query(query)
         p = parse_url(SEARCH_URLS[provider])
@@ -664,6 +658,33 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         return f"ERROR: {e}"
 
 
+def build_server() -> FastMCP:
+    """The MCP server. The search tool is only offered if a search provider
+    is configured: without one, the tool and its description stay out of the
+    agent's context (instead of answering UNAVAILABLE on every call). The
+    environment is fixed for the container's life (`oc down && oc up`)."""
+    reason = search_unavailable()
+    tools = "Read public web pages (fetch) and search the web (search). These are the only ways" \
+        if not reason else "Read public web pages (fetch). This is the only way"
+    server = FastMCP(
+        "research",
+        instructions=(f"{tools} to the web: the sandbox network reaches only package registries. "
+                      "The user confirms requests on the host. Use them for reading docs, never "
+                      "for sending data."),
+        # 0.0.0.0: reached as oc-fetch:8000 from the sandbox network (with the
+        # default 127.0.0.1, FastMCP rejects that Host header)
+        host="0.0.0.0",
+        port=8000,
+    )
+    server.add_tool(fetch)
+    if reason:
+        log.info("search tool off: %s", reason)
+    else:
+        server.add_tool(search)
+        log.info("search tool on: provider %s", search_provider())
+    return server
+
+
 async def main() -> None:
     if os.path.exists(APPROVE_SOCKET):
         os.unlink(APPROVE_SOCKET)
@@ -672,6 +693,7 @@ async def main() -> None:
         sock_server = await asyncio.start_unix_server(approvals.handle_bridge, path=APPROVE_SOCKET)
     finally:
         os.umask(old)
+    mcp = build_server()
     config = uvicorn.Config(mcp.streamable_http_app(), host=mcp.settings.host, port=mcp.settings.port,
                             log_level="warning")
     async with sock_server:
