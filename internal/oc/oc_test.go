@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -239,48 +240,138 @@ func gitInit(t *testing.T, dir string) {
 	}
 }
 
+func gitMounts(t *testing.T, wd string, git GitRunner) []string {
+	t.Helper()
+	got, err := GitProtectMounts(wd, git)
+	if err != nil {
+		t.Fatalf("GitProtectMounts(%s): %v", wd, err)
+	}
+	return got
+}
+
 func TestGitProtectMounts(t *testing.T) {
 	repo, _ := filepath.EvalSymlinks(t.TempDir())
 	gitInit(t, repo)
-	os.MkdirAll(filepath.Join(repo, ".husky"), 0o755)
-	exec.Command("git", "-C", repo, "config", "core.hooksPath", ".husky").Run()
+	os.MkdirAll(filepath.Join(repo, ".husky", "_"), 0o755)
+	exec.Command("git", "-C", repo, "config", "core.hooksPath", ".husky/_").Run()
 
-	got := strings.Join(GitProtectMounts(repo, ExecGit), " ")
-	ro := func(parts ...string) string {
+	got := gitMounts(t, repo, ExecGit)
+	mnt := func(opt string, parts ...string) string {
 		p := filepath.Join(append([]string{repo}, parts...)...)
-		return p + ":" + ContainerPath(p) + ":ro"
+		return p + ":" + ContainerPath(p) + opt
 	}
-	for _, want := range []string{ro(".git", "hooks"), ro(".git", "config"), ro(".husky")} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in %q", want, got)
+	// .git and .husky are mount points of their own (writable): a mount
+	// point cannot be renamed and replaced
+	want := []string{mnt("", ".git"), mnt(":ro", ".git", "hooks"), mnt(":ro", ".git", "config"),
+		mnt("", ".husky"), mnt(":ro", ".husky", "_")}
+	for _, w := range want {
+		if !slices.Contains(got, w) {
+			t.Errorf("missing %q in %q", w, got)
 		}
 	}
+	if len(got) != 2*len(want) {
+		t.Errorf("want %d mounts, got %q", len(want), got)
+	}
+
+	// core.hooksPath = .git/hooks: no second mount at the same path
+	exec.Command("git", "-C", repo, "config", "core.hooksPath", ".git/hooks").Run()
+	if got := gitMounts(t, repo, ExecGit); len(got) != 6 {
+		t.Errorf("hooksPath .git/hooks: want 3 mounts, got %q", got)
+	}
+	exec.Command("git", "-C", repo, "config", "--unset", "core.hooksPath").Run()
 
 	// started in a subdirectory: .git is outside the mount, nothing to protect
 	sub := filepath.Join(repo, "pkg")
 	os.MkdirAll(sub, 0o755)
-	if got := GitProtectMounts(sub, ExecGit); len(got) != 0 {
+	if got := gitMounts(t, sub, ExecGit); len(got) != 0 {
 		t.Errorf("subdir: want no mounts, got %v", got)
 	}
 
 	// not a repo
-	if got := GitProtectMounts(t.TempDir(), ExecGit); len(got) != 0 {
+	if got := gitMounts(t, t.TempDir(), ExecGit); len(got) != 0 {
 		t.Errorf("non-repo: want no mounts, got %v", got)
 	}
+}
+
+// Docker follows a symlink in the source of a mount: a .git/hooks,
+// .git/config or hooks path that the sandbox turned into a symlink must
+// stop the next start instead of mounting what it points to.
+func TestGitProtectMountsRefusesSymlinks(t *testing.T) {
+	secret := t.TempDir()
+	os.WriteFile(filepath.Join(secret, "id_ed25519"), []byte("key"), 0o600)
+	link := func(t *testing.T, target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, name); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+	}
+	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
+	newRepo := func(t *testing.T) string {
+		repo, _ := filepath.EvalSymlinks(t.TempDir())
+		gitInit(t, repo)
+		return repo
+	}
+	refused := func(t *testing.T, wd string, git GitRunner) {
+		t.Helper()
+		got, err := GitProtectMounts(wd, git)
+		if err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Errorf("want a symlink error, got %q, %v", got, err)
+		}
+	}
+	t.Run("hooks", func(t *testing.T) {
+		repo := newRepo(t)
+		os.RemoveAll(filepath.Join(repo, ".git", "hooks"))
+		link(t, secret, filepath.Join(repo, ".git", "hooks"))
+		refused(t, repo, ExecGit)
+		refused(t, repo, noGit)
+	})
+	t.Run("config", func(t *testing.T) {
+		repo := newRepo(t)
+		cfg := filepath.Join(repo, ".git", "config")
+		data, _ := os.ReadFile(cfg)
+		os.WriteFile(filepath.Join(secret, "config"), data, 0o644)
+		os.Remove(cfg)
+		link(t, filepath.Join(secret, "config"), cfg)
+		refused(t, repo, ExecGit)
+		refused(t, repo, noGit)
+	})
+	t.Run("git dir", func(t *testing.T) {
+		repo := newRepo(t)
+		moved := filepath.Join(t.TempDir(), "moved")
+		os.Rename(filepath.Join(repo, ".git"), moved)
+		link(t, moved, filepath.Join(repo, ".git"))
+		refused(t, repo, noGit)
+	})
+	t.Run("hooksPath", func(t *testing.T) {
+		repo := newRepo(t)
+		exec.Command("git", "-C", repo, "config", "core.hooksPath", ".husky/_").Run()
+		os.MkdirAll(filepath.Join(repo, ".husky"), 0o755)
+		link(t, secret, filepath.Join(repo, ".husky", "_"))
+		refused(t, repo, ExecGit)
+		// a symlink further up the path
+		os.RemoveAll(filepath.Join(repo, ".husky"))
+		os.MkdirAll(filepath.Join(secret, "_"), 0o755)
+		link(t, secret, filepath.Join(repo, ".husky"))
+		refused(t, repo, ExecGit)
+	})
 }
 
 func TestGitProtectMountsWithoutGit(t *testing.T) {
 	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
 	dir := t.TempDir()
-	if got := GitProtectMounts(dir, noGit); len(got) != 0 {
+	if got := gitMounts(t, dir, noGit); len(got) != 0 {
 		t.Errorf("no .git: want no mounts, got %v", got)
 	}
 	os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
 	os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[core]\n"), 0o644)
-	got := strings.Join(GitProtectMounts(dir, noGit), " ")
+	got := gitMounts(t, dir, noGit)
+	gd := filepath.Join(dir, ".git")
+	if !slices.Contains(got, gd+":"+ContainerPath(gd)) {
+		t.Errorf("missing the .git mount in %q", got)
+	}
 	for _, sub := range []string{"hooks", "config"} {
-		p := filepath.Join(dir, ".git", sub)
-		if !strings.Contains(got, p+":"+ContainerPath(p)+":ro") {
+		p := filepath.Join(gd, sub)
+		if !slices.Contains(got, p+":"+ContainerPath(p)+":ro") {
 			t.Errorf("missing read-only %s in %q", sub, got)
 		}
 	}
@@ -344,9 +435,9 @@ func TestReloadAllowlistScript(t *testing.T) {
 	if got := read("allow-ips.txt"); got != "10.0.0.0/8\n" {
 		t.Errorf("ips: %q", got)
 	}
-	want := "acl allow_hp1 dstdomain .wild.org\nacl allow_hp1_port port 8443\nhttp_access allow allow_hp1 allow_hp1_port\n" +
+	want := "acl allow_hp1 dstdomain -n .wild.org\nacl allow_hp1_port port 8443\nhttp_access allow allow_hp1 allow_hp1_port\n" +
 		"acl allow_hp2 dst 192.168.1.5\nacl allow_hp2_port port 30000\nhttp_access allow allow_hp2 allow_hp2_port\n" +
-		"acl allow_hp3 dstdomain llm.example.internal\nacl allow_hp3_port port 4000\nhttp_access allow allow_hp3 allow_hp3_port\n"
+		"acl allow_hp3 dstdomain -n llm.example.internal\nacl allow_hp3_port port 4000\nhttp_access allow allow_hp3 allow_hp3_port\n"
 	if got := read("allow-ports.conf"); got != want {
 		t.Errorf("ports conf:\n%s\nwant:\n%s", got, want)
 	}

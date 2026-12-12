@@ -110,30 +110,69 @@ func ProjectRoot(dir string, git GitRunner) string {
 // GitProtectMounts returns docker args that mount the files the HOST executes
 // later read-only: .git/hooks, .git/config (which could set core.hooksPath,
 // core.fsmonitor, aliases, ...) and a repo-internal core.hooksPath (husky).
+//
+// .git itself becomes a (writable) mount of its own: a mount point cannot be
+// renamed, so the sandbox cannot move .git aside and put a new one with its
+// own config and hooks in its place. The same goes for the directories
+// between the project directory and a core.hooksPath directory.
+//
+// Symlinks are refused: docker follows a symlink in the source of a mount,
+// so a .git/hooks that points to ~/.ssh would bring that directory into the
+// session.
 // Worktrees and submodules (where .git is a file) are skipped for now.
-func GitProtectMounts(wd string, git GitRunner) []string {
+func GitProtectMounts(wd string, git GitRunner) ([]string, error) {
 	var args []string
-	ro := func(p string) { args = append(args, "-v", p+":"+ContainerPath(p)+":ro") }
+	mounted := map[string]bool{} // docker refuses two mounts at one path
+	mount := func(p, opt string) {
+		if !mounted[p] {
+			mounted[p] = true
+			args = append(args, "-v", p+":"+ContainerPath(p)+opt)
+		}
+	}
+	rw := func(p string) { mount(p, "") }
+	ro := func(p string) { mount(p, ":ro") }
+	// gitDir protects a .git directory inside the mount
+	gitDir := func(gd string) error {
+		if err := noSymlink(gd, true); err != nil {
+			return err
+		}
+		hooks := filepath.Join(gd, "hooks")
+		if _, err := os.Lstat(hooks); os.IsNotExist(err) {
+			if err := os.Mkdir(hooks, 0o755); err != nil {
+				return err
+			}
+		}
+		if err := noSymlink(hooks, true); err != nil {
+			return err
+		}
+		rw(gd)
+		ro(hooks)
+		config := filepath.Join(gd, "config")
+		if _, err := os.Lstat(config); err == nil {
+			if err := noSymlink(config, false); err != nil {
+				return err
+			}
+			ro(config)
+		}
+		return nil
+	}
 	top, err := git(wd, "rev-parse", "--show-toplevel")
 	if err != nil || top == "" {
 		// no git on the host (or a broken repo): protect a .git directory
 		// in the mounted directory anyway – a git installed later would run
 		// hooks planted now
 		gd := filepath.Join(wd, ".git")
-		if fi, err := os.Stat(gd); err == nil && fi.IsDir() {
-			hooks := filepath.Join(gd, "hooks")
-			_ = os.MkdirAll(hooks, 0o755)
-			ro(hooks)
-			if fileExists(filepath.Join(gd, "config")) {
-				ro(filepath.Join(gd, "config"))
+		if fi, err := os.Lstat(gd); err == nil && (fi.IsDir() || fi.Mode()&os.ModeSymlink != 0) {
+			if err := gitDir(gd); err != nil {
+				return nil, err
 			}
 		}
-		return args
+		return args, nil
 	}
 	top = filepath.Clean(top) // Git for Windows prints C:/x/y
 	gd, err := git(wd, "rev-parse", "--absolute-git-dir")
 	if err != nil || !samePath(filepath.Clean(gd), filepath.Join(top, ".git")) {
-		return nil
+		return nil, nil
 	}
 	// use the spelling of wd (drive letter case on Windows)
 	if samePath(top, wd) {
@@ -141,19 +180,16 @@ func GitProtectMounts(wd string, git GitRunner) []string {
 	} else if hasPathPrefix(wd, top) {
 		top = wd[:len(top)]
 	} else {
-		return nil
+		return nil, nil
 	}
 	gd = filepath.Join(top, ".git")
 	if fi, err := os.Stat(gd); err != nil || !fi.IsDir() {
-		return nil
+		return nil, nil
 	}
 	// only relevant if the git dir is inside the mount
 	if hasPathPrefix(gd, wd) {
-		hooks := filepath.Join(gd, "hooks")
-		_ = os.MkdirAll(hooks, 0o755)
-		ro(hooks)
-		if _, err := os.Stat(filepath.Join(gd, "config")); err == nil {
-			ro(filepath.Join(gd, "config"))
+		if err := gitDir(gd); err != nil {
+			return nil, err
 		}
 	}
 	if hp, err := git(top, "config", "--get", "core.hooksPath"); err == nil && hp != "" {
@@ -162,10 +198,45 @@ func GitProtectMounts(wd string, git GitRunner) []string {
 			hp = filepath.Join(top, hp)
 		}
 		if fi, err := os.Stat(hp); err == nil && fi.IsDir() && hasPathPrefix(hp, wd) {
+			// no part of the path below the mount may be a symlink
+			for p := hp; hasPathPrefix(p, wd); p = filepath.Dir(p) {
+				if err := noSymlink(p, true); err != nil {
+					return nil, fmt.Errorf("core.hooksPath: %w", err)
+				}
+			}
+			// every directory between the project and the hooks as a mount
+			// point, so that none of them can be renamed (.husky/_ ->
+			// .husky) and replaced
+			if !mounted[hp] {
+				for p := filepath.Dir(hp); hasPathPrefix(p, wd); p = filepath.Dir(p) {
+					rw(p)
+				}
+			}
 			ro(hp)
 		}
 	}
-	return args
+	return args, nil
+}
+
+// noSymlink checks that p itself is a directory (or a regular file) and no
+// symlink: a session must not start with a mount whose source the sandbox
+// could have pointed elsewhere.
+func noSymlink(p string, dir bool) error {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to start: %s is a symlink (it would be mounted into the sandbox) – remove it and check who created it", p)
+	}
+	if dir != fi.IsDir() || (!dir && !fi.Mode().IsRegular()) {
+		what := "a regular file"
+		if dir {
+			what = "a directory"
+		}
+		return fmt.Errorf("refusing to start: %s must be %s", p, what)
+	}
+	return nil
 }
 
 // samePath compares paths, case-insensitively where the file system is
