@@ -113,31 +113,32 @@ type gitScan struct {
 // startGitScan lists the git directories below wd, warns about those that
 // were not there at the start of the previous session (the sandbox may have
 // created them) and remembers the list.
-func (a *App) startGitScan(wd, key string) *gitScan {
+func (a *App) startGitScan(wd, key string) (scan *gitScan, warned bool) {
 	dirs, files := FindGitDirs(wd)
 	now := append(dirs, files...)
 	p := gitSeenPath(a.S.DataDir, key)
 	if data, err := os.ReadFile(p); err == nil {
-		a.warnNewGit(newSince(now, strings.Split(strings.TrimSpace(string(data)), "\n")), "since the last session started")
+		warned = a.warnNewGit(newSince(now, strings.Split(strings.TrimSpace(string(data)), "\n")), "since the last session started")
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
 		_ = os.WriteFile(p, []byte(strings.Join(now, "\n")+"\n"), 0o600)
 	}
-	return &gitScan{wd: wd, known: now}
+	return &gitScan{wd: wd, known: now}, warned
 }
 
-// end warns about git directories that appeared during the session.
-func (g *gitScan) end(a *App) {
+// end warns about git directories that appeared during the session and
+// reports whether it did.
+func (g *gitScan) end(a *App) bool {
 	if g == nil {
-		return
+		return false
 	}
 	dirs, files := FindGitDirs(g.wd)
-	a.warnNewGit(newSince(append(dirs, files...), g.known), "during this session")
+	return a.warnNewGit(newSince(append(dirs, files...), g.known), "during this session")
 }
 
-func (a *App) warnNewGit(paths []string, when string) {
+func (a *App) warnNewGit(paths []string, when string) bool {
 	if len(paths) == 0 {
-		return
+		return false
 	}
 	fmt.Fprintf(a.Stderr, "\noc: warning: new git repositories appeared %s:\n", when)
 	for i, p := range paths {
@@ -150,4 +151,5 @@ func (a *App) warnNewGit(paths []string, when string) {
 	fmt.Fprint(a.Stderr, "If you did not create them yourself, the sandbox did. Git on this computer runs what their\n"+
 		"config and hooks say (a 'git status' is enough, also the one of a shell prompt or an editor).\n"+
 		"Look at 'config' and 'hooks' in there, or delete them, before you use git in that folder.\n\n")
+	return true
 }

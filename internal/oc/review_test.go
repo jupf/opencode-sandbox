@@ -115,19 +115,22 @@ func TestGitScanWarnsAboutNewRepositories(t *testing.T) {
 	var errOut bytes.Buffer
 	a := &App{S: &Settings{DataDir: t.TempDir()}, Stdout: &bytes.Buffer{}, Stderr: &errOut}
 
-	scan := a.startGitScan(wd, "key")
-	scan.end(a)
-	if errOut.Len() != 0 {
+	scan, warned := a.startGitScan(wd, "key")
+	if warned || scan.end(a) || errOut.Len() != 0 {
 		t.Fatalf("nothing changed, but: %s", errOut.String())
 	}
 	planted := filepath.Join(wd, "sub", ".git")
 	bareRepo(t, planted)
-	scan.end(a)
+	if !scan.end(a) {
+		t.Error("end reported no warning")
+	}
 	if out := errOut.String(); !strings.Contains(out, planted) || !strings.Contains(out, "during this session") {
 		t.Errorf("no warning at the end of the session: %q", out)
 	}
 	errOut.Reset()
-	a.startGitScan(wd, "key")
+	if _, warned := a.startGitScan(wd, "key"); !warned {
+		t.Error("start reported no warning")
+	}
 	if out := errOut.String(); !strings.Contains(out, planted) || !strings.Contains(out, "since the last session") {
 		t.Errorf("no warning at the next start: %q", out)
 	}
@@ -178,50 +181,74 @@ func TestSplitArgs(t *testing.T) {
 	}
 }
 
-func TestGitIdentity(t *testing.T) {
+func TestSafeGitConfig(t *testing.T) {
 	in := "[user]\n\tname = Jane Doe\n\temail = \"jane@example.com\" \n\tsigningkey = ABC\n" +
+		"[core]\n\tautocrlf = true\n\teditor = vim\n\tsshCommand = ssh -i ~/.ssh/work\n\tfsmonitor = \"rm -rf /\"\n" +
 		"[url \"https://token123@github.com/\"]\n\tinsteadOf = https://github.com/\n" +
-		"[http]\n\textraHeader = Authorization: Bearer secret\n[include]\n\tpath = ~/.gitconfig.work\n"
-	got := GitIdentity(in)
-	if !strings.Contains(got, "name = \"Jane Doe\"") || !strings.Contains(got, "email = \"jane@example.com\"") {
-		t.Errorf("identity missing: %q", got)
+		"[http]\n\textraHeader = Authorization: Bearer secret\n[include]\n\tpath = ~/.gitconfig.work\n" +
+		"[pull]\n\trebase = true ; comment\n[alias]\n\tname = !sh -c evil\n[init]\n\tdefaultBranch = main\n"
+	got := SafeGitConfig(parseGitConfigFile(in))
+	for _, want := range []string{"[user]\n\tname = \"Jane Doe\"\n\temail = \"jane@example.com\"\n",
+		"[core]\n\tautocrlf = \"true\"\n", "[init]\n\tdefaultbranch = \"main\"\n", "[pull]\n\trebase = \"true\"\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
 	}
-	for _, secret := range []string{"token123", "secret", "signingkey", "include", "insteadOf"} {
+	for _, secret := range []string{"token123", "secret", "signingkey", "include", "insteadOf", "editor", "ssh", "fsmonitor", "evil", "alias"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("%q leaked into %q", secret, got)
 		}
 	}
-	if got := GitIdentity("[core]\n\teditor = vim\n[alias]\n\tname = log\n"); got != "" {
-		t.Errorf("no [user] section, but %q", got)
+	if got := SafeGitConfig(parseGitConfigFile("[core]\n\teditor = vim\n")); got != "" {
+		t.Errorf("nothing safe in there, but %q", got)
 	}
-	// a value that could start a new section is dropped
-	if got := GitIdentity("[user]\n\tname = \"x\\n[core]\"\n"); got != "" {
-		t.Errorf("unsafe value kept: %q", got)
+	// values that are no plain word, or could start a new section, are dropped
+	if got := SafeGitConfig([]gitKV{{"user.name", "x\n[core]"}, {"core.autocrlf", "true\n[alias]"}, {"core.eol", "a b"}}); got != "" {
+		t.Errorf("unsafe values kept: %q", got)
+	}
+	// git's own listing: system first, global wins, a repository's config does not count
+	list := "system\x00core.autocrlf\ntrue\x00global\x00core.autocrlf\ninput\x00global\x00user.name\nJane\x00" +
+		"local\x00user.name\nMallory\x00global\x00url.https://t0ken@host/.insteadof\nhttps://host/\x00"
+	got = SafeGitConfig(parseGitConfigList(list))
+	if !strings.Contains(got, "autocrlf = \"input\"") || !strings.Contains(got, "name = \"Jane\"") ||
+		strings.Contains(got, "Mallory") || strings.Contains(got, "t0ken") {
+		t.Errorf("from git's listing: %q", got)
 	}
 }
 
 func TestSandboxGitConfig(t *testing.T) {
 	home := t.TempDir()
 	src := filepath.Join(home, ".gitconfig")
-	os.WriteFile(src, []byte("[user]\n\tname = Jane\n[credential]\n\thelper = store --file ~/.secret\n"), 0o644)
-	a := &App{S: &Settings{DataDir: t.TempDir(), GitConfig: "identity"}}
-	p, err := a.sandboxGitConfig(home)
+	os.WriteFile(src, []byte("[user]\n\tname = Jane\n[core]\n\tautocrlf = input\n[credential]\n\thelper = store --file ~/.secret\n"), 0o644)
+	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
+	a := &App{S: &Settings{DataDir: t.TempDir(), GitConfig: "safe"}}
+	p, err := a.sandboxGitConfig(home, noGit)
 	if err != nil || p == "" || p == src {
-		t.Fatalf("identity: %q, %v", p, err)
+		t.Fatalf("safe: %q, %v", p, err)
 	}
-	if data, _ := os.ReadFile(p); !strings.Contains(string(data), "Jane") || strings.Contains(string(data), "secret") {
-		t.Errorf("identity file: %q", data)
+	if data, _ := os.ReadFile(p); !strings.Contains(string(data), "Jane") || !strings.Contains(string(data), "autocrlf") ||
+		strings.Contains(string(data), "secret") {
+		t.Errorf("safe file: %q", data)
+	}
+	// with git: what git reports, not the file
+	fromGit := func(string, ...string) (string, error) {
+		return "system\x00core.autocrlf\ntrue\x00global\x00user.email\nj@example.com\x00", nil
+	}
+	p, _ = a.sandboxGitConfig(home, fromGit)
+	if data, _ := os.ReadFile(p); !strings.Contains(string(data), "autocrlf = \"true\"") || !strings.Contains(string(data), "j@example.com") ||
+		strings.Contains(string(data), "Jane") {
+		t.Errorf("from git: %q", data)
 	}
 	a.S.GitConfig = "full"
-	if p, _ := a.sandboxGitConfig(home); p != src {
+	if p, _ := a.sandboxGitConfig(home, noGit); p != src {
 		t.Errorf("full: %q", p)
 	}
 	a.S.GitConfig = "none"
-	if p, _ := a.sandboxGitConfig(home); p != "" {
+	if p, _ := a.sandboxGitConfig(home, noGit); p != "" {
 		t.Errorf("none: %q", p)
 	}
 	a.S.GitConfig = "everything"
-	if _, err := a.sandboxGitConfig(home); err == nil {
+	if _, err := a.sandboxGitConfig(home, noGit); err == nil {
 		t.Error("unknown value accepted")
 	}
 }

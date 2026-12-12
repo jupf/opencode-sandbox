@@ -39,8 +39,8 @@ type Settings struct {
 	// the project directory, not only its own .git (see gitscan.go)
 	GitScan bool
 	// OC_GITCONFIG: what the sandbox gets of the host's ~/.gitconfig:
-	// "identity" (default: user.name and user.email only), "full" (the whole
-	// file, read-only) or "none"
+	// "safe" (default: identity, line endings and other harmless settings,
+	// see safeGitKeys), "full" (the whole file, read-only) or "none"
 	GitConfig string
 }
 
@@ -72,7 +72,7 @@ func defaultSettings() *Settings {
 		Fetch:          true,
 		DialogPosition: true,
 		GitScan:        true,
-		GitConfig:      "identity",
+		GitConfig:      "safe",
 	}
 }
 

@@ -27,11 +27,11 @@ OC_MEMORY=8g
 # does not work: the session network is internal.
 #OC_DOCKER_ARGS="-e FOO=bar"
 
-# What the sandbox gets of your ~/.gitconfig: identity (default: only
-# user.name and user.email, for commits), full (the whole file, read-only –
-# the agent can then read tokens in url.*.insteadOf, credential helpers, ...)
-# or none.
-#OC_GITCONFIG=identity
+# What the sandbox gets of your git config (system and global): safe
+# (default: name and e-mail, line endings such as core.autocrlf and other
+# harmless settings), full (~/.gitconfig as a whole, read-only – the agent
+# can then read tokens in url.*.insteadOf, credential helpers, ...) or none.
+#OC_GITCONFIG=safe
 
 # Protect and watch every git repository below the project directory, not
 # only its own .git (0 = off, e.g. for a very large tree on a slow disk).

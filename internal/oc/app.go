@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -197,7 +198,13 @@ func (a *App) Run(shell bool, args []string) error {
 	if a.S.GitScan {
 		// key of the mounted directory: sessions in subdirectories of one
 		// project see different parts of it
-		scan = a.startGitScan(cwd, HomeKey(cwd))
+		var warned bool
+		scan, warned = a.startGitScan(cwd, HomeKey(cwd))
+		if warned && a.interactive() {
+			// the TUI is about to take over the screen
+			fmt.Fprint(a.Stderr, "Press Enter to start the session (Ctrl-C to stop). ")
+			_, _ = bufio.NewReader(a.stdin()).ReadString('\n')
+		}
 	}
 	if err := a.Up(); err != nil {
 		return err
@@ -235,7 +242,7 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 	opts.EnvFile = sandboxEnv
-	if opts.GitConfig, err = a.sandboxGitConfig(home); err != nil {
+	if opts.GitConfig, err = a.sandboxGitConfig(home, ExecGit); err != nil {
 		return err
 	}
 	dockerPath, prefix, err := sandboxDocker(d, cwd, &opts)
@@ -267,7 +274,11 @@ func (a *App) Run(shell bool, args []string) error {
 		}
 	}
 	code, err := runDocker(dockerPath, runArgs)
-	scan.end(a)
+	if scan.end(a) && ownConsoleWindow() {
+		// started from Explorer: the window closes when oc exits
+		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	}
 	if err != nil {
 		return err
 	}
@@ -278,11 +289,11 @@ func (a *App) Run(shell bool, args []string) error {
 }
 
 // sandboxGitConfig is the file mounted as ~/.gitconfig in the sandbox ("" =
-// none), depending on OC_GITCONFIG. By default only the identity for
-// commits: the host's ~/.gitconfig often holds more than the agent should
+// none), depending on OC_GITCONFIG. By default only the settings in
+// safeGitKeys: the host's git config often holds more than the agent should
 // read – tokens in url.*.insteadOf or http.extraHeader, credential helpers,
 // internal host names.
-func (a *App) sandboxGitConfig(home string) (string, error) {
+func (a *App) sandboxGitConfig(home string, git GitRunner) (string, error) {
 	src := filepath.Join(home, ".gitconfig")
 	switch a.S.GitConfig {
 	case "none":
@@ -292,50 +303,87 @@ func (a *App) sandboxGitConfig(home string) (string, error) {
 			return src, nil
 		}
 		return "", nil
-	case "", "identity":
+	case "", "safe":
 	default:
-		return "", fmt.Errorf("OC_GITCONFIG=%s: must be identity, full or none", a.S.GitConfig)
-	}
-	if home == "" {
-		return "", nil
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return "", nil
-	}
-	id := GitIdentity(string(data))
-	if id == "" {
-		return "", nil
+		return "", fmt.Errorf("OC_GITCONFIG=%s: must be safe, full or none", a.S.GitConfig)
 	}
 	dir := filepath.Join(a.S.DataDir, "run")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
+	// git knows best what applies (system and global config, includes,
+	// ~/.config/git/config); without git, read ~/.gitconfig ourselves
+	var conf string
+	if out, err := git(dir, "config", "--list", "--show-scope", "-z"); err == nil {
+		conf = SafeGitConfig(parseGitConfigList(out))
+	} else if data, err := os.ReadFile(src); err == nil && home != "" {
+		conf = SafeGitConfig(parseGitConfigFile(string(data)))
+	}
+	if conf == "" {
+		return "", nil
+	}
 	p := filepath.Join(dir, "gitconfig")
-	if err := os.WriteFile(p, []byte(id), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(conf), 0o644); err != nil {
 		return "", err
 	}
 	return p, nil
 }
 
-// GitIdentity extracts user.name and user.email from a git config file and
-// returns them as a config file of their own ("" if there are none).
-// Includes are not followed.
-func GitIdentity(config string) string {
-	vals := map[string]string{}
-	inUser := false
+// safeGitKeys are the git settings the sandbox gets from the host: the
+// identity for commits and what makes git behave there as on the host –
+// above all line endings (with core.autocrlf on the host and not in the
+// sandbox, every file looks modified). Nothing that can hold a secret, a
+// host name or a command.
+var safeGitKeys = []string{
+	"user.name", "user.email",
+	"core.autocrlf", "core.eol", "core.safecrlf", "core.filemode", "core.ignorecase", "core.quotepath",
+	"core.precomposeunicode", "core.symlinks", "core.longpaths",
+	"init.defaultbranch",
+	"pull.rebase", "pull.ff", "push.default", "push.autosetupremote", "fetch.prune",
+	"merge.conflictstyle", "merge.ff", "rebase.autostash", "rebase.autosquash",
+	"diff.algorithm", "diff.renames", "diff.colormoved", "color.ui",
+}
+
+var gitWord = regexp.MustCompile(`^[A-Za-z0-9_.+-]+$`)
+
+// gitKV is one setting: "section.key" (lower case) and its value.
+type gitKV struct{ key, value string }
+
+// parseGitConfigList reads `git config --list --show-scope -z`
+// ("<scope>\0<key>\n<value>\0" ...) and keeps the system and global
+// settings: a repository config (should git have found one) does not count.
+func parseGitConfigList(out string) []gitKV {
+	var kvs []gitKV
+	f := strings.Split(out, "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		if scope := strings.TrimSpace(f[i]); scope != "system" && scope != "global" {
+			continue
+		}
+		k, v, _ := strings.Cut(f[i+1], "\n")
+		kvs = append(kvs, gitKV{strings.ToLower(k), v})
+	}
+	return kvs
+}
+
+// parseGitConfigFile reads the plain sections of a git config file
+// ([user], [core]; not [url "..."]). Includes are not followed.
+func parseGitConfigFile(config string) []gitKV {
+	var kvs []gitKV
+	section := ""
 	for _, line := range strings.Split(config, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
-			inUser = strings.EqualFold(strings.TrimSpace(strings.Trim(line, "[]")), "user")
+			section = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "["), "]")))
+			if !gitWord.MatchString(section) {
+				section = "" // subsection or garbage
+			}
 			continue
 		}
-		if !inUser || line == "" || line[0] == '#' || line[0] == ';' {
+		if section == "" || line == "" || line[0] == '#' || line[0] == ';' {
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
-		k = strings.ToLower(strings.TrimSpace(k))
-		if !ok || (k != "name" && k != "email") {
+		if !ok {
 			continue
 		}
 		v = strings.TrimSpace(v)
@@ -344,22 +392,49 @@ func GitIdentity(config string) string {
 		} else if i := strings.IndexAny(v, "#;"); i >= 0 {
 			v = strings.TrimSpace(v[:i])
 		}
-		// one plain line: nothing that could start another section or key
-		if v == "" || strings.ContainsAny(v, "\"\\\r\n[]") {
+		kvs = append(kvs, gitKV{section + "." + strings.ToLower(strings.TrimSpace(k)), v})
+	}
+	return kvs
+}
+
+// SafeGitConfig writes the settings in safeGitKeys as a git config file (""
+// if there are none). Later settings win, as in git. Name and e-mail may be
+// any one-line text, everything else must be a plain word (true, input,
+// main, zdiff3, ...).
+func SafeGitConfig(kvs []gitKV) string {
+	vals := map[string]string{}
+	for _, kv := range kvs {
+		if !slices.Contains(safeGitKeys, kv.key) {
 			continue
 		}
-		vals[k] = v
+		if strings.HasPrefix(kv.key, "user.") {
+			if kv.value == "" || strings.ContainsAny(kv.value, "\"\\\r\n[]") || strings.IndexFunc(kv.value, unicode.IsControl) >= 0 {
+				continue
+			}
+		} else if !gitWord.MatchString(kv.value) {
+			continue
+		}
+		vals[kv.key] = kv.value
 	}
 	if len(vals) == 0 {
 		return ""
 	}
-	out := "# written by oc: the identity from ~/.gitconfig on the host (OC_GITCONFIG=full mounts the whole file)\n[user]\n"
-	for _, k := range []string{"name", "email"} {
-		if v, ok := vals[k]; ok {
-			out += "\t" + k + " = \"" + v + "\"\n"
+	var b strings.Builder
+	b.WriteString("# written by oc: the harmless part of the git config on the host (OC_GITCONFIG=full mounts ~/.gitconfig whole)\n")
+	section := ""
+	for _, key := range safeGitKeys { // grouped by section
+		v, ok := vals[key]
+		if !ok {
+			continue
 		}
+		sec, name, _ := strings.Cut(key, ".")
+		if sec != section {
+			section = sec
+			b.WriteString("[" + sec + "]\n")
+		}
+		b.WriteString("\t" + name + " = \"" + v + "\"\n")
 	}
-	return out
+	return b.String()
 }
 
 // checkOwnDirs refuses a working directory that is oc's config or data
