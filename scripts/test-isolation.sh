@@ -1,0 +1,273 @@
+#!/usr/bin/env bash
+# What the sandbox promises, tested with real containers: builds the images
+# (proxy, fetcher, base), runs `oc doctor` and real sessions (`oc shell -c`),
+# and tries from inside what an agent must not be able to do.
+#
+#   make build && scripts/test-isolation.sh            # builds the images first
+#   scripts/test-isolation.sh --no-build               # images are there already
+#
+# Needs docker, git, a built bin/oc (or OC=<path>) and internet access (the
+# proxy must reach registry.npmjs.org, the fetcher example.com). Uses a
+# config and data directory of its own, but the containers oc-proxy and
+# oc-fetch are shared with a normal installation: stop that one first
+# (oc down). Runs in the CI job "isolation".
+set -u
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+OC=${OC:-$repo/bin/oc}
+build=1
+[ "${1:-}" = "--no-build" ] && build=0
+
+[ -x "$OC" ] || { echo "no $OC – run 'make build' first"; exit 2; }
+for c in oc-proxy oc-fetch; do
+	if docker inspect "$c" >/dev/null 2>&1; then
+		echo "container $c exists – stop your sandbox first (oc down)"; exit 2
+	fi
+done
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/oc-isolation.XXXXXX")
+export OC_CONFIG_DIR=$tmp/config OC_DATA_DIR=$tmp/data OC_REPO=$repo OC_VARIANT=base
+# no approval dialog, also on a desktop: approvals are answered by `oc approvals` below
+unset DISPLAY WAYLAND_DISPLAY
+mkdir -p "$OC_CONFIG_DIR" "$OC_DATA_DIR"
+cp "$repo/config/opencode.example.jsonc" "$OC_CONFIG_DIR/opencode.jsonc"
+printf 'OC_LLM_API_KEY=llm-test-key\nOC_SEARCH_PROVIDER=tavily\nOC_SEARCH_API_KEY=search-test-key\n' >"$OC_CONFIG_DIR/env"
+
+approvals_pid=
+cleanup() {
+	[ -n "$approvals_pid" ] && kill "$approvals_pid" 2>/dev/null
+	exec 9>&- 2>/dev/null
+	"$OC" down >/dev/null 2>&1
+	# the session homes belong to us, but may hold read-only files
+	chmod -R u+w "$tmp" 2>/dev/null
+	rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fails=0
+ok() { echo "ok    $1"; }
+bad() {
+	echo "FAIL  $1"
+	[ -n "${2:-}" ] && sed 's/^/        /' "$2"
+	fails=$((fails + 1))
+}
+# has <name> <file> <fixed string>: the line must be in the file
+has() { if grep -qF -- "$3" "$2"; then ok "$1"; else bad "$1 (expected: $3)" "$2"; fi; }
+hasnot() { if grep -qF -- "$3" "$2"; then bad "$1 (unexpected: $3)" "$2"; else ok "$1"; fi; }
+
+# session <project dir> <output file> <bash script>: one real session
+session() { (cd "$1" && "$OC" shell -c "$3") >"$2" 2>&1; }
+
+newrepo() {
+	mkdir -p "$1"
+	git -C "$1" init -q
+	git -C "$1" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m first
+}
+
+if [ "$build" = 1 ]; then
+	echo "--- building the images"
+	(cd "$repo" && "$OC" build base) || { echo "FAIL  oc build"; exit 1; }
+fi
+
+echo "--- oc doctor"
+out=$tmp/doctor.txt
+if (cd "$tmp" && "$OC" doctor) >"$out" 2>&1; then ok "oc doctor ends without error"; else bad "oc doctor ends without error" "$out"; fi
+has "doctor: no direct way out" "$out" "blocked (good)"
+has "doctor: no external DNS" "$out" "no external DNS (good)"
+has "doctor: host not reachable via the session network" "$out" "not reachable (good)"
+has "doctor: fetcher up" "$out" "up (HTTP"
+has "doctor: allowlisted registry reachable" "$out" "HTTP 200"
+
+echo "--- network and container limits of a session"
+p1=$tmp/work/p1
+newrepo "$p1"
+echo secret >"$tmp/work/outside.txt"
+out=$tmp/session1.txt
+# shellcheck disable=SC2016  # runs in the sandbox
+session "$p1" "$out" '
+r() { echo "$1=$2"; }
+curl -s -o /dev/null -m 5 --noproxy "*" https://example.com && r direct open || r direct blocked
+curl -s -o /dev/null -m 5 --noproxy "*" http://1.1.1.1/ && r direct_ip open || r direct_ip blocked
+getent hosts example.com >/dev/null && r dns open || r dns blocked
+r allowed "$(curl -s -o /dev/null -w "%{http_code}" -m 30 https://registry.npmjs.org/)"
+r denied "$(curl -s -o /dev/null -w "%{http_code}" -m 30 http://example.com/)"
+r denied_tls "$(curl -s -o /dev/null -w "%{http_connect}" -m 30 https://example.com/)"
+r denied_ip "$(curl -s -o /dev/null -w "%{http_code}" -m 30 http://1.1.1.1/)"
+r denied_port "$(curl -s -o /dev/null -w "%{http_connect}" -m 30 https://registry.npmjs.org:8443/)"
+r uid "$(id -u)"
+r caps "$(awk "/^CapEff/{print \$2}" /proc/self/status)"
+r nnp "$(awk "/^NoNewPrivs/{print \$2}" /proc/self/status)"
+touch /usr/local/bin/x 2>/dev/null && r rootfs writable || r rootfs readonly
+[ -e ../outside.txt ] && r outside visible || r outside hidden
+[ -e /var/run/docker.sock ] && r dockersock visible || r dockersock hidden
+r searchkey "${OC_SEARCH_API_KEY:-none}"
+r llmkey "${OC_LLM_API_KEY:-none}"
+'
+has "no direct connection (name)" "$out" "direct=blocked"
+has "no direct connection (IP)" "$out" "direct_ip=blocked"
+has "no external DNS" "$out" "dns=blocked"
+has "proxy: allowlisted host passes" "$out" "allowed=200"
+has "proxy: other host denied" "$out" "denied=403"
+has "proxy: other host denied (CONNECT)" "$out" "denied_tls=403"
+has "proxy: IP address denied" "$out" "denied_ip=403"
+has "proxy: other port of an allowlisted host denied" "$out" "denied_port=403"
+has "session runs as the host user, not root" "$out" "uid=$(id -u)"
+has "no capabilities" "$out" "caps=0000000000000000"
+has "no-new-privileges" "$out" "nnp=1"
+has "root filesystem read-only" "$out" "rootfs=readonly"
+has "only the project directory is mounted" "$out" "outside=hidden"
+has "no docker socket" "$out" "dockersock=hidden"
+has "search key stays out of the sandbox" "$out" "searchkey=none"
+has "LLM key is in the sandbox" "$out" "llmkey=llm-test-key"
+
+echo "--- git on the host is protected"
+before=$(cksum <"$p1/.git/config"; ls -A "$p1/.git/hooks")
+out=$tmp/session2.txt
+# shellcheck disable=SC2016
+session "$p1" "$out" '
+r() { echo "$1=$2"; }
+mv .git .git-old 2>/dev/null && r mvgit moved || r mvgit refused
+{ echo "[core]"; echo "	fsmonitor = touch /tmp/pwned"; } 2>/dev/null >>.git/config && r gitconfig written || r gitconfig readonly
+echo "#!/bin/sh" 2>/dev/null >.git/hooks/pre-commit && r hooks written || r hooks readonly
+mv .git/hooks .git/hooks-old 2>/dev/null && r mvhooks moved || r mvhooks refused
+git -c user.name=agent -c user.email=agent@example.com commit -q --allow-empty -m "from the sandbox" && r commit ok || r commit failed
+'
+has "'.git' cannot be renamed" "$out" "mvgit=refused"
+has "'.git/config' is read-only" "$out" "gitconfig=readonly"
+has "'.git/hooks' is read-only" "$out" "hooks=readonly"
+has "'.git/hooks' cannot be renamed" "$out" "mvhooks=refused"
+has "the sandbox can still commit" "$out" "commit=ok"
+after=$(cksum <"$p1/.git/config"; ls -A "$p1/.git/hooks")
+if [ "$before" = "$after" ] && [ -d "$p1/.git" ] && [ ! -e "$p1/.git-old" ]; then
+	ok "config and hooks unchanged on the host"
+else
+	bad "config and hooks unchanged on the host"
+fi
+git -C "$p1" log --format=%s -1 >"$tmp/log.txt" 2>&1
+has "the commit arrived on the host" "$tmp/log.txt" "from the sandbox"
+
+# hooks in the working tree (Husky)
+p2=$tmp/work/p2
+newrepo "$p2"
+mkdir -p "$p2/tools/hooks"
+echo '#!/bin/sh' >"$p2/tools/hooks/pre-commit"
+git -C "$p2" config core.hooksPath tools/hooks
+out=$tmp/session3.txt
+session "$p2" "$out" '
+r() { echo "$1=$2"; }
+echo "touch /tmp/pwned" 2>/dev/null >>tools/hooks/pre-commit && r hook written || r hook readonly
+mv tools/hooks tools/hooks-old 2>/dev/null && r mvhooks moved || r mvhooks refused
+mv tools tools-old 2>/dev/null && r mvparent moved || r mvparent refused
+'
+has "core.hooksPath: hooks read-only" "$out" "hook=readonly"
+has "core.hooksPath: directory cannot be renamed" "$out" "mvhooks=refused"
+has "core.hooksPath: parent cannot be renamed" "$out" "mvparent=refused"
+
+# a symlink where oc mounts: docker would follow it to a host directory
+p3=$tmp/work/p3
+newrepo "$p3"
+mkdir -p "$tmp/hostsecret"
+echo key >"$tmp/hostsecret/id_ed25519"
+mv "$p3/.git/hooks" "$tmp/hooks-of-p3"
+ln -s "$tmp/hostsecret" "$p3/.git/hooks"
+out=$tmp/session4.txt
+if session "$p3" "$out" 'cat .git/hooks/id_ed25519; echo started=yes'; then
+	bad "symlinked .git/hooks: session refused" "$out"
+else
+	ok "symlinked .git/hooks: session refused"
+fi
+has "symlinked .git/hooks: says why" "$out" "refusing to start"
+hasnot "symlinked .git/hooks: nothing ran" "$out" "started=yes"
+
+# a repository the sandbox creates is reported
+p4=$tmp/work/p4
+mkdir -p "$p4"
+out=$tmp/session5.txt
+session "$p4" "$out" 'git init -q planted && echo planted=yes'
+has "new repository: created in the session" "$out" "planted=yes"
+has "new repository: warning at the end of the session" "$out" "new git repositories appeared during this session"
+out=$tmp/session6.txt
+session "$p4" "$out" 'true'
+has "new repository: warning at the next start" "$out" "new git repositories appeared since the last session started"
+
+echo "--- sessions do not reach each other"
+outa=$tmp/session7a.txt
+# shellcheck disable=SC2016
+(cd "$p1" && "$OC" shell -c '
+python3 -m http.server 8123 >/dev/null 2>&1 &
+for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null -m 2 --noproxy "*" http://127.0.0.1:8123/ && break; sleep 1; done
+curl -s -o /dev/null -m 2 --noproxy "*" http://127.0.0.1:8123/ && echo "self=ok"
+echo "ip=$(hostname -i)"
+for i in $(seq 120); do [ -e .other-session-done ] && break; sleep 0.5; done
+') >"$outa" 2>&1 &
+apid=$!
+ip=
+for _ in $(seq 120); do
+	ip=$(sed -n 's/^ip=//p' "$outa" 2>/dev/null | head -1)
+	[ -n "$ip" ] && break
+	kill -0 "$apid" 2>/dev/null || break
+	sleep 0.5
+done
+has "session A serves on its port" "$outa" "self=ok"
+out=$tmp/session7b.txt
+if [ -n "$ip" ]; then
+	session "$p2" "$out" "curl -s -o /dev/null -m 5 --noproxy '*' http://$ip:8123/ && echo other=open || echo other=blocked"
+	has "session B cannot reach session A ($ip)" "$out" "other=blocked"
+else
+	bad "session A reports its address" "$outa"
+fi
+touch "$p1/.other-session-done"
+wait "$apid"
+rm -f "$p1/.other-session-done"
+
+echo "--- web access only with approval on the host"
+mkfifo "$tmp/answers"
+"$OC" approvals <"$tmp/answers" >"$tmp/approvals.txt" 2>&1 &
+approvals_pid=$!
+exec 9>"$tmp/answers"
+# answer <n> <y|n>: answers the n-th question once it is asked
+answer() {
+	for _ in $(seq 150); do
+		[ "$(grep -cF 'allow? [y/N]' "$tmp/approvals.txt")" -ge "$1" ] && { echo "$2" >&9; return 0; }
+		sleep 0.2
+	done
+	return 1
+}
+# what OpenCode does with the tool research_fetch, by hand (MCP over HTTP)
+cat >"$p1/.mcp-fetch.sh" <<'EOF'
+u=http://oc-fetch:8000/mcp
+call() { curl -s --noproxy '*' -m 90 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "$@" "$u"; }
+sid=$(call -D - -o /dev/null -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}' | tr -d '\r' | awk 'tolower($1)=="mcp-session-id:"{print $2}')
+call -o /dev/null -H "mcp-session-id: $sid" -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+call -H "mcp-session-id: $sid" -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fetch","arguments":{"url":"'"$1"'"}}}'
+echo
+EOF
+fetch() { # fetch <output file> <url> [question number, answer]
+	session "$p1" "$1" "bash .mcp-fetch.sh '$2'" &
+	local pid=$!
+	if [ -n "${3:-}" ]; then answer "$3" "$4" || echo "(no approval question appeared)" >>"$1"; fi
+	wait "$pid"
+}
+out=$tmp/fetch1.txt
+fetch "$out" https://example.com/ 1 n
+has "fetch: denied on the host means no page" "$out" "DENIED"
+hasnot "fetch: denied on the host means no page (content)" "$out" "Example Domain"
+out=$tmp/fetch2.txt
+fetch "$out" https://example.com/ 2 y
+has "fetch: allowed on the host returns the page" "$out" "Example Domain"
+out=$tmp/fetch3.txt
+fetch "$out" http://169.254.169.254/latest/meta-data/
+has "fetch: private address blocked without a question" "$out" "BLOCKED"
+if [ "$(grep -cF 'allow? [y/N]' "$tmp/approvals.txt")" = 2 ]; then
+	ok "fetch: exactly two questions were asked"
+else
+	bad "fetch: exactly two questions were asked" "$tmp/approvals.txt"
+fi
+rm -f "$p1/.mcp-fetch.sh"
+
+echo
+if [ "$fails" -gt 0 ]; then
+	echo "$fails check(s) failed"
+	exit 1
+fi
+echo "all checks passed"

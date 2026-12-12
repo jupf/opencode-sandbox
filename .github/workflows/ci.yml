@@ -1,4 +1,5 @@
-# CI for this repository: tests, linters and a secret scan.
+# CI for this repository: tests, linters, the images with a test of the
+# isolation, and a secret scan.
 # (ci/*.example.* are templates for your own deployment, not used here.)
 name: ci
 
@@ -32,6 +33,35 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends squid dnsmasq-base
           sudo scripts/test-proxy.sh
+
+  isolation:
+    # what the sandbox promises, with real containers: builds proxy, fetcher
+    # and the base image, runs oc doctor and sessions, and tries from inside
+    # what an agent must not be able to do (network, git on the host, other
+    # sessions, web access without approval)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - run: docker version
+      - name: isolation of real sessions
+        run: scripts/test-isolation.sh
+
+  images:
+    # the other variants only have to build (their Dockerfile stages run the
+    # tools once); base is built and used by the isolation job
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [node, java, dotnet, full, browser]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build the image
+        run: docker build --target ${{ matrix.variant }} -t opencode-sandbox:${{ matrix.variant }} image/
 
   test-windows:
     # the native Windows build (Docker Desktop): unit tests incl. the
