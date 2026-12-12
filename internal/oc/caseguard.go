@@ -266,7 +266,7 @@ func (a *App) guardCase(wd string, protected []string) (mounts, watch []string) 
 		} else if a.S.CaseSensitive {
 			reason = "this file system has no case-sensitive folders"
 		}
-		a.info("warning: this drive ignores letter case: the sandbox reaches %s also as\n"+
+		a.warn("this drive ignores letter case: the sandbox reaches %s also as\n"+
 			"  %s, past the read-only mounts. The protection of git and the project image is not\n"+
 			"  reliable here (%s).\n"+
 			"  Once per project: 'oc casedir <new folder>' creates an empty case-sensitive folder; clone or\n"+
