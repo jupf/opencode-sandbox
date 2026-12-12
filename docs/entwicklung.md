@@ -245,5 +245,4 @@ ci/gitlab-ci.example.yml     Tests, Images → Registry, oc + Installer → Date
 ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
 tools/Dockerfile             gepinnte Tool-Images (golang, gitleaks), nur für Dependabot, wird nicht gebaut
 .github/dependabot.yml       Updates der gepinnten Images, Actions und Pakete
-LICENSE                      MIT
 ```
