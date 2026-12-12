@@ -110,6 +110,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
   - `OC_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Umgebungsvariablen (`-e FOO=bar`). Werte mit Leerzeichen in Anführungszeichen: `OC_DOCKER_ARGS='-e "FOO=a b"'`
   - `OC_GITCONFIG`: Was die Sandbox von der Git-Konfiguration des Hosts bekommt. `safe` (Standard) Name, E-Mail, Zeilenenden (`core.autocrlf`) und weitere harmlose Einstellungen, `full` die ganze System- und Benutzerkonfiguration, `none` nichts. Warum, steht unter [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte)
   - `OC_GIT_SCAN=0`: nur das eigene `.git` des Projekts schützen und nicht nach weiteren und neuen Repos im Ordner suchen (z.B. bei sehr großen Ordnern auf langsamen Laufwerken)
+  - `OC_CASE_SENSITIVE=0`: auf Windows-Laufwerken keine Ordner case-sensitiv stellen. `oc` warnt dann nur, dass `.GIT/config` am Git-Schutz vorbeiführt, siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte)
   - `OC_DIALOG_POSITION=0`: Dialog nicht an der letzten Position öffnen (Linux: nicht über X11)
   - `OC_REGISTRY`: Registry überschreiben bzw. leer für lokal gebaute Images, siehe [Entwicklung](entwicklung.md)
 - `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Konzept](konzept.md#managed-config-und-policies).

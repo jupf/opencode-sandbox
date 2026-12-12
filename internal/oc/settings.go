@@ -38,6 +38,10 @@ type Settings struct {
 	// OC_GIT_SCAN (default 1): protect and watch all git repositories below
 	// the project directory, not only its own .git (see gitscan.go)
 	GitScan bool
+	// OC_CASE_SENSITIVE (default 1): on a drive that ignores letter case
+	// (NTFS), make the folders with protected names case-sensitive, so that
+	// .GIT/config is not a way past the mounts (see caseguard.go)
+	CaseSensitive bool
 	// OC_GITCONFIG: what the sandbox gets of the host's git config (system and global):
 	// "safe" (default: identity, line endings and other harmless settings,
 	// see safeGitKeys), "full" (all of it) or "none"
@@ -59,6 +63,7 @@ var settingKeys = map[string]func(*Settings, string){
 	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
 	"OC_DIALOG_POSITION": func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
 	"OC_GIT_SCAN":        func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
+	"OC_CASE_SENSITIVE":  func(s *Settings, v string) { s.CaseSensitive = v != "0" && v != "false" },
 	"OC_GITCONFIG":       func(s *Settings, v string) { s.GitConfig = strings.ToLower(strings.TrimSpace(v)) },
 }
 
@@ -72,6 +77,7 @@ func defaultSettings() *Settings {
 		Fetch:          true,
 		DialogPosition: true,
 		GitScan:        true,
+		CaseSensitive:  true,
 		GitConfig:      "safe",
 	}
 }

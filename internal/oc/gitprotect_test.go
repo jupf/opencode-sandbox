@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -177,47 +176,6 @@ func TestWarnUnfinishedRebase(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("warning lacks %q: %s", want, out)
 		}
-	}
-}
-
-// On a file system that ignores letter case, .GIT reaches .git past the
-// mounts. Simulated with an lstat that folds case; on the Windows runner
-// (NTFS) the real file system answers.
-func TestProtectedAliases(t *testing.T) {
-	dir := t.TempDir()
-	os.Mkdir(filepath.Join(dir, ".git"), 0o755)
-	os.Mkdir(filepath.Join(dir, ProjectDir), 0o755)
-	got := ProtectedAliases(dir)
-	if runtime.GOOS == "windows" {
-		if !slices.Contains(got, ".GIT") || !slices.Contains(got, ".SANDBOX") {
-			t.Errorf("NTFS: want .GIT and .SANDBOX, got %q", got)
-		}
-	} else if runtime.GOOS == "linux" && len(got) != 0 {
-		t.Errorf("case-sensitive: want none, got %q", got)
-	}
-
-	defer func(f func(string) (os.FileInfo, error)) { lstat = f }(lstat)
-	lstat = func(p string) (os.FileInfo, error) {
-		base := filepath.Base(p)
-		switch base {
-		case "GIT~1":
-			base = ".git"
-		case "SANDBO~1":
-			base = ProjectDir
-		default:
-			base = strings.ToLower(base)
-		}
-		return os.Lstat(filepath.Join(filepath.Dir(p), base))
-	}
-	got = ProtectedAliases(dir)
-	for _, want := range []string{".GIT", "GIT~1", ".SANDBOX", "SANDBO~1"} {
-		if !slices.Contains(got, want) {
-			t.Errorf("folding lstat: missing %q in %q", want, got)
-		}
-	}
-	// nothing to protect, nothing to report
-	if got := ProtectedAliases(t.TempDir()); len(got) != 0 {
-		t.Errorf("empty dir: %q", got)
 	}
 }
 

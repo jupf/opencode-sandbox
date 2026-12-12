@@ -198,13 +198,8 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	if aliases := ProtectedAliases(cwd); len(aliases) > 0 {
-		// not verified on a real Windows drive yet (konzept.md, Windows)
-		a.info("warning: this file system ignores letter case (or has short names): the sandbox may reach .git and %s\n"+
-			"  as %s, past the read-only mounts. The protection of git and the project image is then not\n"+
-			"  reliable – prefer a project directory inside WSL (or another case-sensitive file system).",
-			ProjectDir, strings.Join(aliases, ", "))
-	}
+	// other spellings of the protected names (.GIT, GIT~1), see caseguard.go
+	aliasMounts, caseDirs := a.guardCase(cwd, mountSources(append(append([]string{}, gitMounts...), projectMounts...)))
 	var scan *gitScan
 	if a.S.GitScan {
 		// key of the mounted directory: sessions in subdirectories of one
@@ -243,7 +238,7 @@ func (a *App) Run(shell bool, args []string) error {
 		Term:       envDefault("TERM", "xterm-256color"),
 		ColorTerm:  envDefault("COLORTERM", "truecolor"),
 		TTY:        isTerminal(os.Stdin) && isTerminal(os.Stdout),
-		Protect:    append(gitMounts, projectMounts...),
+		Protect:    append(append(gitMounts, projectMounts...), aliasMounts...),
 		Extra:      a.S.DockerArgs,
 		Command:    ContainerCommand(shell, args),
 	}
@@ -287,7 +282,8 @@ func (a *App) Run(shell bool, args []string) error {
 	code, err := runDocker(dockerPath, runArgs)
 	warnedNew := scan.end(a)
 	warnedRebase := a.warnUnfinishedGit(sessionGitDirs(cwd, a.S.GitScan))
-	if (warnedNew || warnedRebase) && ownConsoleWindow() {
+	warnedCase := a.warnCaseLost(caseDirs)
+	if (warnedNew || warnedRebase || warnedCase) && ownConsoleWindow() {
 		// started from Explorer: the window closes when oc exits
 		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
