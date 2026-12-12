@@ -9,7 +9,7 @@ Grundlagen zur Sandbox stehen im Skill `sandbox`.
 
 ## Erst prüfen, ob es ein Image braucht
 
-1. **Andere Variante:** `base`, `node`, `java`, `dotnet`, `full`. Reicht eine davon, genügt `variant=<name>` in `config`.
+1. **Andere Variante:** `base`, `node`, `java`, `dotnet`, `full`, `browser` (Node.js mit Chromium und Playwright MCP). Reicht eine davon, genügt `variant=<name>` in `config`.
 2. **Nur ein Host fehlt:** Dann genügt ein Eintrag in `allowlist.txt` oder `oc allow <host>` durch den Nutzer.
 3. **Projektabhängigkeiten** (npm, pip/uv, Maven, NuGet) installiert das Projekt selbst im Projektordner oder im Home. Dafür braucht es kein Image.
 4. Ein **Image** braucht es für Systempakete (`apt`), Werkzeuge außerhalb der Paketmanager oder eine andere Version einer Sprache bzw. eines SDK.
@@ -46,6 +46,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 - Fasse `apt-get update` und `install` in einem `RUN` zusammen und räum `/var/lib/apt/lists` auf.
 - Setze `ENV` für Werkzeuge, die nicht in `/usr/local/bin` liegen (z.B. `ENV PATH=/opt/tool/bin:$PATH`).
 - Ein Dockerfile nur mit `ARG`, `FROM` und Kommentaren ignoriert `oc` und nimmt das Image der Variante.
+
+**Playwright-Version** (nur Variante `browser`): Die eigenen End-to-End-Tests des Projekts brauchen den Chromium-Build ihrer Playwright-Version. Die Vorlage von `oc project init browser` hat dafür einen auskommentierten Block. Aktiv sieht er so aus:
+
+```dockerfile
+# check=skip=InvalidDefaultArgInFrom
+ARG OC_BASE
+ARG PLAYWRIGHT_VERSION=1.55.0
+FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble AS playwright
+RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-*
+
+FROM ${OC_BASE}
+COPY --from=playwright /ms-playwright/ /ms-playwright/
+```
+
+- Die Version ist genau die von `@playwright/test` (bzw. `playwright`) im Lockfile des Projekts (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), nicht der Bereich aus `package.json`.
+- Der Chromium des Images bleibt daneben erhalten, die Browser-Tools funktionieren weiter.
+- Ändert das Projekt seine Playwright-Version, schreibst du einen neuen Entwurf mit der neuen Version.
 
 **`config`** (nicht im Build-Kontext):
 

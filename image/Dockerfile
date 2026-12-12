@@ -7,7 +7,9 @@
 #   node    base + Node.js LTS (TypeScript/HTML/JS projects)
 #   java    base + Temurin JDK + Maven (Java/Kotlin, Gradle via wrapper)
 #   dotnet  base + .NET SDK (C#)
-#   full    everything above
+#   full    base, node, java, dotnet together
+#   browser node + Chromium + Playwright MCP (the agent tests web apps,
+#           also dev servers on localhost in the sandbox; records videos)
 #
 # Example:
 #   docker build --target full -t opencode-sandbox:full image/
@@ -20,6 +22,10 @@
 FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS node-src
 FROM eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS java-src
 FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS dotnet-src
+# Chromium + ffmpeg (video) of the official Playwright image. Its version
+# should be the playwright-core version in image/browser/package-lock.json
+# (see the browser stage).
+FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS playwright-src
 FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv-src
 
 # --- download + verify the OpenCode binary ----------------------------------
@@ -194,4 +200,31 @@ COPY --from=dotnet-src /usr/share/dotnet /usr/share/dotnet
 COPY java/import-ca.sh /usr/local/bin/import-ca
 COPY java/maven-settings.xml /usr/share/maven/conf/settings.xml
 RUN import-ca && node --version && java -version && dotnet --version \
+    && chown -R dev:dev /home/dev
+
+# --- browser -----------------------------------------------------------------
+# Only Chromium and ffmpeg of the Playwright image (no Firefox/WebKit).
+FROM playwright-src AS playwright-browsers
+RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-*
+
+# Chromium runs in the sandbox itself, so it reaches dev servers on localhost
+# and, like curl, everything else only through the proxy allowlist.
+FROM node AS browser
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+COPY --from=playwright-browsers /ms-playwright /ms-playwright
+COPY browser/package.json browser/package-lock.json /opt/playwright-mcp/
+COPY browser/link-browsers.sh /tmp/link-browsers.sh
+RUN cd /opt/playwright-mcp \
+    && npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+    && ln -s /opt/playwright-mcp/node_modules/.bin/playwright-mcp /usr/local/bin/playwright-mcp \
+    && apt-get update \
+    && node node_modules/playwright-core/cli.js install-deps chromium \
+    && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/* \
+    && sh /tmp/link-browsers.sh /opt/playwright-mcp/node_modules/playwright-core/browsers.json /ms-playwright \
+    && rm /tmp/link-browsers.sh \
+    && sed -i 's#"disabled": true, // >>> browser#"disabled": false,#' /etc/opencode/opencode.jsonc \
+    && grep -q '"disabled": false,' /etc/opencode/opencode.jsonc \
+    && playwright-mcp --version \
     && chown -R dev:dev /home/dev

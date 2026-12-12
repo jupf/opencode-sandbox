@@ -82,7 +82,7 @@ sandbox:
   stage: build
   parallel:
     matrix:
-      - VARIANT: [base, node, java, dotnet, full]
+      - VARIANT: [base, node, java, dotnet, full, browser]
   script:
     - >
       docker build --target "$VARIANT"

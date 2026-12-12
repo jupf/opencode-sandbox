@@ -41,7 +41,7 @@ Ein Dev-Server in der Sandbox ist vom Host aus nicht erreichbar (siehe [Bekannte
 
 - **Idee:** ein eigenes Tool `research_render`, das eine URL in einem headless Chromium (Playwright) lädt, das Rendern abwartet und den Text der fertigen Seite zurückgibt. Optional kommt ein Screenshot dazu, der hilft aber nur mit Modellen, die Bilder verstehen.
 - **Nicht ins Sandbox-Image:** Die Sandbox erreicht nur die Proxy-Allowlist. Ein Browser dort sähe also nur diese Seiten, und freier Netzzugang für die Sandbox würde auch `curl` öffnen.
-- **Keine fertigen Browser-Tools** (Playwright MCP, Puppeteer MCP, Browserless): Sie können klicken, tippen und Formulare abschicken. Ein abgeschicktes Formular ist ein POST, damit könnte der Agent Daten wegschicken.
+- **Keine fertigen Browser-Tools** (Playwright MCP, Puppeteer MCP, Browserless) für diesen Weg: Sie können klicken, tippen und Formulare abschicken. Ein abgeschicktes Formular ist ein POST, damit könnte der Agent Daten wegschicken. Die Variante `browser` hat Playwright MCP nur, weil ihr Chromium im Sandbox-Netz bleibt und nicht mehr erreicht als `curl`.
 - **Aufbau:** Das Tool sitzt im Fetcher, fragt wie `research_fetch` vor dem Laden auf dem Host und ruft dann einen eigenen Renderer-Container auf. Dessen gesamter Verkehr geht über einen kleinen Filter-Proxy mit derselben IP-Prüfung wie der Fetcher.
 - **Sicherheit:**
   - Freigabe vor dem Laden. Navigiert die Seite selbst auf einen anderen Host, wird erneut gefragt oder abgebrochen.

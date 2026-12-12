@@ -102,7 +102,7 @@ pipeline {
           steps {
             script {
               // sequential on purpose: the variants share most layers
-              for (v in ['base', 'node', 'java', 'dotnet', 'full']) {
+              for (v in ['base', 'node', 'java', 'dotnet', 'full', 'browser']) {
                 withEnv(["VARIANT=${v}"]) {
                   sh '''
                     set -eu
@@ -152,7 +152,7 @@ pipeline {
             echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
             docker push "$IMAGE_PREFIX/opencode-sandbox-proxy:latest"
             docker push "$IMAGE_PREFIX/opencode-sandbox-fetch:latest"
-            for v in base node java dotnet full; do
+            for v in base node java dotnet full browser; do
               docker push "$IMAGE_PREFIX/opencode-sandbox:$v"
               docker push "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$v"
             done

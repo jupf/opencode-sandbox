@@ -59,7 +59,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        variant: [base, node, java, dotnet, full]
+        variant: [base, node, java, dotnet, full, browser]
     steps:
       - uses: actions/checkout@v4
       - name: team-specific files

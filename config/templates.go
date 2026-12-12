@@ -19,6 +19,13 @@ var Settings []byte
 //go:embed project.Dockerfile
 var ProjectDockerfile []byte
 
+// ProjectBrowserDockerfile is the .sandbox/Dockerfile of `oc project init
+// browser`: ProjectDockerfile plus a commented block for the Playwright
+// version of the project's own end-to-end tests.
+//
+//go:embed project.browser.Dockerfile
+var ProjectBrowserDockerfile []byte
+
 // ProjectConfig is the .sandbox/config that `oc project init` writes
 // (__VARIANT__ is replaced).
 //

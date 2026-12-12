@@ -145,7 +145,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 
 ### Varianten
 
-`base`, `node`, `java` (JDK 21, Maven, Gradle per Wrapper), `dotnet` (.NET 10) und `full` (alles). Jede Variante enthält außerdem Python, `psql` und `sqlcmd`.
+`base`, `node`, `java` (JDK 21, Maven, Gradle per Wrapper), `dotnet` (.NET 10), `full` (Node, Java und .NET) und `browser` (Node mit Chromium und Playwright MCP, siehe [Browser-Variante](#browser-variante)). Jede Variante enthält außerdem Python, `psql` und `sqlcmd`.
 
 **Python** ist in allen Varianten dabei: Python 3.13 aus Debian, `python`/`python3`, `pip`, `venv`, [`uv`](https://docs.astral.sh/uv/), dazu `build-essential` und `python3-dev` für native Pakete. PyPI steht auf der Allowlist.
 - Projekte nutzen am besten ein venv oder `uv` (`uv venv`, `uv pip install`, `uv run`).
@@ -159,6 +159,16 @@ So wählt `oc` die Variante:
 - **Einmalig**: `OC_VARIANT=node oc`
 
 Ports zum Host durchreichen (`-p`) geht nicht: Das Netz der Session ist intern, Docker veröffentlicht dort keine Ports. Einen Dev-Server startet man deshalb auf dem Host, siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
+
+### Browser-Variante
+
+Mit `browser` testet die KI Web-Apps selbst in einem headless Chromium, auch Dev-Server, die sie in der Sandbox auf localhost startet. Sie bekommt dafür die Tools des [Playwright MCP](https://playwright.dev/mcp/introduction) (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, Screenshots, Konsole, Netzwerk). Der Skill `sandbox-browser` erklärt ihr den Ablauf.
+
+- **Snapshots statt Bilder:** Die KI liest die Seite als Accessibility-Baum (Text). Das geht mit jedem Modell, Screenshots helfen nur Modellen mit Bildverständnis.
+- **Netz:** Chromium läuft in der Sandbox und hat dasselbe Netz wie `curl`: localhost direkt, alles andere nur über die Allowlist. Bindet die App externe Skripte, Fonts oder APIs ein, zeigt `oc blocked` die fehlenden Hosts.
+- **Videos:** Die KI kann Abläufe als WebM aufnehmen, mit Kapitelkarten und eingeblendeten Klicks, z.B. für Schulungen. Bitte sie einfach darum („nimm den Bestellablauf als Video auf“). Screenshots und Videos landen in `.playwright-mcp/` im Projekt, das gehört in die `.gitignore`.
+- **Eigene Playwright-Tests** des Projekts laufen mit dem Chromium des Images, wenn ihre Playwright-Version zu der des Images passt. Für eine andere Version legt `oc project init browser` ein Projekt-Dockerfile mit einem auskommentierten Block an: `PLAYWRIGHT_VERSION` setzen (die Version von `@playwright/test` aus dem Lockfile) und die Zeilen einkommentieren. Dann kommt der Chromium dieser Version aus dem offiziellen Playwright-Image dazu, der des Images bleibt für die Browser-Tools erhalten. Die KI kann das auch als Entwurf schreiben.
+- Nur Chromium, kein Firefox oder WebKit. Das Image ist rund 500 MB größer als `node`.
 
 ### Allowlist pro Projekt
 

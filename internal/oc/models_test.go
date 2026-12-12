@@ -289,3 +289,59 @@ func TestDockerfileConfigStep(t *testing.T) {
 		}
 	}
 }
+
+// TestDockerfileBrowserStep: the managed config has the Playwright MCP
+// server disabled, the sed of the browser stage enables it and nothing else.
+func TestDockerfileBrowserStep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh, sed")
+	}
+	df, err := os.ReadFile(filepath.Join("..", "..", "image", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sedCmd string
+	for _, l := range strings.Split(string(df), "\n") {
+		if i := strings.Index(l, "sed -i 's#\"disabled\": true, // >>> browser"); i >= 0 {
+			sedCmd = strings.TrimSpace(strings.TrimSuffix(l[i:], "\\"))
+		}
+	}
+	if sedCmd == "" {
+		t.Fatal("browser sed not found in image/Dockerfile")
+	}
+	orig, err := os.ReadFile(filepath.Join("..", "..", "image", "opencode", "managed.jsonc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := func(data []byte) any {
+		var m struct {
+			MCP struct {
+				Servers map[string]map[string]any `json:"servers"`
+			} `json:"mcp"`
+		}
+		if err := json.Unmarshal(StripJSONC(data), &m); err != nil {
+			t.Fatalf("no valid JSON: %v", err)
+		}
+		pw, ok := m.MCP.Servers["playwright"]
+		if !ok {
+			t.Fatal("no playwright server in the managed config")
+		}
+		return pw["disabled"]
+	}
+	if d := disabled(orig); d != true {
+		t.Errorf("managed config: playwright disabled = %v, want true", d)
+	}
+	cfg := filepath.Join(t.TempDir(), "opencode.jsonc")
+	os.WriteFile(cfg, orig, 0o644)
+	script := strings.ReplaceAll(sedCmd, "/etc/opencode/opencode.jsonc", cfg)
+	if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	got, _ := os.ReadFile(cfg)
+	if d := disabled(got); d != false {
+		t.Errorf("browser image: playwright disabled = %v, want false", d)
+	}
+	if diff := len(strings.Split(string(got), "\n")) - len(strings.Split(string(orig), "\n")); diff != 0 {
+		t.Errorf("sed changed the line count by %d", diff)
+	}
+}
