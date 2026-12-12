@@ -5,6 +5,12 @@
 # merged automatically. A new release is only
 # proposed once it is 3 days old (cooldown), so a compromised tag that is
 # noticed and withdrawn upstream in that time never shows up here.
+#
+# To keep the number of pull requests small, updates are grouped (one PR per
+# ecosystem and directory). Major versions of the toolchains (Node, Temurin,
+# .NET) are ignored: the image ships the LTS lines, and Dependabot would also
+# propose odd/short-term releases (Node 25, Java 24, .NET 11). Moving to the
+# next LTS is done by hand. Same for mcp 2.x (API break, needs a migration).
 version: 2
 updates:
   - package-ecosystem: docker
@@ -13,6 +19,16 @@ updates:
       interval: daily
     cooldown:
       default-days: 3
+    groups:
+      docker:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet/sdk"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -20,6 +36,9 @@ updates:
       interval: daily
     cooldown:
       default-days: 3
+    groups:
+      actions:
+        patterns: ["*"]
 
   - package-ecosystem: pip
     directory: /fetch
@@ -27,6 +46,17 @@ updates:
       interval: daily
     cooldown:
       default-days: 3
+    # requirements.txt holds ranges and the image installs the newest version
+    # inside them anyway, so only propose a change when a release falls
+    # outside a range (no PRs that just raise the lower bound).
+    versioning-strategy: increase-if-necessary
+    groups:
+      pip:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "mcp"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: gomod
     directory: /

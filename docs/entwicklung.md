@@ -139,7 +139,9 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 
 - **Kein Automerge.** Jeder Pull Request wird von Hand gemergt, auch reine Digest-Wechsel.
 - **Cooldown 3 Tage:** Ein Update erscheint erst, wenn die neue Version seit drei Tagen veröffentlicht ist. Ein kompromittierter Tag fällt in der Regel vorher auf und wird zurückgezogen. Sicherheitsupdates von Dependabot kommen ohne Wartezeit.
-- Jedes Image bzw. Paket bekommt einen eigenen Pull Request.
+- **Gruppiert:** Ein Pull Request je Ökosystem und Verzeichnis (Actions, Docker je Dockerfile, pip, npm), nicht je Paket.
+- **Keine Major-Sprünge der Toolchains:** Node, Temurin und .NET bleiben auf ihrer LTS-Linie; Dependabot würde sonst auch Zwischenversionen vorschlagen (Node 25, Java 24, .NET 11). Der Wechsel auf die nächste LTS geht von Hand (Tag und Digest in `image/Dockerfile`). Ebenso `mcp` 2.x, das eine Migration des Fetchers braucht (`FastMCP` heißt dort `MCPServer`).
+- **pip nur bei Bedarf:** `requirements.txt` enthält Bereiche, das Image installiert ohnehin die neueste Version darin. Dependabot meldet sich nur, wenn eine Version außerhalb eines Bereichs erscheint.
 - **Playwright:** Chromium kommt aus `mcr.microsoft.com/playwright` (`playwright-src` in `image/Dockerfile`), der MCP-Server aus `image/browser/package-lock.json`. Beide sollten dieselbe Playwright-Version haben (der MCP-Server hängt an einer Alpha-Version, deren Chromium-Revision meist gleich ist). Dependabot schlägt sie getrennt vor, also beide zusammen mergen. Passen die Revisionen nicht, warnt der Build (`image/browser/link-browsers.sh`) und nimmt den vorhandenen Chromium.
 - OpenCode und `sqlcmd` aktualisiert Dependabot nicht, weil zur neuen Version die SHA256-Hashes von der Release-Seite gehören. Das geht von Hand: `OPENCODE_VERSION` bzw. `SQLCMD_VERSION` und die Hashes im Dockerfile ändern. Dasselbe gilt für die `# syntax=`-Zeile in `image/Dockerfile`.
 
