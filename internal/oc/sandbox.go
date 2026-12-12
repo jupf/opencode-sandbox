@@ -537,34 +537,3 @@ func SplitEnv(content string, fetchKeys []string) (sandbox, fetch string) {
 	}
 	return sb.String(), fe.String()
 }
-
-// lstat is os.Lstat (a variable for tests: a case-insensitive file system
-// cannot be made on a Linux test runner).
-var lstat = os.Lstat
-
-// ProtectedAliases returns other names under which .git or .sandbox in dir
-// can be reached on its file system: another letter case (.GIT on NTFS, on
-// drvfs under /mnt/c, on macOS by default) or an NTFS short name (GIT~1).
-// A mount hangs on one name: through another spelling the sandbox would
-// reach the same directory past the read-only mounts. Only names that
-// exist are checked.
-func ProtectedAliases(dir string) []string {
-	var out []string
-	for _, name := range []string{".git", ProjectDir} {
-		fi, err := lstat(filepath.Join(dir, name))
-		if err != nil {
-			continue
-		}
-		upper := strings.ToUpper(name)
-		short := strings.TrimPrefix(upper, ".")
-		if len(short) > 6 {
-			short = short[:6]
-		}
-		for _, alias := range []string{upper, short + "~1"} {
-			if afi, err := lstat(filepath.Join(dir, alias)); err == nil && os.SameFile(fi, afi) {
-				out = append(out, alias)
-			}
-		}
-	}
-	return out
-}

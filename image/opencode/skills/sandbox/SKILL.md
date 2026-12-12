@@ -49,6 +49,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
 | `oc build --project` | Das Projekt-Image ohne Cache neu bauen |
 | `oc build [variante…]` / `oc pull [variante]` | Sandbox-Images aus dem Repo bauen bzw. aus der Registry holen |
 | `oc homes` / `oc homes rm <name>` | Die Homes der Projekte anzeigen bzw. eins löschen (z.B. bei kaputten Caches) |
+| `oc casedir <ordner>` | Auf Windows-Laufwerken: leeren case-sensitiven Ordner anlegen, in den das Projekt geklont oder kopiert wird (dann führt `.GIT` nicht am Git-Schutz vorbei) |
 | `oc doctor` | Prüfen, ob Isolation, Proxy und Web-Tools funktionieren |
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher starten, stoppen, anzeigen |
 | `oc setup` / `oc uninstall` | Installieren und fehlende Config anlegen bzw. die Installation entfernen |
