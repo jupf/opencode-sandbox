@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # What the sandbox promises, tested with real containers: builds the images
 # (proxy, fetcher, base), runs `oc doctor` and real sessions (`oc shell -c`),
-# and tries from inside what an agent must not be able to do.
+# and tries from inside what an agent must not be able to do. At the end
+# OpenCode itself runs in a session, with scripts/mock-llm.py as its model.
 #
 #   make build && scripts/test-isolation.sh            # builds the images first
-#   scripts/test-isolation.sh --no-build               # images are there already
+#   scripts/test-isolation.sh --no-build               # the images of the last run
 #
 # Needs docker, git, a built bin/oc (or OC=<path>) and internet access (the
 # proxy must reach registry.npmjs.org, the fetcher example.com). Uses a
-# config and data directory of its own, but the containers oc-proxy and
-# oc-fetch are shared with a normal installation: stop that one first
-# (oc down). Runs in the CI job "isolation".
+# config and data directory of its own and a sandbox image of its own
+# (opencode-sandbox:isolation-test-base, with the mock as LLM server; your
+# build.conf and models.jsonc are not used). The images of proxy and fetcher
+# are rebuilt from this checkout, and the containers oc-proxy and oc-fetch
+# are shared with a normal installation: stop that one first (oc down).
+# Runs in the CI job "isolation".
 set -u
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -26,7 +30,8 @@ for c in oc-proxy oc-fetch; do
 done
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/oc-isolation.XXXXXX")
-export OC_CONFIG_DIR=$tmp/config OC_DATA_DIR=$tmp/data OC_REPO=$repo OC_VARIANT=base
+export OC_CONFIG_DIR=$tmp/config OC_DATA_DIR=$tmp/data OC_REPO=$tmp/repo OC_VARIANT=base OC_VERSION=isolation-test
+mock_port=8099
 # no approval dialog, also on a desktop: approvals are answered by `oc approvals` below
 unset DISPLAY WAYLAND_DISPLAY
 mkdir -p "$OC_CONFIG_DIR" "$OC_DATA_DIR"
@@ -66,7 +71,13 @@ newrepo() {
 
 if [ "$build" = 1 ]; then
 	echo "--- building the images"
-	(cd "$repo" && "$OC" build base) || { echo "FAIL  oc build"; exit 1; }
+	# a copy of the sources with a build.conf of its own: the LLM server of
+	# the test image is the mock, which runs in the session itself
+	mkdir -p "$tmp/repo"
+	cp -r "$repo/image" "$repo/proxy" "$repo/fetch" "$tmp/repo/"
+	rm -f "$tmp/repo/image/opencode/models.jsonc"
+	echo "LLM_BASE_URL=http://127.0.0.1:$mock_port/v1" >"$tmp/repo/build.conf"
+	(cd "$tmp" && "$OC" build base) || { echo "FAIL  oc build"; exit 1; }
 fi
 
 echo "--- oc doctor"
@@ -264,6 +275,42 @@ else
 	bad "fetch: exactly two questions were asked" "$tmp/approvals.txt"
 fi
 rm -f "$p1/.mcp-fetch.sh"
+
+echo "--- OpenCode: built-in web tools are off, research_fetch asks on the host"
+# The mock model asks for websearch, for webfetch of an allowlisted host (the
+# proxy would let it through) and for research_fetch. No --auto: research_*
+# is allowed by the managed config, the question comes from the fetcher.
+cp "$repo/scripts/mock-llm.py" "$p1/.mock-llm.py"
+calls='[{"name":"websearch","arguments":{"query":"opencode"}},{"name":"webfetch","arguments":{"url":"https://registry.npmjs.org/","format":"text"}},{"name":"research_fetch","arguments":{"url":"https://example.com/"}}]'
+out=$tmp/opencode.txt
+llm=$p1/.mock-llm.log
+session "$p1" "$out" "
+python3 .mock-llm.py $mock_port .mock-llm.log '$calls' &
+for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null -m 2 http://127.0.0.1:$mock_port/v1/models && break; sleep 0.5; done
+timeout 180 opencode run --standalone 'use your tools'
+echo opencode_exit=\$?
+" &
+ocpid=$!
+answer 3 y || echo "(no approval question appeared)" >>"$out"
+wait "$ocpid"
+touch "$llm"
+has "OpenCode ran to the end" "$out" "opencode_exit=0"
+offered=$tmp/offered.txt
+grep '^tools: .' "$llm" | tr ' ' '\n' | sort -u >"$offered"
+if grep -qxF websearch "$offered"; then bad "websearch is not offered to the model" "$offered"; else ok "websearch is not offered to the model"; fi
+if grep -qxF research_fetch "$offered"; then ok "research_fetch is offered to the model"; else bad "research_fetch is offered to the model" "$offered"; fi
+grep '^result call_0: ' "$llm" >"$tmp/r0.txt"
+grep '^result call_1: ' "$llm" >"$tmp/r1.txt"
+grep '^result call_2: ' "$llm" >"$tmp/r2.txt"
+has "a call of websearch is refused" "$tmp/r0.txt" "No tool named"
+has "a call of webfetch is blocked by the policy" "$tmp/r1.txt" "Blocked by configuration policy"
+has "research_fetch returns the page after 'y' on the host" "$tmp/r2.txt" "Status: 200"
+if [ "$(grep -cF 'allow? [y/N]' "$tmp/approvals.txt")" = 3 ]; then
+	ok "OpenCode's research_fetch asked on the host"
+else
+	bad "OpenCode's research_fetch asked on the host" "$tmp/approvals.txt"
+fi
+rm -f "$p1/.mock-llm.py" "$llm"
 
 echo
 if [ "$fails" -gt 0 ]; then
