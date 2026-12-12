@@ -120,8 +120,14 @@ func (a *App) startGitScan(wd, key string) (scan *gitScan, warned bool) {
 	if data, err := os.ReadFile(p); err == nil {
 		warned = a.warnNewGit(newSince(now, strings.Split(strings.TrimSpace(string(data)), "\n")), "since the last session started")
 	}
+	// the list also holds wd's own .git (not compared above: it is no new
+	// repository of the session) for concurrentGitCheck
+	record := now
+	if fi, err := os.Lstat(filepath.Join(wd, ".git")); err == nil && fi.IsDir() {
+		record = append([]string{filepath.Join(wd, ".git")}, now...)
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
-		_ = os.WriteFile(p, []byte(strings.Join(now, "\n")+"\n"), 0o600)
+		_ = os.WriteFile(p, []byte(strings.Join(record, "\n")+"\n"), 0o600)
 	}
 	return &gitScan{wd: wd, known: now}, warned
 }
@@ -152,4 +158,131 @@ func (a *App) warnNewGit(paths []string, when string) bool {
 		"config and hooks say (a 'git status' is enough, also the one of a shell prompt or an editor).\n"+
 		"Look at 'config' and 'hooks' in there, or delete them, before you use git in that folder.\n\n")
 	return true
+}
+
+// unfinishedGitStates are what an interrupted rebase, cherry-pick or revert
+// leaves in a git directory. "git rebase --continue" (or "cherry-pick
+// --continue") on the host runs the rest of the todo list, and the sandbox
+// can write that list: an "exec" line in it runs on the host.
+var unfinishedGitStates = []string{"rebase-merge", "rebase-apply", "sequencer"}
+
+// unfinishedGit returns, per git directory, the unfinished operations in it
+// and the exec lines of their todo lists.
+func unfinishedGit(gitDirs []string) (found []string, execs []string) {
+	for _, gd := range gitDirs {
+		for _, st := range unfinishedGitStates {
+			p := filepath.Join(gd, st)
+			if _, err := os.Lstat(p); err != nil {
+				continue
+			}
+			found = append(found, p)
+			for _, todo := range []string{"git-rebase-todo", "todo"} {
+				data, err := os.ReadFile(filepath.Join(p, todo))
+				if err != nil {
+					continue
+				}
+				for _, line := range strings.Split(string(data), "\n") {
+					f := strings.Fields(line)
+					if len(f) > 1 && (f[0] == "exec" || f[0] == "x") {
+						execs = append(execs, strings.TrimSpace(line))
+					}
+				}
+			}
+		}
+	}
+	return found, execs
+}
+
+// warnUnfinishedGit warns about a rebase, cherry-pick or revert that is
+// still in progress when the session ends and reports whether it did.
+func (a *App) warnUnfinishedGit(gitDirs []string) bool {
+	found, execs := unfinishedGit(gitDirs)
+	if len(found) == 0 {
+		return false
+	}
+	fmt.Fprint(a.Stderr, "\noc: warning: a rebase, cherry-pick or revert is still in progress:\n")
+	for _, p := range found {
+		fmt.Fprintf(a.Stderr, "  %s\n", visible(p))
+	}
+	if len(execs) > 0 {
+		fmt.Fprint(a.Stderr, "Its todo list runs these commands ON THIS COMPUTER at the next '--continue':\n")
+		for i, e := range execs {
+			if i == 10 {
+				fmt.Fprintf(a.Stderr, "  ... and %d more\n", len(execs)-i)
+				break
+			}
+			fmt.Fprintf(a.Stderr, "  %s\n", visible(e))
+		}
+	}
+	fmt.Fprint(a.Stderr, "The sandbox can write its todo list. Look at it before 'git rebase --continue' (or\n"+
+		"'cherry-pick --continue'), or end it with 'git rebase --abort' (or 'cherry-pick --abort').\n\n")
+	return true
+}
+
+// sessionGitDirs are the git directories in the mounted directory wd: its
+// own .git and, with the scan, those below it.
+func sessionGitDirs(wd string, scan bool) []string {
+	var dirs []string
+	if fi, err := os.Lstat(filepath.Join(wd, ".git")); err == nil && fi.IsDir() {
+		dirs = append(dirs, filepath.Join(wd, ".git"))
+	}
+	if scan {
+		found, _ := FindGitDirs(wd)
+		dirs = append(dirs, found...)
+	}
+	return dirs
+}
+
+// overlaps reports whether two mounted directories share files (the same,
+// or one below the other).
+func overlaps(a, b string) bool {
+	return samePath(a, b) || hasPathPrefix(a, b) || hasPathPrefix(b, a)
+}
+
+// concurrentGitCheck guards against a race with a session that is already
+// running in an overlapping directory. oc checks that .git, hooks and config
+// are no symlinks, and docker resolves the mount sources a moment later. In
+// a repository that the running session created (and that is therefore not
+// protected there), its agent could switch hooks between a directory and a
+// symlink to e.g. ~/.ssh, and with luck docker mounts that directory into
+// the new session. So while such a session runs, a git directory that no
+// session start has seen before (the lists of startGitScan) stops the start.
+//
+// Returns nil when no overlapping session runs or without the scan.
+func (a *App) concurrentGitCheck(d *Docker, wd string) func(string) error {
+	if !a.S.GitScan {
+		return nil
+	}
+	out, err := d.Output(false, "ps", "--filter", "label=oc-sandbox-session=1", "--format", "{{.Label \""+ProjectLabel+"\"}}")
+	if err != nil {
+		return nil
+	}
+	busy := ""
+	for _, dir := range strings.Split(out, "\n") {
+		if dir = strings.TrimSpace(dir); dir != "" && overlaps(dir, wd) {
+			busy = dir
+		}
+	}
+	if busy == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	files, _ := filepath.Glob(filepath.Join(a.S.DataDir, "git-dirs", "*.txt"))
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, p := range strings.Split(string(data), "\n") {
+			if p = strings.TrimSpace(p); p != "" {
+				seen[p] = true
+			}
+		}
+	}
+	return func(gd string) error {
+		if seen[gd] {
+			return nil
+		}
+		return fmt.Errorf("refusing to start: %s is new and a session runs in %s – start again once that session has ended (if the sandbox created this repository, look at its config and hooks first)", visible(gd), visible(busy))
+	}
 }

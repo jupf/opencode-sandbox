@@ -129,6 +129,12 @@ func ProjectRoot(dir string, git GitRunner) string {
 // nested: also protect the repositories below wd (FindGitDirs): those in
 // subdirectories and the submodules in .git/modules.
 func GitProtectMounts(wd string, git GitRunner, nested bool) ([]string, error) {
+	return GitProtectMountsChecked(wd, git, nested, nil)
+}
+
+// GitProtectMountsChecked is GitProtectMounts with an extra check for each
+// git directory before it is mounted (nil: none). See concurrentGitCheck.
+func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(gitDir string) error) ([]string, error) {
 	var args []string
 	mounted := map[string]bool{} // docker refuses two mounts at one path
 	mount := func(p, opt string) {
@@ -143,6 +149,11 @@ func GitProtectMounts(wd string, git GitRunner, nested bool) ([]string, error) {
 	gitDir := func(gd string) error {
 		if mounted[gd] {
 			return nil
+		}
+		if check != nil {
+			if err := check(gd); err != nil {
+				return err
+			}
 		}
 		if err := noSymlink(gd, true); err != nil {
 			return err
@@ -165,7 +176,7 @@ func GitProtectMounts(wd string, git GitRunner, nested bool) ([]string, error) {
 			}
 			ro(config)
 		}
-		return nil
+		return protectGitDirFiles(gd, rw, ro)
 	}
 	// the other repositories below wd; called on every way out
 	others := func() ([]string, error) {
@@ -244,6 +255,111 @@ func GitProtectMounts(wd string, git GitRunner, nested bool) ([]string, error) {
 		}
 	}
 	return others()
+}
+
+// protectGitDirFiles protects the files besides config and hooks through
+// which a git directory can make git on the host run something:
+//
+//   - commondir: git takes config and hooks from the directory named there
+//     (linked worktrees use it). Written by the sandbox, it points git at a
+//     directory with its own config (core.fsmonitor), past the read-only
+//     mounts. A repository normally has none, so oc writes one that names
+//     the git directory itself (".") and mounts it read-only. One that
+//     names anything else stops the start: the sandbox may have written it.
+//   - config.worktree: read when the config sets extensions.worktreeConfig.
+//     Then it is created (empty) if missing and mounted read-only.
+//   - worktrees/<name>: the git directories of linked worktrees (outside
+//     the mount, e.g. ../proj-feature). Their commondir and config.worktree
+//     work the same way for git in that worktree; the directories become
+//     mount points so that none of them can be renamed and replaced.
+func protectGitDirFiles(gd string, rw, ro func(string)) error {
+	worktreeConfig := false
+	if data, err := os.ReadFile(filepath.Join(gd, "config")); err == nil {
+		worktreeConfig = strings.Contains(strings.ToLower(string(data)), "worktreeconfig")
+	}
+	// file protects gd/name: refuses a symlink, creates it with content if
+	// missing (create=false: leaves it missing) and mounts it read-only
+	file := func(dir, name, content string, create bool) error {
+		p := filepath.Join(dir, name)
+		if _, err := os.Lstat(p); os.IsNotExist(err) {
+			if !create {
+				return nil
+			}
+			f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				return err
+			}
+			_, err = f.WriteString(content)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if err := noSymlink(p, false); err != nil {
+			return err
+		}
+		ro(p)
+		return nil
+	}
+	// commondir must name want (a directory, symlink-free)
+	commondir := func(dir, want string) error {
+		p := filepath.Join(dir, "commondir")
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil // missing: file() creates it
+		}
+		target := strings.TrimSpace(string(data))
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		if !samePath(filepath.Clean(target), filepath.Clean(want)) {
+			return fmt.Errorf("refusing to start: %s points git at %q – the sandbox may have written it (git would take config and hooks from there); look at it and remove it", p, strings.TrimSpace(string(data)))
+		}
+		return nil
+	}
+	if err := commondir(gd, gd); err != nil {
+		return err
+	}
+	if err := file(gd, "commondir", ".\n", true); err != nil {
+		return err
+	}
+	if err := file(gd, "config.worktree", "", worktreeConfig); err != nil {
+		return err
+	}
+	wt := filepath.Join(gd, "worktrees")
+	if _, err := os.Lstat(wt); err != nil {
+		return nil
+	}
+	if err := noSymlink(wt, true); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(wt)
+	if err != nil {
+		return err
+	}
+	rw(wt)
+	for _, e := range entries {
+		w := filepath.Join(wt, e.Name())
+		if e.Type().IsRegular() {
+			continue // not a worktree, git ignores it
+		}
+		if err := noSymlink(w, true); err != nil {
+			return err
+		}
+		rw(w)
+		if err := commondir(w, gd); err != nil {
+			return err
+		}
+		if err := file(w, "commondir", "../..\n", true); err != nil {
+			return err
+		}
+		if err := file(w, "config.worktree", "", worktreeConfig); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // noSymlink checks that p itself is a directory (or a regular file) and no
@@ -414,4 +530,35 @@ func SplitEnv(content string, fetchKeys []string) (sandbox, fetch string) {
 		}
 	}
 	return sb.String(), fe.String()
+}
+
+// lstat is os.Lstat (a variable for tests: a case-insensitive file system
+// cannot be made on a Linux test runner).
+var lstat = os.Lstat
+
+// ProtectedAliases returns other names under which .git or .sandbox in dir
+// can be reached on its file system: another letter case (.GIT on NTFS, on
+// drvfs under /mnt/c, on macOS by default) or an NTFS short name (GIT~1).
+// A mount hangs on one name: through another spelling the sandbox would
+// reach the same directory past the read-only mounts. Only names that
+// exist are checked.
+func ProtectedAliases(dir string) []string {
+	var out []string
+	for _, name := range []string{".git", ProjectDir} {
+		fi, err := lstat(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		upper := strings.ToUpper(name)
+		short := strings.TrimPrefix(upper, ".")
+		if len(short) > 6 {
+			short = short[:6]
+		}
+		for _, alias := range []string{upper, short + "~1"} {
+			if afi, err := lstat(filepath.Join(dir, alias)); err == nil && os.SameFile(fi, afi) {
+				out = append(out, alias)
+			}
+		}
+	}
+	return out
 }
