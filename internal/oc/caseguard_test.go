@@ -31,13 +31,20 @@ func newFakeNTFS(t *testing.T) *fakeNTFS {
 		dir, base := filepath.Dir(p), filepath.Base(p)
 		if long, ok := f.short[base]; ok {
 			base = long
-		} else if !f.sensitive[dir] {
+		} else {
+			// the exact name, or with another letter case where the
+			// directory allows it (the real file system may fold too)
 			entries, _ := os.ReadDir(dir)
+			found := ""
 			for _, e := range entries {
-				if strings.EqualFold(e.Name(), base) {
-					base = e.Name()
+				if e.Name() == base || (found == "" && !f.sensitive[dir] && strings.EqualFold(e.Name(), base)) {
+					found = e.Name()
 				}
 			}
+			if found == "" {
+				return nil, os.ErrNotExist
+			}
+			base = found
 		}
 		return os.Lstat(filepath.Join(dir, base))
 	}
@@ -62,6 +69,10 @@ func caseTestApp(t *testing.T) (*App, *bytes.Buffer) {
 // start collects them.
 func caseTestProject(t *testing.T) (wd string, protected []string) {
 	wd, _ = filepath.EvalSymlinks(t.TempDir())
+	return wd, caseTestProjectIn(t, wd)
+}
+
+func caseTestProjectIn(t *testing.T, wd string) (protected []string) {
 	bareRepo(t, filepath.Join(wd, ".git"))
 	bareRepo(t, filepath.Join(wd, "longfolder", "inner", ".git"))
 	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
@@ -73,7 +84,7 @@ func caseTestProject(t *testing.T) (wd string, protected []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return wd, mountSources(append(gitMounts, projectMounts...))
+	return mountSources(append(gitMounts, projectMounts...))
 }
 
 func TestMountSources(t *testing.T) {
