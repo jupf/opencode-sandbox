@@ -298,7 +298,7 @@ func buildRepo(t *testing.T, buildConf string) string {
 func TestBuild(t *testing.T) {
 	f := newFakeDocker(t)
 	a, _ := f.app()
-	a.S.Repo = buildRepo(t, "LLM_BASE_URL=https://llm.example.internal/v1\nLLM_PROVIDER_NAME=\"Firma LLM\"\n")
+	a.S.Repo = buildRepo(t, "LLM_API=anthropic\nLLM_BASE_URL=https://llm.example.internal/v1\nLLM_PROVIDER_NAME=\"Firma LLM\"\n")
 	a.S.Registry = "reg.example/x"
 	if err := a.Build([]string{"node", "java"}); err != nil {
 		t.Fatal(err)
@@ -314,7 +314,7 @@ func TestBuild(t *testing.T) {
 	for i, v := range []string{"node", "java"} {
 		args := b[2+i].Args
 		for _, want := range [][]string{{"--target", v}, {"--build-arg", "LLM_BASE_URL=https://llm.example.internal/v1"},
-			{"--build-arg", "LLM_PROVIDER_NAME=Firma LLM"}, {"-t", "reg.example/x/opencode-sandbox:" + v}} {
+			{"--build-arg", "LLM_PROVIDER_NAME=Firma LLM"}, {"--build-arg", "LLM_API=anthropic"}, {"-t", "reg.example/x/opencode-sandbox:" + v}} {
 			if !hasArgs(args, want...) {
 				t.Errorf("%s build lacks %v: %v", v, want, args)
 			}
@@ -335,6 +335,7 @@ func TestBuildRefusesBadConfigBeforeBuilding(t *testing.T) {
 		"LLM_BASE_URL=https://h/v1?a=1&b=2\n": "LLM_BASE_URL",
 		"LLM_PROVIDER_NAME=a\"b\n":            "LLM_PROVIDER_NAME",
 		"LLM_DEFAULT_MODEL=big\n":             "LLM_DEFAULT_MODEL",
+		"LLM_API=claude\n":                    "LLM_API",
 	} {
 		f := newFakeDocker(t)
 		a, _ := f.app()

@@ -649,6 +649,9 @@ func (a *App) Build(variants []string) error {
 	if err := checkBaseURL(conf["LLM_BASE_URL"]); err != nil {
 		return err
 	}
+	if err := checkLLMAPI(conf["LLM_API"]); err != nil {
+		return err
+	}
 	// the fetcher needs the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
 	for _, c := range certs {
@@ -732,6 +735,16 @@ func checkBaseURL(u string) error {
 		return fmt.Errorf("build.conf: LLM_BASE_URL must not contain \" \\ # & or spaces (got %q)", u)
 	}
 	return nil
+}
+
+// checkLLMAPI: the API the LLM server speaks, it picks OpenCode's provider
+// package (openai-compatible / anthropic-compatible). Empty = openai.
+func checkLLMAPI(api string) error {
+	switch api {
+	case "", "openai", "anthropic":
+		return nil
+	}
+	return fmt.Errorf("build.conf: LLM_API must be openai or anthropic (got %q)", api)
 }
 
 // checkModels validates image/opencode/models.jsonc (if any) and

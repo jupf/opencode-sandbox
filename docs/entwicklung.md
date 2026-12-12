@@ -12,7 +12,7 @@ git clone <repo> ~/opencode-sandbox && ~/opencode-sandbox/install.sh
 
 Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go oder in einem `golang`-Container, und ruft `bin/oc setup` auf. Das trägt `OC_REPO` in die Settings ein, damit `oc build` den Checkout findet. Danach:
 
-- `build.conf.example` nach `build.conf` kopieren (git-ignored) und `LLM_BASE_URL` (OpenAI-kompatibler Endpoint, z.B. `https://llm.example.internal/v1`) eintragen, außerdem `image/opencode/models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen, siehe [Build-Konfiguration](#build-konfiguration)
+- `build.conf.example` nach `build.conf` kopieren (git-ignored) und `LLM_BASE_URL` (z.B. `https://llm.example.internal/v1`) eintragen, bei einem Endpoint mit Anthropic-API auch `LLM_API=anthropic`, außerdem `image/opencode/models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen, siehe [Build-Konfiguration](#build-konfiguration)
 - `env` und `opencode.jsonc` wie in [Getting Started](getting-started.md#konfiguration)
 
 ```bash
@@ -39,7 +39,7 @@ Was beim Bauen fest ins Image kommt, liegt im Repo, nicht in den User-Settings: 
 
 | Was | Wo |
 |---|---|
-| LLM-URL, Provider-Name, Standardmodell | `build.conf` (Vorlage `build.conf.example`, git-ignored) bzw. CI-Variablen gleichen Namens |
+| LLM-API, LLM-URL, Provider-Name, Standardmodell | `build.conf` (Vorlage `build.conf.example`, git-ignored) bzw. CI-Variablen gleichen Namens |
 | Modelle (IDs, Limits, Capabilities, Varianten) | `image/opencode/models.jsonc` (Vorlage `models.example.jsonc`, git-ignored) bzw. CI-Variable/Secret |
 | Firmen-CA | `image/certs/*.crt` bzw. CI-Secret |
 | Allowlist des Teams | `proxy/allowlist.d/*.txt` |
@@ -47,12 +47,19 @@ Was beim Bauen fest ins Image kommt, liegt im Repo, nicht in den User-Settings: 
 `build.conf` (Format `KEY=value`, wird geparst, nicht ausgeführt):
 
 ```
+LLM_API=openai
 LLM_BASE_URL=https://llm.example.internal/v1
 LLM_PROVIDER_NAME=Firma LLM
 LLM_DEFAULT_MODEL=coder
 ```
 
-- `LLM_BASE_URL`: OpenAI-kompatibler Endpoint, `http://` oder `https://`, ohne `" \ # &` und Leerzeichen (`oc build` und der Image-Build prüfen das).
+- `LLM_API`: welche API der Server spricht, `openai` (Standard) oder `anthropic`.
+  - `openai`: OpenAI Chat Completions (`<LLM_BASE_URL>/chat/completions`), z.B. vLLM, SGLang, Ollama, LiteLLM. OpenCode nutzt den Provider `openai-compatible`.
+  - `anthropic`: Anthropic Messages API (`<LLM_BASE_URL>/messages`), OpenCode nutzt den Provider `anthropic-compatible`. Damit setzt OpenCode selbst `cache_control`-Breakpoints (letzte Tool-Definition, System-Prompt, Ende des Verlaufs), der lange gleiche Anfang jeder Anfrage kommt also aus dem Prompt-Cache. Für die Anthropic-API selbst `LLM_BASE_URL=https://api.anthropic.com/v1` und `oc allow -g api.anthropic.com`, der Key in `OC_LLM_API_KEY` geht als `x-api-key` mit. LiteLLM bietet dieselbe API unter `/v1/messages` an, also ebenfalls `LLM_BASE_URL=http://<host>:4000/v1`.
+  - Die OpenAI-kompatible Schnittstelle von Anthropic (`api.anthropic.com/v1` mit `LLM_API=openai`) funktioniert auch, cacht aber nicht: Prompt-Caching gibt es dort laut Anthropic nicht.
+  - Caching lässt sich nicht abschalten, es läuft mit `anthropic` immer. Wer es nicht will, nimmt `openai`. Die Lebensdauer der Cache-Einträge (Standard 5 Minuten) stellt `settings.cache.ttl` pro Modell in `models.jsonc` ein, z.B. `"settings": { "cache": { "ttl": "1h" } }`. Längere Einträge kosten beim Schreiben mehr.
+  - `models.jsonc` bleibt bei beiden gleich, `modelID` ist der Name beim Anbieter (bei Anthropic z.B. `claude-sonnet-4-5`). Weil das Image keine Modelldaten von models.dev lädt, gehören Fähigkeiten wie `reasoning` und die Limits in `models.jsonc`.
+- `LLM_BASE_URL`: Endpoint des Servers, `http://` oder `https://`, ohne `" \ # &` und Leerzeichen (`oc build` und der Image-Build prüfen das).
 - `LLM_PROVIDER_NAME`: Anzeigename des Providers in OpenCode (Modellauswahl, Statuszeile), Standard „Self-hosted LLM“. Ohne `" \ # &`. Die Provider-ID bleibt `selfhosted` (Modelle `selfhosted/<schlüssel>`, Policies).
 - `LLM_DEFAULT_MODEL`: ein Schlüssel aus `models.jsonc`. Fehlt er, nimmt `oc build` den ersten.
 - Ohne `build.conf` bleibt die Beispiel-URL, `oc build` warnt dann.
@@ -104,7 +111,7 @@ Dabei passiert:
 - Die Binaries `oc-linux-amd64`, `oc-linux-arm64`, `oc-windows-amd64.exe` und `oc-windows-arm64.exe` plus `SHA256SUMS` werden veröffentlicht (`…/oc/<version>/` und `…/oc/latest/`).
 - In `install.sh` und `install.cmd` wird die Download-URL eingesetzt (Platzhalter `__OC_DOWNLOAD_URL__`, `make installers OC_DOWNLOAD_URL=<url>`).
 - Die Registry-Adresse kommt als `OC_DEFAULT_REGISTRY` ins Binary, `oc pull` braucht also keine Settings.
-- LLM-URL und Standardmodell (`LLM_BASE_URL`, `LLM_DEFAULT_MODEL`, dieselben Namen wie in `build.conf`), die Modelle (`MODELS_JSONC`, Inhalt von `models.jsonc`), CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
+- LLM-API, LLM-URL und Standardmodell (`LLM_API`, `LLM_BASE_URL`, `LLM_DEFAULT_MODEL`, dieselben Namen wie in `build.conf`), die Modelle (`MODELS_JSONC`, Inhalt von `models.jsonc`), CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
 
 Die Datei-Ablage sollte ohne Login lesbar sein, sonst funktioniert der `curl`-Befehl nicht. Die Registry darf einen Login verlangen, dann `docker login <registry>` vor `oc pull`.
 
@@ -192,6 +199,7 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 
 - Direkter Zugriff und externe DNS-Auflösung aus der Sandbox sind blockiert. Über den Proxy kommt man nur auf Allowlist-Hosts.
 - OpenCode 2.5.0 spricht über den Proxy mit einem OpenAI-kompatiblen Mock-Server. Der API-Key kommt aus der env-Datei, die TUI startet.
+- Mit `LLM_API=anthropic` schickt OpenCode 2.5.0 an einen Mock der Messages API `POST <LLM_BASE_URL>/messages` mit `x-api-key` aus `OC_LLM_API_KEY` und setzt `cache_control` (`ephemeral`) auf System-Prompt, letzte Tool-Definition und letzte Nachricht.
 - `curl https://example.com` im Shell-Tool ergibt `CONNECT tunnel failed, response 403`.
 - Host-Freigabe (Linux, Docker 29, ohne OpenCode): Ein direkter MCP-Aufruf per `curl` aus der Sandbox kommt nicht ohne Freigabe durch. Ohne laufendes `oc` wartet die Anfrage und wird beantwortet, sobald `oc approvals` startet. „n“ und „y“ werden korrekt umgesetzt, eine vorher getippte Eingabe gibt nichts frei. Ohne Antwort kommt nach `APPROVE_TIMEOUT` (im Test 6 s) `NO_ANSWER`, und der zenity-Dialog (Xvfb) bzw. die Terminal-Frage wird geschlossen. Der Dialog lehnt per Enter ab und gibt mit „Allow“ frei, der Exit-Code der Session kommt durch. Unit-Tests für den Fetcher prüfen u.a., dass vor der Freigabe kein DNS-Lookup passiert und die Verbindung an die geprüfte IP mit korrektem TLS-Hostnamen geht.
 - Netz pro Session (Docker 29, mit Platzhalter-Containern für Proxy und Fetcher): Eine Session erreicht `oc-proxy` und `oc-fetch` per Name, eine zweite Session weder per IP noch per Name. Ein Dienst auf dem Host (`0.0.0.0`) ist über die Gateway-Adresse nicht erreichbar (mit `inhibit_ipv4`, ohne war er es). Nach einem Neustart des Fetchers hängt er wieder in den laufenden Session-Netzen, `ProjectForIP` findet das Projekt über die Session-Netze. Unit-Tests: Reihenfolge der Freigaben (bei einer Session bleiben, nach `APPROVE_STREAK` wechseln), Limit wartender Anfragen pro Session, Redirect-Prüfung nach Origin, Log ohne Query-Werte, Home pro Projekt.
