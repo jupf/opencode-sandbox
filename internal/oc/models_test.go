@@ -232,7 +232,7 @@ func TestDockerfileConfigStep(t *testing.T) {
 		t.Fatal("config step not found in image/Dockerfile")
 	}
 	src := filepath.Join("..", "..", "image", "opencode")
-	run := func(url, name string) (map[string]any, error) {
+	run := func(url, name, api string) (map[string]any, error) {
 		dir := t.TempDir()
 		cfg, models := filepath.Join(dir, "opencode.jsonc"), filepath.Join(dir, "models")
 		os.MkdirAll(models, 0o755)
@@ -249,7 +249,7 @@ func TestDockerfileConfigStep(t *testing.T) {
 		}
 		script := strings.NewReplacer("/etc/opencode/opencode.jsonc", cfg, "/tmp/models", models).Replace(strings.Join(step, "\n"))
 		cmd := exec.Command("sh", "-c", script)
-		cmd.Env = append(os.Environ(), "LLM_BASE_URL="+url, "LLM_PROVIDER_NAME="+name, "LLM_DEFAULT_MODEL=")
+		cmd.Env = append(os.Environ(), "LLM_BASE_URL="+url, "LLM_PROVIDER_NAME="+name, "LLM_DEFAULT_MODEL=", "LLM_API="+api)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("%v: %s", err, out)
 		}
@@ -262,7 +262,7 @@ func TestDockerfileConfigStep(t *testing.T) {
 	}
 	for _, url := range []string{"https://llm.example.internal/v1", "http://10.0.0.5:4000/v1", "https://h/v1?key=x",
 		"https://h/v1?a=1&b=2", "https://h/#x", `https://h/"x`, "https://h/ v1", "llm/v1"} {
-		m, err := run(url, "Firma LLM")
+		m, err := run(url, "Firma LLM", "openai")
 		if want := checkBaseURL(url); (want == nil) != (err == nil) {
 			t.Errorf("%q: oc build says %v, the Dockerfile step says %v", url, want, err)
 			continue
@@ -278,8 +278,30 @@ func TestDockerfileConfigStep(t *testing.T) {
 			t.Errorf("name = %q", p["name"])
 		}
 	}
+	// LLM_API picks the provider package (OpenAI chat completions / Anthropic
+	// Messages API with prompt caching), anything else fails like in oc build
+	for api, pkg := range map[string]string{"openai": "@opencode/ai/providers/openai-compatible",
+		"anthropic": "@opencode/ai/providers/anthropic-compatible", "claude": "", "": "", "openai#x": ""} {
+		m, err := run("https://api.anthropic.com/v1", "Claude", api)
+		if pkg == "" {
+			if err == nil {
+				t.Errorf("LLM_API=%q should fail", api)
+			}
+			if api != "" && checkLLMAPI(api) == nil {
+				t.Errorf("oc build accepts LLM_API=%q", api)
+			}
+			continue
+		}
+		if err != nil || checkLLMAPI(api) != nil {
+			t.Errorf("LLM_API=%s: %v", api, err)
+			continue
+		}
+		if got := m["providers"].(map[string]any)["selfhosted"].(map[string]any)["package"]; got != pkg {
+			t.Errorf("LLM_API=%s: package = %v, want %s", api, got, pkg)
+		}
+	}
 	for _, name := range []string{"Größe (v2) / x", `a"b`, "a&b", "a#b", ""} {
-		_, err := run("https://h/v1", name)
+		_, err := run("https://h/v1", name, "openai")
 		want := checkProviderName(name)
 		if name == "" {
 			want = errors.New("the Dockerfile refuses an empty name") // oc build then passes no build arg

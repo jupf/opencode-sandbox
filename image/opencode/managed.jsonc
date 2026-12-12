@@ -8,6 +8,7 @@
 // against it for managed config). Values that differ per team are filled in
 // at image build time:
 //   __LLM_BASE_URL__   build arg LLM_BASE_URL
+//   __LLM_PACKAGE__    build arg LLM_API (openai | anthropic)
 //   __LLM_PROVIDER_NAME__  build arg LLM_PROVIDER_NAME (shown in OpenCode)
 //   models             image/opencode/models.jsonc (set-models.sh)
 //   "model"            build arg LLM_DEFAULT_MODEL
@@ -21,15 +22,18 @@
   // session sharing uploads transcripts to opencode.ai – never from the sandbox
   "share": "disabled",
 
-  // --- LLM: only your self-hosted, OpenAI-compatible server ---------------------
-  // Works with vLLM, SGLang, Ollama, llama.cpp server, LM Studio, LiteLLM, TGI, …
-  // (anything that speaks the OpenAI chat completions API).
+  // --- LLM: only your own server / endpoint -----------------------------------
+  // LLM_API=openai (default): the OpenAI chat completions API – vLLM, SGLang,
+  // Ollama, llama.cpp server, LM Studio, LiteLLM, TGI, …
+  // LLM_API=anthropic: the Anthropic Messages API (<baseURL>/messages) – the
+  // Anthropic API itself or LiteLLM's /v1/messages. OpenCode then sets
+  // cache_control breakpoints (prompt caching) on its own.
   // The API key comes from the env var OC_LLM_API_KEY (~/.config/opencode-sandbox/env).
   // The server's host must also be on the proxy allowlist.
   "providers": {
     "selfhosted": {
       "name": "__LLM_PROVIDER_NAME__",
-      "package": "@opencode/ai/providers/openai-compatible",
+      "package": "__LLM_PACKAGE__",
       "env": ["OC_LLM_API_KEY"],
       "settings": {
         "baseURL": "__LLM_BASE_URL__"

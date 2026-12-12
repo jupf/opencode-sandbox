@@ -8,7 +8,13 @@
 #
 # After a change: oc build (and push the images if you publish them).
 
-# Your self-hosted, OpenAI-compatible LLM endpoint (also: oc allow <host>)
+# API of your LLM endpoint:
+#   openai     OpenAI chat completions (vLLM, SGLang, Ollama, LiteLLM, …)
+#   anthropic  Anthropic Messages API (api.anthropic.com, LiteLLM /v1/messages);
+#              OpenCode then uses prompt caching (cache_control) on its own
+#LLM_API=openai
+
+# Your LLM endpoint (also: oc allow <host>), e.g. https://api.anthropic.com/v1
 LLM_BASE_URL=https://llm.example.internal/v1
 
 # Name of that provider in OpenCode (model list, status line)
