@@ -185,3 +185,28 @@ func TestFakeDocker(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+func TestDoctorSearchTool(t *testing.T) {
+	cases := []struct {
+		env        string
+		fetcherKey int // exit code of the key check in the fetcher
+		want       string
+	}{
+		{"OC_SEARCH_API_KEY=k\n", 0, "ok (provider tavily"},
+		{"OC_SEARCH_API_KEY=k\nOC_SEARCH_PROVIDER=Brave\n", 0, "ok (provider brave"},
+		{"OC_SEARCH_API_KEY=k\n", 1, "not in the running fetcher"},
+		{"OC_LLM_API_KEY=x\n", 1, "off, tool not offered (no OC_SEARCH_API_KEY"},
+		{"OC_SEARCH_API_KEY=k\nOC_SEARCH_PROVIDER=bing\n", 0, "off, tool not offered (unknown OC_SEARCH_PROVIDER bing"},
+	}
+	for _, c := range cases {
+		f := newFakeDocker(t).on("exec "+FetchName+" sh", c.fetcherKey, "")
+		a, out := f.app()
+		if err := os.WriteFile(filepath.Join(a.S.ConfigDir, "env"), []byte(c.env), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a.doctorApprovals(f.d)
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("env %q: want %q in\n%s", c.env, c.want, out)
+		}
+	}
+}

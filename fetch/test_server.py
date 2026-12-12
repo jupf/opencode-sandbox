@@ -467,6 +467,24 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(out.startswith("UNAVAILABLE:"))
         self.assertEqual(self.questions, [])
 
+    async def test_tool_only_offered_with_provider(self):
+        async def offered():
+            srv = server.build_server()
+            return sorted(t.name for t in await srv.list_tools()), srv.instructions
+
+        tools, text = await offered()
+        self.assertEqual(tools, ["fetch", "search"])
+        self.assertIn("search the web", text)
+        for key, provider in [("", ""), ("  ", "brave"), ("tvly-test", "bing")]:
+            with self.subTest(key=key, provider=provider):
+                os.environ["OC_SEARCH_API_KEY"] = key
+                os.environ["OC_SEARCH_PROVIDER"] = provider
+                with self.assertLogs("oc-fetch", "INFO") as logs:
+                    tools, text = await offered()
+                self.assertEqual(tools, ["fetch"])
+                self.assertNotIn("search", text)
+                self.assertIn("search tool off", logs.output[0])
+
     async def test_bad_query(self):
         for bad in ["", "   ", "a" * 500]:
             out = await server.search(bad, self.ctx)

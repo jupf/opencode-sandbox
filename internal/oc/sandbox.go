@@ -279,6 +279,11 @@ func ContainerName(dir string, pid int) string {
 // search API (most can also fetch arbitrary URLs) without any approval.
 var FetchEnvKeys = []string{"OC_SEARCH_API_KEY", "OC_SEARCH_PROVIDER"}
 
+// SearchProviders are the values of OC_SEARCH_PROVIDER the fetcher knows
+// (SEARCH_URLS in fetch/server.py). With another one it does not offer
+// research_search.
+var SearchProviders = []string{"tavily", "brave", "exa", "kagi"}
+
 // SplitEnv splits a docker env file into the part for the sandbox and the
 // part with fetchKeys (lines "KEY=value" or bare "KEY"). Comments and blank
 // lines stay in the sandbox part. A fetch key is recognized also when

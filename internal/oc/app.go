@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -924,12 +925,14 @@ func (a *App) doctorApprovals(d *Docker) {
 	}
 	fetcherKey := d.Quiet("exec", FetchName, "sh", "-c", `test -n "$OC_SEARCH_API_KEY"`) == nil
 	switch {
+	case !slices.Contains(SearchProviders, provider):
+		line("research_search:", "off, tool not offered (unknown OC_SEARCH_PROVIDER "+provider+": "+strings.Join(SearchProviders, ", ")+")")
 	case fetcherKey:
 		line("research_search:", "ok (provider "+provider+", OC_SEARCH_API_KEY in the fetcher)")
 	case hostKey:
 		line("research_search:", "key in env file, but not in the running fetcher – restart: oc down && oc up")
 	default:
-		line("research_search:", "off (no OC_SEARCH_API_KEY in the env file)")
+		line("research_search:", "off, tool not offered (no OC_SEARCH_API_KEY in the env file)")
 	}
 	line("fetch approval dialog:", DialogInfo(a.dialogState()))
 }

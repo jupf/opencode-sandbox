@@ -22,11 +22,12 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
 - **Programme** (curl, pip, npm, mvn, dotnet, git) gehen über einen Proxy mit Allowlist. Paket-Registries wie PyPI, npm, Maven Central, Gradle und NuGet stehen meist schon darauf. Was nicht darauf steht, bekommt **403** vom Proxy. Programme, die den Proxy ignorieren, kommen gar nicht raus, auch DNS nach außen gibt es nicht.
 - Ein Eintrag ohne Port gilt nur für 80 und 443. Andere Ports müssen ausdrücklich freigegeben werden (`host:port`).
 - **Wenn etwas am Netz scheitert:** Bitte den Nutzer, `oc blocked` auszuführen. Das zeigt die abgewiesenen Hosts mit Port. Freigeben kann nur der Nutzer, mit `oc allow <host>` (nur dieses Projekt) oder `oc allow -g <host>` (alle Projekte). Braucht das Projekt dauerhaft bestimmte Hosts, kannst du sie als Entwurf in `.sandbox/draft/allowlist.txt` vorschlagen (Skill `sandbox-image`).
-- **Web lesen und suchen** geht nur mit den Web-Tools `research_fetch` (eine öffentliche Seite per GET) und `research_search` (Websuche). Die eingebauten Tools `webfetch` und `websearch` sind abgeschaltet. Jeder Aufruf wartet, bis der Nutzer ihn **auf dem Host** freigibt, im Dialog oder mit `oc approvals` in einem zweiten Terminal. Private IPs und interne Netze sind gesperrt. Die Antworten:
+- **Web lesen und suchen** geht nur mit den Web-Tools `research_fetch` (eine öffentliche Seite per GET) und `research_search` (Websuche, nur vorhanden, wenn der Nutzer einen Suchanbieter eingetragen hat). Die eingebauten Tools `webfetch` und `websearch` sind abgeschaltet. Jeder Aufruf wartet, bis der Nutzer ihn **auf dem Host** freigibt, im Dialog oder mit `oc approvals` in einem zweiten Terminal. Private IPs und interne Netze sind gesperrt. Die Antworten:
   - `DENIED`: Der Nutzer hat abgelehnt. Nicht noch einmal versuchen, sondern nachfragen.
   - `NO_ANSWER`: Es kam keine Antwort. Das ist keine Ablehnung, du kannst es später erneut versuchen oder nachfragen.
   - `BLOCKED`: Die URL ist nicht zulässig (z.B. eine private IP) oder es warten zu viele Anfragen.
 - Frag sparsam und gezielt: Jede URL muss der Nutzer einzeln bestätigen.
+- **Kein `research_search`?** Dann ist keine Websuche eingerichtet. Lies bekannte Seiten (offizielle Doku, Paket-Registry, Repository) direkt mit `research_fetch` oder bitte den Nutzer, einen Suchanbieter einzutragen (siehe `env` unten).
 
 ## `oc`-Kommandos (auf dem Host)
 
@@ -58,7 +59,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
 
 Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). Du siehst sie nicht.
 
-- `env`: `OC_LLM_API_KEY`, für die Websuche `OC_SEARCH_PROVIDER` (`tavily`, `brave`, `exa`, `kagi`) und `OC_SEARCH_API_KEY`. Danach `oc down && oc up`.
+- `env`: `OC_LLM_API_KEY`, für die Websuche `OC_SEARCH_PROVIDER` (`tavily`, `brave`, `exa`, `kagi`) und `OC_SEARCH_API_KEY`. Ohne Key gibt es das Tool `research_search` gar nicht. Danach `oc down && oc up`.
 - `settings`: `OC_DEFAULT_VARIANT`, `OC_MEMORY`, `OC_CPUS`, `OC_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OC_DIALOG_POSITION=0`, `OC_REGISTRY`.
 - `opencode.jsonc`: persönliche Agents, Commands, Permissions. Provider, Modelle und die Sicherheitsregeln stehen fest im Image und lassen sich dort nicht ändern.
 - **Variante wählen:** pro Projekt `variant=java` in `.sandbox/config`, einmalig `OC_VARIANT=node oc`, sonst `OC_DEFAULT_VARIANT`. Eine neue Variante gilt erst ab dem nächsten Start.
