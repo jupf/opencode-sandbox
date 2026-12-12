@@ -1,0 +1,187 @@
+package oc
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// `oc completion` must answer itself: before, it went to OpenCode, and
+// fish's own oc.fish (`oc completion fish | source`) sourced OpenCode's help.
+func TestCompletionDoesNotStartASandbox(t *testing.T) {
+	f := newFakeDocker(t)
+	a, out := f.app()
+	for _, sh := range completionShells {
+		out.Reset()
+		if err := a.Main([]string{"completion", sh}); err != nil {
+			t.Fatalf("%s: %v", sh, err)
+		}
+		if !strings.Contains(out.String(), "oc completion "+sh) {
+			t.Errorf("%s: no script: %q", sh, out)
+		}
+	}
+	if n := len(f.calls("")); n != 0 {
+		t.Errorf("docker called %d times", n)
+	}
+	if err := a.Main([]string{"completion", "powershell"}); err == nil {
+		t.Error("unknown shell accepted")
+	}
+	if err := a.Main([]string{"completion"}); err == nil {
+		t.Error("missing shell accepted")
+	}
+}
+
+// every command in `oc help` is completed, and nothing else
+func TestCompletionCoversUsage(t *testing.T) {
+	var out bytes.Buffer
+	a := &App{S: &Settings{ConfigDir: "/cfg", DefaultVariant: "base"}, Stdout: &out, Stderr: &out}
+	a.usage()
+	seen := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^  oc ([a-z]+)`).FindAllStringSubmatch(out.String(), -1) {
+		seen[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`\| ([a-z]+)`).FindAllStringSubmatch(out.String(), -1) {
+		seen[m[1]] = true // oc up | down | status
+	}
+	delete(seen, "run") // an OpenCode command, shown as an example
+	var want, got []string
+	for k := range seen {
+		want = append(want, k)
+	}
+	for _, c := range completionTree() {
+		if c.Name != "help" {
+			got = append(got, c.Name)
+		}
+	}
+	sort.Strings(want)
+	sort.Strings(got)
+	if strings.Join(want, " ") != strings.Join(got, " ") {
+		t.Errorf("usage has %v\ncompletion has %v", want, got)
+	}
+}
+
+func completionScriptFile(t *testing.T, shell string) string {
+	t.Helper()
+	script, err := CompletionScript(shell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "oc."+shell)
+	if err := os.WriteFile(p, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func needShell(t *testing.T, shell string) string {
+	t.Helper()
+	p, err := exec.LookPath(shell)
+	if err != nil {
+		t.Skipf("%s not installed", shell)
+	}
+	return p
+}
+
+func TestCompletionSyntax(t *testing.T) {
+	for _, sh := range completionShells {
+		t.Run(sh, func(t *testing.T) {
+			bin := needShell(t, sh)
+			if out, err := exec.Command(bin, "-n", completionScriptFile(t, sh)).CombinedOutput(); err != nil {
+				t.Errorf("%v: %s", err, out)
+			}
+		})
+	}
+}
+
+func TestBashCompletion(t *testing.T) {
+	bash := needShell(t, "bash")
+	script := completionScriptFile(t, "bash")
+	cases := map[string]string{
+		"oc pro":            "project",
+		"oc project ":       "init apply",
+		"oc project init j": "java",
+		"oc build --p":      "--project",
+		"oc completion f":   "fish",
+		"oc approvals ":     "test",
+		"oc run x":          "", // OpenCode arguments: bash's file names
+	}
+	for line, want := range cases {
+		words := strings.Fields(line)
+		if strings.HasSuffix(line, " ") {
+			words = append(words, "")
+		}
+		var quoted []string
+		for _, w := range words {
+			quoted = append(quoted, shQuote(w))
+		}
+		cmd := `source "$1"; COMP_WORDS=(` + strings.Join(quoted, " ") + `); COMP_CWORD=$((${#COMP_WORDS[@]}-1)); _oc; echo "${COMPREPLY[*]}"`
+		out, err := exec.Command(bash, "-c", cmd, "bash", script).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Errorf("%q: got %q, want %q (%v)", line, out, want, err)
+		}
+	}
+}
+
+func TestFishCompletion(t *testing.T) {
+	fish := needShell(t, "fish")
+	script := completionScriptFile(t, "fish")
+	cases := map[string]string{
+		"oc pro":            "project",
+		"oc project ":       "apply init",
+		"oc project init j": "java",
+		"oc homes ":         "rm",
+		"oc completion ":    "bash fish zsh",
+	}
+	for line, want := range cases {
+		out, err := exec.Command(fish, "--no-config", "-c", `source $argv[1]; complete -C $argv[2]`, script, line).CombinedOutput()
+		var got []string
+		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if w, _, _ := strings.Cut(l, "\t"); w != "" {
+				got = append(got, w)
+			}
+		}
+		sort.Strings(got)
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("%q: got %q, want %q (%v)", line, out, want, err)
+		}
+	}
+}
+
+func TestInstallCompletions(t *testing.T) {
+	dir := t.TempDir()
+	var log bytes.Buffer
+	a := &App{S: &Settings{}, Stdout: &log, Stderr: &log}
+	fresh := filepath.Join(dir, "bash-completion", "completions", "oc")
+	empty := filepath.Join(dir, "fish", "completions", "oc.fish") // the old workaround
+	mine := filepath.Join(dir, "mine", "oc")
+	os.MkdirAll(filepath.Dir(empty), 0o755)
+	os.WriteFile(empty, nil, 0o644)
+	os.MkdirAll(filepath.Dir(mine), 0o755)
+	os.WriteFile(mine, []byte("complete -F _my oc\n"), 0o644)
+	files := map[string]string{fresh: "# x (opencode-sandbox)\n", empty: fishLoader, mine: "# y (opencode-sandbox)\n"}
+
+	a.installCompletions(files)
+	read := func(p string) string { data, _ := os.ReadFile(p); return string(data) }
+	if read(fresh) != files[fresh] || read(empty) != fishLoader {
+		t.Errorf("not written: %q %q", read(fresh), read(empty))
+	}
+	if read(mine) != "complete -F _my oc\n" || !strings.Contains(log.String(), "left alone") {
+		t.Errorf("user's file touched: %q\n%s", read(mine), log.String())
+	}
+	// again (update): ours are replaced
+	files[fresh] = "# z (opencode-sandbox)\n"
+	a.installCompletions(files)
+	if read(fresh) != files[fresh] {
+		t.Errorf("not updated: %q", read(fresh))
+	}
+
+	a.removeCompletions(files)
+	if fileExists(fresh) || fileExists(empty) || !fileExists(mine) {
+		t.Errorf("remove: %v %v %v", fileExists(fresh), fileExists(empty), fileExists(mine))
+	}
+}

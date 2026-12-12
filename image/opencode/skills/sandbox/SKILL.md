@@ -52,6 +52,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher starten, stoppen, anzeigen |
 | `oc setup` / `oc uninstall` | Installieren und fehlende Config anlegen bzw. die Installation entfernen |
 | `oc version` / `oc help` | Version bzw. Übersicht |
+| `oc completion bash\|zsh\|fish` | Tab-Vervollständigung für die Shell des Benutzers (auf dem Host) |
 
 ## Einstellungen des Nutzers
 
