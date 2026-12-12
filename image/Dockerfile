@@ -152,7 +152,7 @@ RUN groupadd --gid 1000 dev \
 
 WORKDIR /home/dev
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]
-CMD ["opencode", "--standalone"]
+CMD ["/usr/local/bin/opencode", "--standalone"]
 
 # Variants: the tool checks run as root with HOME=/home/dev and may leave
 # files there; chown keeps a new home volume (Windows) writable for dev.

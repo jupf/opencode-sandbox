@@ -453,7 +453,7 @@ func TestRunSession(t *testing.T) {
 		{"--env-file", filepath.Join(a.S.DataDir, "run", "sandbox.env")},
 		{"-v", filepath.Join(proj, ProjectDir) + ":" + filepath.Join(proj, ProjectDir) + ":ro"},
 		{"-v", DraftDir(proj) + ":" + DraftDir(proj)},
-		{a.S.ImageMain("full"), "opencode", "run", "hello"},
+		{a.S.ImageMain("full"), "/usr/local/bin/opencode", "run", "hello"},
 	} {
 		if !hasArgs(args, want...) {
 			t.Errorf("docker run lacks %v:\n%v", want, args)
@@ -544,5 +544,23 @@ func TestRunRefusesOwnDataDir(t *testing.T) {
 	}
 	if len(f.calls("")) != 0 {
 		t.Errorf("docker called: %v", f.calls(""))
+	}
+}
+
+// docker -v splits at ':': a clear error instead of docker's.
+func TestRunRefusesColonInPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("':' is no valid file name character on Windows")
+	}
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	dir := filepath.Join(t.TempDir(), "a:b")
+	os.Mkdir(dir, 0o755)
+	t.Chdir(dir)
+	if err := a.Run(false, nil); err == nil || !strings.Contains(err.Error(), "':'") {
+		t.Errorf("error = %v", err)
+	}
+	if len(f.calls("run")) != 0 {
+		t.Error("started a session")
 	}
 }

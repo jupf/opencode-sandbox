@@ -149,6 +149,14 @@ func dirHome(dataDir, project string) (string, error) {
 			}
 		}
 	}
+	// the user's opencode.jsonc is mounted at .config/opencode/opencode.jsonc.
+	// A symlink there (the sandbox can rename .config/opencode and make a new
+	// one) would redirect that mount inside the container, e.g. over the
+	// managed config in /etc/opencode.
+	uc := filepath.Join(home, ".config", "opencode", "opencode.jsonc")
+	if fi, err := os.Lstat(uc); err == nil && !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%s in the sandbox home is not a regular file (a symlink?) – remove it, or reset the home with 'oc homes rm %s'", uc, key)
+	}
 	if err := os.WriteFile(filepath.Join(root, key+".project"), []byte(project+"\n"), 0o644); err != nil {
 		return "", err
 	}

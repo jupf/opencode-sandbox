@@ -166,9 +166,9 @@ func TestContainerCommand(t *testing.T) {
 		args  []string
 		want  []string
 	}{
-		{false, nil, []string{"opencode", "--standalone"}},
-		{false, []string{"-c"}, []string{"opencode", "--standalone", "-c"}},
-		{false, []string{"run", "hi"}, []string{"opencode", "run", "hi"}},
+		{false, nil, []string{"/usr/local/bin/opencode", "--standalone"}},
+		{false, []string{"-c"}, []string{"/usr/local/bin/opencode", "--standalone", "-c"}},
+		{false, []string{"run", "hi"}, []string{"/usr/local/bin/opencode", "run", "hi"}},
 		{true, []string{"-c", "id"}, []string{"bash", "-c", "id"}},
 	}
 	for _, c := range cases {
@@ -445,7 +445,7 @@ func TestReloadAllowlistScript(t *testing.T) {
 
 func TestSessionNetworkArgs(t *testing.T) {
 	got := strings.Join(SessionNetworkArgs("oc-app-1"), " ")
-	want := "network create --internal -o com.docker.network.bridge.inhibit_ipv4=true --label oc-sandbox=1 --label oc-sandbox-session-net=oc-app-1 oc-app-1-net"
+	want := "network create --internal --ipv6=false -o com.docker.network.bridge.inhibit_ipv4=true --label oc-sandbox=1 --label oc-sandbox-session-net=oc-app-1 oc-app-1-net"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

@@ -177,7 +177,7 @@ COPY --from=oc-base /usr/bin/tini /usr/bin/tini
 COPY --from=oc-base /etc/gitconfig /etc/gitconfig
 WORKDIR /home/dev
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]
-CMD ["opencode", "--standalone"]
+CMD ["/usr/local/bin/opencode", "--standalone"]
 `
 }
 

@@ -467,16 +467,22 @@ func BuildRunArgs(o RunOptions) []string {
 
 // ContainerCommand picks what runs inside the container. Without a
 // subcommand OpenCode gets --standalone (a private server per container
-// instead of OpenCode's shared background service).
+// instead of OpenCode's shared background service). OpenCode by its full
+// path: a project image could put another "opencode" in front of it in
+// PATH (ENV PATH survives the final stage), without the managed config.
 func ContainerCommand(shell bool, args []string) []string {
 	if shell {
 		return append([]string{"bash"}, args...)
 	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return append([]string{"opencode", "--standalone"}, args...)
+		return append([]string{opencodeBin, "--standalone"}, args...)
 	}
-	return append([]string{"opencode"}, args...)
+	return append([]string{opencodeBin}, args...)
 }
+
+// opencodeBin is where the images have OpenCode (image/Dockerfile, and the
+// final stage of a project image copies it back there).
+const opencodeBin = "/usr/local/bin/opencode"
 
 var nameUnsafe = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 
