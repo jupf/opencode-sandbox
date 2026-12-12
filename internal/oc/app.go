@@ -3,6 +3,7 @@ package oc
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -37,10 +38,44 @@ type App struct {
 	Stderr io.Writer
 	docker *Docker
 	tty    bool // tests: answer prompts from Stdin as if it were a terminal
+	// security warnings printed before a session starts (see warn)
+	startWarnings []string
 }
 
 func (a *App) info(format string, args ...any) {
 	fmt.Fprintf(a.Stderr, "oc: "+format+"\n", args...)
+}
+
+// warn prints a security warning and remembers it: before OpenCode takes
+// over the screen, Run waits for Enter if the project has not shown exactly
+// these warnings before (unseenWarnings).
+func (a *App) warn(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	a.info("warning: %s", msg)
+	a.startWarnings = append(a.startWarnings, msg)
+}
+
+// unseenWarnings reports whether the warnings of this start differ from
+// those the user confirmed at an earlier start in this directory (key). A
+// warning that comes with every start (a project on a drive that ignores
+// letter case) would otherwise ask for Enter every time, and soon nobody
+// reads it. confirmed records them; without warnings the record is dropped,
+// so that one that comes back asks again.
+func (a *App) unseenWarnings(key string) (unseen bool, confirmed func()) {
+	p := filepath.Join(a.S.DataDir, "warnings-seen", key+".txt")
+	if len(a.startWarnings) == 0 {
+		_ = os.Remove(p)
+		return false, func() {}
+	}
+	sum := fmt.Sprintf("%x\n", sha256.Sum256([]byte(strings.Join(a.startWarnings, "\x00"))))
+	if data, err := os.ReadFile(p); err == nil && string(data) == sum {
+		return false, func() {}
+	}
+	return true, func() {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
+			_ = os.WriteFile(p, []byte(sum), 0o600)
+		}
+	}
 }
 
 func (a *App) dockerCLI() (*Docker, error) {
@@ -167,7 +202,7 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 	if warning != "" {
-		a.info("warning: %s", warning)
+		a.warn("%s", warning)
 	}
 	if strings.Contains(ContainerPath(cwd), ":") {
 		// docker -v splits source:target:options at ':'
@@ -203,16 +238,21 @@ func (a *App) Run(shell bool, args []string) error {
 	// other spellings of the protected names (.GIT, GIT~1), see caseguard.go
 	aliasMounts, caseDirs := a.guardCase(cwd, mountSources(append(append([]string{}, gitMounts...), projectMounts...)))
 	var scan *gitScan
+	warnedGit := false
 	if a.S.GitScan {
 		// key of the mounted directory: sessions in subdirectories of one
 		// project see different parts of it
-		var warned bool
-		scan, warned = a.startGitScan(cwd, HomeKey(cwd))
-		if warned && a.interactive() {
-			// the TUI is about to take over the screen
-			fmt.Fprint(a.Stderr, "Press Enter to start the session (Ctrl-C to stop). ")
-			_, _ = bufio.NewReader(a.stdin()).ReadString('\n')
-		}
+		scan, warnedGit = a.startGitScan(cwd, HomeKey(cwd))
+	}
+	// OpenCode is about to take over the screen (and a window opened from
+	// Explorer closes with the session): a warning must be seen before.
+	// New git repositories always wait; the other warnings wait when this
+	// directory shows them for the first time, and not for a plain shell.
+	unseen, confirmed := a.unseenWarnings(HomeKey(cwd))
+	if (warnedGit || (unseen && !shell)) && a.interactive() {
+		fmt.Fprint(a.Stderr, "Press Enter to start the session (Ctrl-C to stop). ")
+		_, _ = bufio.NewReader(a.stdin()).ReadString('\n')
+		confirmed()
 	}
 	if err := a.Up(); err != nil {
 		return err

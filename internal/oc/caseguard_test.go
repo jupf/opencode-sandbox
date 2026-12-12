@@ -269,3 +269,42 @@ func TestCaseDir(t *testing.T) {
 		t.Error("usage error expected")
 	}
 }
+
+// A warning before the session waits for Enter the first time a directory
+// shows it, not at every start; a changed one waits again, and so does one
+// that had gone away in between.
+func TestUnseenWarnings(t *testing.T) {
+	a, _ := caseTestApp(t)
+	if unseen, _ := a.unseenWarnings("key"); unseen {
+		t.Error("no warning, nothing to confirm")
+	}
+	a.warn("this drive ignores letter case: %s", "x")
+	unseen, confirmed := a.unseenWarnings("key")
+	if !unseen {
+		t.Fatal("a new warning must be confirmed")
+	}
+	// not confirmed (no terminal, Ctrl-C): asks again
+	if unseen, _ := a.unseenWarnings("key"); !unseen {
+		t.Error("unconfirmed warning counted as seen")
+	}
+	confirmed()
+	if unseen, _ := a.unseenWarnings("key"); unseen {
+		t.Error("the same warning asks a second time")
+	}
+	if unseen, _ := a.unseenWarnings("other"); !unseen {
+		t.Error("another directory has not seen it")
+	}
+	a.warn("another warning")
+	unseen, confirmed = a.unseenWarnings("key")
+	if !unseen {
+		t.Error("a changed set of warnings must be confirmed")
+	}
+	confirmed()
+	// gone, then back: asks again
+	a.startWarnings = nil
+	a.unseenWarnings("key")
+	a.warn("another warning")
+	if unseen, _ := a.unseenWarnings("key"); !unseen {
+		t.Error("a warning that comes back must be confirmed")
+	}
+}
