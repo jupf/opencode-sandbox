@@ -129,7 +129,7 @@ func TestReloadAllowlistProjects(t *testing.T) {
 	ports := read("project-ports.conf")
 	for _, want := range []string{
 		"acl p1_src src 172.20.0.0/16\n",
-		"acl p1_hp1 dstdomain -n api.baz\nacl p1_hp1_port port 8443\nhttp_access allow p1_src p1_hp1 p1_hp1_port\n",
+		"acl p1_hp1 dstdomain -n api.baz\nacl p1_hp1_port port 8443\nhttp_access allow p1_src p1_hp1_port p1_hp1\n",
 	} {
 		if !strings.Contains(ports, want) {
 			t.Errorf("project-ports.conf lacks %q:\n%s", want, ports)
@@ -141,7 +141,7 @@ func TestReloadAllowlistProjects(t *testing.T) {
 	projects := read("projects.conf")
 	for _, want := range []string{
 		`acl p1_dom dstdomain -n "` + filepath.Join(out, "p1-domains.txt") + `"` + "\nhttp_access allow p1_src p1_dom\n",
-		`acl p1_ip dst "` + filepath.Join(out, "p1-ips.txt") + `"` + "\nhttp_access allow p1_src p1_ip\n",
+		`acl p1_ip dst "` + filepath.Join(out, "p1-ips.txt") + `"` + "\nhttp_access allow p1_src ip_literal p1_ip\n",
 	} {
 		if !strings.Contains(projects, want) {
 			t.Errorf("projects.conf lacks %q:\n%s", want, projects)
