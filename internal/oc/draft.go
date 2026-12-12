@@ -46,19 +46,26 @@ func draftOwnFile(rel string) bool {
 
 // readTree reads the regular files below dir (slash-separated paths, sorted).
 // skip(rel, isDir) leaves out a file or a whole directory. Symlinks and
-// special files are refused.
+// special files are refused. Everything is read through an os.Root: the
+// agent can change the draft while oc reads it, and a file or directory
+// swapped for a symlink to a host file between the check and the read
+// must not bring that file into the diff (and into .sandbox).
 func readTree(dir string, skip func(rel string, isDir bool) bool) ([]ContextFile, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	var files []ContextFile
 	total := 0
-	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(rel string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, p)
-		rel = filepath.ToSlash(rel)
 		if rel == "." {
 			return nil
 		}
+		p := filepath.Join(dir, filepath.FromSlash(rel))
 		if skip != nil && skip(rel, e.IsDir()) {
 			if e.IsDir() {
 				return fs.SkipDir
@@ -79,11 +86,29 @@ func readTree(dir string, skip func(rel string, isDir bool) bool) ([]ContextFile
 		if total > maxContextBytes || len(files) >= maxContextFiles {
 			return fmt.Errorf("%s is too large (max %d MiB, %d files)", dir, maxContextBytes>>20, maxContextFiles)
 		}
-		data, err := os.ReadFile(p)
+		f, err := root.OpenFile(rel, os.O_RDONLY, 0)
 		if err != nil {
 			return err
 		}
-		files = append(files, ContextFile{Path: rel, Exec: info.Mode()&0o111 != 0, Data: data})
+		defer f.Close()
+		// what was opened, not what was listed: a regular file that
+		// still fits (it may have grown, or be another file by now)
+		fi, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s: only regular files allowed (no symlinks)", p)
+		}
+		data, err := io.ReadAll(io.LimitReader(f, int64(maxContextBytes-total+int(info.Size())+1)))
+		if err != nil {
+			return err
+		}
+		total += len(data) - int(info.Size())
+		if total > maxContextBytes {
+			return fmt.Errorf("%s is too large (max %d MiB, %d files)", dir, maxContextBytes>>20, maxContextFiles)
+		}
+		files = append(files, ContextFile{Path: rel, Exec: fi.Mode()&0o111 != 0, Data: data})
 		return nil
 	})
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
@@ -170,13 +195,20 @@ func ensureDraftDir(root string) error {
 }
 
 // clearDraft removes the applied files (and the empty directories they
-// leave) and the old build log; the .gitignore stays.
+// leave) and the old build log; the .gitignore stays. Through an os.Root:
+// the agent can swap a directory of the draft for a symlink while the user
+// reads the diff, and a plain os.Remove would then delete the file of the
+// same name wherever the symlink points.
 func clearDraft(root string, files []ContextFile) {
-	dir := DraftDir(root)
-	_ = os.Remove(filepath.Join(dir, buildLogName))
+	r, err := os.OpenRoot(DraftDir(root))
+	if err != nil {
+		return
+	}
+	defer r.Close()
+	_ = r.Remove(buildLogName)
 	dirs := map[string]bool{}
 	for _, f := range files {
-		_ = os.Remove(filepath.Join(dir, filepath.FromSlash(f.Path)))
+		_ = r.Remove(filepath.FromSlash(f.Path))
 		for d := filepath.Dir(f.Path); d != "."; d = filepath.Dir(d) {
 			dirs[d] = true
 		}
@@ -188,16 +220,22 @@ func clearDraft(root string, files []ContextFile) {
 	// deepest first
 	sort.Slice(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
 	for _, d := range list {
-		_ = os.Remove(filepath.Join(dir, filepath.FromSlash(d))) // only if empty
+		_ = r.Remove(filepath.FromSlash(d)) // only if empty
 	}
 }
 
-// writeSandboxFiles writes the draft files into .sandbox.
+// writeSandboxFiles writes the draft files into .sandbox, through an
+// os.Root: a directory in .sandbox that is a symlink (e.g. from a pulled
+// repository) must not lead the write out of it.
 func writeSandboxFiles(root string, files []ContextFile) error {
-	dir := filepath.Join(root, ProjectDir)
+	r, err := os.OpenRoot(filepath.Join(root, ProjectDir))
+	if err != nil {
+		return err
+	}
+	defer r.Close()
 	for _, f := range files {
-		p := filepath.Join(dir, filepath.FromSlash(f.Path))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		p := filepath.FromSlash(f.Path)
+		if err := r.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
 		}
 		mode := os.FileMode(0o644)
@@ -205,11 +243,11 @@ func writeSandboxFiles(root string, files []ContextFile) error {
 			mode = 0o755
 		}
 		// replace instead of writing through: never follow a symlink
-		_ = os.Remove(p)
-		if err := os.WriteFile(p, f.Data, mode); err != nil {
+		_ = r.Remove(p)
+		if err := r.WriteFile(p, f.Data, mode); err != nil {
 			return err
 		}
-		if err := os.Chmod(p, mode); err != nil {
+		if err := r.Chmod(p, mode); err != nil {
 			return err
 		}
 	}
@@ -348,7 +386,7 @@ func (a *App) applyBuild(root string) error {
 		return err
 	}
 	logPath := filepath.Join(DraftDir(root), buildLogName)
-	logf, err := os.Create(logPath)
+	logf, err := createBuildLog(root)
 	if err != nil {
 		return err
 	}
@@ -366,6 +404,25 @@ func (a *App) applyBuild(root string) error {
 	fmt.Fprintf(logf, "\nRESULT: built %s – used from the next start\n", image)
 	a.info("project image: %s (log: %s)", image, logPath)
 	return nil
+}
+
+// createBuildLog creates .sandbox/draft/build.log. The draft belongs to the
+// agent: a build.log that is a symlink must not make oc overwrite the file
+// it points to (~/.bashrc). Removed first and opened through an os.Root,
+// which refuses a symlink that leads out of the draft (also one created
+// again in between).
+func createBuildLog(root string) (*os.File, error) {
+	dr, err := os.OpenRoot(DraftDir(root))
+	if err != nil {
+		return nil, err
+	}
+	defer dr.Close()
+	_ = dr.Remove(buildLogName)
+	f, err := dr.OpenFile(buildLogName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("build log: %w", err)
+	}
+	return f, nil
 }
 
 func fileByPath(files []ContextFile, path string) (ContextFile, bool) {
