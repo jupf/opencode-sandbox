@@ -12,7 +12,7 @@
 # config and data directory of its own and a sandbox image of its own
 # (opencode-sandbox:isolation-test-base, with the mock as LLM server; your
 # build.conf and models.jsonc are not used). The images of proxy and fetcher
-# are rebuilt from this checkout, and the containers oc-proxy and oc-fetch
+# are rebuilt from this checkout, and the containers ocbox-proxy and ocbox-fetch
 # are shared with a normal installation: stop that one first (ocbox down).
 # Runs in the CI job "isolation".
 set -u
@@ -23,13 +23,13 @@ build=1
 [ "${1:-}" = "--no-build" ] && build=0
 
 [ -x "$OC" ] || { echo "no $OC – run 'make build' first"; exit 2; }
-for c in oc-proxy oc-fetch; do
+for c in ocbox-proxy ocbox-fetch; do
 	if docker inspect "$c" >/dev/null 2>&1; then
 		echo "container $c exists – stop your sandbox first (ocbox down)"; exit 2
 	fi
 done
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/oc-isolation.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/ocbox-isolation.XXXXXX")
 export OCBOX_CONFIG_DIR=$tmp/config OCBOX_DATA_DIR=$tmp/data OCBOX_REPO=$tmp/repo OCBOX_VARIANT=base OCBOX_VERSION=isolation-test
 mock_port=8099
 # no approval dialog, also on a desktop: approvals are answered by `ocbox approvals` below
@@ -268,7 +268,7 @@ answer() {
 }
 # what OpenCode does with the tool research_fetch, by hand (MCP over HTTP)
 cat >"$p1/.mcp-fetch.sh" <<'EOF'
-u=http://oc-fetch:8000/mcp
+u=http://ocbox-fetch:8000/mcp
 call() { curl -s --noproxy '*' -m 90 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "$@" "$u"; }
 sid=$(call -D - -o /dev/null -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}' | tr -d '\r' | awk 'tolower($1)=="mcp-session-id:"{print $2}')
 call -o /dev/null -H "mcp-session-id: $sid" -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'

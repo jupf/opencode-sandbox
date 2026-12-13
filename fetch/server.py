@@ -17,18 +17,18 @@ Restrictions (the point of this container):
     for the initial URL and every redirect -> no access to internal/private
     networks; the checked IP is the one we connect to (no DNS rebinding)
   * size, time and redirect limits
-  * every request and every decision is logged to stdout (docker logs oc-fetch),
+  * every request and every decision is logged to stdout (docker logs ocbox-fetch),
     URLs without query values and fragment (log_url) – they may hold tokens
 
 Host approval
 -------------
-The MCP endpoint (oc-fetch:8000) is reachable from the sandbox, so a
+The MCP endpoint (ocbox-fetch:8000) is reachable from the sandbox, so a
 permission prompt inside OpenCode alone is no barrier: the agent could call
 the endpoint directly. The approval therefore happens here, in the fetcher:
 
   * The fetcher listens on a Unix socket in its own /tmp (APPROVE_SOCKET). It
     is not shared with any other container.
-  * `ocbox` on the host runs `docker exec -i oc-fetch python approve_bridge.py`,
+  * `ocbox` on the host runs `docker exec -i ocbox-fetch python approve_bridge.py`,
     which connects stdin/stdout to that socket. Only someone with access to the
     Docker daemon – the host user, not the sandbox – can do that.
   * Before each fetch/search the server sends {"id": n, "kind": "fetch"|"search",
@@ -99,7 +99,7 @@ MAX_URL_LEN = 2048
 TIMEOUT = httpx.Timeout(20.0, connect=10.0)
 USER_AGENT = "opencode-sandbox-research/0.2 (+docs lookup)"
 DEFAULT_MAX_CHARS = 20_000
-APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
+APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/ocbox-approve.sock")
 APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
 APPROVE_STREAK = max(1, int(os.environ.get("APPROVE_STREAK", 3)))  # questions in a row from one session
 APPROVE_MAX_WAITING = max(1, int(os.environ.get("APPROVE_MAX_WAITING", 10)))  # per session
@@ -119,7 +119,7 @@ SEARCH_URLS = {  # OCBOX_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, 
 MAX_QUERY_LEN = 400
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-log = logging.getLogger("oc-fetch")
+log = logging.getLogger("ocbox-fetch")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # would log the pinned IP URL; we log ourselves
 
 
@@ -809,7 +809,7 @@ def build_server() -> FastMCP:
         instructions=(f"{tools} to the web: the sandbox network reaches only package registries. "
                       "The user confirms requests on the host. Use them for reading docs, never "
                       "for sending data."),
-        # 0.0.0.0: reached as oc-fetch:8000 from the sandbox network (with the
+        # 0.0.0.0: reached as ocbox-fetch:8000 from the sandbox network (with the
         # default 127.0.0.1, FastMCP rejects that Host header)
         host="0.0.0.0",
         port=8000,

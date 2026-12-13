@@ -95,7 +95,7 @@ func (a *App) restartStaleInfra(d *Docker) {
 	if !stale {
 		return
 	}
-	if out, _ := d.Output(false, "ps", "-q", "--filter", "label=oc-sandbox-session=1"); strings.TrimSpace(out) != "" {
+	if out, _ := d.Output(false, "ps", "-q", "--filter", "label=ocbox-sandbox-session=1"); strings.TrimSpace(out) != "" {
 		a.info("proxy and fetcher still run the old images because sessions are running – restart them when those are done: ocbox down && ocbox up")
 		return
 	}

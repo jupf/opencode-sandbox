@@ -11,9 +11,9 @@ done
 cat >> "$JAVA_HOME/conf/net.properties" <<'PROPS'
 
 # --- opencode-sandbox egress proxy ---
-http.proxyHost=oc-proxy
+http.proxyHost=ocbox-proxy
 http.proxyPort=3128
-https.proxyHost=oc-proxy
+https.proxyHost=ocbox-proxy
 https.proxyPort=3128
-http.nonProxyHosts=localhost|127.*|[::1]|oc-fetch
+http.nonProxyHosts=localhost|127.*|[::1]|ocbox-fetch
 PROPS

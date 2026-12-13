@@ -153,11 +153,11 @@ func TestContextTar(t *testing.T) {
 func TestFinalDockerfile(t *testing.T) {
 	df := finalDockerfile("reg/opencode-sandbox:java", "opencode-sandbox-project:x-1-stage")
 	for _, want := range []string{
-		"FROM reg/opencode-sandbox:java AS oc-base\n",
+		"FROM reg/opencode-sandbox:java AS ocbox-base\n",
 		"FROM opencode-sandbox-project:x-1-stage\n",
 		"rm -rf /etc/opencode",
-		"COPY --from=oc-base /etc/opencode /etc/opencode",
-		`ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]`,
+		"COPY --from=ocbox-base /etc/opencode /etc/opencode",
+		`ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/ocbox-entrypoint"]`,
 		`CMD ["/usr/local/bin/opencode", "--standalone"]`,
 	} {
 		if !strings.Contains(df, want) {

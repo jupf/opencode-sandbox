@@ -528,7 +528,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
             with self.subTest(key=key, provider=provider):
                 os.environ["OCBOX_SEARCH_API_KEY"] = key
                 os.environ["OCBOX_SEARCH_PROVIDER"] = provider
-                with self.assertLogs("oc-fetch", "INFO") as logs:
+                with self.assertLogs("ocbox-fetch", "INFO") as logs:
                     tools, text = await offered()
                 self.assertEqual(tools, ["fetch"])
                 self.assertNotIn("search", text)

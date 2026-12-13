@@ -22,11 +22,11 @@ import (
 // The project is the git top level of the working directory (else the
 // directory itself), so sessions in subdirectories share one home.
 // Linux: a directory DataDir/homes/<key> (bind mount, owned by the host
-// user who runs the container). Windows: a docker volume oc-home-<key>
+// user who runs the container). Windows: a docker volume ocbox-home-<key>
 // (SQLite locking does not work on Docker Desktop bind mounts).
 
 // HomeLabel marks a home volume; its value is the project directory.
-const HomeLabel = "oc-sandbox-home"
+const HomeLabel = "ocbox-sandbox-home"
 
 // HomeKey names the home of a project: readable directory name plus a hash
 // of the full path (case-folded where paths are, i.e. on Windows).

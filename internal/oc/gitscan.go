@@ -253,7 +253,7 @@ func (a *App) concurrentGitCheck(d *Docker, wd string) func(string) error {
 	if !a.S.GitScan {
 		return nil
 	}
-	out, err := d.Output(false, "ps", "--filter", "label=oc-sandbox-session=1", "--format", "{{.Label \""+ProjectLabel+"\"}}")
+	out, err := d.Output(false, "ps", "--filter", "label=ocbox-sandbox-session=1", "--format", "{{.Label \""+ProjectLabel+"\"}}")
 	if err != nil {
 		return nil
 	}

@@ -17,8 +17,8 @@ import (
 
 func TestAllowAndDisallowProject(t *testing.T) {
 	f := newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
-		on("exec oc-proxy reload-allowlist", 0, "allowlist: 3 domains, 0 ip rules, 0 host:port rules, 1 project session(s)\n")
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
+		on("exec ocbox-proxy reload-allowlist", 0, "allowlist: 3 domains, 0 ip rules, 0 host:port rules, 1 project session(s)\n")
 	a, out := f.app()
 	proj, _ := filepath.EvalSymlinks(t.TempDir())
 	t.Chdir(proj)
@@ -34,7 +34,7 @@ func TestAllowAndDisallowProject(t *testing.T) {
 	if ReadAllowlist(UserAllowlist(a.S.ConfigDir)) != nil {
 		t.Error("the global list must stay untouched")
 	}
-	if len(f.calls("exec oc-proxy reload-allowlist")) != 1 || !strings.Contains(out.String(), "allowlist: 3 domains") {
+	if len(f.calls("exec ocbox-proxy reload-allowlist")) != 1 || !strings.Contains(out.String(), "allowlist: 3 domains") {
 		t.Errorf("proxy not reloaded: %s", out)
 	}
 
@@ -398,7 +398,7 @@ func TestBaseImage(t *testing.T) {
 
 func TestBridgeOnce(t *testing.T) {
 	f := newFakeDocker(t)
-	f.add(fakeRule{Prefix: "exec -i oc-fetch python -I /app/approve_bridge.py",
+	f.add(fakeRule{Prefix: "exec -i ocbox-fetch python -I /app/approve_bridge.py",
 		Out:       `{"id": 7, "kind": "fetch", "url": "https://docs.example.com/a", "host": "docs.example.com", "client": "172.20.0.2", "waiting_same": 2}` + "\n",
 		ReadLines: 1})
 	var got ApprovalRequest

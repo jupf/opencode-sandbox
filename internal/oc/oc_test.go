@@ -179,17 +179,17 @@ func TestContainerCommand(t *testing.T) {
 }
 
 func TestContainerName(t *testing.T) {
-	if got := ContainerName("/x/my project (copy)", 42); got != "oc-my-project--copy--42" {
+	if got := ContainerName("/x/my project (copy)", 42); got != "ocbox-my-project--copy--42" {
 		t.Errorf("got %s", got)
 	}
-	if got := ContainerName("/x/"+strings.Repeat("a", 50), 1); len(got) != len("oc-")+30+len("-1") {
+	if got := ContainerName("/x/"+strings.Repeat("a", 50), 1); len(got) != len("ocbox-")+30+len("-1") {
 		t.Errorf("not truncated: %s", got)
 	}
 }
 
 func TestBuildRunArgs(t *testing.T) {
 	o := RunOptions{
-		Name: "oc-app-1", Network: "oc-app-1-net", Image: "opencode-sandbox:full", HostDir: "/home/u/app", HomeDir: "/d/home",
+		Name: "ocbox-app-1", Network: "ocbox-app-1-net", Image: "opencode-sandbox:full", HostDir: "/home/u/app", HomeDir: "/d/home",
 		UserConfig: "/c/opencode.jsonc", EnvFile: "/c/env", UserArgs: []string{"--user", "1000:1000"},
 		Memory: "8g", Pids: "4096", TmpSize: "4g", Term: "xterm", ColorTerm: "truecolor", TTY: true,
 		Protect: []string{"-v", "/home/u/app/.git/hooks:/home/u/app/.git/hooks:ro"},
@@ -199,14 +199,14 @@ func TestBuildRunArgs(t *testing.T) {
 	args := BuildRunArgs(o)
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
-		"run --rm -it --name oc-app-1",
-		"--network oc-app-1-net",
-		"--label oc-sandbox-project=/home/u/app",
+		"run --rm -it --name ocbox-app-1",
+		"--network ocbox-app-1-net",
+		"--label ocbox-sandbox-project=/home/u/app",
 		"--user 1000:1000",
 		"--cap-drop ALL --security-opt no-new-privileges",
 		"--read-only",
 		"-v /home/u/app:/home/u/app -w /home/u/app",
-		"-e HTTPS_PROXY=http://oc-proxy:3128",
+		"-e HTTPS_PROXY=http://ocbox-proxy:3128",
 		"--env-file /c/env",
 		"/home/u/app/.git/hooks:/home/u/app/.git/hooks:ro",
 		"-p 127.0.0.1:3000:3000 opencode-sandbox:full opencode --standalone",
@@ -444,8 +444,8 @@ func TestReloadAllowlistScript(t *testing.T) {
 }
 
 func TestSessionNetworkArgs(t *testing.T) {
-	got := strings.Join(SessionNetworkArgs("oc-app-1"), " ")
-	want := "network create --internal --ipv6=false -o com.docker.network.bridge.inhibit_ipv4=true --label oc-sandbox=1 --label oc-sandbox-session-net=oc-app-1 oc-app-1-net"
+	got := strings.Join(SessionNetworkArgs("ocbox-app-1"), " ")
+	want := "network create --internal --ipv6=false -o com.docker.network.bridge.inhibit_ipv4=true --label ocbox-sandbox=1 --label ocbox-sandbox-session-net=ocbox-app-1 ocbox-app-1-net"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

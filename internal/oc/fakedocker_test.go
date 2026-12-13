@@ -167,7 +167,7 @@ func hasArgs(args []string, want ...string) bool {
 
 func TestFakeDocker(t *testing.T) {
 	f := newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").on("image inspect missing", 1, "")
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").on("image inspect missing", 1, "")
 	if !f.d.Running(ProxyName) || f.d.Running(FetchName) {
 		t.Error("Running")
 	}

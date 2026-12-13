@@ -53,14 +53,14 @@ func TestAllowArg(t *testing.T) {
 
 func TestBlockedHints(t *testing.T) {
 	f := newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n")
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n")
 	a, out := f.app()
 	if err := a.Blocked("2h"); err != nil || !strings.Contains(out.String(), "nothing blocked in the last 2h") {
 		t.Errorf("empty: %v %q", err, out.String())
 	}
 	out.Reset()
 	f2 := newFakeDocker(t)
-	f2.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
+	f2.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
 		on("logs", 0, "2026-12-09T20:17:20 172.19.0.4 TCP_DENIED/403 CONNECT docs.example.com:443 -\n"+
 			"2026-12-09T20:17:21 172.19.0.4 TCP_DENIED/403 CONNECT llm.example.internal:4000 -\n")
 	a, out = f2.app()
@@ -73,7 +73,7 @@ func TestBlockedHints(t *testing.T) {
 		}
 	}
 	f3 := newFakeDocker(t)
-	f3.on("inspect -f {{.State.Running}} oc-proxy", 0, "false\n")
+	f3.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "false\n")
 	a, _ = f3.app()
 	if err := a.Blocked("2h"); err == nil || !strings.Contains(err.Error(), "ocbox up") {
 		t.Errorf("proxy down: %v", err)
@@ -141,20 +141,20 @@ func TestPullAllLocalVariants(t *testing.T) {
 func TestRestartStaleInfra(t *testing.T) {
 	// the proxy runs an older image: restarted when no session runs
 	f := newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
-		on("inspect -f {{.Image}} oc-proxy", 0, "sha256:old\n").
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
+		on("inspect -f {{.Image}} ocbox-proxy", 0, "sha256:old\n").
 		on("image inspect -f {{.Id}}", 0, "sha256:new\n")
 	a, out := f.app()
 	a.restartStaleInfra(f.d)
-	if len(f.calls("rm -f oc-proxy oc-fetch")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
+	if len(f.calls("rm -f ocbox-proxy ocbox-fetch")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
 		t.Errorf("calls %v, out %q", f.calls("rm"), out.String())
 	}
 	// with a session running it only says so
 	f = newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
-		on("inspect -f {{.Image}} oc-proxy", 0, "sha256:old\n").
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
+		on("inspect -f {{.Image}} ocbox-proxy", 0, "sha256:old\n").
 		on("image inspect -f {{.Id}}", 0, "sha256:new\n").
-		on("ps -q --filter label=oc-sandbox-session=1", 0, "abc123\n")
+		on("ps -q --filter label=ocbox-sandbox-session=1", 0, "abc123\n")
 	a, out = f.app()
 	a.restartStaleInfra(f.d)
 	if len(f.calls("rm -f")) != 0 || !strings.Contains(out.String(), "sessions are running") {

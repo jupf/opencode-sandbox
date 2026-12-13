@@ -48,7 +48,7 @@ const (
 	// ProjectImageRepo is the local repository of project images.
 	ProjectImageRepo = "opencode-sandbox-project"
 	// ProjectImageLabel marks a project image; its value is the project key.
-	ProjectImageLabel = "oc-sandbox-project-image"
+	ProjectImageLabel = "ocbox-sandbox-project-image"
 	// finalStageVersion changes the image tags when finalDockerfile changes.
 	finalStageVersion = "1"
 	maxContextBytes   = 64 << 20
@@ -102,7 +102,7 @@ func LoadProjectContext(root string) (*ProjectContext, error) {
 
 func contextHash(files []ContextFile) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "oc-project-context-v1\n")
+	fmt.Fprintf(h, "ocbox-project-context-v1\n")
 	for _, f := range files {
 		fmt.Fprintf(h, "%s\x00%t\x00%d\x00", f.Path, f.Exec, len(f.Data))
 		h.Write(f.Data)
@@ -167,16 +167,16 @@ func ProjectImageTag(key, ctxHash, baseID string) string {
 
 // finalDockerfile is the generated stage on top of the project's image.
 func finalDockerfile(base, stage string) string {
-	return `FROM ` + base + ` AS oc-base
+	return `FROM ` + base + ` AS ocbox-base
 FROM ` + stage + `
 USER root
 RUN rm -rf /etc/opencode && mkdir -p /home/dev && chown -R 1000:1000 /home/dev && chmod 1777 /home/dev
-COPY --from=oc-base /etc/opencode /etc/opencode
-COPY --from=oc-base /usr/local/bin/opencode /usr/local/bin/oc-entrypoint /usr/local/bin/
-COPY --from=oc-base /usr/bin/tini /usr/bin/tini
-COPY --from=oc-base /etc/gitconfig /etc/gitconfig
+COPY --from=ocbox-base /etc/opencode /etc/opencode
+COPY --from=ocbox-base /usr/local/bin/opencode /usr/local/bin/ocbox-entrypoint /usr/local/bin/
+COPY --from=ocbox-base /usr/bin/tini /usr/bin/tini
+COPY --from=ocbox-base /etc/gitconfig /etc/gitconfig
 WORKDIR /home/dev
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/ocbox-entrypoint"]
 CMD ["/usr/local/bin/opencode", "--standalone"]
 `
 }

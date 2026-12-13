@@ -58,11 +58,11 @@ func ContainerPath(host string) string { return WindowsContainerPath(host) }
 // corrupted ("database disk image is malformed"). A volume lives in the ext4
 // of the Docker VM; a new one is filled from the image's /home/dev.
 func (a *App) sandboxHome(d *Docker, project string) (string, error) {
-	name := "oc-home-" + HomeKey(project)
+	name := "ocbox-home-" + HomeKey(project)
 	if d.Exists("volume", name) {
 		return name, nil
 	}
-	if out, err := d.Output(true, "volume", "create", "--label", "oc-sandbox=1",
+	if out, err := d.Output(true, "volume", "create", "--label", "ocbox-sandbox=1",
 		"--label", HomeLabel+"="+project, name); err != nil {
 		return "", wrapOut(err, out)
 	}
@@ -81,13 +81,13 @@ func (a *App) listHomes(d *Docker) ([]HomeEntry, error) {
 		if !ok {
 			continue
 		}
-		homes = append(homes, HomeEntry{Key: strings.TrimPrefix(name, "oc-home-"), Project: project, Missing: !projectExists(project)})
+		homes = append(homes, HomeEntry{Key: strings.TrimPrefix(name, "ocbox-home-"), Project: project, Missing: !projectExists(project)})
 	}
 	return homes, nil
 }
 
 func (a *App) removeHome(d *Docker, h HomeEntry) error {
-	if out, err := d.Output(true, "volume", "rm", "oc-home-"+h.Key); err != nil {
+	if out, err := d.Output(true, "volume", "rm", "ocbox-home-"+h.Key); err != nil {
 		return wrapOut(err, out)
 	}
 	return nil
@@ -102,8 +102,8 @@ func (a *App) homeSizes(d *Docker, _ []HomeEntry) map[string]string {
 		return sizes
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if name, size, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok && strings.HasPrefix(name, "oc-home-") {
-			sizes[strings.TrimPrefix(name, "oc-home-")] = size
+		if name, size, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok && strings.HasPrefix(name, "ocbox-home-") {
+			sizes[strings.TrimPrefix(name, "ocbox-home-")] = size
 		}
 	}
 	return sizes

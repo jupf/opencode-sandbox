@@ -29,7 +29,7 @@ func SessionNetwork(container string) string { return container + "-net" }
 func SessionNetworkArgs(container string) []string {
 	return []string{"network", "create", "--internal", "--ipv6=false",
 		"-o", "com.docker.network.bridge.inhibit_ipv4=true",
-		"--label", "oc-sandbox=1", "--label", SessionNetLabel + "=" + container,
+		"--label", "ocbox-sandbox=1", "--label", SessionNetLabel + "=" + container,
 		SessionNetwork(container)}
 }
 

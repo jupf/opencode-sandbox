@@ -12,17 +12,17 @@ import (
 
 // Network and container names of the shared sandbox infrastructure.
 const (
-	NetEgress = "oc-egress" // normal bridge network for proxy + fetcher
-	ProxyName = "oc-proxy"
-	FetchName = "oc-fetch"
+	NetEgress = "ocbox-egress" // normal bridge network for proxy + fetcher
+	ProxyName = "ocbox-proxy"
+	FetchName = "ocbox-fetch"
 	ProxyURL  = "http://" + ProxyName + ":3128"
 	NoProxy   = FetchName + ",localhost,127.0.0.1"
 	// ProjectLabel holds the host directory of a session container (shown in
 	// the research_fetch approval dialog).
-	ProjectLabel = "oc-sandbox-project"
+	ProjectLabel = "ocbox-sandbox-project"
 	// SessionNetLabel marks the internal network of one session; its value
 	// is the name of the session container.
-	SessionNetLabel = "oc-sandbox-session-net"
+	SessionNetLabel = "ocbox-sandbox-session-net"
 )
 
 var windowsDriveRoot = regexp.MustCompile(`^/mnt/[a-z]$`)
@@ -429,8 +429,8 @@ func BuildRunArgs(o RunOptions) []string {
 		tty = "-it"
 	}
 	args := []string{
-		"run", "--rm", tty, "--name", o.Name, "--hostname", "oc-sandbox",
-		"--label", "oc-sandbox=session", "--label", "oc-sandbox-session=1",
+		"run", "--rm", tty, "--name", o.Name, "--hostname", "ocbox-sandbox",
+		"--label", "ocbox-sandbox=session", "--label", "ocbox-sandbox-session=1",
 		"--label", ProjectLabel + "=" + o.HostDir,
 		"--network", o.Network,
 	}
@@ -486,13 +486,13 @@ const opencodeBin = "/usr/local/bin/opencode"
 
 var nameUnsafe = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 
-// ContainerName: oc-<dir>-<pid>, docker-safe.
+// ContainerName: ocbox-<dir>-<pid>, docker-safe.
 func ContainerName(dir string, pid int) string {
 	base := nameUnsafe.ReplaceAllString(filepath.Base(dir), "-")
 	if len(base) > 30 {
 		base = base[:30]
 	}
-	return fmt.Sprintf("oc-%s-%d", base, pid)
+	return fmt.Sprintf("ocbox-%s-%d", base, pid)
 }
 
 // FetchEnvKeys are the env-file keys that only the research fetcher gets: the

@@ -692,7 +692,7 @@ func (a *App) ensureNetworks(d *Docker) error {
 	pruneSessionNets(d)
 	pruneSessionFiles(d, a.S.DataDir)
 	if !d.Exists("network", NetEgress) {
-		if err := d.Quiet("network", "create", "--label", "oc-sandbox=1", NetEgress); err != nil {
+		if err := d.Quiet("network", "create", "--label", "ocbox-sandbox=1", NetEgress); err != nil {
 			return err
 		}
 	}
@@ -704,7 +704,7 @@ func (a *App) startInfra(d *Docker, name, image string, extra ...string) error {
 		return nil
 	}
 	_ = d.Quiet("rm", "-f", name)
-	args := []string{"run", "-d", "--name", name, "--label", "oc-sandbox=1", "--restart", "unless-stopped",
+	args := []string{"run", "-d", "--name", name, "--label", "ocbox-sandbox=1", "--restart", "unless-stopped",
 		"--network", NetEgress, "--security-opt", "no-new-privileges",
 		"--memory", "512m", "--pids-limit", "256",
 		// bounded logs (docker's default json-file grows forever)
@@ -773,7 +773,7 @@ func (a *App) Status() error {
 	if err != nil {
 		return err
 	}
-	return d.Run("ps", "-a", "--filter", "label=oc-sandbox",
+	return d.Run("ps", "-a", "--filter", "label=ocbox-sandbox",
 		"--format", "table {{.Names}}\t{{.Status}}\t{{.Image}}")
 }
 
@@ -1219,7 +1219,7 @@ printf "%-40s" "direct (no proxy) https://example.com:"; if curl -s -o /dev/null
 printf "%-40s" "via proxy https://example.com:"; c=$(curl -s -o /dev/null -w "%{http_code}" -m 10 https://example.com); [ "$c" = 000 ] || [ "$c" = 403 ] && echo "blocked (good, not allowlisted)" || echo "HTTP $c (allowlisted?)"
 printf "%-40s" "via proxy https://registry.npmjs.org:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" -m 10 https://registry.npmjs.org/ || echo failed
 printf "%-40s" "DNS example.com inside sandbox:"; if getent hosts example.com >/dev/null; then echo "RESOLVES (bad: data can leave in DNS queries)"; bad=1; else echo "no external DNS (good)"; fi
-printf "%-40s" "research fetcher http://oc-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://oc-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
+printf "%-40s" "research fetcher http://ocbox-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://ocbox-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
 # the LLM server of the managed config, with the key of the env file: the first thing a session needs
 url=$(sed -n 's/^ *"baseURL": *"\([^"]*\)".*/\1/p' /etc/opencode/opencode.jsonc | head -n 1)
 hostport=$(printf '%s' "$url" | sed -E 's#^[a-z]+://([^/]+).*#\1#')
@@ -1291,7 +1291,7 @@ func (a *App) Doctor() error {
 		return err
 	}
 	a.info("variant: %s  image: %s", variant, a.S.ImageMain(variant))
-	name := fmt.Sprintf("oc-doctor-%d", os.Getpid())
+	name := fmt.Sprintf("ocbox-doctor-%d", os.Getpid())
 	network, err := createSessionNet(d, name)
 	if err != nil {
 		return fmt.Errorf("session network: %w", err)

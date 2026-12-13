@@ -6,20 +6,20 @@
           xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
   <proxies>
     <proxy>
-      <id>oc-proxy</id>
+      <id>ocbox-proxy</id>
       <active>true</active>
       <protocol>https</protocol>
-      <host>oc-proxy</host>
+      <host>ocbox-proxy</host>
       <port>3128</port>
-      <nonProxyHosts>localhost|oc-fetch</nonProxyHosts>
+      <nonProxyHosts>localhost|ocbox-fetch</nonProxyHosts>
     </proxy>
     <proxy>
-      <id>oc-proxy-http</id>
+      <id>ocbox-proxy-http</id>
       <active>true</active>
       <protocol>http</protocol>
-      <host>oc-proxy</host>
+      <host>ocbox-proxy</host>
       <port>3128</port>
-      <nonProxyHosts>localhost|oc-fetch</nonProxyHosts>
+      <nonProxyHosts>localhost|ocbox-fetch</nonProxyHosts>
     </proxy>
   </proxies>
   <!-- Repository manager (Nexus, Artifactory, Reposilite, ...) as Maven mirror:

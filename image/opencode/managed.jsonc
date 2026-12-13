@@ -54,16 +54,16 @@
 
   "mcp": {
     "servers": {
-      // Research fetcher: runs in its own container (oc-fetch) with wider egress.
+      // Research fetcher: runs in its own container (ocbox-fetch) with wider egress.
       // The agent's only way to the web: research_fetch (GET, public IPs only)
       // and research_search (search provider API; the key is only in the fetcher;
       // without a key the fetcher does not offer this tool at all). Every
       // request is approved by the human ON THE HOST (dialog or `ocbox approvals`)
-      // – enforced in the fetcher, so calling http://oc-fetch:8000/mcp directly
+      // – enforced in the fetcher, so calling http://ocbox-fetch:8000/mcp directly
       // from the shell does not get around it.
       "research": {
         "type": "remote",
-        "url": "http://oc-fetch:8000/mcp",
+        "url": "http://ocbox-fetch:8000/mcp",
         "oauth": false,
         // a call waits until the user answers on the host (like a permission
         // prompt). The fetcher answers NO_ANSWER after 11 h, before this.

@@ -18,7 +18,7 @@ import (
 // Host approval for research_fetch.
 //
 // The fetcher (fetch/server.py) asks before every fetch. The question reaches
-// the host through `docker exec -i oc-fetch python -I /app/approve_bridge.py`:
+// the host through `docker exec -i ocbox-fetch python -I /app/approve_bridge.py`:
 // only the host can start that, the sandbox has no access to the fetcher's
 // socket. One JSON object per line:
 //
