@@ -3,6 +3,7 @@
 package oc
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -270,3 +271,19 @@ func ownConsoleWindow() bool { return ownConsole }
 
 // startedByDoubleClick: ocbox.exe without arguments in its own window.
 func startedByDoubleClick() bool { return ownConsole }
+
+var procSetConsoleMode = syscall.NewLazyDLL("kernel32.dll").NewProc("SetConsoleMode")
+
+// readSecret reads a line from the console f without showing it.
+func readSecret(f *os.File) string {
+	h := syscall.Handle(f.Fd())
+	var mode uint32
+	if syscall.GetConsoleMode(h, &mode) == nil {
+		const enableEchoInput = 0x0004
+		if r, _, _ := procSetConsoleMode.Call(uintptr(h), uintptr(mode&^enableEchoInput)); r != 0 {
+			defer procSetConsoleMode.Call(uintptr(h), uintptr(mode))
+		}
+	}
+	line, _ := bufio.NewReader(f).ReadString('\n')
+	return strings.TrimSpace(line)
+}

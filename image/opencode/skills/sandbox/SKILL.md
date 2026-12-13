@@ -33,14 +33,16 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 
 | Kommando | Zweck |
 |---|---|
-| `ocbox` | OpenCode im aktuellen Ordner starten. Alle OpenCode-Argumente gehen durch, z.B. `ocbox -c` (weitermachen), `ocbox run "…"`, `ocbox -m selfhosted/<modell>` |
-| `ocbox -- <argumente>` | Alles dahinter geht an OpenCode, auch ein Wort, das `ocbox` selbst kennt (`ocbox -- --help`). Ein Tippfehler in einem `ocbox`-Befehl startet keine Session, sondern fragt nach |
+| `ocbox` | OpenCode im aktuellen Ordner starten. Optionen gehen an OpenCode durch, z.B. `ocbox -c` (weitermachen), `ocbox -m selfhosted/<modell>` |
+| `ocbox -- <argumente>` | Alles dahinter geht an OpenCode: `ocbox -- run "…"`, `ocbox -- models`, `ocbox -- --help`. Ohne `--` ist ein erstes Wort immer ein Befehl von `ocbox`, ein unbekanntes Wort ist ein Fehler und startet keine Session |
+| `ocbox --variant <variante>` | Eine andere Image-Variante für diesen einen Start, vor allen anderen Argumenten |
+| `ocbox help <befehl>` | Einen Befehl im Einzelnen erklären, auch als `ocbox <befehl> --help` |
 | `ocbox shell` | Bash in derselben Sandbox, z.B. zum Ausprobieren |
 | `ocbox open <ordner>` | OpenCode in einem anderen Ordner starten (Windows: Kontextmenü „Open OpenCode sandbox here“) |
-| `ocbox allow [-g] <host>[:port]` | Host für dieses Projekt (mit `-g` für alle) freigeben. `.example.com` schließt Subdomains ein, IPs und CIDR gehen auch |
+| `ocbox allow [-g] <host>[:port]` | Host für dieses Projekt (mit `-g` für alle) freigeben. Ohne Host bietet `ocbox allow` die zuletzt abgewiesenen Hosts des Projekts zur Auswahl an. `.example.com` schließt Subdomains ein, IPs und CIDR gehen auch |
 | `ocbox disallow [-g] <host>` | Freigabe entfernen |
 | `ocbox allowlist` | Globale Allowlist und die des Projekts anzeigen |
-| `ocbox blocked [2h]` | Vom Proxy abgewiesene Hosts anzeigen, darunter die passenden `ocbox allow`-Zeilen. Erste Anlaufstelle, wenn ein Download hängt oder 403 kommt |
+| `ocbox blocked [-a] [2h]` | Vom Proxy für dieses Projekt abgewiesene Hosts anzeigen (`-a`: alle Projekte), darunter die passenden `ocbox allow`-Zeilen. Erste Anlaufstelle, wenn ein Download hängt oder 403 kommt. Am Ende der Session zeigt `ocbox` dieselbe Liste von selbst |
 | `ocbox log` / `ocbox fetchlog` | Proxy- bzw. Web-Tool-Log live mitlesen |
 | `ocbox approvals` | Anfragen der Web-Tools im Terminal freigeben, wenn kein Dialog erscheint |
 | `ocbox approvals test` | Einen Beispieldialog zeigen, es wird nichts abgerufen |
@@ -52,24 +54,26 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 | `ocbox homes` / `ocbox homes rm <name>` | Die Homes der Projekte mit Größe anzeigen bzw. eins löschen (z.B. bei kaputten Caches), `ocbox homes rm --gone` löscht die Homes nicht mehr vorhandener Projekte |
 | `ocbox casedir <ordner>` | Auf Windows-Laufwerken: leeren case-sensitiven Ordner anlegen, in den das Projekt geklont oder kopiert wird (dann führt `.GIT` nicht am Git-Schutz vorbei) |
 | `ocbox doctor` | Prüfen, ob Isolation, Proxy, LLM-Server (erreichbar, Key angenommen) und Web-Tools funktionieren und ob es neuere Images gibt |
-| `ocbox up` / `ocbox down` / `ocbox status` | Proxy und Fetcher starten, stoppen, anzeigen |
-| `ocbox setup` / `ocbox uninstall` | Installieren und fehlende Config anlegen bzw. die Installation entfernen |
-| `ocbox version` / `ocbox help` | Version bzw. Übersicht |
+| `ocbox status` | Proxy, Fetcher und die laufenden Sessions mit Projekt und wartenden Web-Anfragen anzeigen |
+| `ocbox up` / `ocbox down` / `ocbox restart` | Proxy und Fetcher starten, stoppen, neu starten. Nach geänderten Einstellungen oder Images macht `ocbox` das beim nächsten Start selbst, wenn keine Session läuft |
+| `ocbox setup` / `ocbox uninstall` | Installieren, fehlende Config anlegen und nach dem API-Key fragen bzw. die Installation entfernen (`--all`: auch Images, Homes, Config und Daten, nach Rückfrage) |
+| `ocbox version` / `ocbox help` | Version von `ocbox` und der Images bzw. Übersicht |
 | `ocbox completion bash\|zsh\|fish` | Tab-Vervollständigung für die Shell des Benutzers (auf dem Host) |
 
 ## Einstellungen des Nutzers
 
 Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). Du siehst sie nicht.
 
-- `env`: `OCBOX_LLM_API_KEY`, für die Websuche `OCBOX_SEARCH_PROVIDER` (`tavily`, `brave`, `exa`, `kagi`) und `OCBOX_SEARCH_API_KEY`. Ohne Key gibt es das Tool `research_search` gar nicht. Danach `ocbox down && ocbox up`.
-- `settings`: `OCBOX_DEFAULT_VARIANT`, `OCBOX_MEMORY`, `OCBOX_CPUS`, `OCBOX_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OCBOX_GITCONFIG` (`safe`, `full`, `none`: du siehst von der Git-Konfiguration des Nutzers normalerweise nur Name, E-Mail, Zeilenenden wie `core.autocrlf` und ähnlich harmlose Einstellungen), `OCBOX_GIT_SCAN`, `OCBOX_DIALOG_POSITION=0`, `OCBOX_DIALOG_KEYBOARD=1`, `OCBOX_UPDATE_CHECK=0`, `OCBOX_FETCH_SEARCH_RESULTS=0`, `OCBOX_REGISTRY`.
+- `env`: `OCBOX_LLM_API_KEY`, für die Websuche `OCBOX_SEARCH_PROVIDER` (`tavily`, `brave`, `exa`, `kagi`) und `OCBOX_SEARCH_API_KEY`. Ohne Key gibt es das Tool `research_search` gar nicht. Eine Änderung wirkt beim nächsten Start von `ocbox`, bei laufenden Sessions nach `ocbox restart`.
+- `settings`: `OCBOX_DEFAULT_VARIANT`, `OCBOX_MEMORY`, `OCBOX_CPUS`, `OCBOX_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OCBOX_GITCONFIG` (`safe`, `full`, `none`: du siehst von der Git-Konfiguration des Nutzers normalerweise nur Name, E-Mail, Zeilenenden wie `core.autocrlf` und ähnlich harmlose Einstellungen), `OCBOX_GIT_SCAN`, `OCBOX_DIALOG_POSITION=0`, `OCBOX_DIALOG_KEYBOARD=1`, `OCBOX_DIALOG_BELL=0`, `OCBOX_UPDATE_CHECK=0`, `OCBOX_FETCH_SEARCH_RESULTS=0`, `OCBOX_REGISTRY`.
 - `opencode.jsonc`: persönliche Agents, Commands, Permissions. Provider, Modelle und die Sicherheitsregeln stehen fest im Image und lassen sich dort nicht ändern.
-- **Variante wählen:** pro Projekt `variant=java` in `.sandbox/config`, einmalig `OCBOX_VARIANT=node ocbox`, sonst `OCBOX_DEFAULT_VARIANT`. Eine neue Variante gilt erst ab dem nächsten Start.
+- **Variante wählen:** pro Projekt `variant=java` in `.sandbox/config`, einmalig `ocbox --variant node`, sonst `OCBOX_DEFAULT_VARIANT`. Eine neue Variante gilt erst ab dem nächsten Start.
 
 ## Typische Antworten
 
 - „npm/pip/mvn hängt oder gibt 403“: `ocbox blocked`, dann `ocbox allow <host>`. Den Befehl danach einfach erneut ausführen, ein Neustart ist nicht nötig.
 - „Mir fehlt ein Werkzeug“: Prüfe zuerst, ob eine andere Variante reicht. Sonst ein Projekt-Image (Skill `sandbox-image`).
+- „Ich sehe keinen Dialog, aber du wartest“: Der Dialog kann hinter einem Fenster liegen. `ocbox status` zeigt, bei welcher Session Anfragen warten. Nach 30 Sekunden läutet die Terminal-Glocke.
 - „Der Dialog kommt nicht“: `ocbox approvals` in einem zweiten Terminal, `ocbox doctor` zeigt, wie freigegeben wird.
 - „Der Dialog reagiert nicht auf Enter“: Das ist Absicht, er wird mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. `OCBOX_DIALOG_KEYBOARD=1` in `settings` schaltet die Tastatur ein.
 - „OpenCode erreicht das Modell nicht“: `ocbox doctor`, die Zeile `LLM server:` nennt den Grund und den Handgriff (meist `ocbox allow -g <host>[:port]` oder der Key in `env`).

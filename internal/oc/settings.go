@@ -38,6 +38,9 @@ type Settings struct {
 	// OCBOX_DIALOG_KEYBOARD (default 0): the approval dialog can be answered
 	// by keyboard, Enter = Deny. Off: mouse only (see dialogKeyboard)
 	DialogKeyboard bool
+	// OCBOX_DIALOG_BELL (default 1): a web request that has waited 30 seconds
+	// for an answer rings the terminal bell of its session once
+	DialogBell bool
 	// OCBOX_GIT_SCAN (default 1): protect and watch all git repositories below
 	// the project directory, not only its own .git (see gitscan.go)
 	GitScan bool
@@ -73,6 +76,7 @@ var settingKeys = map[string]func(*Settings, string){
 	"OCBOX_FETCH":                func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
 	"OCBOX_DIALOG_POSITION":      func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
 	"OCBOX_DIALOG_KEYBOARD":      func(s *Settings, v string) { s.DialogKeyboard = v == "1" || v == "true" },
+	"OCBOX_DIALOG_BELL":          func(s *Settings, v string) { s.DialogBell = v != "0" && v != "false" },
 	"OCBOX_GIT_SCAN":             func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
 	"OCBOX_CASE_SENSITIVE":       func(s *Settings, v string) { s.CaseSensitive = v != "0" && v != "false" },
 	"OCBOX_UPDATE_CHECK":         func(s *Settings, v string) { s.UpdateCheck = v != "0" && v != "false" },
@@ -89,6 +93,7 @@ func defaultSettings() *Settings {
 		TmpSize:            "4g",
 		Fetch:              true,
 		DialogPosition:     true,
+		DialogBell:         true,
 		GitScan:            true,
 		CaseSensitive:      true,
 		GitConfig:          "safe",

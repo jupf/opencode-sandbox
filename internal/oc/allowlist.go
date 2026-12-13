@@ -1,12 +1,10 @@
 package oc
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -130,49 +128,4 @@ type HostCount struct {
 // outside Safe_ports (squid.conf). Line format (logformat "sandbox"):
 //
 //	2026-12-09T20:17:20 172.19.0.4 TCP_DENIED/403 CONNECT example.com:443 -
-func ParseBlocked(logs string) []HostCount {
-	byHost := map[string]*HostCount{}
-	sc := bufio.NewScanner(strings.NewReader(logs))
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) < 5 || !strings.Contains(f[2], "DENIED") {
-			continue
-		}
-		h, port := f[4], ""
-		if i := strings.Index(h, "://"); i >= 0 {
-			port = map[string]string{"http": "80", "https": "443"}[h[:i]]
-			h = h[i+3:]
-		}
-		if i := strings.IndexByte(h, '/'); i >= 0 {
-			h = h[:i]
-		}
-		if i := strings.LastIndexByte(h, ':'); i >= 0 {
-			h, port = h[:i], h[i+1:]
-		}
-		if h == "" {
-			continue
-		}
-		if port != "" {
-			h += ":" + port
-		}
-		hc := byHost[h]
-		if hc == nil {
-			hc = &HostCount{Host: h}
-			byHost[h] = hc
-		}
-		hc.Count++
-		hc.Last = f[0]
-	}
-	res := make([]HostCount, 0, len(byHost))
-	for _, hc := range byHost {
-		res = append(res, *hc)
-	}
-	sort.Slice(res, func(i, j int) bool {
-		if res[i].Count != res[j].Count {
-			return res[i].Count > res[j].Count
-		}
-		return res[i].Host < res[j].Host
-	})
-	return res
-}
+func ParseBlocked(logs string) []HostCount { return countHits(parseBlockedHits(logs)) }

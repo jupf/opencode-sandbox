@@ -80,7 +80,7 @@ func sessionNets(d *Docker) map[string]string {
 }
 
 // connectInfra connects a (re)started proxy or fetcher to every session
-// network, so running sessions keep working after `ocbox down && ocbox up`.
+// network, so running sessions keep working after `ocbox restart`.
 func connectInfra(d *Docker, infra string) {
 	for net := range sessionNets(d) {
 		_ = d.Quiet("network", "connect", "--alias", infra, net, infra)

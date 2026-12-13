@@ -83,3 +83,5 @@ func DialogInfo(string) string {
 }
 
 func runDocker(string, []string) (int, error) { return 1, errUnsupported }
+
+func readSecret(*os.File) string { return "" }

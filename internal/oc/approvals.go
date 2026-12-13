@@ -175,6 +175,22 @@ func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) 
 
 // approvalBridge keeps a bridge to the fetcher open until ctx ends,
 // reconnecting when the fetcher restarts. logf may be nil.
+// bellAfter: a request that has waited this long rings the terminal bell.
+const bellAfter = 30 * time.Second
+
+// withBell rings the terminal bell once when a request has waited for
+// bellAfter. The dialog takes no keyboard focus and can lie on another
+// screen or workspace; in OpenCode a waiting request looks like a tool that
+// is still running. The bell draws nothing, so the TUI is not disturbed, and
+// most terminals mark the tab or the window.
+func withBell(ask AskFunc, after time.Duration, w io.Writer) AskFunc {
+	return func(ctx context.Context, req ApprovalRequest) Answer {
+		t := time.AfterFunc(after, func() { fmt.Fprint(w, "\a") })
+		defer t.Stop()
+		return ask(ctx, req)
+	}
+}
+
 func (a *App) approvalBridge(ctx context.Context, d *Docker, ask AskFunc, logf func(string, ...any)) {
 	inner := ask
 	ask = func(ctx context.Context, req ApprovalRequest) Answer {

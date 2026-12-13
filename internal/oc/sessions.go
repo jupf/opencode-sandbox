@@ -1,0 +1,388 @@
+package oc
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Which session did what.
+//
+// The proxy and the fetcher log the address a request came from, and every
+// session has a subnet of its own. ocbox notes which project a subnet
+// belonged to and when (docker hands the subnets out again), so that
+// `ocbox blocked` can show what the proxy denied for the current project, a
+// session can sum up at its end what was blocked or denied in it, and
+// `ocbox status` can name the project of every session.
+
+// sessionRecord is one session: its network and its project.
+type sessionRecord struct {
+	Container string    `json:"container"`
+	Subnet    string    `json:"subnet"`
+	Key       string    `json:"key"`  // HomeKey of the project
+	Root      string    `json:"root"` // the project directory
+	Start     time.Time `json:"start"`
+	End       time.Time `json:"end"` // zero: still running, or it ended without cleanup
+}
+
+// sessionHistoryKeep: older records are dropped; the logs of proxy and
+// fetcher do not reach back that far anyway.
+const sessionHistoryKeep = 7 * 24 * time.Hour
+
+func sessionHistoryDir(dataDir string) string { return filepath.Join(dataDir, "session-history") }
+
+// recordSession notes the session; the returned func notes its end.
+func (a *App) recordSession(container, subnet, key, root string) func() {
+	dir := sessionHistoryDir(a.S.DataDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return func() {}
+	}
+	rec := sessionRecord{Container: container, Subnet: subnet, Key: key, Root: root, Start: time.Now()}
+	p := filepath.Join(dir, container+".json")
+	write := func() {
+		if data, err := json.Marshal(rec); err == nil {
+			_ = os.WriteFile(p, append(data, '\n'), 0o600)
+		}
+	}
+	write()
+	return func() {
+		rec.End = time.Now()
+		write()
+	}
+}
+
+// loadSessionRecords reads the records and removes those that are too old.
+func loadSessionRecords(dataDir string) []sessionRecord {
+	files, _ := filepath.Glob(filepath.Join(sessionHistoryDir(dataDir), "*.json"))
+	var recs []sessionRecord
+	for _, f := range files {
+		if fi, err := os.Stat(f); err == nil && time.Since(fi.ModTime()) > sessionHistoryKeep {
+			_ = os.Remove(f)
+			continue
+		}
+		var r sessionRecord
+		if data, err := os.ReadFile(f); err == nil && json.Unmarshal(data, &r) == nil && r.Subnet != "" {
+			recs = append(recs, r)
+		}
+	}
+	sort.Slice(recs, func(i, j int) bool { return recs[i].Start.Before(recs[j].Start) })
+	return recs
+}
+
+// inSubnet reports whether ip lies in subnet (CIDR).
+func inSubnet(ip, subnet string) bool {
+	_, n, err := net.ParseCIDR(subnet)
+	addr := net.ParseIP(ip)
+	return err == nil && addr != nil && n.Contains(addr)
+}
+
+// recordFor finds the session a log line belongs to: the one whose subnet
+// holds ip and that ran at t. A zero t (a log line without a time) takes the
+// newest session with that subnet.
+func recordFor(recs []sessionRecord, ip string, t time.Time) *sessionRecord {
+	const slack = 5 * time.Second // clocks of host and container, a request cut off at the end
+	for i := len(recs) - 1; i >= 0; i-- {
+		r := &recs[i]
+		if !inSubnet(ip, r.Subnet) {
+			continue
+		}
+		if t.IsZero() {
+			return r
+		}
+		if t.Before(r.Start.Add(-slack)) {
+			continue
+		}
+		if !r.End.IsZero() && t.After(r.End.Add(slack)) {
+			// a later session had this subnet, or nobody: not this one
+			return nil
+		}
+		return r
+	}
+	return nil
+}
+
+// blockedHit is one request the proxy denied.
+type blockedHit struct {
+	Time time.Time // zero: the log line had no docker timestamp
+	When string    // for display, local time
+	IP   string
+	Host string // host:port
+}
+
+// parseBlockedHits reads the proxy log (`docker logs`, with or without
+// --timestamps) and returns the denied requests in their order.
+func parseBlockedHits(logs string) []blockedHit {
+	var hits []blockedHit
+	sc := bufio.NewScanner(strings.NewReader(logs))
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		var hit blockedHit
+		if len(f) > 0 {
+			// docker logs --timestamps puts its own time (UTC) in front; the
+			// time squid writes is the container's local time without a zone
+			if t, err := time.Parse(time.RFC3339Nano, f[0]); err == nil {
+				hit.Time, hit.When = t, t.Local().Format("2006-01-02T15:04:05")
+				f = f[1:]
+			}
+		}
+		if len(f) < 5 || !strings.Contains(f[2], "DENIED") {
+			continue
+		}
+		if hit.When == "" {
+			hit.When = f[0]
+		}
+		hit.IP = f[1]
+		h, port := f[4], ""
+		if i := strings.Index(h, "://"); i >= 0 {
+			port = map[string]string{"http": "80", "https": "443"}[h[:i]]
+			h = h[i+3:]
+		}
+		if i := strings.IndexByte(h, '/'); i >= 0 {
+			h = h[:i]
+		}
+		if i := strings.LastIndexByte(h, ':'); i >= 0 {
+			h, port = h[:i], h[i+1:]
+		}
+		if h == "" {
+			continue
+		}
+		if port != "" {
+			h += ":" + port
+		}
+		hit.Host = h
+		hits = append(hits, hit)
+	}
+	return hits
+}
+
+// countHits sums the hits per host, most frequent first.
+func countHits(hits []blockedHit) []HostCount {
+	byHost := map[string]*HostCount{}
+	for _, hit := range hits {
+		hc := byHost[hit.Host]
+		if hc == nil {
+			hc = &HostCount{Host: hit.Host}
+			byHost[hit.Host] = hc
+		}
+		hc.Count++
+		hc.Last = hit.When
+	}
+	res := make([]HostCount, 0, len(byHost))
+	for _, hc := range byHost {
+		res = append(res, *hc)
+	}
+	sort.Slice(res, func(i, j int) bool {
+		if res[i].Count != res[j].Count {
+			return res[i].Count > res[j].Count
+		}
+		return res[i].Host < res[j].Host
+	})
+	return res
+}
+
+// blockedHits are the requests the proxy denied since `since` (a duration
+// like 2h or a time, as docker logs takes it).
+func blockedHits(d *Docker, since string) []blockedHit {
+	logs, _ := d.Output(true, "logs", "--timestamps", "--since", since, ProxyName)
+	return parseBlockedHits(logs)
+}
+
+// printBlocked lists hosts the proxy denied.
+func (a *App) printBlocked(hosts []HostCount) {
+	for _, hc := range hosts {
+		fmt.Fprintf(a.Stdout, "%7d  %s  (last %s)\n", hc.Count, visible(hc.Host), strings.Replace(hc.Last, "T", " ", 1))
+	}
+}
+
+// printAllowHints prints the commands that would allow the hosts. The names
+// come from the sandbox: allow only what the project needs.
+func (a *App) printAllowHints(hosts []HostCount) {
+	fmt.Fprintln(a.Stdout, "\nTo allow one for this project (-g: for all projects), if you know the host and the project needs it:")
+	for i, hc := range hosts {
+		if i == 10 {
+			break
+		}
+		if n, err := NormalizeHost(allowArg(hc.Host)); err == nil {
+			fmt.Fprintf(a.Stdout, "  ocbox allow %s\n", n)
+		}
+	}
+	fmt.Fprintln(a.Stdout, "It works at once: repeat the command in the sandbox, no restart needed.")
+}
+
+// webOutcomes counts what became of the web requests of one session in the
+// fetcher log: denied by the user, and given up without an answer. The
+// fetcher names the client address at the end of such a line ("(from ip)").
+func webOutcomes(logs, subnet string) (denied, noAnswer int) {
+	for _, line := range strings.Split(logs, "\n") {
+		i := strings.LastIndex(line, " (from ")
+		if i < 0 || !strings.HasSuffix(line, ")") {
+			continue
+		}
+		if !inSubnet(line[i+len(" (from "):len(line)-1], subnet) {
+			continue
+		}
+		switch {
+		case strings.Contains(line[:i], " denied: "):
+			denied++
+		case strings.Contains(line[:i], " no answer: "):
+			noAnswer++
+		}
+	}
+	return denied, noAnswer
+}
+
+// sessionSummary says at the end of a session what the user may want to act
+// on: hosts the proxy denied (with the commands that allow them), web
+// requests that were denied or got no answer, and a draft the agent left.
+// OpenCode had the screen until now, so this is the first moment ocbox can
+// say it. Reports whether it printed anything.
+func (a *App) sessionSummary(d *Docker, root, subnet string, start time.Time) bool {
+	said := false
+	since := start.UTC().Format(time.RFC3339)
+	if subnet != "" && d.Running(ProxyName) {
+		var mine []blockedHit
+		for _, hit := range blockedHits(d, since) {
+			if inSubnet(hit.IP, subnet) {
+				mine = append(mine, hit)
+			}
+		}
+		if hosts := countHits(mine); len(hosts) > 0 {
+			a.info("the proxy blocked these hosts in this session:")
+			a.printBlocked(hosts)
+			a.printAllowHints(hosts)
+			said = true
+		}
+	}
+	if subnet != "" && a.S.Fetch && d.Running(FetchName) {
+		logs, _ := d.Output(true, "logs", "--since", since, FetchName)
+		if denied, noAnswer := webOutcomes(logs, subnet); denied+noAnswer > 0 {
+			var parts []string
+			if denied > 0 {
+				parts = append(parts, fmt.Sprintf("%d denied", denied))
+			}
+			if noAnswer > 0 {
+				parts = append(parts, fmt.Sprintf("%d without an answer", noAnswer))
+			}
+			a.info("web requests of this session: %s (details: ocbox fetchlog)", strings.Join(parts, ", "))
+			said = true
+		}
+	}
+	if draftWaiting(root) {
+		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply', then continue with 'ocbox -c'", DraftDir(root))
+		said = true
+	}
+	return said
+}
+
+// Status ------------------------------------------------------------------------
+
+// waitingWebRequests asks the fetcher how many web requests of each client
+// address wait for an answer (nil: the fetcher does not say, e.g. an older
+// image).
+func waitingWebRequests(d *Docker) map[string]int {
+	out, err := d.Output(false, "exec", FetchName, "cat", "/tmp/approvals-status.json")
+	if err != nil {
+		return nil
+	}
+	var m map[string]int
+	if json.Unmarshal([]byte(out), &m) != nil {
+		return nil
+	}
+	return m
+}
+
+// imageAge describes how old the image of a running container is ("" =
+// unknown).
+func imageAge(d *Docker, container string) string {
+	id, err := d.Output(false, "inspect", "-f", "{{.Image}}", container)
+	if err != nil {
+		return ""
+	}
+	created, err := d.Output(false, "image", "inspect", "-f", "{{.Created}}", strings.TrimSpace(id))
+	if err != nil {
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(created))
+	if err != nil {
+		return ""
+	}
+	return "image built " + ago(time.Since(t))
+}
+
+// ago: "3 days ago", "5 hours ago", "today".
+func ago(d time.Duration) string {
+	switch days := int(d.Hours() / 24); {
+	case days > 1:
+		return fmt.Sprintf("%d days ago", days)
+	case days == 1:
+		return "yesterday"
+	case d >= 2*time.Hour:
+		return fmt.Sprintf("%d hours ago", int(d.Hours()))
+	}
+	return "today"
+}
+
+// Status shows proxy, fetcher and the running sessions with their project.
+func (a *App) Status() error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	for _, c := range []struct{ label, name string }{{"proxy", ProxyName}, {"fetcher", FetchName}} {
+		state := "not running – it starts with the next session, or: ocbox up"
+		if c.name == FetchName && !a.S.Fetch {
+			state = "off (OCBOX_FETCH=0)"
+		} else if d.Running(c.name) {
+			state = "running"
+			if age := imageAge(d, c.name); age != "" {
+				state += " (" + age + ")"
+			}
+		}
+		fmt.Fprintf(a.Stdout, "%-9s%s\n", c.label, state)
+	}
+	out, err := d.Output(false, "ps", "--filter", "label=ocbox-sandbox-session=1",
+		"--format", `{{.Names}}	{{.Label "`+ProjectLabel+`"}}	{{.Image}}	{{.RunningFor}}`)
+	if err != nil {
+		return err
+	}
+	var rows [][]string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if f := strings.Split(l, "\t"); len(f) == 4 {
+			rows = append(rows, f)
+		}
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(a.Stdout, "\nno sessions running")
+		return nil
+	}
+	waiting := waitingWebRequests(d)
+	recs := loadSessionRecords(a.S.DataDir)
+	fmt.Fprintf(a.Stdout, "\n%d session(s):\n", len(rows))
+	for _, f := range rows {
+		name, dir, image, running := f[0], f[1], f[2], f[3]
+		line := fmt.Sprintf("  %s  (%s, started %s)", visible(dir), image, running)
+		for _, r := range recs {
+			if r.Container != name || !r.End.IsZero() {
+				continue
+			}
+			n := 0
+			for ip, c := range waiting {
+				if inSubnet(ip, r.Subnet) {
+					n += c
+				}
+			}
+			if n > 0 {
+				line += fmt.Sprintf("  –  %d web request(s) waiting for your answer", n)
+			}
+		}
+		fmt.Fprintln(a.Stdout, line)
+	}
+	return nil
+}

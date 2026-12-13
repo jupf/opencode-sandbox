@@ -1,0 +1,271 @@
+package oc
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Help.
+//
+// `ocbox help` is the overview, `ocbox help <command>` and
+// `ocbox <command> --help` explain one command. Without the latter, --help
+// behind a command did what the command does with any other word: `ocbox
+// allow --help` complained about a host name, `ocbox shell --help` started a
+// session.
+
+func (a *App) usage() {
+	fmt.Fprintf(a.Stdout, `ocbox %s – OpenCode in a Docker sandbox (only the current directory is mounted)
+
+Every day
+  ocbox [opencode options]     run OpenCode in the current directory; options go
+                               to OpenCode (ocbox -c), a word is an ocbox command
+  ocbox -- <args>              pass everything to OpenCode: ocbox -- run "prompt",
+                               ocbox -- --help is the help of OpenCode
+  ocbox --variant <variant>    use another image variant for this start, before
+                               any other argument: ocbox --variant node -c
+  ocbox shell                  bash in the same sandbox (debugging)
+  ocbox open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
+  ocbox status                 proxy, fetcher and the running sessions with their
+                               project and waiting web requests
+
+Network
+  ocbox blocked [-a] [since]   hosts the proxy denied for this project (-a: all
+                               projects; default: last 2h), with the ocbox allow
+                               commands for them
+  ocbox allow <host>[:port]... allow egress to a host for this project (.domain =
+                               incl. subdomains; without port: 80 and 443 only);
+                               without a host: choose from the blocked ones
+  ocbox allow -g <host>...     the same for all projects (global)
+  ocbox disallow [-g] <host>.. remove a host from the project's (global) allowlist
+  ocbox allowlist              show the global and this project's allowlist
+  ocbox log [since]            follow the proxy log
+  ocbox fetchlog [since]       follow the research fetcher log
+  ocbox approvals              approve the requests of the web tools in this terminal
+  ocbox approvals test         show a sample approval dialog (nothing is fetched)
+
+Project
+  ocbox project                show variant, allowlist, image and a waiting draft of this project
+  ocbox project init [variant] create .sandbox/ with Dockerfile and config templates
+  ocbox project apply          take over the agent's draft from .sandbox/draft/
+                               (shows the changes, asks once, builds the image)
+  ocbox build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
+  ocbox homes                  list the project homes (/home/dev of each project) with their size
+  ocbox homes rm <name|dir>    remove one (rm --gone: those of projects that are gone)
+  ocbox casedir <folder>       create an empty case-sensitive folder for a project (Windows drives)
+
+Setup and maintenance
+  ocbox setup [--no-pull]      install ocbox for this user, create missing config in
+                               %s, ask for the API key,
+                               pull the images (Windows: also PATH entry and Explorer menu)
+  ocbox doctor                 check isolation, LLM server and key, images and the
+                               approval dialog; ends with what is left to do
+  ocbox pull [variant]         pull proxy, fetcher and the variants you have (or one
+                               variant) from OCBOX_REGISTRY; ocbox checks for newer ones
+                               once a day at a session start and asks
+  ocbox build [variant...]     build images locally from the repo checkout
+  ocbox up | down | restart    start, stop or restart proxy and fetcher (ocbox restarts
+                               them itself when settings or images changed)
+  ocbox uninstall [--all]      remove the installed ocbox (Windows: PATH entry and
+                               Explorer menu); config and data stay. --all: also
+                               containers, images, project homes, config and data
+  ocbox version                version of this wrapper and of the images
+  ocbox completion bash|zsh|fish  shell completion script (ocbox setup installs bash
+                               and fish; zsh: source <(ocbox completion zsh) in .zshrc)
+
+Variants: %s (default: %s; per project via .sandbox/config
+containing "variant=java", for one start: ocbox --variant java)
+
+One command in detail: 'ocbox help <command>' or 'ocbox <command> --help'.
+`, Version, a.S.ConfigDir, strings.Join(Variants, " "), a.S.DefaultVariant)
+}
+
+// commandHelp is the text of `ocbox help <command>`.
+var commandHelp = map[string]string{
+	"shell": `ocbox shell [bash args]
+
+Bash in the same sandbox as a session: same image, mounts, network and home.
+For trying a build or looking around.
+
+  ocbox shell
+  ocbox shell -c "npm test"`,
+	"open": `ocbox open <dir> [opencode args]
+
+Runs OpenCode in <dir> instead of the current directory.
+
+  ocbox open ~/projects/shop
+  ocbox open ~/projects/shop -c`,
+	"allow": `ocbox allow [-g] <host>[:port]...
+ocbox allow [-g]
+
+Allows programs in the sandbox to reach a host through the proxy, for the
+current project (the git root). -g: for all projects, e.g. the LLM server.
+It works at once, sessions need no restart.
+
+  .example.com        the domain and its subdomains
+  host                ports 80 and 443 only
+  host:4000           only this port
+  10.1.2.3, 10.0.0.0/8, https://host:8443/x (host and port are taken)
+
+Without a host, ocbox lists what the proxy denied for the project in the
+last 2 hours and asks which of them to allow.
+
+  ocbox allow registry.example.com
+  ocbox allow -g llm.example.internal:4000`,
+	"disallow": `ocbox disallow [-g] <host>[:port]...
+
+Removes hosts from the allowlist of the current project (-g: from your
+global list). Hosts built into the proxy image stay.
+
+  ocbox disallow registry.example.com`,
+	"allowlist": `ocbox allowlist
+
+Shows the global allowlist (built into the proxy image plus yours) and the
+list of the current project.`,
+	"blocked": `ocbox blocked [-a] [since]
+
+Hosts the proxy denied for the current project, most frequent first, and
+below them the 'ocbox allow' lines to copy. First stop when a download
+hangs or a tool reports 403.
+
+  -a, --all   all projects, grouped by project
+  since       how far back, e.g. 30m, 2h (default), 1d
+
+  ocbox blocked
+  ocbox blocked -a 30m`,
+	"log": `ocbox log [since]
+
+Follows the log of the proxy (default: from 10 minutes ago). Ctrl-C stops.
+
+  ocbox log 1h`,
+	"fetchlog": `ocbox fetchlog [since]
+
+Follows the log of the web tools: every request, who answered it and how
+(default: from 1 hour ago). URLs without query values. Ctrl-C stops.`,
+	"approvals": `ocbox approvals
+ocbox approvals test
+
+Answers the requests of the web tools in this terminal instead of the
+dialog: y = allow, a = allow all listed, anything else = deny. For machines
+without a dialog; while it runs, it takes over from the sessions.
+
+test shows a sample dialog and prints the answer. Nothing is fetched.`,
+	"setup": `ocbox setup [--no-pull]
+
+Installs the running ocbox for this user (no admin rights), creates missing
+config files, asks for the LLM API key if none is set, pulls the images and
+runs 'ocbox doctor'. Running it again with a newer ocbox updates it; nothing
+is overwritten.
+
+  --no-pull   do not pull the images`,
+	"uninstall": `ocbox uninstall [--all]
+
+Removes the installed ocbox (Windows: also the PATH entry and the Explorer
+menu). Config, data, images and project homes stay.
+
+  --all   also removes the containers, networks and images of the sandbox,
+          every project home (OpenCode history, caches), config (with your
+          API keys) and data. Shows what it would remove and asks first.`,
+	"build": `ocbox build [variant...]
+ocbox build --project
+
+Builds proxy, fetcher and the given variants (default: your default
+variant) from the repo checkout, with build.conf and models.jsonc.
+
+--project rebuilds the image of the current project from
+.sandbox/Dockerfile without the Docker cache, e.g. for fresh packages.
+
+  ocbox build java node`,
+	"project": `ocbox project
+ocbox project init [variant]
+ocbox project apply
+
+Without a word: variant, allowlist and image of the current project, and
+whether a draft of the agent is waiting.
+
+init    creates .sandbox/ with templates for Dockerfile, config and
+        allowlist.txt (variant: the image variant the project starts from)
+apply   takes over the agent's draft from .sandbox/draft/: shows all
+        changes, asks once, allows the hosts and builds the image
+
+  ocbox project init java`,
+	"pull": `ocbox pull [variant]
+
+Pulls proxy, fetcher and every image variant you already have from the
+registry, or one named variant. Proxy and fetcher restart with the new
+images when no session is running.
+
+  ocbox pull
+  ocbox pull java`,
+	"homes": `ocbox homes
+ocbox homes rm <name|project dir>...
+ocbox homes rm --gone
+
+Every project has its own /home/dev in the sandbox: OpenCode history and
+package caches. Lists them with their size, or removes some (the history
+and caches of that project are lost).
+
+  ocbox homes rm shop-1a2b3c4d
+  ocbox homes rm ~/projects/shop
+  ocbox homes rm --gone       those whose project directory is gone`,
+	"casedir": `ocbox casedir <folder>
+
+Windows drives only: creates an empty case-sensitive folder. Clone the
+project into it, so that .GIT/config is no way around the protection of
+.git/config.
+
+  ocbox casedir C:\dev\shop-cs`,
+	"up":   "ocbox up\n\nStarts proxy and fetcher if they are not running. A session start does that itself.",
+	"down": "ocbox down\n\nStops proxy and fetcher. Open sessions keep running, but without network and web tools until 'ocbox up' or the next session start.",
+	"restart": `ocbox restart
+
+Stops and starts proxy and fetcher, e.g. after changing the env file. Open
+sessions lose the network for a moment and waiting web requests.
+ocbox does this itself at the next start when settings or images changed
+and no session is running.`,
+	"status": `ocbox status
+
+Shows whether proxy and fetcher run, and every running session with its
+project folder, image and the web requests waiting for your answer.`,
+	"doctor": `ocbox doctor
+
+Checks that the sandbox cannot get out (direct access, DNS, the host), that
+proxy and fetcher work, that the LLM server is reachable and accepts the
+key, whether the registry has newer images and how web requests are
+approved. Lines marked (!) need attention; the last line sums it up.
+It fails only when the isolation does not hold.`,
+	"version": "ocbox version\n\nVersion of ocbox, and the OpenCode version and age of the image of your default variant.",
+	"completion": `ocbox completion bash|zsh|fish
+
+Prints the tab completion script for a shell. 'ocbox setup' installs it for
+bash and fish.
+
+  source <(ocbox completion zsh)      in ~/.zshrc, after compinit`,
+	"help": "ocbox help [command]\n\nThe overview of all commands, or one command in detail.",
+}
+
+// CommandHelp prints the help of one command.
+func (a *App) CommandHelp(cmd string) error {
+	text, ok := commandHelp[cmd]
+	if !ok {
+		if near := nearCommand(cmd); near != "" {
+			return fmt.Errorf("no command %q – did you mean 'ocbox help %s'?", cmd, near)
+		}
+		return fmt.Errorf("no command %q – 'ocbox help' lists them; the help of OpenCode is 'ocbox -- --help'", cmd)
+	}
+	fmt.Fprintln(a.Stdout, text)
+	return nil
+}
+
+// wantsHelp: the arguments of an ocbox command ask for its help. shell and
+// open hand their arguments on, so only the first one counts there.
+func wantsHelp(cmd string, rest []string) bool {
+	isHelp := func(s string) bool { return s == "-h" || s == "--help" }
+	if len(rest) == 0 || !slices.Contains(ocCommands, cmd) {
+		return false
+	}
+	if cmd == "shell" || cmd == "open" {
+		return isHelp(rest[0])
+	}
+	return slices.ContainsFunc(rest, isHelp)
+}

@@ -103,6 +103,7 @@ APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/ocbox-approve.sock")
 APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
 APPROVE_STREAK = max(1, int(os.environ.get("APPROVE_STREAK", 3)))  # questions in a row from one session
 APPROVE_MAX_WAITING = max(1, int(os.environ.get("APPROVE_MAX_WAITING", 10)))  # per session
+STATUS_FILE = os.environ.get("APPROVE_STATUS_FILE", "/tmp/approvals-status.json")
 APPROVE_BATCH = max(0, int(os.environ.get("APPROVE_BATCH", 5)))  # other waiting fetches listed in one question
 APPROVE_SEARCH_RESULTS = os.environ.get("APPROVE_SEARCH_RESULTS", "1") not in ("0", "false")
 APPROVE_GATHER = float(os.environ.get("APPROVE_GATHER", 0.2))  # seconds to wait for fetches of the same step
@@ -183,6 +184,7 @@ class Approvals:
         # client -> requests waiting for their turn; dict order = turn order
         self._queues: dict[str, collections.deque[_Waiting]] = {}
         self._busy = False
+        self._open: collections.Counter[str] = collections.Counter()
         self._current: str | None = None
         self._streak = 0
 
@@ -256,6 +258,27 @@ class Approvals:
         if len(queue) >= APPROVE_MAX_WAITING:
             raise Blocked(f"{len(queue)} approval requests of this session are already waiting for the user. "
                           "Wait for their answers before asking for more.")
+        self._count(client, 1)
+        try:
+            return await self._ask(client, queue, question)
+        finally:
+            self._count(client, -1)
+
+    def _count(self, client: str, by: int) -> None:
+        """Keeps STATUS_FILE: how many requests of each client have no answer
+        yet (`ocbox status` on the host shows it per session)."""
+        self._open[client] += by
+        if self._open[client] <= 0:
+            del self._open[client]
+        try:
+            tmp = STATUS_FILE + ".new"
+            with open(tmp, "w") as f:
+                json.dump(dict(self._open), f)
+            os.replace(tmp, STATUS_FILE)
+        except OSError:
+            pass
+
+    async def _ask(self, client: str, queue: collections.deque[_Waiting], question: dict) -> bool:
         turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         entry = _Waiting(question, turn)
         queue.append(entry)
@@ -468,18 +491,21 @@ def _duration(seconds: float) -> str:
 async def _approve(question: dict) -> None:
     what = log_url(question["url"]) if question.get("url") else f"search {log_query(question.get('query', ''))}"
     question = {**question, "log": what}
-    log.info("asking the host: %s (from %s)", what, question.get("client") or "?")
+    client = question.get("client") or "?"
+    log.info("asking the host: %s (from %s)", what, client)
     try:
         allowed = await asyncio.wait_for(approvals.ask(question), APPROVE_TIMEOUT or None)
     except asyncio.TimeoutError:
-        log.info("no answer: %s", what)
+        # "(from ...)" at the end: ocbox sums up denied and unanswered
+        # requests per session from these lines
+        log.info("no answer: %s (from %s)", what, client)
         raise NoAnswer(f"the user did not answer the approval request on the host within {_duration(APPROVE_TIMEOUT)} "
                        "(probably away from the computer). This is not a denial: you may retry the "
                        "same request later or ask the user.") from None
     except asyncio.CancelledError:
-        log.info("cancelled while waiting for approval: %s", what)
+        log.info("cancelled while waiting for approval: %s (from %s)", what, client)
         raise
-    log.info("%s: %s", "approved" if allowed else "denied", what)
+    log.info("%s: %s (from %s)", "approved" if allowed else "denied", what, client)
     if not allowed:
         raise Denied("the user denied this request on the host. Do not retry it; continue without it "
                      "or ask the user what to use instead.")
