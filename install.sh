@@ -18,7 +18,10 @@
 # Environment:
 #   OC_DOWNLOAD_URL   where oc-linux-<arch> + SHA256SUMS are (set by CI)
 #   OC_INSTALL_DIR    install directory (default ~/.local/bin)
-#   OC_SKIP_PULL=1    do not pull the sandbox images
+#
+# Options (like install.cmd):
+#   --no-pull         do not pull the sandbox images
+#                     (piped: curl … | bash -s -- --no-pull)
 set -euo pipefail
 
 # CI replaces this placeholder when it publishes the script.
@@ -62,8 +65,13 @@ main() {
 
   # the rest is the same on every platform: oc setup copies oc to
   # ~/.local/bin (OC_INSTALL_DIR), creates the config, pulls the images
-  local args=()
-  [[ "${OC_SKIP_PULL:-0}" == 1 ]] && args+=(--no-pull)
+  local args=() a
+  for a in "$@"; do
+    case "$a" in
+      --no-pull) args+=(--no-pull) ;;
+      *) die "unknown option $a (install.sh [--no-pull])" ;;
+    esac
+  done
   "$bin" setup "${args[@]}"
 }
 

@@ -53,12 +53,13 @@ type HomeEntry struct {
 	Key     string
 	Project string
 	Missing bool // the project directory is gone
+	Size    string
 }
 
 // Homes lists the project homes, or removes some (`oc homes rm <key|dir>...`).
 func (a *App) Homes(args []string) error {
 	if len(args) > 0 && args[0] != "rm" {
-		return errors.New("usage: oc homes [rm <name|project dir>...]")
+		return errors.New("usage: oc homes [rm <name|project dir>... | rm --gone]")
 	}
 	d, err := a.dockerCLI()
 	if err != nil {
@@ -69,20 +70,43 @@ func (a *App) Homes(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
+		sizes := a.homeSizes(d, homes)
+		anyGone := false
 		for _, h := range homes {
 			gone := ""
 			if h.Missing {
 				gone = "  (project directory gone)"
+				anyGone = true
 			}
-			fmt.Fprintf(a.Stdout, "%-45s %s%s\n", h.Key, h.Project, gone)
+			fmt.Fprintf(a.Stdout, "%-45s %8s  %s%s\n", h.Key, sizes[h.Key], h.Project, gone)
 		}
 		if len(homes) == 0 {
 			a.info("no project homes yet")
 		}
+		if anyGone {
+			a.info("remove the homes of projects that are gone with: oc homes rm --gone")
+		}
 		return nil
 	}
 	if len(args) == 1 {
-		return errors.New("usage: oc homes rm <name|project dir>...")
+		return errors.New("usage: oc homes rm <name|project dir>... | rm --gone")
+	}
+	if len(args) == 2 && args[1] == "--gone" {
+		n := 0
+		for _, h := range homes {
+			if !h.Missing {
+				continue
+			}
+			if err := a.removeHome(d, h); err != nil {
+				return fmt.Errorf("%s: %w", h.Key, err)
+			}
+			a.info("removed home of %s", h.Project)
+			n++
+		}
+		if n == 0 {
+			a.info("no home of a project that is gone")
+		}
+		return nil
 	}
 	for _, want := range args[1:] {
 		key := want
@@ -186,4 +210,38 @@ func removeDirHome(dataDir, key string) error {
 		return err
 	}
 	return os.Remove(filepath.Join(root, key+".project"))
+}
+
+// humanSize prints a byte count like du -h does.
+func humanSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGT"[exp])
+}
+
+// dirHomeSizes adds up the files of each home directory (symlinks are not
+// followed: the sandbox writes these directories).
+func dirHomeSizes(dataDir string, homes []HomeEntry) map[string]string {
+	sizes := map[string]string{}
+	for _, h := range homes {
+		var n int64
+		_ = filepath.WalkDir(filepath.Join(dataDir, "homes", h.Key), func(_ string, e os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
+				n += fi.Size()
+			}
+			return nil
+		})
+		sizes[h.Key] = humanSize(n)
+	}
+	return sizes
 }

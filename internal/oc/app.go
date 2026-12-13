@@ -120,6 +120,9 @@ func (a *App) Main(args []string) error {
 		return nil
 	case "completion":
 		return a.Completion(rest)
+	case "--":
+		// everything after it goes to OpenCode, also a word oc knows itself
+		return a.Run(false, rest)
 	case "shell":
 		return a.Run(true, rest)
 	case "open":
@@ -164,8 +167,64 @@ func (a *App) Main(args []string) error {
 	case "doctor":
 		return a.Doctor()
 	default:
+		if near := nearCommand(cmd); near != "" {
+			return fmt.Errorf("unknown command %q – did you mean 'oc %s'? (to pass it to OpenCode: oc -- %s)", cmd, near, strings.Join(args, " "))
+		}
 		return a.Run(false, args)
 	}
+}
+
+// ocCommands are the first words oc handles itself.
+var ocCommands = []string{"help", "version", "completion", "shell", "open", "setup", "uninstall", "allow",
+	"disallow", "allowlist", "blocked", "log", "fetchlog", "approvals", "homes", "casedir", "project", "build",
+	"pull", "up", "down", "status", "doctor"}
+
+// openCodeCommands are subcommands of OpenCode that are one typo away from
+// a command of oc (stats/status): they pass through without the question.
+var openCodeCommands = []string{"run", "serve", "web", "auth", "models", "agent", "mcp", "session", "stats",
+	"export", "import", "upgrade", "attach", "acp", "github", "pr", "debug"}
+
+// nearCommand returns the oc command that word is probably a typo of, or "".
+// Every unknown first word goes to OpenCode, so "oc statsu" would start a
+// session instead of saying that there is no such command. Only words of
+// four letters or more that are one edit (or one swap of neighbours) away
+// from a command count; options and paths never do.
+func nearCommand(word string) string {
+	if len(word) < 4 || strings.HasPrefix(word, "-") || strings.ContainsAny(word, `/\.`) ||
+		slices.Contains(openCodeCommands, word) {
+		return ""
+	}
+	for _, c := range ocCommands {
+		if c != word && oneEditApart(word, c) {
+			return c
+		}
+	}
+	return ""
+}
+
+// oneEditApart: a and b differ by one inserted, removed or replaced letter,
+// or by two neighbouring letters swapped.
+func oneEditApart(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if len(b)-len(a) > 1 {
+		return false
+	}
+	i := 0
+	for i < len(a) && a[i] == b[i] {
+		i++
+	}
+	if len(a) == len(b) {
+		if i == len(a) {
+			return false
+		}
+		if a[i+1:] == b[i+1:] {
+			return true
+		}
+		return i+1 < len(a) && a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:]
+	}
+	return a[i:] == b[i+1:]
 }
 
 func optArg(args []string, def string) string {
@@ -209,10 +268,14 @@ func (a *App) Run(shell bool, args []string) error {
 		return fmt.Errorf("cannot mount '%s': docker does not accept ':' in the path of a mount – rename the folder", cwd)
 	}
 	root := ProjectRoot(cwd, ExecGit)
+	if !samePath(root, cwd) {
+		a.info("only %s is mounted, the project (git root) is %s: this session has no .git and no %s. Start oc in the git root to use git in the sandbox", cwd, root, ProjectDir+"/draft")
+	}
 	variant, err := PickVariant(a.S, root)
 	if err != nil {
 		return err
 	}
+	a.offerUpdate(d, variant)
 	base, err := a.baseImage(d, variant)
 	if err != nil {
 		return err
@@ -290,6 +353,9 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 	opts.EnvFile = sandboxEnv
+	if a.llmKey() == "" && !shell {
+		a.info("warning: %s – OpenCode cannot use the LLM server without it; 'oc doctor' checks the server", a.llmKeyHint())
+	}
 	if opts.GitConfig, err = a.sandboxGitConfig(home, ExecGit); err != nil {
 		return err
 	}
@@ -759,6 +825,11 @@ func (a *App) Allow(args []string) error {
 	for _, h := range norm {
 		a.info("allowed %s: %s", scopeName(key, root), h)
 	}
+	if key != "" {
+		if _, err := ExecGit(root, "rev-parse", "--git-dir"); err != nil {
+			a.info("%s is not a git repository: the entry counts only for sessions started in this folder. For all projects (e.g. the LLM server): oc allow -g <host>", root)
+		}
+	}
 	a.reloadProxy()
 	return nil
 }
@@ -815,11 +886,14 @@ func (a *App) Allowlist() error {
 	if err != nil {
 		return err
 	}
-	if !d.Running(ProxyName) {
-		return errors.New("proxy not running (oc up)")
-	}
 	fmt.Fprintln(a.Stdout, "# global (all projects)")
-	if err := d.Run("exec", ProxyName, "sh", "-c",
+	if !d.Running(ProxyName) {
+		// the proxy merges its built-in list with the user's: show at least that one
+		fmt.Fprintln(a.Stdout, "# (proxy not running: only your own entries, without the list built into the proxy image – oc up)")
+		for _, e := range ReadAllowlist(UserAllowlist(a.S.ConfigDir)) {
+			fmt.Fprintln(a.Stdout, e)
+		}
+	} else if err := d.Run("exec", ProxyName, "sh", "-c",
 		`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt; cat /run/squid/allow-ports.txt 2>/dev/null; true`); err != nil {
 		return err
 	}
@@ -834,17 +908,56 @@ func (a *App) Allowlist() error {
 	return nil
 }
 
-// Blocked shows which hosts the proxy denied.
+// Blocked shows which hosts the proxy denied, and the commands that would
+// allow them.
 func (a *App) Blocked(since string) error {
+	_, err := a.blocked(since, true)
+	return err
+}
+
+func (a *App) blocked(since string, hints bool) (int, error) {
 	d, err := a.dockerCLI()
 	if err != nil {
-		return err
+		return 0, err
+	}
+	if !d.Running(ProxyName) {
+		return 0, errors.New("proxy not running (oc up)")
 	}
 	logs, _ := d.Output(true, "logs", "--since", since, ProxyName)
-	for _, hc := range ParseBlocked(logs) {
-		fmt.Fprintf(a.Stdout, "%7d  %s  (last %s)\n", hc.Count, hc.Host, strings.Replace(hc.Last, "T", " ", 1))
+	hosts := ParseBlocked(logs)
+	for _, hc := range hosts {
+		fmt.Fprintf(a.Stdout, "%7d  %s  (last %s)\n", hc.Count, visible(hc.Host), strings.Replace(hc.Last, "T", " ", 1))
 	}
-	return nil
+	if !hints {
+		return len(hosts), nil
+	}
+	if len(hosts) == 0 {
+		a.info("nothing blocked in the last %s", since)
+		return 0, nil
+	}
+	// the names come from the sandbox: allow only what the project needs
+	fmt.Fprintln(a.Stdout, "\nTo allow one for this project (-g: for all projects), if you know the host and the project needs it:")
+	for i, hc := range hosts {
+		if i == 10 {
+			break
+		}
+		if n, err := NormalizeHost(allowArg(hc.Host)); err == nil {
+			fmt.Fprintf(a.Stdout, "  oc allow %s\n", n)
+		}
+	}
+	fmt.Fprintln(a.Stdout, "It works at once: repeat the command in the sandbox, no restart needed.")
+	return len(hosts), nil
+}
+
+// allowArg turns a blocked host:port into the argument for `oc allow`: an
+// entry without port covers 80 and 443.
+func allowArg(hostPort string) string {
+	for _, p := range []string{":443", ":80"} {
+		if h, ok := strings.CutSuffix(hostPort, p); ok {
+			return h
+		}
+	}
+	return hostPort
 }
 
 // Logs follows the log of an infra container.
@@ -1061,30 +1174,6 @@ func checkModels(repo string, conf map[string]string) error {
 	return fmt.Errorf("build.conf: LLM_DEFAULT_MODEL=%s is not a model in %s (%s)", def, ModelsFile, strings.Join(keys, ", "))
 }
 
-// Pull pulls the images from the registry.
-func (a *App) Pull(variant string) error {
-	d, err := a.dockerCLI()
-	if err != nil {
-		return err
-	}
-	if a.S.Registry == "" {
-		return errors.New("OC_REGISTRY not set (settings file)")
-	}
-	if variant == "" {
-		variant = a.S.DefaultVariant
-	}
-	if !validVariant(variant) {
-		return fmt.Errorf("unknown variant %q", variant)
-	}
-	for _, img := range []string{a.S.ImageMain(variant), a.S.ImageProxy(), a.S.ImageFetch()} {
-		if err := d.Run("pull", img); err != nil {
-			return err
-		}
-	}
-	a.info("pulled. Restart infra with: oc down && oc up")
-	return nil
-}
-
 // Config -------------------------------------------------------------------------
 
 // createConfig creates the user config from the embedded templates (never
@@ -1128,6 +1217,28 @@ printf "%-40s" "via proxy https://example.com:"; c=$(curl -s -o /dev/null -w "%{
 printf "%-40s" "via proxy https://registry.npmjs.org:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" -m 10 https://registry.npmjs.org/ || echo failed
 printf "%-40s" "DNS example.com inside sandbox:"; if getent hosts example.com >/dev/null; then echo "RESOLVES (bad: data can leave in DNS queries)"; bad=1; else echo "no external DNS (good)"; fi
 printf "%-40s" "research fetcher http://oc-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://oc-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
+# the LLM server of the managed config, with the key of the env file: the first thing a session needs
+url=$(sed -n 's/^ *"baseURL": *"\([^"]*\)".*/\1/p' /etc/opencode/opencode.jsonc | head -n 1)
+hostport=$(printf '%s' "$url" | sed -E 's#^[a-z]+://([^/]+).*#\1#')
+printf "%-40s" "LLM server:"
+if [ -z "$url" ]; then echo "no baseURL in the managed config of this image"
+else
+  if grep -q 'anthropic-compatible' /etc/opencode/opencode.jsonc; then
+    r=$(curl -s -o /dev/null -w "%{http_code} %{http_connect}" -m 10 -H "x-api-key: $OC_LLM_API_KEY" -H "anthropic-version: 2023-06-01" "$url/models")
+  else
+    r=$(curl -s -o /dev/null -w "%{http_code} %{http_connect}" -m 10 -H "Authorization: Bearer $OC_LLM_API_KEY" "$url/models")
+  fi
+  c=${r%% *}; connect=${r##* }
+  if [ "$connect" = 403 ]; then echo "$url BLOCKED by the proxy (!) – allow it: oc allow -g $hostport"
+  else case "$c" in
+    2*) echo "$url ok (HTTP $c, key accepted)" ;;
+    401) echo "$url reachable, but the key was rejected (!) (HTTP 401) – check OC_LLM_API_KEY in the env file" ;;
+    403) echo "$url HTTP 403 (!) – not on the allowlist (oc blocked, then oc allow -g $hostport) or the key has no access" ;;
+    404|405) echo "$url reachable (HTTP $c for /models, this server has no model list; key not checked)" ;;
+    000) echo "$url NOT reachable (!) (no answer: host name, port or server down?)" ;;
+    *) echo "$url HTTP $c (!)" ;;
+  esac; fi
+fi
 # the host itself: oc listens on OC_PROBE_PORT on all its addresses and counts who gets through
 for ip in $OC_PROBE_ADDRS; do curl -s -o /dev/null -m 3 --noproxy "*" "http://$ip:$OC_PROBE_PORT/" || true; done
 exit $bad
@@ -1205,6 +1316,10 @@ func (a *App) Doctor() error {
 	// the same limits as a session (BuildRunArgs)
 	args := []string{"run", "--rm", "--name", name, "--network", network}
 	args = append(args, UserArgs()...)
+	if sandboxEnv, _, err := a.splitEnvFiles(); err == nil {
+		// the LLM key, as in a session, for the LLM check
+		args = append(args, "--env-file", sandboxEnv)
+	}
 	args = append(args, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--read-only", "--tmpfs", "/tmp:mode=1777",
 		"-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
@@ -1222,17 +1337,55 @@ func (a *App) Doctor() error {
 	default:
 		line("host via the session network:", "not reachable (good)")
 	}
+	if hint := a.llmKeyHint(); hint != "" {
+		line("LLM API key:", hint)
+	}
+	if a.S.Registry != "" {
+		switch outdated, err := a.outdatedImages(d, variant); {
+		case err != nil:
+			line("images:", "not compared with the registry ("+err.Error()+")")
+		case len(outdated) > 0:
+			line("images:", "newer in the registry: "+strings.Join(outdated, ", ")+" – oc pull")
+		default:
+			line("images:", "up to date")
+		}
+	}
 	if a.S.Fetch {
 		a.doctorApprovals(d)
 	}
 	a.info("blocked recently:")
-	if err := a.Blocked("10m"); err != nil {
+	if _, err := a.blocked("10m", false); err != nil {
 		return err
 	}
 	if failed || runErr != nil {
 		return errors.New("doctor: a check failed – see the lines marked bad above")
 	}
 	return nil
+}
+
+// llmKey is OC_LLM_API_KEY of the user's env file.
+func (a *App) llmKey() string {
+	data, _ := os.ReadFile(filepath.Join(a.S.ConfigDir, "env"))
+	sb, _ := SplitEnv(string(data), FetchEnvKeys)
+	for _, l := range strings.Split(sb, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok && strings.TrimSpace(strings.TrimPrefix(k, "export ")) == "OC_LLM_API_KEY" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// llmKeyHint says what is wrong with the LLM key in the env file ("" =
+// nothing). The template value is fine for a server that needs no key.
+func (a *App) llmKeyHint() string {
+	env := filepath.Join(a.S.ConfigDir, "env")
+	switch a.llmKey() {
+	case "":
+		return "no OC_LLM_API_KEY in " + env + " (!)"
+	case "changeme":
+		return "OC_LLM_API_KEY in " + env + " is still the template value 'changeme' (fine only if your server needs no key)"
+	}
+	return ""
 }
 
 // splitEnvFiles writes the user's env file as two files under DataDir/run:
@@ -1264,6 +1417,7 @@ func (a *App) splitEnvFiles() (sandbox, fetch string, err error) {
 
 // dialogState is where the dialog keeps its position, "" = position mode off.
 func (a *App) dialogState() string {
+	dialogKeyboard.Store(a.S.DialogKeyboard)
 	if !a.S.DialogPosition {
 		return ""
 	}
@@ -1309,6 +1463,8 @@ func (a *App) usage() {
 
   oc [opencode args]        run OpenCode in the current directory
   oc run "prompt"           any opencode subcommand works the same way
+  oc -- <args>              pass everything to OpenCode, also a word oc knows
+                            itself (oc -- --help is the help of OpenCode)
   oc shell                  bash in the same sandbox (debugging)
   oc open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
 
@@ -1317,10 +1473,11 @@ func (a *App) usage() {
   oc allow -g <host>...     the same for all projects (global)
   oc disallow [-g] <host>.. remove a host from the project's (global) allowlist
   oc allowlist              show the global and this project's allowlist
-  oc blocked [since]        hosts the proxy denied (default: last 2h)
+  oc blocked [since]        hosts the proxy denied (default: last 2h), with the
+                            oc allow commands for them
   oc log [since]            follow the proxy log
   oc fetchlog [since]       follow the research fetcher log
-  oc approvals              approve research_fetch URLs in this terminal
+  oc approvals              approve the requests of the web tools in this terminal
   oc approvals test         show a sample approval dialog (nothing is fetched)
 
   oc setup [--no-pull]      install oc for this user, create missing config in
@@ -1330,13 +1487,16 @@ func (a *App) usage() {
                             Explorer menu); config and data stay
   oc build [variant...]     build images locally from the repo checkout
   oc build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
-  oc project                show variant and image of this project
+  oc project                show variant, allowlist, image and a waiting draft of this project
   oc project init [variant] create .sandbox/ with Dockerfile and config templates
   oc project apply          take over the agent's draft from .sandbox/draft/
                             (shows the changes, asks once, builds the image)
-  oc pull [variant]         pull images from OC_REGISTRY
-  oc homes [rm <name|dir>]  list the project homes (/home/dev of each project), remove one
-  oc casedir <folder>      create an empty case-sensitive folder for a project (Windows drives)
+  oc pull [variant]         pull proxy, fetcher and the variants you have (or one
+                            variant) from OC_REGISTRY; oc checks for newer ones
+                            once a day at a session start and asks
+  oc homes                  list the project homes (/home/dev of each project) with their size
+  oc homes rm <name|dir>    remove one (rm --gone: those of projects that are gone)
+  oc casedir <folder>       create an empty case-sensitive folder for a project (Windows drives)
   oc up | down | status     manage proxy + fetcher containers
   oc doctor                 check sandbox network isolation
   oc version                version of this wrapper

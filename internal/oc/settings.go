@@ -35,6 +35,9 @@ type Settings struct {
 	// OC_DIALOG_POSITION (default 1): with xdotool, run the approval dialog
 	// via X11 and reopen it at its last position (0 = Wayland, no position)
 	DialogPosition bool
+	// OC_DIALOG_KEYBOARD (default 0): the approval dialog can be answered
+	// by keyboard, Enter = Deny. Off: mouse only (see dialogKeyboard)
+	DialogKeyboard bool
 	// OC_GIT_SCAN (default 1): protect and watch all git repositories below
 	// the project directory, not only its own .git (see gitscan.go)
 	GitScan bool
@@ -46,6 +49,9 @@ type Settings struct {
 	// "safe" (default: identity, line endings and other harmless settings,
 	// see safeGitKeys), "full" (all of it) or "none"
 	GitConfig string
+	// OC_UPDATE_CHECK (default 1): at a session start ask the registry at
+	// most once a day for newer images and offer to pull (see update.go)
+	UpdateCheck bool
 }
 
 // settingKeys are the keys accepted in the settings file and environment.
@@ -62,8 +68,10 @@ var settingKeys = map[string]func(*Settings, string){
 	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = SplitArgs(v) },
 	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
 	"OC_DIALOG_POSITION": func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
+	"OC_DIALOG_KEYBOARD": func(s *Settings, v string) { s.DialogKeyboard = v == "1" || v == "true" },
 	"OC_GIT_SCAN":        func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
 	"OC_CASE_SENSITIVE":  func(s *Settings, v string) { s.CaseSensitive = v != "0" && v != "false" },
+	"OC_UPDATE_CHECK":    func(s *Settings, v string) { s.UpdateCheck = v != "0" && v != "false" },
 	"OC_GITCONFIG":       func(s *Settings, v string) { s.GitConfig = strings.ToLower(strings.TrimSpace(v)) },
 }
 
@@ -79,6 +87,7 @@ func defaultSettings() *Settings {
 		GitScan:        true,
 		CaseSensitive:  true,
 		GitConfig:      "safe",
+		UpdateCheck:    true,
 	}
 }
 

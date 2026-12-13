@@ -38,6 +38,10 @@ func (a *App) listHomes(*Docker) ([]HomeEntry, error) { return listDirHomes(a.S.
 
 func (a *App) removeHome(_ *Docker, h HomeEntry) error { return removeDirHome(a.S.DataDir, h.Key) }
 
+func (a *App) homeSizes(_ *Docker, homes []HomeEntry) map[string]string {
+	return dirHomeSizes(a.S.DataDir, homes)
+}
+
 func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
 
 // sandboxDocker: the session container is started with this docker CLI.

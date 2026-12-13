@@ -66,18 +66,24 @@ func (a *App) Setup(args []string) error {
 	for _, hint := range dialogHints() {
 		a.info("%s", hint)
 	}
-	images := "oc pull"
-	if repo != "" {
-		images = "oc build (build.conf in the repo, see build.conf.example)"
+	env := filepath.Join(a.S.ConfigDir, "env")
+	steps := []string{"API key into       " + env}
+	switch {
+	case repo != "":
+		// own build: nothing is in the image yet
+		steps = append(steps,
+			"LLM host:          oc allow -g <your-llm-host>[:port]   (-g = for all projects)",
+			"images:            oc build   (build.conf in the repo, see build.conf.example)")
+	case a.S.Registry == "":
+		steps = append(steps, "images:            set OC_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then: oc pull")
+	case noPull:
+		steps = append(steps, "images:            oc pull")
 	}
-	fmt.Fprintf(a.Stderr, `
-Done. Next steps:
-  1. API keys into   %s
-  2. LLM host:       oc allow <your-llm-host>[:port]
-  3. images:         %s
-  4. check:          oc doctor
-  5. start:          cd <project> && oc
-`, filepath.Join(a.S.ConfigDir, "env"), images)
+	steps = append(steps, "check:             oc doctor", "start:             cd <project> && oc")
+	fmt.Fprint(a.Stderr, "\nDone. Next steps:\n")
+	for i, st := range steps {
+		fmt.Fprintf(a.Stderr, "  %d. %s\n", i+1, st)
+	}
 	return nil
 }
 

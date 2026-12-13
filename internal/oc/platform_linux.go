@@ -62,6 +62,10 @@ func (a *App) listHomes(*Docker) ([]HomeEntry, error) { return listDirHomes(a.S.
 
 func (a *App) removeHome(_ *Docker, h HomeEntry) error { return removeDirHome(a.S.DataDir, h.Key) }
 
+func (a *App) homeSizes(_ *Docker, homes []HomeEntry) map[string]string {
+	return dirHomeSizes(a.S.DataDir, homes)
+}
+
 func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
 
 // sandboxDocker: the session container is started with this docker CLI.
@@ -166,15 +170,36 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 			return cmd.Run() == nil // exit 0 = "Allow"; Deny, closed window, withdrawn (killed) = error
 		}
 		cmd.Env = append(cmd.Env, "GDK_BACKEND=x11")
+		// where the keyboard is now: it goes back there when the dialog takes it
+		focusBack := ""
+		if !dialogKeyboard.Load() {
+			focusBack = focusedWindow(xdotool)
+			if focusBack == "" {
+				// no window has the keyboard (WSLg: it is in a Windows
+				// program): the root window takes it instead
+				out, _ := exec.Command(xdotool, "search", "--maxdepth", "0", "--name", ".*").Output()
+				focusBack, _, _ = strings.Cut(strings.TrimSpace(string(out)), "\n")
+			}
+		}
 		if err := cmd.Start(); err != nil {
 			return false
 		}
 		done := make(chan struct{})
-		go keepDialogPosition(xdotool, cmd.Process.Pid, posFile, done)
+		go keepDialogPosition(xdotool, cmd.Process.Pid, posFile, focusBack, done)
 		err := cmd.Wait()
 		close(done)
 		return err == nil
 	}, ""
+}
+
+// focusedWindow is the X window with the keyboard focus, "" if none has it
+// (X then reports None or PointerRoot, 0 or 1).
+func focusedWindow(xdotool string) string {
+	out, err := exec.Command(xdotool, "getwindowfocus", "-f").Output()
+	if id := strings.TrimSpace(string(out)); err == nil && id != "0" && id != "1" {
+		return id
+	}
+	return ""
 }
 
 // DialogEnv: zenity refuses every argument that is not valid in the
@@ -201,16 +226,30 @@ func DialogInfo(stateDir string) string {
 	if ask == nil {
 		return "none (" + why + ") – use 'oc approvals'"
 	}
-	if _, err := exec.LookPath("xdotool"); err == nil && os.Getenv("DISPLAY") != "" && stateDir != "" {
-		return "zenity (X11, reopens at its last position)"
+	keys := "answered with the mouse only"
+	if dialogKeyboard.Load() {
+		keys = "keyboard works, Enter = Deny (OC_DIALOG_KEYBOARD=1)"
 	}
-	return "zenity (Wayland; xdotool + OC_DIALOG_POSITION=1 keep its position)"
+	if _, err := exec.LookPath("xdotool"); err == nil && os.Getenv("DISPLAY") != "" && stateDir != "" {
+		return "zenity (X11, reopens at its last position, " + keys + ")"
+	}
+	if !dialogKeyboard.Load() {
+		keys = "Enter and Esc can deny it: keeping the keyboard away needs xdotool"
+	}
+	return "zenity (Wayland; xdotool + OC_DIALOG_POSITION=1 keep its position; " + keys + ")"
 }
 
 // keepDialogPosition moves the dialog window of pid to the saved position,
 // then follows where the user drags it and saves the last position when the
 // dialog closes (done).
-func keepDialogPosition(xdotool string, pid int, posFile string, done <-chan struct{}) {
+//
+// focusBack != "": the dialog must not be answered by keyboard (the default,
+// see dialogKeyboard). zenity has no switch for that, so whenever the dialog
+// window has the keyboard focus, it goes back to the window that had it
+// before (or to the root window): Enter, Space and Esc then never reach the
+// dialog, a click on its buttons still does. Between two looks (100 ms) a
+// key can get through.
+func keepDialogPosition(xdotool string, pid int, posFile, focusBack string, done <-chan struct{}) {
 	x := func(args ...string) string {
 		out, _ := exec.Command(xdotool, args...).Output()
 		return strings.TrimSpace(string(out))
@@ -238,9 +277,9 @@ func keepDialogPosition(xdotool string, pid int, posFile string, done <-chan str
 		}
 	}
 	lastX, lastY, have := 0, 0, false
-	tick := time.NewTicker(300 * time.Millisecond)
+	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
-	for {
+	for n := 0; ; n++ {
 		select {
 		case <-done:
 			if have {
@@ -248,6 +287,12 @@ func keepDialogPosition(xdotool string, pid int, posFile string, done <-chan str
 			}
 			return
 		case <-tick.C:
+			if focusBack != "" && focusBack != wid && focusedWindow(xdotool) == wid {
+				x("windowfocus", focusBack)
+			}
+			if n%3 != 0 {
+				continue
+			}
 			if gx, gy, ok := ParseGeometry(x("getwindowgeometry", "--shell", wid)); ok {
 				lastX, lastY, have = gx, gy, true
 			}
