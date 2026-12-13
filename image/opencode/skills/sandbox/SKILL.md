@@ -61,17 +61,17 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 
 Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). Du siehst sie nicht.
 
-- `env`: `OC_LLM_API_KEY`, für die Websuche `OC_SEARCH_PROVIDER` (`tavily`, `brave`, `exa`, `kagi`) und `OC_SEARCH_API_KEY`. Ohne Key gibt es das Tool `research_search` gar nicht. Danach `ocbox down && ocbox up`.
-- `settings`: `OC_DEFAULT_VARIANT`, `OC_MEMORY`, `OC_CPUS`, `OC_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OC_GITCONFIG` (`safe`, `full`, `none`: du siehst von der Git-Konfiguration des Nutzers normalerweise nur Name, E-Mail, Zeilenenden wie `core.autocrlf` und ähnlich harmlose Einstellungen), `OC_GIT_SCAN`, `OC_DIALOG_POSITION=0`, `OC_DIALOG_KEYBOARD=1`, `OC_UPDATE_CHECK=0`, `OC_FETCH_SEARCH_RESULTS=0`, `OC_REGISTRY`.
+- `env`: `OCBOX_LLM_API_KEY`, für die Websuche `OCBOX_SEARCH_PROVIDER` (`tavily`, `brave`, `exa`, `kagi`) und `OCBOX_SEARCH_API_KEY`. Ohne Key gibt es das Tool `research_search` gar nicht. Danach `ocbox down && ocbox up`.
+- `settings`: `OCBOX_DEFAULT_VARIANT`, `OCBOX_MEMORY`, `OCBOX_CPUS`, `OCBOX_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OCBOX_GITCONFIG` (`safe`, `full`, `none`: du siehst von der Git-Konfiguration des Nutzers normalerweise nur Name, E-Mail, Zeilenenden wie `core.autocrlf` und ähnlich harmlose Einstellungen), `OCBOX_GIT_SCAN`, `OCBOX_DIALOG_POSITION=0`, `OCBOX_DIALOG_KEYBOARD=1`, `OCBOX_UPDATE_CHECK=0`, `OCBOX_FETCH_SEARCH_RESULTS=0`, `OCBOX_REGISTRY`.
 - `opencode.jsonc`: persönliche Agents, Commands, Permissions. Provider, Modelle und die Sicherheitsregeln stehen fest im Image und lassen sich dort nicht ändern.
-- **Variante wählen:** pro Projekt `variant=java` in `.sandbox/config`, einmalig `OC_VARIANT=node ocbox`, sonst `OC_DEFAULT_VARIANT`. Eine neue Variante gilt erst ab dem nächsten Start.
+- **Variante wählen:** pro Projekt `variant=java` in `.sandbox/config`, einmalig `OCBOX_VARIANT=node ocbox`, sonst `OCBOX_DEFAULT_VARIANT`. Eine neue Variante gilt erst ab dem nächsten Start.
 
 ## Typische Antworten
 
 - „npm/pip/mvn hängt oder gibt 403“: `ocbox blocked`, dann `ocbox allow <host>`. Den Befehl danach einfach erneut ausführen, ein Neustart ist nicht nötig.
 - „Mir fehlt ein Werkzeug“: Prüfe zuerst, ob eine andere Variante reicht. Sonst ein Projekt-Image (Skill `sandbox-image`).
 - „Der Dialog kommt nicht“: `ocbox approvals` in einem zweiten Terminal, `ocbox doctor` zeigt, wie freigegeben wird.
-- „Der Dialog reagiert nicht auf Enter“: Das ist Absicht, er wird mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. `OC_DIALOG_KEYBOARD=1` in `settings` schaltet die Tastatur ein.
+- „Der Dialog reagiert nicht auf Enter“: Das ist Absicht, er wird mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. `OCBOX_DIALOG_KEYBOARD=1` in `settings` schaltet die Tastatur ein.
 - „OpenCode erreicht das Modell nicht“: `ocbox doctor`, die Zeile `LLM server:` nennt den Grund und den Handgriff (meist `ocbox allow -g <host>[:port]` oder der Key in `env`).
 - „Git geht hier nicht“: Wurde `ocbox` in einem Unterordner des Repos gestartet, ist `.git` nicht eingehängt. In der Git-Wurzel starten.
 - „Modell wechseln“: `/models` in OpenCode oder `ocbox -m selfhosted/<schlüssel>`.

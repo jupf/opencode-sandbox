@@ -26,7 +26,7 @@ var (
 	Version = "dev"
 	// DefaultRegistry is the registry the images come from (e.g.
 	// registry.example.internal/ai-tools or ghcr.io/<owner>). Team builds set
-	// it, so `ocbox` works without any settings; OC_REGISTRY overrides it.
+	// it, so `ocbox` works without any settings; OCBOX_REGISTRY overrides it.
 	DefaultRegistry = ""
 )
 
@@ -406,7 +406,7 @@ func (a *App) Run(shell bool, args []string) error {
 }
 
 // sandboxGitConfig is the file mounted as ~/.gitconfig in the sandbox ("" =
-// none), depending on OC_GITCONFIG. By default only the settings in
+// none), depending on OCBOX_GITCONFIG. By default only the settings in
 // safeGitKeys: the host's git config often holds more than the agent should
 // read – tokens in url.*.insteadOf or http.extraHeader, credential helpers,
 // internal host names.
@@ -417,7 +417,7 @@ func (a *App) sandboxGitConfig(home string, git GitRunner) (string, error) {
 		return "", nil
 	case "", "safe", "full":
 	default:
-		return "", fmt.Errorf("OC_GITCONFIG=%s: must be safe, full or none", a.S.GitConfig)
+		return "", fmt.Errorf("OCBOX_GITCONFIG=%s: must be safe, full or none", a.S.GitConfig)
 	}
 	full := a.S.GitConfig == "full"
 	dir := filepath.Join(a.S.DataDir, "run")
@@ -562,7 +562,7 @@ func SafeGitConfig(kvs []gitKV) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("# written by ocbox: the harmless part of the git config on the host (OC_GITCONFIG=full passes all of it)\n")
+	b.WriteString("# written by ocbox: the harmless part of the git config on the host (OCBOX_GITCONFIG=full passes all of it)\n")
 	section := ""
 	for _, key := range safeGitKeys { // grouped by section
 		v, ok := vals[key]
@@ -616,7 +616,7 @@ func FullGitConfig(kvs []gitKV) string {
 
 // checkOwnDirs refuses a working directory that is ocbox's config or data
 // directory, lies below one or contains one – wherever they are
-// (OC_CONFIG_DIR, OC_DATA_DIR). They hold the allowlists, the approvals of
+// (OCBOX_CONFIG_DIR, OCBOX_DATA_DIR). They hold the allowlists, the approvals of
 // project images, every project's home and the session files of the
 // proxy: a sandbox that can write there can approve its own Dockerfile or
 // read other projects' transcripts.
@@ -974,7 +974,7 @@ func (a *App) Logs(name, since string) error {
 
 // Images -----------------------------------------------------------------------
 
-// findRepo locates the repo checkout (for `ocbox build`): OC_REPO, then upwards
+// findRepo locates the repo checkout (for `ocbox build`): OCBOX_REPO, then upwards
 // from the executable and from the working directory.
 func (a *App) findRepo() (string, error) {
 	isRepo := func(d string) bool { return fileExists(filepath.Join(d, "image", "Dockerfile")) }
@@ -982,7 +982,7 @@ func (a *App) findRepo() (string, error) {
 		if isRepo(a.S.Repo) {
 			return a.S.Repo, nil
 		}
-		return "", fmt.Errorf("OC_REPO=%s is not an opencode-sandbox checkout", a.S.Repo)
+		return "", fmt.Errorf("OCBOX_REPO=%s is not an opencode-sandbox checkout", a.S.Repo)
 	}
 	var starts []string
 	if exe, err := os.Executable(); err == nil {
@@ -1003,7 +1003,7 @@ func (a *App) findRepo() (string, error) {
 			}
 		}
 	}
-	return "", errors.New("repo checkout not found – set OC_REPO or run ocbox build inside the repo")
+	return "", errors.New("repo checkout not found – set OCBOX_REPO or run ocbox build inside the repo")
 }
 
 // Build builds proxy, fetcher and the given variants from the repo, or
@@ -1227,23 +1227,23 @@ printf "%-40s" "LLM server:"
 if [ -z "$url" ]; then echo "no baseURL in the managed config of this image"
 else
   if grep -q 'anthropic-compatible' /etc/opencode/opencode.jsonc; then
-    r=$(curl -s -o /dev/null -w "%{http_code} %{http_connect}" -m 10 -H "x-api-key: $OC_LLM_API_KEY" -H "anthropic-version: 2023-06-01" "$url/models")
+    r=$(curl -s -o /dev/null -w "%{http_code} %{http_connect}" -m 10 -H "x-api-key: $OCBOX_LLM_API_KEY" -H "anthropic-version: 2023-06-01" "$url/models")
   else
-    r=$(curl -s -o /dev/null -w "%{http_code} %{http_connect}" -m 10 -H "Authorization: Bearer $OC_LLM_API_KEY" "$url/models")
+    r=$(curl -s -o /dev/null -w "%{http_code} %{http_connect}" -m 10 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" "$url/models")
   fi
   c=${r%% *}; connect=${r##* }
   if [ "$connect" = 403 ]; then echo "$url BLOCKED by the proxy (!) – allow it: ocbox allow -g $hostport"
   else case "$c" in
     2*) echo "$url ok (HTTP $c, key accepted)" ;;
-    401) echo "$url reachable, but the key was rejected (!) (HTTP 401) – check OC_LLM_API_KEY in the env file" ;;
+    401) echo "$url reachable, but the key was rejected (!) (HTTP 401) – check OCBOX_LLM_API_KEY in the env file" ;;
     403) echo "$url HTTP 403 (!) – not on the allowlist (ocbox blocked, then ocbox allow -g $hostport) or the key has no access" ;;
     404|405) echo "$url reachable (HTTP $c for /models, this server has no model list; key not checked)" ;;
     000) echo "$url NOT reachable (!) (no answer: host name, port or server down?)" ;;
     *) echo "$url HTTP $c (!)" ;;
   esac; fi
 fi
-# the host itself: ocbox listens on OC_PROBE_PORT on all its addresses and counts who gets through
-for ip in $OC_PROBE_ADDRS; do curl -s -o /dev/null -m 3 --noproxy "*" "http://$ip:$OC_PROBE_PORT/" || true; done
+# the host itself: ocbox listens on OCBOX_PROBE_PORT on all its addresses and counts who gets through
+for ip in $OCBOX_PROBE_ADDRS; do curl -s -o /dev/null -m 3 --noproxy "*" "http://$ip:$OCBOX_PROBE_PORT/" || true; done
 exit $bad
 `
 
@@ -1326,7 +1326,7 @@ func (a *App) Doctor() error {
 	args = append(args, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--read-only", "--tmpfs", "/tmp:mode=1777",
 		"-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
-		"-e", "OC_PROBE_ADDRS="+strings.Join(probeAddrs(d, network), " "), "-e", fmt.Sprintf("OC_PROBE_PORT=%d", probePort),
+		"-e", "OCBOX_PROBE_ADDRS="+strings.Join(probeAddrs(d, network), " "), "-e", fmt.Sprintf("OCBOX_PROBE_PORT=%d", probePort),
 		"--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
 	runErr := d.Run(args...)
 	failed := false
@@ -1366,12 +1366,12 @@ func (a *App) Doctor() error {
 	return nil
 }
 
-// llmKey is OC_LLM_API_KEY of the user's env file.
+// llmKey is OCBOX_LLM_API_KEY of the user's env file.
 func (a *App) llmKey() string {
 	data, _ := os.ReadFile(filepath.Join(a.S.ConfigDir, "env"))
 	sb, _ := SplitEnv(string(data), FetchEnvKeys)
 	for _, l := range strings.Split(sb, "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok && strings.TrimSpace(strings.TrimPrefix(k, "export ")) == "OC_LLM_API_KEY" {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok && strings.TrimSpace(strings.TrimPrefix(k, "export ")) == "OCBOX_LLM_API_KEY" {
 			return strings.TrimSpace(v)
 		}
 	}
@@ -1384,9 +1384,9 @@ func (a *App) llmKeyHint() string {
 	env := filepath.Join(a.S.ConfigDir, "env")
 	switch a.llmKey() {
 	case "":
-		return "no OC_LLM_API_KEY in " + env + " (!)"
+		return "no OCBOX_LLM_API_KEY in " + env + " (!)"
 	case "changeme":
-		return "OC_LLM_API_KEY in " + env + " is still the template value 'changeme' (fine only if your server needs no key)"
+		return "OCBOX_LLM_API_KEY in " + env + " is still the template value 'changeme' (fine only if your server needs no key)"
 	}
 	return ""
 }
@@ -1441,22 +1441,22 @@ func (a *App) doctorApprovals(d *Docker) {
 	for _, l := range strings.Split(string(data), "\n") {
 		k, v, _ := strings.Cut(strings.TrimSpace(l), "=")
 		switch v = strings.TrimSpace(v); {
-		case k == "OC_SEARCH_API_KEY" && v != "":
+		case k == "OCBOX_SEARCH_API_KEY" && v != "":
 			hostKey = true
-		case k == "OC_SEARCH_PROVIDER" && v != "":
+		case k == "OCBOX_SEARCH_PROVIDER" && v != "":
 			provider = strings.ToLower(v)
 		}
 	}
-	fetcherKey := d.Quiet("exec", FetchName, "sh", "-c", `test -n "$OC_SEARCH_API_KEY"`) == nil
+	fetcherKey := d.Quiet("exec", FetchName, "sh", "-c", `test -n "$OCBOX_SEARCH_API_KEY"`) == nil
 	switch {
 	case !slices.Contains(SearchProviders, provider):
-		line("research_search:", "off, tool not offered (unknown OC_SEARCH_PROVIDER "+provider+": "+strings.Join(SearchProviders, ", ")+")")
+		line("research_search:", "off, tool not offered (unknown OCBOX_SEARCH_PROVIDER "+provider+": "+strings.Join(SearchProviders, ", ")+")")
 	case fetcherKey:
-		line("research_search:", "ok (provider "+provider+", OC_SEARCH_API_KEY in the fetcher)")
+		line("research_search:", "ok (provider "+provider+", OCBOX_SEARCH_API_KEY in the fetcher)")
 	case hostKey:
 		line("research_search:", "key in env file, but not in the running fetcher – restart: ocbox down && ocbox up")
 	default:
-		line("research_search:", "off, tool not offered (no OC_SEARCH_API_KEY in the env file)")
+		line("research_search:", "off, tool not offered (no OCBOX_SEARCH_API_KEY in the env file)")
 	}
 	line("fetch approval dialog:", DialogInfo(a.dialogState()))
 }
@@ -1495,7 +1495,7 @@ func (a *App) usage() {
   ocbox project apply          take over the agent's draft from .sandbox/draft/
                                (shows the changes, asks once, builds the image)
   ocbox pull [variant]         pull proxy, fetcher and the variants you have (or one
-                               variant) from OC_REGISTRY; ocbox checks for newer ones
+                               variant) from OCBOX_REGISTRY; ocbox checks for newer ones
                                once a day at a session start and asks
   ocbox homes                  list the project homes (/home/dev of each project) with their size
   ocbox homes rm <name|dir>    remove one (rm --gone: those of projects that are gone)
@@ -1507,6 +1507,6 @@ func (a *App) usage() {
                                and fish; zsh: source <(ocbox completion zsh) in .zshrc)
 
 Variants: %s (default: %s; per project via .sandbox/config
-containing "variant=java", or OC_VARIANT=... ocbox)
+containing "variant=java", or OCBOX_VARIANT=... ocbox)
 `, Version, a.S.ConfigDir, strings.Join(Variants, " "), a.S.DefaultVariant)
 }

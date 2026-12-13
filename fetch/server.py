@@ -3,9 +3,9 @@
 Two tools (in OpenCode: research_fetch, research_search; search only if a
 search provider is configured, see build_server):
   * ``fetch``: GET a public http(s) URL and return readable text
-  * ``search``: web search via the API of a search provider (OC_SEARCH_PROVIDER:
+  * ``search``: web search via the API of a search provider (OCBOX_SEARCH_PROVIDER:
     tavily, brave, exa or kagi). The API key lives only in this container
-    (OC_SEARCH_API_KEY), never in the sandbox, so the agent cannot call the
+    (OCBOX_SEARCH_API_KEY), never in the sandbox, so the agent cannot call the
     search API (most can also fetch arbitrary URLs) behind our back.
 
 Restrictions (the point of this container):
@@ -110,7 +110,7 @@ RESULT_TTL = float(os.environ.get("RESULT_TTL", 5 * 60))  # seconds a search res
 RESULT_MAX = 200  # result URLs remembered per session
 MCP_MAX_SESSIONS = max(1, int(os.environ.get("MCP_MAX_SESSIONS", 200)))  # open MCP sessions, all sandboxes
 MCP_SESSION_IDLE = max(60.0, float(os.environ.get("MCP_SESSION_IDLE", 30 * 60)))  # seconds
-SEARCH_URLS = {  # OC_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, SEARCH_RESULTS
+SEARCH_URLS = {  # OCBOX_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, SEARCH_RESULTS
     "tavily": "https://api.tavily.com/search",
     "brave": "https://api.search.brave.com/res/v1/web/search",
     "exa": "https://api.exa.ai/search",
@@ -717,17 +717,17 @@ def _text(value) -> str:
 
 
 def search_provider() -> str:
-    return os.environ.get("OC_SEARCH_PROVIDER", "").strip().lower() or "tavily"
+    return os.environ.get("OCBOX_SEARCH_PROVIDER", "").strip().lower() or "tavily"
 
 
 def search_unavailable() -> str:
     """Why web search cannot work with the current environment ("" = it can)."""
     provider = search_provider()
     if provider not in SEARCH_URLS:
-        return (f"unknown search provider {provider!r} (OC_SEARCH_PROVIDER on the host: "
+        return (f"unknown search provider {provider!r} (OCBOX_SEARCH_PROVIDER on the host: "
                 f"{', '.join(SEARCH_URLS)})")
-    if not os.environ.get("OC_SEARCH_API_KEY", "").strip():
-        return ("web search is not configured (OC_SEARCH_API_KEY in "
+    if not os.environ.get("OCBOX_SEARCH_API_KEY", "").strip():
+        return ("web search is not configured (OCBOX_SEARCH_API_KEY in "
                 "~/.config/opencode-sandbox/env on the host, then `ocbox down && ocbox up`)")
     return ""
 
@@ -766,7 +766,7 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
     if reason := search_unavailable():
         return f"UNAVAILABLE: {reason}."
     provider = search_provider()
-    key = os.environ["OC_SEARCH_API_KEY"].strip()
+    key = os.environ["OCBOX_SEARCH_API_KEY"].strip()
     try:
         query = check_query(query)
         p = parse_url(SEARCH_URLS[provider])

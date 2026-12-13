@@ -132,7 +132,7 @@ var (
 			if ok && !st.(*tdState).keyboard && !st.(*tdState).withdrawn.Load() && keyboardClick(hwnd) {
 				// Enter or Esc typed for the terminal behind the dialog
 				// must not answer it: the dialog stays open
-				tdTrace("button %d from the keyboard ignored (OC_DIALOG_KEYBOARD=1 allows it)", wparam)
+				tdTrace("button %d from the keyboard ignored (OCBOX_DIALOG_KEYBOARD=1 allows it)", wparam)
 				return 1 // S_FALSE
 			}
 			// the button, from the notification itself: the pnButton
@@ -161,7 +161,7 @@ var (
 
 // tdState is what the callback knows about one dialog.
 type tdState struct {
-	keyboard  bool         // OC_DIALOG_KEYBOARD=1: Enter, Space and Esc answer
+	keyboard  bool         // OCBOX_DIALOG_KEYBOARD=1: Enter, Space and Esc answer
 	withdrawn atomic.Bool  // the fetcher withdrew the question: press Deny
 	clicked   atomic.Int32 // button from TDN_BUTTON_CLICKED
 }

@@ -9,7 +9,7 @@ Noch nicht umgesetzt. Bekannte Grenzen des heutigen Stands stehen im [Konzept](k
 
 Heute aktualisiert man `ocbox`, indem man den Installer erneut ausführt, und die Images mit `ocbox pull`. Ein eingebautes `ocbox update` würde beides zusammenfassen.
 
-- **Download-URL im Binary:** Wie `OC_DEFAULT_REGISTRY` kommt eine Make-Variable `OC_DEFAULT_DOWNLOAD_URL` dazu, die die CI beim Bauen einsetzt und `OC_DOWNLOAD_URL` überschreiben kann. Die Registry-URL allein reicht nicht, denn das Binary liegt in der Datei-Ablage, nicht in der Docker-Registry.
+- **Download-URL im Binary:** Wie `OCBOX_DEFAULT_REGISTRY` kommt eine Make-Variable `OCBOX_DEFAULT_DOWNLOAD_URL` dazu, die die CI beim Bauen einsetzt und `OCBOX_DOWNLOAD_URL` überschreiben kann. Die Registry-URL allein reicht nicht, denn das Binary liegt in der Datei-Ablage, nicht in der Docker-Registry.
 - **Ablauf:**
   1. **Prüfen:** `…/ocbox/latest/SHA256SUMS` holen und mit dem Hash des laufenden Binarys vergleichen. Sind sie gleich, gibt es kein Update. Eine eigene Versionsdatei ist nicht nötig.
   2. **Binary tauschen:** `ocbox-linux-<arch>` laden, Checksumme prüfen, als temporäre Datei ins Installationsverzeichnis schreiben und per `rename` über das alte Binary legen. Das ist atomar und funktioniert unter Linux auch, während `ocbox` läuft.

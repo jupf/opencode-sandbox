@@ -16,8 +16,8 @@
 #   ./install.sh            (needs Go, or Docker for a golang container)
 #
 # Environment:
-#   OC_DOWNLOAD_URL   where ocbox-linux-<arch> + SHA256SUMS are (set by CI)
-#   OC_INSTALL_DIR    install directory (default ~/.local/bin)
+#   OCBOX_DOWNLOAD_URL   where ocbox-linux-<arch> + SHA256SUMS are (set by CI)
+#   OCBOX_INSTALL_DIR    install directory (default ~/.local/bin)
 #
 # Options (like install.cmd):
 #   --no-pull         do not pull the sandbox images
@@ -25,7 +25,7 @@
 set -euo pipefail
 
 # CI replaces this placeholder when it publishes the script.
-OC_DOWNLOAD_URL="${OC_DOWNLOAD_URL:-__OC_DOWNLOAD_URL__}"
+OCBOX_DOWNLOAD_URL="${OCBOX_DOWNLOAD_URL:-__OCBOX_DOWNLOAD_URL__}"
 
 say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -51,20 +51,20 @@ main() {
 
   local bin
   # (the placeholder is spelled in two parts here, so CI's sed leaves it alone)
-  if [[ -n "$OC_DOWNLOAD_URL" && "$OC_DOWNLOAD_URL" != "__OC_""DOWNLOAD_URL__" ]]; then
+  if [[ -n "$OCBOX_DOWNLOAD_URL" && "$OCBOX_DOWNLOAD_URL" != "__OCBOX_""DOWNLOAD_URL__" ]]; then
     install_download "$arch"
-    bin="$OC_TMP/ocbox-linux-$arch"
+    bin="$OCBOX_TMP/ocbox-linux-$arch"
   elif [[ -n "$repo" ]]; then
     install_build "$repo"
     bin="$repo/bin/ocbox"
   else
-    die "no download URL configured – use the install.sh published by your CI, set OC_DOWNLOAD_URL, or run it from a repo checkout"
+    die "no download URL configured – use the install.sh published by your CI, set OCBOX_DOWNLOAD_URL, or run it from a repo checkout"
   fi
 
   "$bin" version >/dev/null || die "the binary does not run: $bin"
 
   # the rest is the same on every platform: ocbox setup copies ocbox to
-  # ~/.local/bin (OC_INSTALL_DIR), creates the config, pulls the images
+  # ~/.local/bin (OCBOX_INSTALL_DIR), creates the config, pulls the images
   local args=() a
   for a in "$@"; do
     case "$a" in
@@ -80,12 +80,12 @@ install_download() {
   command -v curl >/dev/null || die "curl not found"
   command -v sha256sum >/dev/null || die "sha256sum not found"
   # global (not local): the EXIT trap runs after this function has returned
-  OC_TMP="$(mktemp -d)"
-  trap 'rm -r -f -- "$OC_TMP"' EXIT
-  local tmp=$OC_TMP
-  say "downloading ocbox ($arch) from ${OC_DOWNLOAD_URL%/}"
-  curl -fsSL "${OC_DOWNLOAD_URL%/}/ocbox-linux-$arch" -o "$tmp/ocbox-linux-$arch" || die "download failed"
-  curl -fsSL "${OC_DOWNLOAD_URL%/}/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "download of SHA256SUMS failed"
+  OCBOX_TMP="$(mktemp -d)"
+  trap 'rm -r -f -- "$OCBOX_TMP"' EXIT
+  local tmp=$OCBOX_TMP
+  say "downloading ocbox ($arch) from ${OCBOX_DOWNLOAD_URL%/}"
+  curl -fsSL "${OCBOX_DOWNLOAD_URL%/}/ocbox-linux-$arch" -o "$tmp/ocbox-linux-$arch" || die "download failed"
+  curl -fsSL "${OCBOX_DOWNLOAD_URL%/}/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "download of SHA256SUMS failed"
   (cd "$tmp" && grep " ocbox-linux-$arch\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch"
   chmod 0755 "$tmp/ocbox-linux-$arch"
 }

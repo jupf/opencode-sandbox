@@ -83,9 +83,9 @@ const (
 
 const exeName = "ocbox"
 
-// installDir: where `ocbox setup` puts ocbox (OC_INSTALL_DIR, else ~/.local/bin).
+// installDir: where `ocbox setup` puts ocbox (OCBOX_INSTALL_DIR, else ~/.local/bin).
 func installDir() string {
-	if d := os.Getenv("OC_INSTALL_DIR"); d != "" {
+	if d := os.Getenv("OCBOX_INSTALL_DIR"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
@@ -146,7 +146,7 @@ func isTerminal(f *os.File) bool {
 // position is kept in stateDir. Wayland lets no app read or set its window
 // position, so without xdotool the compositor places the dialog.
 //
-// stateDir == "" turns the X11/position mode off (OC_DIALOG_POSITION=0).
+// stateDir == "" turns the X11/position mode off (OCBOX_DIALOG_POSITION=0).
 // Under X11 the dialog may look blurry with Windows display scaling of 200%
 // and more (XWayland is upscaled); GDK_SCALE=2 in the environment helps.
 func DialogAsk(stateDir string) (AskFunc, string) {
@@ -300,7 +300,7 @@ func DialogInfo(stateDir string) string {
 	}
 	keys := "answered with the mouse only"
 	if dialogKeyboard.Load() {
-		keys = "keyboard works, Enter = Deny (OC_DIALOG_KEYBOARD=1)"
+		keys = "keyboard works, Enter = Deny (OCBOX_DIALOG_KEYBOARD=1)"
 	}
 	if _, err := exec.LookPath("xdotool"); err == nil && os.Getenv("DISPLAY") != "" && stateDir != "" {
 		return "zenity (X11, reopens at its last position, " + keys + ")"
@@ -308,7 +308,7 @@ func DialogInfo(stateDir string) string {
 	if !dialogKeyboard.Load() {
 		keys = "Enter and Esc can deny it: keeping the keyboard away needs xdotool"
 	}
-	return "zenity (Wayland; xdotool + OC_DIALOG_POSITION=1 keep its position; " + keys + ")"
+	return "zenity (Wayland; xdotool + OCBOX_DIALOG_POSITION=1 keep its position; " + keys + ")"
 }
 
 // keepDialogPosition moves the dialog window of pid to the saved position,

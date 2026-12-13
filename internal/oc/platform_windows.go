@@ -155,7 +155,7 @@ func sandboxDocker(d *Docker, cwd string, o *RunOptions) (string, []string, erro
 
 // UserArgs: there is no Windows UID to pass on. Docker Desktop shows Windows
 // folders to the container as writable for every user, so the sandbox runs
-// as an unprivileged user instead of root (override: OC_DOCKER_ARGS="--user 0:0").
+// as an unprivileged user instead of root (override: OCBOX_DOCKER_ARGS="--user 0:0").
 func UserArgs() []string { return []string{"--user", "1000:1000"} }
 
 // execDocker: Windows has no exec(), docker runs as a child process.

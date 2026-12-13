@@ -30,15 +30,15 @@ Grundlagen zur Sandbox stehen im Skill `sandbox`.
 
 ```dockerfile
 # check=skip=InvalidDefaultArgInFrom
-ARG OC_BASE
-FROM ${OC_BASE}
+ARG OCBOX_BASE
+FROM ${OCBOX_BASE}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         graphviz \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-- Behalte `ARG OC_BASE` und `FROM ${OC_BASE}` bei. `ocbox` setzt dafür das Image der Variante aus `config` ein. Das Basis-Image ist Debian (trixie).
+- Behalte `ARG OCBOX_BASE` und `FROM ${OCBOX_BASE}` bei. `ocbox` setzt dafür das Image der Variante aus `config` ein. Das Basis-Image ist Debian (trixie).
 - Der Build läuft als root. Die Session läuft später als normaler Benutzer (UID 1000 bzw. die UID des Nutzers), Home `/home/dev`. Installiere deshalb systemweit (`/usr/local`, `/opt`) und nicht nach `/root` oder `/home/dev`, denn das Home wird zur Laufzeit ersetzt.
 - Build-Kontext ist `.sandbox/` ohne `config`, `allowlist.txt` und `draft/`. Dateien für `COPY` legst du also nach `.sandbox/draft/<pfad>` und kopierst sie mit `COPY <pfad> /ziel`.
 - Downloads beim Build laufen **nicht** über die Allowlist, sondern direkt über die Docker-Engine des Nutzers. Lade nur von offiziellen Quellen, mit fester Version und, wo möglich, mit Prüfsumme (`sha256sum -c`). Keine Secrets ins Image.
@@ -51,12 +51,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ```dockerfile
 # check=skip=InvalidDefaultArgInFrom
-ARG OC_BASE
+ARG OCBOX_BASE
 ARG PLAYWRIGHT_VERSION=1.55.0
 FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble AS playwright
 RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-*
 
-FROM ${OC_BASE}
+FROM ${OCBOX_BASE}
 COPY --from=playwright /ms-playwright/ /ms-playwright/
 ```
 

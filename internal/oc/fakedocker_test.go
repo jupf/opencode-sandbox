@@ -13,11 +13,11 @@ import (
 )
 
 // A fake docker CLI for the code that drives docker. The test binary plays
-// docker itself: with OC_FAKE_DOCKER=<dir> set, TestMain does not run the
+// docker itself: with OCBOX_FAKE_DOCKER=<dir> set, TestMain does not run the
 // tests but answers like docker would, following the rules in <dir>, and
 // logs every call. Works on every platform (also in the Windows CI job).
 
-const fakeDockerEnv = "OC_FAKE_DOCKER"
+const fakeDockerEnv = "OCBOX_FAKE_DOCKER"
 
 func TestMain(m *testing.M) {
 	if dir := os.Getenv(fakeDockerEnv); dir != "" {
@@ -192,11 +192,11 @@ func TestDoctorSearchTool(t *testing.T) {
 		fetcherKey int // exit code of the key check in the fetcher
 		want       string
 	}{
-		{"OC_SEARCH_API_KEY=k\n", 0, "ok (provider tavily"},
-		{"OC_SEARCH_API_KEY=k\nOC_SEARCH_PROVIDER=Brave\n", 0, "ok (provider brave"},
-		{"OC_SEARCH_API_KEY=k\n", 1, "not in the running fetcher"},
-		{"OC_LLM_API_KEY=x\n", 1, "off, tool not offered (no OC_SEARCH_API_KEY"},
-		{"OC_SEARCH_API_KEY=k\nOC_SEARCH_PROVIDER=bing\n", 0, "off, tool not offered (unknown OC_SEARCH_PROVIDER bing"},
+		{"OCBOX_SEARCH_API_KEY=k\n", 0, "ok (provider tavily"},
+		{"OCBOX_SEARCH_API_KEY=k\nOCBOX_SEARCH_PROVIDER=Brave\n", 0, "ok (provider brave"},
+		{"OCBOX_SEARCH_API_KEY=k\n", 1, "not in the running fetcher"},
+		{"OCBOX_LLM_API_KEY=x\n", 1, "off, tool not offered (no OCBOX_SEARCH_API_KEY"},
+		{"OCBOX_SEARCH_API_KEY=k\nOCBOX_SEARCH_PROVIDER=bing\n", 0, "off, tool not offered (unknown OCBOX_SEARCH_PROVIDER bing"},
 	}
 	for _, c := range cases {
 		f := newFakeDocker(t).on("exec "+FetchName+" sh", c.fetcherKey, "")

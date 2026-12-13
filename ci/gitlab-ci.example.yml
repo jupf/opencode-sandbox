@@ -43,7 +43,7 @@ ocbox-binary:
   stage: build
   script:
     - VERSION="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
-    - make dist VERSION="$VERSION" OC_DEFAULT_REGISTRY="$IMAGE_PREFIX"
+    - make dist VERSION="$VERSION" OCBOX_DEFAULT_REGISTRY="$IMAGE_PREFIX"
     - |
       for dir in "$VERSION" latest; do
         for f in dist/*; do
@@ -51,7 +51,7 @@ ocbox-binary:
             "$FILES_URL/opencode-sandbox/ocbox/$dir/$(basename "$f")"
         done
       done
-    - make installers OC_DOWNLOAD_URL="$FILES_URL/opencode-sandbox/ocbox/latest"
+    - make installers OCBOX_DOWNLOAD_URL="$FILES_URL/opencode-sandbox/ocbox/latest"
     - for f in install.sh install.cmd; do curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "dist/$f" "$FILES_URL/opencode-sandbox/$f"; done
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

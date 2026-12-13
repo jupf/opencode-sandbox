@@ -12,15 +12,15 @@ rem   install.cmd               get ocbox.exe, then "ocbox.exe setup"
 rem   install.cmd --no-pull     same, without pulling the images
 rem   install.cmd --no-setup    only get or build ocbox.exe
 rem
-rem Environment: OC_DOWNLOAD_URL (where ocbox-windows-<arch>.exe + SHA256SUMS
-rem are, set by CI), OC_DEFAULT_REGISTRY (registry built into a local build).
+rem Environment: OCBOX_DOWNLOAD_URL (where ocbox-windows-<arch>.exe + SHA256SUMS
+rem are, set by CI), OCBOX_DEFAULT_REGISTRY (registry built into a local build).
 setlocal EnableDelayedExpansion
 rem started by double-click: keep the window open at the end
 set "PAUSE="
 echo "%cmdcmdline%" | find /i "%~nx0" >nul && set "PAUSE=1"
 
 rem CI replaces this placeholder when it publishes the script.
-if not defined OC_DOWNLOAD_URL set "OC_DOWNLOAD_URL=__OC_DOWNLOAD_URL__"
+if not defined OCBOX_DOWNLOAD_URL set "OCBOX_DOWNLOAD_URL=__OCBOX_DOWNLOAD_URL__"
 
 set "ARCH=amd64"
 if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "ARCH=arm64"
@@ -33,12 +33,12 @@ for %%a in (%*) do (
 )
 
 set "TMPD="
-if /i "%OC_DOWNLOAD_URL:~0,4%"=="http" (
+if /i "%OCBOX_DOWNLOAD_URL:~0,4%"=="http" (
   call :download || goto :fail
 ) else if exist "%~dp0cmd\ocbox\main.go" (
   call :build || goto :fail
 ) else (
-  echo error: no download URL configured - use the install.cmd published by your CI, set OC_DOWNLOAD_URL, or run it from a repo checkout
+  echo error: no download URL configured - use the install.cmd published by your CI, set OCBOX_DOWNLOAD_URL, or run it from a repo checkout
   goto :fail
 )
 
@@ -63,7 +63,7 @@ if defined PAUSE pause
 exit /b 1
 
 :download
-set "URL=%OC_DOWNLOAD_URL%"
+set "URL=%OCBOX_DOWNLOAD_URL%"
 if "%URL:~-1%"=="/" set "URL=%URL:~0,-1%"
 where curl.exe >nul 2>nul || (echo error: curl.exe not found ^(Windows 10 1803 or newer^) & exit /b 1)
 set "TMPD=%TEMP%\ocbox-install-%RANDOM%%RANDOM%"
@@ -87,7 +87,7 @@ pushd "%~dp0"
 set "VERSION=dev"
 for /f "delims=" %%v in ('git describe --tags --always --dirty 2^>nul') do set "VERSION=%%v"
 set "PKG=github.com/jupf/opencode-sandbox/internal/oc"
-set "LDFLAGS=-s -w -X %PKG%.Version=!VERSION! -X %PKG%.DefaultRegistry=%OC_DEFAULT_REGISTRY%"
+set "LDFLAGS=-s -w -X %PKG%.Version=!VERSION! -X %PKG%.DefaultRegistry=%OCBOX_DEFAULT_REGISTRY%"
 if not exist bin mkdir bin
 where go >nul 2>nul
 if !errorlevel!==0 (

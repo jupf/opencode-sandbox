@@ -185,7 +185,7 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 		}
 		dirs, _ := FindGitDirs(wd)
 		if len(dirs) > maxGitDirs {
-			return nil, fmt.Errorf("%d git repositories below %s – too many to protect; start ocbox in one of the projects (or set OC_GIT_SCAN=0 to protect only %s)",
+			return nil, fmt.Errorf("%d git repositories below %s – too many to protect; start ocbox in one of the projects (or set OCBOX_GIT_SCAN=0 to protect only %s)",
 				len(dirs), wd, filepath.Join(wd, ".git"))
 		}
 		for _, d := range dirs {
@@ -417,7 +417,7 @@ type RunOptions struct {
 	ColorTerm  string
 	TTY        bool
 	Protect    []string // from GitProtectMounts
-	Extra      []string // OC_DOCKER_ARGS
+	Extra      []string // OCBOX_DOCKER_ARGS
 	Command    []string
 }
 
@@ -498,9 +498,9 @@ func ContainerName(dir string, pid int) string {
 // FetchEnvKeys are the env-file keys that only the research fetcher gets: the
 // search API key must not be in the sandbox, or the agent could use the
 // search API (most can also fetch arbitrary URLs) without any approval.
-var FetchEnvKeys = []string{"OC_SEARCH_API_KEY", "OC_SEARCH_PROVIDER"}
+var FetchEnvKeys = []string{"OCBOX_SEARCH_API_KEY", "OCBOX_SEARCH_PROVIDER"}
 
-// SearchProviders are the values of OC_SEARCH_PROVIDER the fetcher knows
+// SearchProviders are the values of OCBOX_SEARCH_PROVIDER the fetcher knows
 // (SEARCH_URLS in fetch/server.py). With another one it does not offer
 // research_search.
 var SearchProviders = []string{"tavily", "brave", "exa", "kagi"}

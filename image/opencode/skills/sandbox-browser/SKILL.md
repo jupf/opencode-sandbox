@@ -9,7 +9,7 @@ Grundlagen zur Sandbox stehen im Skill `sandbox`.
 
 ## Gibt es den Browser?
 
-Den Browser gibt es nur in der Variante **`browser`** (Node.js, Chromium, Playwright MCP). Dann hast du die Tools `browser_*` vom MCP-Server `playwright`. Fehlen sie, läuft eine andere Variante. Dann sag dem Nutzer, er soll `variant=browser` in `.sandbox/config` eintragen (als Entwurf über den Skill `sandbox-image`) oder einmalig `OC_VARIANT=browser ocbox` starten. Das gilt ab dem nächsten Start.
+Den Browser gibt es nur in der Variante **`browser`** (Node.js, Chromium, Playwright MCP). Dann hast du die Tools `browser_*` vom MCP-Server `playwright`. Fehlen sie, läuft eine andere Variante. Dann sag dem Nutzer, er soll `variant=browser` in `.sandbox/config` eintragen (als Entwurf über den Skill `sandbox-image`) oder einmalig `OCBOX_VARIANT=browser ocbox` starten. Das gilt ab dem nächsten Start.
 
 ## Was der Browser erreicht
 

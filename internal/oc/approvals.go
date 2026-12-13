@@ -341,7 +341,7 @@ func isYes(s string) bool {
 }
 
 // dialogKeyboard: the approval dialog can be answered by keyboard, with
-// "Deny" as the default button (OC_DIALOG_KEYBOARD=1). Off by default: the
+// "Deny" as the default button (OCBOX_DIALOG_KEYBOARD=1). Off by default: the
 // dialog takes the focus while the user types in the TUI, and an Enter meant
 // for the prompt would deny the request. Set from the settings (dialogState).
 var dialogKeyboard atomic.Bool

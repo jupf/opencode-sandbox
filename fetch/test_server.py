@@ -406,15 +406,15 @@ class Search(unittest.IsolatedAsyncioTestCase):
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.response = {"results": [{"title": "Docs", "url": "https://docs.example.com/x", "content": "snippet"}]}
         self.saved = (dict(server.SEARCH_URLS), server._target, server.approvals,
-                      {k: os.environ.get(k) for k in ("OC_SEARCH_API_KEY", "OC_SEARCH_PROVIDER")})
+                      {k: os.environ.get(k) for k in ("OCBOX_SEARCH_API_KEY", "OCBOX_SEARCH_PROVIDER")})
         for name in server.SEARCH_URLS:
             server.SEARCH_URLS[name] = f"http://search.test:{port}/{name}"
-        os.environ.pop("OC_SEARCH_PROVIDER", None)
+        os.environ.pop("OCBOX_SEARCH_PROVIDER", None)
 
         async def local_target(p):
             return server.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
         server._target = local_target
-        os.environ["OC_SEARCH_API_KEY"] = "tvly-test"
+        os.environ["OCBOX_SEARCH_API_KEY"] = "tvly-test"
         self.questions = []
         test_questions = self.questions
 
@@ -467,7 +467,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
             with self.subTest(name):
                 self.requests.clear()
                 self.response = response
-                os.environ["OC_SEARCH_PROVIDER"] = name.upper()
+                os.environ["OCBOX_SEARCH_PROVIDER"] = name.upper()
                 out = await server.search("python asyncio", self.ctx, max_results=3)
                 headers, path, body = self.requests[0]
                 self.assertTrue(path.startswith("/" + name), path)
@@ -478,13 +478,13 @@ class Search(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("2. ", out)
         self.assertEqual(self.requests[0][2]["limit"], 3)
         self.response = cases["brave"][0]
-        os.environ["OC_SEARCH_PROVIDER"] = "brave"
+        os.environ["OCBOX_SEARCH_PROVIDER"] = "brave"
         await server.search("python asyncio", self.ctx, max_results=3)
         self.assertEqual(self.requests[-1][1], "/brave?q=python+asyncio&count=3")
         self.assertIsNone(self.requests[-1][2])
 
     async def test_unknown_provider(self):
-        os.environ["OC_SEARCH_PROVIDER"] = "bing"
+        os.environ["OCBOX_SEARCH_PROVIDER"] = "bing"
         out = await server.search("x", self.ctx)
         self.assertTrue(out.startswith("UNAVAILABLE:"), out)
         self.assertEqual(self.questions, [])
@@ -511,7 +511,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out, "BLOCKED: response larger than 1000 bytes")
 
     async def test_no_key(self):
-        os.environ["OC_SEARCH_API_KEY"] = ""
+        os.environ["OCBOX_SEARCH_API_KEY"] = ""
         out = await server.search("x", self.ctx)
         self.assertTrue(out.startswith("UNAVAILABLE:"))
         self.assertEqual(self.questions, [])
@@ -526,8 +526,8 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertIn("search the web", text)
         for key, provider in [("", ""), ("  ", "brave"), ("tvly-test", "bing")]:
             with self.subTest(key=key, provider=provider):
-                os.environ["OC_SEARCH_API_KEY"] = key
-                os.environ["OC_SEARCH_PROVIDER"] = provider
+                os.environ["OCBOX_SEARCH_API_KEY"] = key
+                os.environ["OCBOX_SEARCH_PROVIDER"] = provider
                 with self.assertLogs("oc-fetch", "INFO") as logs:
                     tools, text = await offered()
                 self.assertEqual(tools, ["fetch"])

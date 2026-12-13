@@ -52,7 +52,7 @@ func (a *App) Pull(variant string) error {
 		return err
 	}
 	if a.S.Registry == "" {
-		return errors.New("OC_REGISTRY not set (settings file)")
+		return errors.New("OCBOX_REGISTRY not set (settings file)")
 	}
 	variants := []string{variant}
 	if variant == "" {

@@ -12,10 +12,10 @@ import (
 // `ocbox setup` does the same on every platform, for the current user and
 // without admin rights:
 //  1. copies the running ocbox to installDir() (Linux: ~/.local/bin or
-//     OC_INSTALL_DIR, Windows: %LOCALAPPDATA%\Programs\opencode-sandbox)
+//     OCBOX_INSTALL_DIR, Windows: %LOCALAPPDATA%\Programs\opencode-sandbox)
 //  2. makes it findable (setupPlatform: Windows adds the folder to the user
 //     PATH and an Explorer context menu entry; Linux checks PATH)
-//  3. remembers the repo checkout (OC_REPO) when run from one, for `ocbox build`
+//  3. remembers the repo checkout (OCBOX_REPO) when run from one, for `ocbox build`
 //  4. creates the missing config files and (Linux) the bash/fish completion
 //  5. pulls the images if a registry is set and ocbox does not come from a
 //     checkout (there: `ocbox build`); --no-pull skips it
@@ -75,7 +75,7 @@ func (a *App) Setup(args []string) error {
 			"LLM host:          ocbox allow -g <your-llm-host>[:port]   (-g = for all projects)",
 			"images:            ocbox build   (build.conf in the repo, see build.conf.example)")
 	case a.S.Registry == "":
-		steps = append(steps, "images:            set OC_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then: ocbox pull")
+		steps = append(steps, "images:            set OCBOX_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then: ocbox pull")
 	case noPull:
 		steps = append(steps, "images:            ocbox pull")
 	}
@@ -127,8 +127,8 @@ func runningFromRepo() string {
 	return ""
 }
 
-// rememberRepo writes OC_REPO into settings, so that `ocbox build` finds the
-// checkout although the installed binary lives elsewhere. An OC_REPO that
+// rememberRepo writes OCBOX_REPO into settings, so that `ocbox build` finds the
+// checkout although the installed binary lives elsewhere. An OCBOX_REPO that
 // points elsewhere (an older or moved checkout) is replaced: `ocbox build`
 // would otherwise keep building from there.
 func (a *App) rememberRepo(repo string) error {
@@ -140,17 +140,17 @@ func (a *App) rememberRepo(repo string) error {
 	lines := strings.Split(string(data), "\n")
 	for i, line := range lines {
 		k, v, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "export "), "=")
-		if !ok || strings.TrimSpace(k) != "OC_REPO" {
+		if !ok || strings.TrimSpace(k) != "OCBOX_REPO" {
 			continue
 		}
 		if unquote(strings.TrimSpace(v)) == repo {
 			return nil
 		}
-		lines[i] = "OC_REPO=" + repo
+		lines[i] = "OCBOX_REPO=" + repo
 		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
 			return err
 		}
-		a.info("updated the repo checkout for 'ocbox build': OC_REPO=%s (was %s)", repo, unquote(strings.TrimSpace(v)))
+		a.info("updated the repo checkout for 'ocbox build': OCBOX_REPO=%s (was %s)", repo, unquote(strings.TrimSpace(v)))
 		return nil
 	}
 	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -158,10 +158,10 @@ func (a *App) rememberRepo(repo string) error {
 		return err
 	}
 	defer f.Close()
-	if _, err := fmt.Fprintf(f, "\n# repo checkout for ocbox build\nOC_REPO=%s\n", repo); err != nil {
+	if _, err := fmt.Fprintf(f, "\n# repo checkout for ocbox build\nOCBOX_REPO=%s\n", repo); err != nil {
 		return err
 	}
-	a.info("noted the repo checkout for 'ocbox build': OC_REPO=%s", repo)
+	a.info("noted the repo checkout for 'ocbox build': OCBOX_REPO=%s", repo)
 	return nil
 }
 

@@ -19,10 +19,10 @@ func env(m map[string]string) func(string) (string, bool) {
 
 func TestParseSettings(t *testing.T) {
 	in := `# comment
-OC_REGISTRY=registry.example.internal/ai/
-export OC_MEMORY=4g   # trailing comment
-OC_DOCKER_ARGS="-p 127.0.0.1:3000:3000 -e FOO=bar"
-OC_CPUS='2'
+OCBOX_REGISTRY=registry.example.internal/ai/
+export OCBOX_MEMORY=4g   # trailing comment
+OCBOX_DOCKER_ARGS="-p 127.0.0.1:3000:3000 -e FOO=bar"
+OCBOX_CPUS='2'
 FOO=bar
 garbage
 `
@@ -31,10 +31,10 @@ garbage
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"OC_REGISTRY":    "registry.example.internal/ai/",
-		"OC_MEMORY":      "4g",
-		"OC_DOCKER_ARGS": "-p 127.0.0.1:3000:3000 -e FOO=bar",
-		"OC_CPUS":        "2",
+		"OCBOX_REGISTRY":    "registry.example.internal/ai/",
+		"OCBOX_MEMORY":      "4g",
+		"OCBOX_DOCKER_ARGS": "-p 127.0.0.1:3000:3000 -e FOO=bar",
+		"OCBOX_CPUS":        "2",
 	}
 	if !reflect.DeepEqual(vals, want) {
 		t.Errorf("values = %#v, want %#v", vals, want)
@@ -46,8 +46,8 @@ garbage
 
 func TestLoadSettingsEnvWins(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "settings"), []byte("OC_DEFAULT_VARIANT=java\nOC_MEMORY=2g\nOC_REGISTRY=reg.example/x/\n"), 0o644)
-	s, _, err := LoadSettings(env(map[string]string{"OC_CONFIG_DIR": dir, "OC_DATA_DIR": "/d", "OC_MEMORY": "16g", "HOME": "/h"}))
+	os.WriteFile(filepath.Join(dir, "settings"), []byte("OCBOX_DEFAULT_VARIANT=java\nOCBOX_MEMORY=2g\nOCBOX_REGISTRY=reg.example/x/\n"), 0o644)
+	s, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "OCBOX_DATA_DIR": "/d", "OCBOX_MEMORY": "16g", "HOME": "/h"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,13 +67,13 @@ func TestDefaultRegistry(t *testing.T) {
 	old := DefaultRegistry
 	defer func() { DefaultRegistry = old }()
 	DefaultRegistry = "registry.example.internal/ai/"
-	s, _, err := LoadSettings(env(map[string]string{"OC_CONFIG_DIR": t.TempDir(), "HOME": "/h"}))
+	s, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": t.TempDir(), "HOME": "/h"}))
 	if err != nil || s.ImageProxy() != "registry.example.internal/ai/opencode-sandbox-proxy:latest" {
 		t.Errorf("baked-in registry not used: %v %s", err, s.ImageProxy())
 	}
-	s, _, _ = LoadSettings(env(map[string]string{"OC_CONFIG_DIR": t.TempDir(), "HOME": "/h", "OC_REGISTRY": ""}))
+	s, _, _ = LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": t.TempDir(), "HOME": "/h", "OCBOX_REGISTRY": ""}))
 	if s.Registry != "" {
-		t.Errorf("OC_REGISTRY= (empty) should switch to local images, got %q", s.Registry)
+		t.Errorf("OCBOX_REGISTRY= (empty) should switch to local images, got %q", s.Registry)
 	}
 }
 
@@ -90,7 +90,7 @@ func TestPickVariant(t *testing.T) {
 	}
 	s.Variant = "node"
 	if v, _ := PickVariant(s, root); v != "node" {
-		t.Errorf("OC_VARIANT should win, got %s", v)
+		t.Errorf("OCBOX_VARIANT should win, got %s", v)
 	}
 	s.Variant = ""
 	os.WriteFile(ProjectConfigPath(root), []byte("variant=evil:latest\n"), 0o644)
@@ -378,12 +378,12 @@ func TestGitProtectMountsWithoutGit(t *testing.T) {
 }
 
 func TestSplitEnv(t *testing.T) {
-	in := "# keys\nOC_LLM_API_KEY=abc\nOC_SEARCH_API_KEY=tvly-1\n  OC_SEARCH_API_KEY_OLD=x\nOC_SEARCH_API_KEY\n\nOTHER=1"
+	in := "# keys\nOCBOX_LLM_API_KEY=abc\nOCBOX_SEARCH_API_KEY=tvly-1\n  OCBOX_SEARCH_API_KEY_OLD=x\nOCBOX_SEARCH_API_KEY\n\nOTHER=1"
 	sb, fe := SplitEnv(in, FetchEnvKeys)
-	if sb != "# keys\nOC_LLM_API_KEY=abc\n  OC_SEARCH_API_KEY_OLD=x\nOTHER=1\n" {
+	if sb != "# keys\nOCBOX_LLM_API_KEY=abc\n  OCBOX_SEARCH_API_KEY_OLD=x\nOTHER=1\n" {
 		t.Errorf("sandbox part = %q", sb)
 	}
-	if fe != "OC_SEARCH_API_KEY=tvly-1\nOC_SEARCH_API_KEY\n" {
+	if fe != "OCBOX_SEARCH_API_KEY=tvly-1\nOCBOX_SEARCH_API_KEY\n" {
 		t.Errorf("fetch part = %q", fe)
 	}
 	if strings.Contains(sb, "tvly-1") {
@@ -394,22 +394,22 @@ func TestSplitEnv(t *testing.T) {
 func TestSplitEnvLooseSyntax(t *testing.T) {
 	// spaces around "=" or a shell "export": still the search key, it must
 	// not stay in the sandbox part (and the fetcher gets a line docker reads)
-	in := "OC_SEARCH_API_KEY = tvly-1\n  export OC_SEARCH_PROVIDER=brave \nexport OC_LLM_API_KEY=abc\n\tOC_SEARCH_API_KEY\t\n"
+	in := "OCBOX_SEARCH_API_KEY = tvly-1\n  export OCBOX_SEARCH_PROVIDER=brave \nexport OCBOX_LLM_API_KEY=abc\n\tOCBOX_SEARCH_API_KEY\t\n"
 	sb, fe := SplitEnv(in, FetchEnvKeys)
 	if strings.Contains(sb, "tvly") || strings.Contains(sb, "SEARCH") {
 		t.Errorf("search settings left in the sandbox part: %q", sb)
 	}
-	if fe != "OC_SEARCH_API_KEY=tvly-1\nOC_SEARCH_PROVIDER=brave\nOC_SEARCH_API_KEY\n" {
+	if fe != "OCBOX_SEARCH_API_KEY=tvly-1\nOCBOX_SEARCH_PROVIDER=brave\nOCBOX_SEARCH_API_KEY\n" {
 		t.Errorf("fetch part = %q", fe)
 	}
-	if sb != "export OC_LLM_API_KEY=abc\n" {
+	if sb != "export OCBOX_LLM_API_KEY=abc\n" {
 		t.Errorf("sandbox part = %q (other lines stay as written)", sb)
 	}
 }
 
 func TestSplitEnvCRLF(t *testing.T) {
-	sb, fe := SplitEnv("OC_LLM_API_KEY=abc\r\nOC_SEARCH_API_KEY=tvly-1\r\nOC_SEARCH_PROVIDER=brave\r\n", FetchEnvKeys)
-	if sb != "OC_LLM_API_KEY=abc\n" || fe != "OC_SEARCH_API_KEY=tvly-1\nOC_SEARCH_PROVIDER=brave\n" {
+	sb, fe := SplitEnv("OCBOX_LLM_API_KEY=abc\r\nOCBOX_SEARCH_API_KEY=tvly-1\r\nOCBOX_SEARCH_PROVIDER=brave\r\n", FetchEnvKeys)
+	if sb != "OCBOX_LLM_API_KEY=abc\n" || fe != "OCBOX_SEARCH_API_KEY=tvly-1\nOCBOX_SEARCH_PROVIDER=brave\n" {
 		t.Errorf("CRLF not stripped: %q %q", sb, fe)
 	}
 }

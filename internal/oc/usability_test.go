@@ -83,15 +83,15 @@ func TestBlockedHints(t *testing.T) {
 func TestLLMKeyHint(t *testing.T) {
 	f := newFakeDocker(t)
 	a, _ := f.app()
-	if h := a.llmKeyHint(); !strings.Contains(h, "no OC_LLM_API_KEY") {
+	if h := a.llmKeyHint(); !strings.Contains(h, "no OCBOX_LLM_API_KEY") {
 		t.Errorf("no env file: %q", h)
 	}
 	env := filepath.Join(a.S.ConfigDir, "env")
-	writeFile(t, env, "OC_SEARCH_API_KEY=s\nOC_LLM_API_KEY=changeme\n")
+	writeFile(t, env, "OCBOX_SEARCH_API_KEY=s\nOCBOX_LLM_API_KEY=changeme\n")
 	if h := a.llmKeyHint(); !strings.Contains(h, "template value") {
 		t.Errorf("changeme: %q", h)
 	}
-	writeFile(t, env, "export OC_LLM_API_KEY = sk-1\n")
+	writeFile(t, env, "export OCBOX_LLM_API_KEY = sk-1\n")
 	if h := a.llmKeyHint(); h != "" || a.llmKey() != "sk-1" {
 		t.Errorf("set: %q %q", h, a.llmKey())
 	}
@@ -102,7 +102,7 @@ func TestSetupNextSteps(t *testing.T) {
 	f := newFakeDocker(t)
 	a, out := f.app()
 	a.S.Registry = "reg.example/x"
-	t.Setenv("OC_INSTALL_DIR", t.TempDir())
+	t.Setenv("OCBOX_INSTALL_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
@@ -270,7 +270,7 @@ func TestOneQuestionForImageAndHosts(t *testing.T) {
 		a, out := f.app()
 		a.tty, a.Stdin = true, strings.NewReader(answer)
 		root := t.TempDir()
-		writeFile(t, filepath.Join(root, ProjectDir, "Dockerfile"), "ARG OC_BASE\nFROM ${OC_BASE}\nRUN true\n")
+		writeFile(t, filepath.Join(root, ProjectDir, "Dockerfile"), "ARG OCBOX_BASE\nFROM ${OCBOX_BASE}\nRUN true\n")
 		writeFile(t, filepath.Join(root, ProjectDir, "allowlist.txt"), "repo.example.org\n")
 		key := HomeKey(root)
 		_, err := a.projectImage(f.d, root, "opencode-sandbox:full", false)
@@ -294,7 +294,7 @@ func TestOneQuestionForImageAndHosts(t *testing.T) {
 	}
 }
 
-// OC_FETCH_SEARCH_RESULTS=0 reaches the fetcher as APPROVE_SEARCH_RESULTS=0;
+// OCBOX_FETCH_SEARCH_RESULTS=0 reaches the fetcher as APPROVE_SEARCH_RESULTS=0;
 // by default the fetcher keeps its own default.
 func TestFetchSearchResultsSwitch(t *testing.T) {
 	for _, off := range []bool{false, true} {
@@ -319,7 +319,7 @@ func TestFetchSearchResultsSwitch(t *testing.T) {
 	if !s.FetchSearchResults {
 		t.Error("default must be on")
 	}
-	settingKeys["OC_FETCH_SEARCH_RESULTS"](s, "0")
+	settingKeys["OCBOX_FETCH_SEARCH_RESULTS"](s, "0")
 	if s.FetchSearchResults {
 		t.Error("0 does not switch it off")
 	}

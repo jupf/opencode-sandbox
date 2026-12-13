@@ -30,13 +30,13 @@ for c in oc-proxy oc-fetch; do
 done
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/oc-isolation.XXXXXX")
-export OC_CONFIG_DIR=$tmp/config OC_DATA_DIR=$tmp/data OC_REPO=$tmp/repo OC_VARIANT=base OC_VERSION=isolation-test
+export OCBOX_CONFIG_DIR=$tmp/config OCBOX_DATA_DIR=$tmp/data OCBOX_REPO=$tmp/repo OCBOX_VARIANT=base OCBOX_VERSION=isolation-test
 mock_port=8099
 # no approval dialog, also on a desktop: approvals are answered by `ocbox approvals` below
 unset DISPLAY WAYLAND_DISPLAY
-mkdir -p "$OC_CONFIG_DIR" "$OC_DATA_DIR"
-cp "$repo/config/opencode.example.jsonc" "$OC_CONFIG_DIR/opencode.jsonc"
-printf 'OC_LLM_API_KEY=llm-test-key\nOC_SEARCH_PROVIDER=tavily\nOC_SEARCH_API_KEY=search-test-key\n' >"$OC_CONFIG_DIR/env"
+mkdir -p "$OCBOX_CONFIG_DIR" "$OCBOX_DATA_DIR"
+cp "$repo/config/opencode.example.jsonc" "$OCBOX_CONFIG_DIR/opencode.jsonc"
+printf 'OCBOX_LLM_API_KEY=llm-test-key\nOCBOX_SEARCH_PROVIDER=tavily\nOCBOX_SEARCH_API_KEY=search-test-key\n' >"$OCBOX_CONFIG_DIR/env"
 
 approvals_pid=
 cleanup() {
@@ -112,8 +112,8 @@ r nnp "$(awk "/^NoNewPrivs/{print \$2}" /proc/self/status)"
 touch /usr/local/bin/x 2>/dev/null && r rootfs writable || r rootfs readonly
 [ -e ../outside.txt ] && r outside visible || r outside hidden
 [ -e /var/run/docker.sock ] && r dockersock visible || r dockersock hidden
-r searchkey "${OC_SEARCH_API_KEY:-none}"
-r llmkey "${OC_LLM_API_KEY:-none}"
+r searchkey "${OCBOX_SEARCH_API_KEY:-none}"
+r llmkey "${OCBOX_LLM_API_KEY:-none}"
 '
 has "no direct connection (name)" "$out" "direct=blocked"
 has "no direct connection (IP)" "$out" "direct_ip=blocked"

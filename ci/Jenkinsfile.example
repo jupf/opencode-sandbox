@@ -86,7 +86,7 @@ pipeline {
               set -eu
               docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOFLAGS=-buildvcs=false \
                 -v "$PWD:/src" -w /src "$GO_IMAGE" \
-                make dist VERSION="$(echo "$GIT_COMMIT" | cut -c1-8)" OC_DEFAULT_REGISTRY="$IMAGE_PREFIX"
+                make dist VERSION="$(echo "$GIT_COMMIT" | cut -c1-8)" OCBOX_DEFAULT_REGISTRY="$IMAGE_PREFIX"
             '''
           }
         }
@@ -167,7 +167,7 @@ pipeline {
               done
             done
             for f in install.sh install.cmd; do
-              sed "s#__OC_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/ocbox/latest#" "$f" > "dist/$f"
+              sed "s#__OCBOX_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/ocbox/latest#" "$f" > "dist/$f"
               curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "dist/$f" "$FILES_URL/opencode-sandbox/$f"
             done
           '''

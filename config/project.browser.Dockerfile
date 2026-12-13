@@ -8,7 +8,7 @@
 # - Downloads during the build do NOT go through the sandbox allowlist.
 # - ocbox puts its OpenCode policy, entrypoint and command back on top, so
 #   changes to /etc/opencode, ENTRYPOINT or CMD here have no effect.
-ARG OC_BASE
+ARG OCBOX_BASE
 
 # Playwright version of the project's own end-to-end tests
 # Every Playwright version needs its own Chromium build. The browser image
@@ -22,6 +22,6 @@ ARG OC_BASE
 # FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble AS playwright
 # RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-*
 
-FROM ${OC_BASE}
+FROM ${OCBOX_BASE}
 
 # COPY --from=playwright /ms-playwright/ /ms-playwright/

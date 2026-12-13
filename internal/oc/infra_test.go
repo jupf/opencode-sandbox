@@ -16,7 +16,7 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 	f := newFakeDocker(t)
 	f.on("network inspect oc-egress", 1, "") // the egress network is missing
 	a, _ := f.app()
-	os.WriteFile(filepath.Join(a.S.ConfigDir, "env"), []byte("OC_LLM_API_KEY=llm\nOC_SEARCH_API_KEY=search\n"), 0o600)
+	os.WriteFile(filepath.Join(a.S.ConfigDir, "env"), []byte("OCBOX_LLM_API_KEY=llm\nOCBOX_SEARCH_API_KEY=search\n"), 0o600)
 	if err := a.Up(); err != nil {
 		t.Fatal(err)
 	}
@@ -48,10 +48,10 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 		}
 	}
 	// the search key only reaches the fetcher, the LLM key only the sandbox
-	if data, _ := os.ReadFile(fetchEnv); string(data) != "OC_SEARCH_API_KEY=search\n" {
+	if data, _ := os.ReadFile(fetchEnv); string(data) != "OCBOX_SEARCH_API_KEY=search\n" {
 		t.Errorf("fetch.env = %q", data)
 	}
-	if data, _ := os.ReadFile(filepath.Join(a.S.DataDir, "run", "sandbox.env")); string(data) != "OC_LLM_API_KEY=llm\n" {
+	if data, _ := os.ReadFile(filepath.Join(a.S.DataDir, "run", "sandbox.env")); string(data) != "OCBOX_LLM_API_KEY=llm\n" {
 		t.Errorf("sandbox.env = %q", data)
 	}
 	if fi, err := os.Stat(fetchEnv); err == nil && fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase {

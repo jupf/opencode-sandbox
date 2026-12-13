@@ -1,9 +1,9 @@
 # Build the ocbox wrapper. Needs Go >= 1.25 – or use the docker-* targets.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # image registry baked into the binary (CI sets it), e.g. registry.example.internal/ai-tools or ghcr.io/<owner>
-OC_DEFAULT_REGISTRY ?=
+OCBOX_DEFAULT_REGISTRY ?=
 LDFLAGS := -s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=$(VERSION) \
-	-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=$(OC_DEFAULT_REGISTRY)
+	-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=$(OCBOX_DEFAULT_REGISTRY)
 GO      ?= go
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 # golang image for the docker-* targets, pinned in tools/Dockerfile
@@ -33,11 +33,11 @@ dist:             ## static binaries + SHA256SUMS in dist/
 	done
 	cd dist && sha256sum ocbox-* > SHA256SUMS
 
-installers:       ## dist/install.sh + dist/install.cmd with OC_DOWNLOAD_URL=<where the binaries are>
-	test -n "$(OC_DOWNLOAD_URL)" || { echo "set OC_DOWNLOAD_URL=<url of ocbox-* and SHA256SUMS>"; exit 1; }
+installers:       ## dist/install.sh + dist/install.cmd with OCBOX_DOWNLOAD_URL=<where the binaries are>
+	test -n "$(OCBOX_DOWNLOAD_URL)" || { echo "set OCBOX_DOWNLOAD_URL=<url of ocbox-* and SHA256SUMS>"; exit 1; }
 	mkdir -p dist
-	sed "s#__OC_DOWNLOAD_URL__#$(OC_DOWNLOAD_URL)#" install.sh > dist/install.sh
-	sed "s#__OC_DOWNLOAD_URL__#$(OC_DOWNLOAD_URL)#" install.cmd > dist/install.cmd
+	sed "s#__OCBOX_DOWNLOAD_URL__#$(OCBOX_DOWNLOAD_URL)#" install.sh > dist/install.sh
+	sed "s#__OCBOX_DOWNLOAD_URL__#$(OCBOX_DOWNLOAD_URL)#" install.cmd > dist/install.cmd
 
 clean:
 	$(RM) bin/ocbox bin/ocbox.exe dist/ocbox-* dist/SHA256SUMS dist/install.sh dist/install.cmd
@@ -47,13 +47,13 @@ DOCKER_GO = docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp -e GOFLAGS=-buil
 	-v "$(CURDIR)":/src -w /src $(GO_IMAGE)
 
 docker-build:
-	$(DOCKER_GO) make build VERSION=$(VERSION) OC_DEFAULT_REGISTRY=$(OC_DEFAULT_REGISTRY)
+	$(DOCKER_GO) make build VERSION=$(VERSION) OCBOX_DEFAULT_REGISTRY=$(OCBOX_DEFAULT_REGISTRY)
 
 docker-test:
 	$(DOCKER_GO) sh -c 'git config --global --add safe.directory "*"; make vet test'
 
 docker-dist:
-	$(DOCKER_GO) make dist VERSION=$(VERSION) OC_DEFAULT_REGISTRY=$(OC_DEFAULT_REGISTRY)
+	$(DOCKER_GO) make dist VERSION=$(VERSION) OCBOX_DEFAULT_REGISTRY=$(OCBOX_DEFAULT_REGISTRY)
 
 # enable the versioned git hooks (gitleaks secret scan before each commit)
 hooks:

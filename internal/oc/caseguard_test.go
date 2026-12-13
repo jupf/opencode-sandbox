@@ -206,11 +206,11 @@ func TestCaseGuardWarnsWhenItCannotHelp(t *testing.T) {
 	a.S.CaseSensitive = false
 	errOut.Reset()
 	mounts, _ := a.guardCase(wd, protected)
-	if out := errOut.String(); !strings.Contains(out, "warning") || !strings.Contains(out, "OC_CASE_SENSITIVE=0") {
+	if out := errOut.String(); !strings.Contains(out, "warning") || !strings.Contains(out, "OCBOX_CASE_SENSITIVE=0") {
 		t.Errorf("want a warning that names the setting:\n%s", out)
 	}
 	if len(f.sensitive) != 0 {
-		t.Errorf("OC_CASE_SENSITIVE=0 must not change folders: %v", f.sensitive)
+		t.Errorf("OCBOX_CASE_SENSITIVE=0 must not change folders: %v", f.sensitive)
 	}
 	if len(mounts) == 0 {
 		t.Error("the short names are mounted read-only in any case")

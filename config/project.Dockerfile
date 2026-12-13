@@ -8,8 +8,8 @@
 # - Downloads during the build do NOT go through the sandbox allowlist.
 # - ocbox puts its OpenCode policy, entrypoint and command back on top, so
 #   changes to /etc/opencode, ENTRYPOINT or CMD here have no effect.
-ARG OC_BASE
-FROM ${OC_BASE}
+ARG OCBOX_BASE
+FROM ${OCBOX_BASE}
 
 # Example: extra Debian packages
 # RUN apt-get update && apt-get install -y --no-install-recommends \

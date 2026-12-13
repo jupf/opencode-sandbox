@@ -260,7 +260,7 @@ func (a *App) guardCase(wd string, protected []string) (mounts, watch []string) 
 		}
 	}
 	if p, alias := caseAlias(wd, protected); p != "" {
-		reason := "OC_CASE_SENSITIVE=0 is set"
+		reason := "OCBOX_CASE_SENSITIVE=0 is set"
 		if why != nil {
 			reason = fmt.Sprintf("ocbox could not make %s case-sensitive: %v", visible(failed[0]), why)
 		} else if a.S.CaseSensitive {

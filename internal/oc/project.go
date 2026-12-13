@@ -24,7 +24,7 @@ import (
 // Project images.
 //
 // A project can bring its own image: .sandbox/Dockerfile builds on the
-// sandbox image of its variant (ARG OC_BASE / FROM ${OC_BASE}). ocbox builds it
+// sandbox image of its variant (ARG OCBOX_BASE / FROM ${OCBOX_BASE}). ocbox builds it
 // on start, tagged with a hash of the build context and the base image ID,
 // so it is rebuilt only when one of them changes.
 //
@@ -152,10 +152,10 @@ func DockerfileIsEmpty(data []byte) bool {
 	return true
 }
 
-// usesBase reports whether the Dockerfile builds on ${OC_BASE}.
+// usesBase reports whether the Dockerfile builds on ${OCBOX_BASE}.
 func usesBase(data []byte) bool {
 	s := string(data)
-	return strings.Contains(s, "${OC_BASE}") || strings.Contains(s, "$OC_BASE")
+	return strings.Contains(s, "${OCBOX_BASE}") || strings.Contains(s, "$OCBOX_BASE")
 }
 
 // ProjectImageTag is the tag of a project image: project key plus a hash of
@@ -455,7 +455,7 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 		return base, nil
 	}
 	if !usesBase(pc.Dockerfile()) {
-		a.info("warning: %s does not build on ${OC_BASE} – the image may lack what the sandbox needs", df)
+		a.info("warning: %s does not build on ${OCBOX_BASE} – the image may lack what the sandbox needs", df)
 	}
 	baseID, err := d.Output(false, "image", "inspect", "-f", "{{.Id}}", base)
 	if err != nil {
@@ -496,7 +496,7 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 	if err != nil {
 		return "", err
 	}
-	args := []string{"build", "--build-arg", "OC_BASE=" + base, "-t", stage}
+	args := []string{"build", "--build-arg", "OCBOX_BASE=" + base, "-t", stage}
 	if force {
 		args = append(args, "--no-cache")
 	}
