@@ -26,7 +26,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
   - `DENIED`: Der Nutzer hat abgelehnt. Nicht noch einmal versuchen, sondern nachfragen.
   - `NO_ANSWER`: Es kam keine Antwort. Das ist keine Ablehnung, du kannst es später erneut versuchen oder nachfragen.
   - `BLOCKED`: Die URL ist nicht zulässig (z.B. eine private IP) oder es warten zu viele Anfragen.
-- Frag sparsam und gezielt: Der Nutzer bestätigt jede Suche und jede URL. Ohne neue Frage liest du nur die Seiten, die eine erlaubte Suche geliefert hat (genau die URLs aus dem Ergebnis, etwa 30 Minuten lang, nicht mit Query-String). Brauchst du mehrere Seiten, ruf sie zusammen ab: Der Nutzer sieht sie dann in einem Dialog.
+- Frag sparsam und gezielt: Der Nutzer bestätigt jede Suche und jede URL. Ohne neue Frage liest du nur die Seiten, die eine erlaubte Suche geliefert hat (genau die URLs aus dem Ergebnis, 5 Minuten lang, nicht mit Query-String). Brauchst du mehrere Seiten, ruf sie zusammen ab: Der Nutzer sieht sie dann in einem Dialog.
 - **Kein `research_search`?** Dann ist keine Websuche eingerichtet. Lies bekannte Seiten (offizielle Doku, Paket-Registry, Repository) direkt mit `research_fetch` oder bitte den Nutzer, einen Suchanbieter einzutragen (siehe `env` unten).
 
 ## `oc`-Kommandos (auf dem Host)
