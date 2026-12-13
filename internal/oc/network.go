@@ -29,7 +29,7 @@ func SessionNetwork(container string) string { return container + "-net" }
 func SessionNetworkArgs(container string) []string {
 	return []string{"network", "create", "--internal", "--ipv6=false",
 		"-o", "com.docker.network.bridge.inhibit_ipv4=true",
-		"--label", "oc-sandbox=1", "--label", SessionNetLabel + "=" + container,
+		"--label", "ocbox-sandbox=1", "--label", SessionNetLabel + "=" + container,
 		SessionNetwork(container)}
 }
 
@@ -80,14 +80,14 @@ func sessionNets(d *Docker) map[string]string {
 }
 
 // connectInfra connects a (re)started proxy or fetcher to every session
-// network, so running sessions keep working after `oc down && oc up`.
+// network, so running sessions keep working after `ocbox down && ocbox up`.
 func connectInfra(d *Docker, infra string) {
 	for net := range sessionNets(d) {
 		_ = d.Quiet("network", "connect", "--alias", infra, net, infra)
 	}
 }
 
-// pruneSessionNets removes networks of sessions that are gone (oc killed,
+// pruneSessionNets removes networks of sessions that are gone (ocbox killed,
 // machine restarted). Networks younger than a minute are kept: their
 // session may be starting right now.
 func pruneSessionNets(d *Docker) {

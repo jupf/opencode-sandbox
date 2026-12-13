@@ -13,7 +13,7 @@ import (
 
 // Per-directory case sensitivity of NTFS (Windows 10 1803 and later), the
 // same flag as `fsutil file setCaseSensitiveInfo <dir> enable`. Set through
-// the Windows API by oc.exe itself: no helper process.
+// the Windows API by ocbox.exe itself: no helper process.
 
 var (
 	procGetFileInformationByHandleEx = kernel32.NewProc("GetFileInformationByHandleEx")

@@ -11,14 +11,14 @@ import (
 	"unsafe"
 )
 
-// Windows part of `oc setup` (see setup.go): oc.exe goes to
+// Windows part of `ocbox setup` (see setup.go): ocbox.exe goes to
 // %LOCALAPPDATA%\Programs\opencode-sandbox, that folder into the user PATH
 // (HKCU\Environment), and "Open OpenCode sandbox here" into the Explorer
 // context menu of folders and folder backgrounds (HKCU\Software\Classes).
 // Registry access goes through the Windows API (advapi32), not reg.exe or
 // PowerShell.
 
-const exeName = "oc.exe"
+const exeName = "ocbox.exe"
 
 const menuLabel = "Open OpenCode sandbox here"
 
@@ -49,7 +49,7 @@ func (a *App) setupPlatform(dir, exe string) error {
 		return fmt.Errorf("adding to PATH: %w", err)
 	}
 	if added {
-		a.info("added %s to your PATH – open a new terminal to use 'oc'", dir)
+		a.info("added %s to your PATH – open a new terminal to use 'ocbox'", dir)
 	}
 	for _, k := range menuKeys {
 		if err := regSetString(k, "", menuLabel); err != nil {
@@ -63,7 +63,7 @@ func (a *App) setupPlatform(dir, exe string) error {
 	return nil
 }
 
-// uninstallPlatform removes the context menu and the PATH entry. oc.exe
+// uninstallPlatform removes the context menu and the PATH entry. ocbox.exe
 // itself stays (a running program cannot delete itself on Windows).
 func (a *App) uninstallPlatform() error {
 	for _, k := range menuKeys {

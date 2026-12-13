@@ -132,9 +132,9 @@ func TestTranslateForWSL(t *testing.T) {
 		t.Errorf("got  %+v\nwant %+v", o, want)
 	}
 	// a docker volume as home stays a volume name
-	v := RunOptions{HostDir: `\\wsl.localhost\Ubuntu\p`, HomeDir: "oc-home-p-0123456789ab"}
+	v := RunOptions{HostDir: `\\wsl.localhost\Ubuntu\p`, HomeDir: "ocbox-home-p-0123456789ab"}
 	TranslateForWSL(&v)
-	if v.HomeDir != "oc-home-p-0123456789ab" {
+	if v.HomeDir != "ocbox-home-p-0123456789ab" {
 		t.Errorf("volume home translated to %q", v.HomeDir)
 	}
 	// the project keeps its Linux path inside the container

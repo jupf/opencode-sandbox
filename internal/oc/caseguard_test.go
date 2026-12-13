@@ -25,8 +25,8 @@ func newFakeNTFS(t *testing.T) *fakeNTFS {
 	f := &fakeNTFS{sensitive: map[string]bool{}, short: map[string]string{
 		"GIT~1": ".git", "SANDBO~1": ProjectDir, "COMMON~1": "commondir", "LONGFO~1": "longfolder",
 	}}
-	ol, oc, os_, oe := lstat, dirCaseSensitive, setDirCaseSensitive, exactShortName
-	t.Cleanup(func() { lstat, dirCaseSensitive, setDirCaseSensitive, exactShortName = ol, oc, os_, oe })
+	ol, ocbox, os_, oe := lstat, dirCaseSensitive, setDirCaseSensitive, exactShortName
+	t.Cleanup(func() { lstat, dirCaseSensitive, setDirCaseSensitive, exactShortName = ol, ocbox, os_, oe })
 	lstat = func(p string) (os.FileInfo, error) {
 		dir, base := filepath.Dir(p), filepath.Base(p)
 		if long, ok := f.short[base]; ok {
@@ -180,7 +180,7 @@ func TestCaseGuardClosesOtherSpellings(t *testing.T) {
 	if a.warnCaseLost(watch) {
 		t.Errorf("warned without a change: %s", errOut)
 	}
-	// ... and if the sandbox took one away, oc says so
+	// ... and if the sandbox took one away, ocbox says so
 	delete(f.sensitive, filepath.Join(wd, ".git"))
 	if !a.warnCaseLost(watch) || !strings.Contains(errOut.String(), filepath.Join(wd, ".git")) {
 		t.Errorf("no warning about the lost flag: %s", errOut)
@@ -188,7 +188,7 @@ func TestCaseGuardClosesOtherSpellings(t *testing.T) {
 }
 
 // Where the flag cannot be set (no NTFS, feature missing) or is switched
-// off, oc warns as before and starts.
+// off, ocbox warns as before and starts.
 func TestCaseGuardWarnsWhenItCannotHelp(t *testing.T) {
 	wd, protected := caseTestProject(t)
 	f := newFakeNTFS(t)
@@ -206,11 +206,11 @@ func TestCaseGuardWarnsWhenItCannotHelp(t *testing.T) {
 	a.S.CaseSensitive = false
 	errOut.Reset()
 	mounts, _ := a.guardCase(wd, protected)
-	if out := errOut.String(); !strings.Contains(out, "warning") || !strings.Contains(out, "OC_CASE_SENSITIVE=0") {
+	if out := errOut.String(); !strings.Contains(out, "warning") || !strings.Contains(out, "OCBOX_CASE_SENSITIVE=0") {
 		t.Errorf("want a warning that names the setting:\n%s", out)
 	}
 	if len(f.sensitive) != 0 {
-		t.Errorf("OC_CASE_SENSITIVE=0 must not change folders: %v", f.sensitive)
+		t.Errorf("OCBOX_CASE_SENSITIVE=0 must not change folders: %v", f.sensitive)
 	}
 	if len(mounts) == 0 {
 		t.Error("the short names are mounted read-only in any case")
@@ -244,7 +244,7 @@ func TestShortNameGuesses(t *testing.T) {
 	}
 }
 
-// oc casedir: an empty folder gets the flag, a folder with files is refused
+// ocbox casedir: an empty folder gets the flag, a folder with files is refused
 // (Windows would refuse it too).
 func TestCaseDir(t *testing.T) {
 	f := newFakeNTFS(t)

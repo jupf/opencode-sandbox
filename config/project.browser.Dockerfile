@@ -1,14 +1,14 @@
 # check=skip=InvalidDefaultArgInFrom
 # Project image: builds on the sandbox image of the variant in config.
-# `oc` builds it on the first start and again only after a change here (or
+# `ocbox` builds it on the first start and again only after a change here (or
 # a new base image), and asks you before every build of a changed version.
 #
 # - The build runs as root; the session later runs as your user anyway.
 # - Build context is this .sandbox/ folder (without config and allowlist.txt).
 # - Downloads during the build do NOT go through the sandbox allowlist.
-# - oc puts its OpenCode policy, entrypoint and command back on top, so
+# - ocbox puts its OpenCode policy, entrypoint and command back on top, so
 #   changes to /etc/opencode, ENTRYPOINT or CMD here have no effect.
-ARG OC_BASE
+ARG OCBOX_BASE
 
 # Playwright version of the project's own end-to-end tests
 # Every Playwright version needs its own Chromium build. The browser image
@@ -22,6 +22,6 @@ ARG OC_BASE
 # FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble AS playwright
 # RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-*
 
-FROM ${OC_BASE}
+FROM ${OCBOX_BASE}
 
 # COPY --from=playwright /ms-playwright/ /ms-playwright/

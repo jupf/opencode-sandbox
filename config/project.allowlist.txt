@@ -1,6 +1,6 @@
-# Hosts this project needs (one per line, like `oc allow`):
+# Hosts this project needs (one per line, like `ocbox allow`):
 #   docs.example.com      that host, ports 80 and 443
 #   .example.com          the domain and all subdomains
 #   api.example.com:8443  that host on that port only
-# This file is only a request: oc shows new entries on the next start and
+# This file is only a request: ocbox shows new entries on the next start and
 # adds them to the project's allowlist on your machine after you agree.

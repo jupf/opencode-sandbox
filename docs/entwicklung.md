@@ -10,27 +10,27 @@ Für alle, die am Repo arbeiten, eigene Images bauen oder die Verteilung im Team
 git clone <repo> ~/opencode-sandbox && ~/opencode-sandbox/install.sh
 ```
 
-Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go oder in einem `golang`-Container, und ruft `bin/oc setup` auf. Das trägt `OC_REPO` in die Settings ein, damit `oc build` den Checkout findet. Danach:
+Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go oder in einem `golang`-Container, und ruft `bin/ocbox setup` auf. Das trägt `OCBOX_REPO` in die Settings ein, damit `ocbox build` den Checkout findet. Danach:
 
 - `build.conf.example` nach `build.conf` kopieren (git-ignored) und `LLM_BASE_URL` (z.B. `https://llm.example.internal/v1`) eintragen, bei einem Endpoint mit Anthropic-API auch `LLM_API=anthropic`, außerdem `image/opencode/models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen, siehe [Build-Konfiguration](#build-konfiguration)
 - `env` und `opencode.jsonc` wie in [Getting Started](getting-started.md#konfiguration)
 
 ```bash
-oc allow -g llm.example.internal     # bzw. llm.example.internal:4000 bei anderem Port
+ocbox allow -g llm.example.internal     # bzw. llm.example.internal:4000 bei anderem Port
 ```
 
 ```bash
-oc build full
+ocbox build full
 ```
 
-Firmen-CA (nur nötig bei TLS-Inspection durch Firewall/Proxy oder internen Zertifikaten): die Root-CA als `*.crt` nach `image/certs/` legen, **bevor** gebaut wird. `oc build` kopiert sie auch nach `fetch/certs/`.
+Firmen-CA (nur nötig bei TLS-Inspection durch Firewall/Proxy oder internen Zertifikaten): die Root-CA als `*.crt` nach `image/certs/` legen, **bevor** gebaut wird. `ocbox build` kopiert sie auch nach `fetch/certs/`.
 
 Die `modelID` in `models.jsonc` muss zu dem passen, was der Server unter `/v1/models` liefert.
 
 Danach im Projekt starten:
 
 ```bash
-cd ~/projekte/mein-projekt && oc
+cd ~/projekte/mein-projekt && ocbox
 ```
 
 ## Build-Konfiguration
@@ -55,14 +55,14 @@ LLM_DEFAULT_MODEL=coder
 
 - `LLM_API`: welche API der Server spricht, `openai` (Standard) oder `anthropic`.
   - `openai`: OpenAI Chat Completions (`<LLM_BASE_URL>/chat/completions`), z.B. vLLM, SGLang, Ollama, LiteLLM. OpenCode nutzt den Provider `openai-compatible`.
-  - `anthropic`: Anthropic Messages API (`<LLM_BASE_URL>/messages`), OpenCode nutzt den Provider `anthropic-compatible`. Damit setzt OpenCode selbst `cache_control`-Breakpoints (letzte Tool-Definition, System-Prompt, Ende des Verlaufs), der lange gleiche Anfang jeder Anfrage kommt also aus dem Prompt-Cache. Für die Anthropic-API selbst `LLM_BASE_URL=https://api.anthropic.com/v1` und `oc allow -g api.anthropic.com`, der Key in `OC_LLM_API_KEY` geht als `x-api-key` mit. LiteLLM bietet dieselbe API unter `/v1/messages` an, also ebenfalls `LLM_BASE_URL=http://<host>:4000/v1`.
+  - `anthropic`: Anthropic Messages API (`<LLM_BASE_URL>/messages`), OpenCode nutzt den Provider `anthropic-compatible`. Damit setzt OpenCode selbst `cache_control`-Breakpoints (letzte Tool-Definition, System-Prompt, Ende des Verlaufs), der lange gleiche Anfang jeder Anfrage kommt also aus dem Prompt-Cache. Für die Anthropic-API selbst `LLM_BASE_URL=https://api.anthropic.com/v1` und `ocbox allow -g api.anthropic.com`, der Key in `OCBOX_LLM_API_KEY` geht als `x-api-key` mit. LiteLLM bietet dieselbe API unter `/v1/messages` an, also ebenfalls `LLM_BASE_URL=http://<host>:4000/v1`.
   - Die OpenAI-kompatible Schnittstelle von Anthropic (`api.anthropic.com/v1` mit `LLM_API=openai`) funktioniert auch, cacht aber nicht: Prompt-Caching gibt es dort laut Anthropic nicht.
   - Caching lässt sich nicht abschalten, es läuft mit `anthropic` immer. Wer es nicht will, nimmt `openai`. Die Lebensdauer der Cache-Einträge (Standard 5 Minuten) stellt `settings.cache.ttl` pro Modell in `models.jsonc` ein, z.B. `"settings": { "cache": { "ttl": "1h" } }`. Längere Einträge kosten beim Schreiben mehr.
   - `models.jsonc` bleibt bei beiden gleich, `modelID` ist der Name beim Anbieter (bei Anthropic z.B. `claude-sonnet-4-5`). Weil das Image keine Modelldaten von models.dev lädt, gehören Fähigkeiten wie `reasoning` und die Limits in `models.jsonc`.
-- `LLM_BASE_URL`: Endpoint des Servers, `http://` oder `https://`, ohne `" \ # &` und Leerzeichen (`oc build` und der Image-Build prüfen das).
+- `LLM_BASE_URL`: Endpoint des Servers, `http://` oder `https://`, ohne `" \ # &` und Leerzeichen (`ocbox build` und der Image-Build prüfen das).
 - `LLM_PROVIDER_NAME`: Anzeigename des Providers in OpenCode (Modellauswahl, Statuszeile), Standard „Self-hosted LLM“. Ohne `" \ # &`. Die Provider-ID bleibt `selfhosted` (Modelle `selfhosted/<schlüssel>`, Policies).
-- `LLM_DEFAULT_MODEL`: ein Schlüssel aus `models.jsonc`. Fehlt er, nimmt `oc build` den ersten.
-- Ohne `build.conf` bleibt die Beispiel-URL, `oc build` warnt dann.
+- `LLM_DEFAULT_MODEL`: ein Schlüssel aus `models.jsonc`. Fehlt er, nimmt `ocbox build` den ersten.
+- Ohne `build.conf` bleibt die Beispiel-URL, `ocbox build` warnt dann.
 
 ### Modelle
 
@@ -90,16 +90,16 @@ LLM_DEFAULT_MODEL=coder
 }
 ```
 
-- Der Schlüssel ist der Name in OpenCode: `selfhosted/coder`, Varianten mit `#`, z.B. `selfhosted/thinker#fast`. Wechseln geht mit `/models` oder `oc -m selfhosted/thinker`.
+- Der Schlüssel ist der Name in OpenCode: `selfhosted/coder`, Varianten mit `#`, z.B. `selfhosted/thinker#fast`. Wechseln geht mit `/models` oder `ocbox -m selfhosted/thinker`.
 - Kommentare sind erlaubt, Kommas nach dem letzten Eintrag nicht.
-- `oc build` prüft die Datei vor dem Build (gültiges JSON, jeder Eintrag ein Objekt mit `modelID`, Standardmodell vorhanden) und meldet Fehler mit Zeilennummer. `image/opencode/set-models.sh` setzt sie im Image in die Managed Config ein. Ohne `models.jsonc` kommt das Beispiel ins Image.
-- Nach einer Änderung `oc build`. Neue Sessions nutzen das neue Image.
+- `ocbox build` prüft die Datei vor dem Build (gültiges JSON, jeder Eintrag ein Objekt mit `modelID`, Standardmodell vorhanden) und meldet Fehler mit Zeilennummer. `image/opencode/set-models.sh` setzt sie im Image in die Managed Config ein. Ohne `models.jsonc` kommt das Beispiel ins Image.
+- Nach einer Änderung `ocbox build`. Neue Sessions nutzen das neue Image.
 
 ## Veröffentlichen per CI
 
 Die Idee: Eine Person (oder die CI) baut Images und Binary mit den Team-Einstellungen (LLM-URL, Firmen-CA, Allowlist) und veröffentlicht sie. Alle anderen installieren mit einem Befehl, siehe [Getting Started](getting-started.md).
 
-In `ci/` liegen drei Beispiele, die dasselbe tun: `oc` testen und bauen, die Images bauen und pushen, Binary und Installer veröffentlichen.
+In `ci/` liegen drei Beispiele, die dasselbe tun: `ocbox` testen und bauen, die Images bauen und pushen, Binary und Installer veröffentlichen.
 
 | Beispiel | Images | Binary + Installer | Installation (Windows: `install.cmd` von derselben Stelle) |
 |---|---|---|---|
@@ -108,14 +108,14 @@ In `ci/` liegen drei Beispiele, die dasselbe tun: `oc` testen und bauen, die Ima
 | `ci/Jenkinsfile.example` | wie GitLab, mit Smoke-Test | wie GitLab | wie GitLab |
 
 Dabei passiert:
-- Die Binaries `oc-linux-amd64`, `oc-linux-arm64`, `oc-windows-amd64.exe` und `oc-windows-arm64.exe` plus `SHA256SUMS` werden veröffentlicht (`…/oc/<version>/` und `…/oc/latest/`).
-- In `install.sh` und `install.cmd` wird die Download-URL eingesetzt (Platzhalter `__OC_DOWNLOAD_URL__`, `make installers OC_DOWNLOAD_URL=<url>`).
-- Die Registry-Adresse kommt als `OC_DEFAULT_REGISTRY` ins Binary, `oc pull` braucht also keine Settings.
+- Die Binaries `ocbox-linux-amd64`, `ocbox-linux-arm64`, `ocbox-windows-amd64.exe` und `ocbox-windows-arm64.exe` plus `SHA256SUMS` werden veröffentlicht (`…/ocbox/<version>/` und `…/ocbox/latest/`).
+- In `install.sh` und `install.cmd` wird die Download-URL eingesetzt (Platzhalter `__OCBOX_DOWNLOAD_URL__`, `make installers OCBOX_DOWNLOAD_URL=<url>`).
+- Die Registry-Adresse kommt als `OCBOX_DEFAULT_REGISTRY` ins Binary, `ocbox pull` braucht also keine Settings.
 - LLM-API, LLM-URL und Standardmodell (`LLM_API`, `LLM_BASE_URL`, `LLM_DEFAULT_MODEL`, dieselben Namen wie in `build.conf`), die Modelle (`MODELS_JSONC`, Inhalt von `models.jsonc`), CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
 
-Die Datei-Ablage sollte ohne Login lesbar sein, sonst funktioniert der `curl`-Befehl nicht. Die Registry darf einen Login verlangen, dann `docker login <registry>` vor `oc pull`.
+Die Datei-Ablage sollte ohne Login lesbar sein, sonst funktioniert der `curl`-Befehl nicht. Die Registry darf einen Login verlangen, dann `docker login <registry>` vor `ocbox pull`.
 
-Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Login-Seite statt des Skripts. Deshalb veröffentlichen die Beispiele den Installer als Datei. Ohne CI geht es auch von Hand: `make dist`, `dist/*` irgendwo ablegen und den Installer mit `OC_DOWNLOAD_URL=<url> bash install.sh` bzw. `set OC_DOWNLOAD_URL=<url>` und `install.cmd` starten.
+Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Login-Seite statt des Skripts. Deshalb veröffentlichen die Beispiele den Installer als Datei. Ohne CI geht es auch von Hand: `make dist`, `dist/*` irgendwo ablegen und den Installer mit `OCBOX_DOWNLOAD_URL=<url> bash install.sh` bzw. `set OCBOX_DOWNLOAD_URL=<url>` und `install.cmd` starten.
 
 **Achtung bei öffentlichen Registries:** Die Images enthalten die LLM-URL und die Allowlist des Teams. Für interne Setups die Pakete privat halten oder eine eigene Registry nehmen.
 
@@ -127,7 +127,7 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 |---|---|---|
 | Basis-Images (Debian, Node, Temurin, .NET, uv, Playwright, Python, Alpine) | `image/Dockerfile`, `fetch/Dockerfile`, `proxy/Dockerfile` | `tag@sha256:…` |
 | Playwright MCP (Variante `browser`) | `image/browser/package.json`, `package-lock.json` | exakte Version, Lockfile mit Integrity-Hashes |
-| Tool-Images: `golang` (Build-Container für `oc`), gitleaks | `tools/Dockerfile` | `tag@sha256:…` |
+| Tool-Images: `golang` (Build-Container für `ocbox`), gitleaks | `tools/Dockerfile` | `tag@sha256:…` |
 | GitHub Actions | `.github/workflows/ci.yml` | Commit-SHA, Version als Kommentar |
 | OpenCode, `sqlcmd` | `image/Dockerfile` | Version + SHA256 je Architektur |
 | Python-Pakete des Fetchers | `fetch/requirements.txt` | Versionsbereiche |
@@ -151,7 +151,7 @@ Digest eines Tags von Hand nachschlagen: `docker buildx imagetools inspect <imag
 
 ## Der Wrapper (Go)
 
-`oc` ist ein einzelnes, statisch gelinktes Go-Binary ohne Abhängigkeiten außer der Standardbibliothek. Es ruft die `docker`-CLI auf, deshalb gelten Docker-Desktop-Kontexte, `DOCKER_HOST` und Registry-Logins wie gewohnt. Die Config-Vorlagen stecken im Binary, `oc setup` braucht also keinen Repo-Checkout.
+`ocbox` ist ein einzelnes, statisch gelinktes Go-Binary ohne Abhängigkeiten außer der Standardbibliothek. Es ruft die `docker`-CLI auf, deshalb gelten Docker-Desktop-Kontexte, `DOCKER_HOST` und Registry-Logins wie gewohnt. Die Config-Vorlagen stecken im Binary, `ocbox setup` braucht also keinen Repo-Checkout.
 
 Bauen ohne lokales Go:
 
@@ -171,65 +171,65 @@ Release-Binaries für Linux und Windows (je amd64/arm64) inklusive `SHA256SUMS` 
 make docker-dist
 ```
 
-Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`. `make build-windows` baut `bin/oc.exe`. `make vet` prüft auch den Windows-Build.
+Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`. `make build-windows` baut `bin/ocbox.exe`. `make vet` prüft auch den Windows-Build.
 
-**`oc.exe` unter Windows bauen (ohne `make`):** Im Repo-Ordner `install.cmd` ausführen. Ohne eingesetzte Download-URL baut es aus dem Checkout, mit Go für Windows, falls installiert, sonst in einem `golang`-Container von Docker Desktop. Es setzt Version (`git describe`) und Architektur und ruft danach `bin\oc.exe setup` auf (`--no-setup`: nur bauen). Eine Team-Registry kommt mit `set OC_DEFAULT_REGISTRY=<registry>` davor ins Binary.
+**`ocbox.exe` unter Windows bauen (ohne `make`):** Im Repo-Ordner `install.cmd` ausführen. Ohne eingesetzte Download-URL baut es aus dem Checkout, mit Go für Windows, falls installiert, sonst in einem `golang`-Container von Docker Desktop. Es setzt Version (`git describe`) und Architektur und ruft danach `bin\ocbox.exe setup` auf (`--no-setup`: nur bauen). Eine Team-Registry kommt mit `set OCBOX_DEFAULT_REGISTRY=<registry>` davor ins Binary.
 
 Von Hand, mit Go für Windows (`winget install GoLang.Go`):
 
 ```
-go build -trimpath -ldflags "-s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=dev" -o bin\oc.exe ./cmd/oc
+go build -trimpath -ldflags "-s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=dev" -o bin\ocbox.exe ./cmd/ocbox
 ```
 
 Ohne Go, nur mit Docker Desktop (PowerShell):
 
 ```
-docker run --rm -v "${PWD}:/src" -w /src -e GOOS=windows -e GOARCH=amd64 -e GOFLAGS=-buildvcs=false golang:1.27 go build -trimpath -o bin/oc.exe ./cmd/oc
+docker run --rm -v "${PWD}:/src" -w /src -e GOOS=windows -e GOARCH=amd64 -e GOFLAGS=-buildvcs=false golang:1.27 go build -trimpath -o bin/ocbox.exe ./cmd/ocbox
 ```
 
-In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-windows`, die Datei liegt dann unter `\\wsl.localhost\<Distro>\…\bin\oc.exe`. Für eine Team-Registry kommt `-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=<registry>` mit in `-ldflags`, sonst setzt man `OC_REGISTRY` in den Settings.
+In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-windows`, die Datei liegt dann unter `\\wsl.localhost\<Distro>\…\bin\ocbox.exe`. Für eine Team-Registry kommt `-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=<registry>` mit in `-ldflags`, sonst setzt man `OCBOX_REGISTRY` in den Settings.
 
-**Plattformen:** Linux (inkl. WSL2) und Windows (Docker Desktop). Alles Plattformspezifische steckt in `internal/oc/platform_linux.go` bzw. `platform_windows.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die Prüfung des Arbeitsordners, die `--user`-Argumente und der Start von `docker`. Dazu kommen unter Windows `taskdialog_windows.go` und `dialog_windows.go` (Freigabe-Dialog über `comctl32.dll`, ersatzweise `user32.dll`) und `setup_windows.go` (der Windows-Teil von `oc setup`/`oc uninstall`, Registry über `advapi32.dll`). Der gemeinsame Ablauf von `oc setup` steht in `setup.go`. Alles nur mit der Standardbibliothek (`syscall`). Die reinen Windows-Pfadfunktionen liegen ohne Build-Tag in `winpath.go`, ihre Tests laufen also auch unter Linux. Die CI führt alle Tests zusätzlich auf einem Windows-Runner aus. macOS kompiliert, `oc` verweigert dort aber den Start.
+**Plattformen:** Linux (inkl. WSL2) und Windows (Docker Desktop). Alles Plattformspezifische steckt in `internal/oc/platform_linux.go` bzw. `platform_windows.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die Prüfung des Arbeitsordners, die `--user`-Argumente und der Start von `docker`. Dazu kommen unter Windows `taskdialog_windows.go` und `dialog_windows.go` (Freigabe-Dialog über `comctl32.dll`, ersatzweise `user32.dll`) und `setup_windows.go` (der Windows-Teil von `ocbox setup`/`ocbox uninstall`, Registry über `advapi32.dll`). Der gemeinsame Ablauf von `ocbox setup` steht in `setup.go`. Alles nur mit der Standardbibliothek (`syscall`). Die reinen Windows-Pfadfunktionen liegen ohne Build-Tag in `winpath.go`, ihre Tests laufen also auch unter Linux. Die CI führt alle Tests zusätzlich auf einem Windows-Runner aus. macOS kompiliert, `ocbox` verweigert dort aber den Start.
 
-**Skills:** `image/opencode/skills/sandbox/SKILL.md` erklärt der KI die Sandbox und alle `oc`-Kommandos, `sandbox-image/SKILL.md` den Entwurf des Projekt-Images. Ein neues oder umbenanntes Kommando gehört auch dorthin. `TestSandboxSkillKnowsAllCommands` schlägt fehl, wenn ein Kommando aus `oc help` im Skill fehlt.
+**Skills:** `image/opencode/skills/sandbox/SKILL.md` erklärt der KI die Sandbox und alle `ocbox`-Kommandos, `sandbox-image/SKILL.md` den Entwurf des Projekt-Images. Ein neues oder umbenanntes Kommando gehört auch dorthin. `TestSandboxSkillKnowsAllCommands` schlägt fehl, wenn ein Kommando aus `ocbox help` im Skill fehlt.
 
-**Settings:** Die `settings`-Datei hat das Format `KEY=value` und wird geparst, nicht ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OC_*`) haben Vorrang.
+**Settings:** Die `settings`-Datei hat das Format `KEY=value` und wird geparst, nicht ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OCBOX_*`) haben Vorrang.
 
-**Registry:** `OC_DEFAULT_REGISTRY` (Make-Variable, wird beim Bauen eingesetzt) legt fest, woher `oc pull` die Images holt. `OC_REGISTRY` in Settings oder Umgebung überschreibt das. `OC_REGISTRY=` (leer) schaltet auf lokal gebaute Images um.
+**Registry:** `OCBOX_DEFAULT_REGISTRY` (Make-Variable, wird beim Bauen eingesetzt) legt fest, woher `ocbox pull` die Images holt. `OCBOX_REGISTRY` in Settings oder Umgebung überschreibt das. `OCBOX_REGISTRY=` (leer) schaltet auf lokal gebaute Images um.
 
 ## Was getestet ist
 
 - Direkter Zugriff und externe DNS-Auflösung aus der Sandbox sind blockiert. Über den Proxy kommt man nur auf Allowlist-Hosts.
 - OpenCode 2.5.0 spricht über den Proxy mit einem OpenAI-kompatiblen Mock-Server. Der API-Key kommt aus der env-Datei, die TUI startet.
-- Mit `LLM_API=anthropic` schickt OpenCode 2.5.0 an einen Mock der Messages API `POST <LLM_BASE_URL>/messages` mit `x-api-key` aus `OC_LLM_API_KEY` und setzt `cache_control` (`ephemeral`) auf System-Prompt, letzte Tool-Definition und letzte Nachricht.
+- Mit `LLM_API=anthropic` schickt OpenCode 2.5.0 an einen Mock der Messages API `POST <LLM_BASE_URL>/messages` mit `x-api-key` aus `OCBOX_LLM_API_KEY` und setzt `cache_control` (`ephemeral`) auf System-Prompt, letzte Tool-Definition und letzte Nachricht.
 - `curl https://example.com` im Shell-Tool ergibt `CONNECT tunnel failed, response 403`.
-- Host-Freigabe (Linux, Docker 29, ohne OpenCode): Ein direkter MCP-Aufruf per `curl` aus der Sandbox kommt nicht ohne Freigabe durch. Ohne laufendes `oc` wartet die Anfrage und wird beantwortet, sobald `oc approvals` startet. „n“ und „y“ werden korrekt umgesetzt, eine vorher getippte Eingabe gibt nichts frei. Ohne Antwort kommt nach `APPROVE_TIMEOUT` (im Test 6 s) `NO_ANSWER`, und der zenity-Dialog (Xvfb) bzw. die Terminal-Frage wird geschlossen. Der Dialog lehnt per Enter ab und gibt mit „Allow“ frei, der Exit-Code der Session kommt durch. Unit-Tests für den Fetcher prüfen u.a., dass vor der Freigabe kein DNS-Lookup passiert und die Verbindung an die geprüfte IP mit korrektem TLS-Hostnamen geht.
-- Netz pro Session (Docker 29, mit Platzhalter-Containern für Proxy und Fetcher): Eine Session erreicht `oc-proxy` und `oc-fetch` per Name, eine zweite Session weder per IP noch per Name. Ein Dienst auf dem Host (`0.0.0.0`) ist über die Gateway-Adresse nicht erreichbar (mit `inhibit_ipv4`, ohne war er es). Nach einem Neustart des Fetchers hängt er wieder in den laufenden Session-Netzen, `ProjectForIP` findet das Projekt über die Session-Netze. Unit-Tests: Reihenfolge der Freigaben (bei einer Session bleiben, nach `APPROVE_STREAK` wechseln), Limit wartender Anfragen pro Session, Redirect-Prüfung nach Origin, Log ohne Query-Werte, Home pro Projekt.
+- Host-Freigabe (Linux, Docker 29, ohne OpenCode): Ein direkter MCP-Aufruf per `curl` aus der Sandbox kommt nicht ohne Freigabe durch. Ohne laufendes `ocbox` wartet die Anfrage und wird beantwortet, sobald `ocbox approvals` startet. „n“ und „y“ werden korrekt umgesetzt, eine vorher getippte Eingabe gibt nichts frei. Ohne Antwort kommt nach `APPROVE_TIMEOUT` (im Test 6 s) `NO_ANSWER`, und der zenity-Dialog (Xvfb) bzw. die Terminal-Frage wird geschlossen. Der Dialog lehnt per Enter ab und gibt mit „Allow“ frei, der Exit-Code der Session kommt durch. Unit-Tests für den Fetcher prüfen u.a., dass vor der Freigabe kein DNS-Lookup passiert und die Verbindung an die geprüfte IP mit korrektem TLS-Hostnamen geht.
+- Netz pro Session (Docker 29, mit Platzhalter-Containern für Proxy und Fetcher): Eine Session erreicht `ocbox-proxy` und `ocbox-fetch` per Name, eine zweite Session weder per IP noch per Name. Ein Dienst auf dem Host (`0.0.0.0`) ist über die Gateway-Adresse nicht erreichbar (mit `inhibit_ipv4`, ohne war er es). Nach einem Neustart des Fetchers hängt er wieder in den laufenden Session-Netzen, `ProjectForIP` findet das Projekt über die Session-Netze. Unit-Tests: Reihenfolge der Freigaben (bei einer Session bleiben, nach `APPROVE_STREAK` wechseln), Limit wartender Anfragen pro Session, Redirect-Prüfung nach Origin, Log ohne Query-Werte, Home pro Projekt.
 - `research_search` (ohne echten Suchanbieter): Die Suche erscheint im Dialog mit Suchbegriff und Projekt, nach „y“ geht der Aufruf an die API (im Test gegen einen lokalen Fake-Server, für alle vier Anbieter mit deren Key-Header, Anfrage- und Antwortformat laut API-Doku sowie gekappter Ergebniszahl), nach „n“ gar nicht. Ohne Key oder mit unbekanntem Anbieter meldet der Fetcher das Tool gar nicht an (Unit-Test über `list_tools`), ein Aufruf käme trotzdem nur bis `UNAVAILABLE`. Die env-Datei wird so aufgeteilt, dass Such-Key und Anbieter nicht in der Sandbox landen (Unit-Test).
 - Der Fetcher blockiert `10.0.0.1`, `169.254.169.254` und `localhost`. Öffentliche Seiten kommen als Markdown zurück.
 - Unter `full` laufen Node 24, npm, JDK 21, Maven (Download über den Proxy), .NET 10 (`dotnet new` und `build`), `psql` und `sqlcmd`.
-- Browser (Playwright MCP 0.0.87 mit Chromium 160 aus dem Playwright-Image 1.66.0, ohne Netz, `--cap-drop ALL`, UID 1000, mit den Argumenten aus der Managed Config, gesteuert von einem MCP-Client über stdio): Ein Dev-Server auf `127.0.0.1` lädt, Snapshot, Klick und Auswertung funktionieren, ein externer Request scheitert am Proxy (Chromium nimmt den Proxy aus `HTTPS_PROXY`, localhost geht direkt). Ein Video mit Kapitelkarte und eingeblendetem Klick entsteht als WebM in 1280×720, Screenshots landen im Projekt. Ein Projekt-Image nach der Vorlage von `oc project init browser` mit `PLAYWRIGHT_VERSION=1.60.0` legt Chromium 148 neben 160, die Projekt-Tests mit `@playwright/test` 1.60.0 laufen damit. `link-browsers.sh` verlinkt bei fehlender Revision und warnt.
+- Browser (Playwright MCP 0.0.87 mit Chromium 160 aus dem Playwright-Image 1.66.0, ohne Netz, `--cap-drop ALL`, UID 1000, mit den Argumenten aus der Managed Config, gesteuert von einem MCP-Client über stdio): Ein Dev-Server auf `127.0.0.1` lädt, Snapshot, Klick und Auswertung funktionieren, ein externer Request scheitert am Proxy (Chromium nimmt den Proxy aus `HTTPS_PROXY`, localhost geht direkt). Ein Video mit Kapitelkarte und eingeblendetem Klick entsteht als WebM in 1280×720, Screenshots landen im Projekt. Ein Projekt-Image nach der Vorlage von `ocbox project init browser` mit `PLAYWRIGHT_VERSION=1.60.0` legt Chromium 148 neben 160, die Projekt-Tests mit `@playwright/test` 1.60.0 laufen damit. `link-browsers.sh` verlinkt bei fehlender Revision und warnt.
 - OpenCode 2.5.0 mit der Managed Config und einem Mock-LLM: Die Skills `sandbox` und `sandbox-image` aus `/etc/opencode/skills` stehen mit ihrer Beschreibung in der Skill-Liste, die an das Modell geht.
-- Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin. `.git` und ein Husky-Ordner lassen sich in der Sandbox nicht umbenennen („Device or resource busy“, Docker 29, UID 1000, `--cap-drop ALL`), Schreiben in `.git` (Index, Objekte) geht weiter. Ein `.git/hooks` als Symlink lässt `oc` nicht starten.
-- Git-Repos im Projekt (Unit-Tests, die Angriffe selbst mit Docker 29 und git 2.43 nachgestellt): Repos in Unterordnern und Submodule bekommen dieselben Mounts wie das eigene `.git`. Ein Repo, das während der Session entsteht, meldet `oc` am Ende und beim nächsten Start. `ProjectRoot` folgt einem `core.worktree` nicht aus dem gestarteten Ordner heraus.
+- Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin. `.git` und ein Husky-Ordner lassen sich in der Sandbox nicht umbenennen („Device or resource busy“, Docker 29, UID 1000, `--cap-drop ALL`), Schreiben in `.git` (Index, Objekte) geht weiter. Ein `.git/hooks` als Symlink lässt `ocbox` nicht starten.
+- Git-Repos im Projekt (Unit-Tests, die Angriffe selbst mit Docker 29 und git 2.43 nachgestellt): Repos in Unterordnern und Submodule bekommen dieselben Mounts wie das eigene `.git`. Ein Repo, das während der Session entsteht, meldet `ocbox` am Ende und beim nächsten Start. `ProjectRoot` folgt einem `core.worktree` nicht aus dem gestarteten Ordner heraus.
 - Freigabe-Diff: Steuerzeichen und Unicode-Richtungszeichen aus Dateien und Pfaden erscheinen als `\x1b` bzw. `\u202e` (Unit-Test).
-- `oc doctor` (Unit-Test mit Fake-Docker, die Probe selbst mit Docker 29 von Hand): Der Container läuft mit der Härtung einer Session. Ohne `inhibit_ipv4` kommt die Verbindung der Sandbox beim Host an, mit der Option nicht.
-- Isolation mit echten Containern, `scripts/test-isolation.sh`, läuft in der CI (Job `isolation`): Das Skript baut Proxy, Fetcher und das Image `base`, führt `oc doctor` aus und startet echte Sessions mit `oc shell -c`. Aus der Session heraus gibt es keinen direkten Weg nach außen und kein externes DNS. Der Proxy lässt einen Allowlist-Host durch und weist andere Hosts, IP-Adressen und andere Ports ab. Die Session läuft ohne Capabilities, mit `no-new-privileges` und Read-only-Root, sieht nur den Projektordner und den LLM-Key, nicht den Such-Key. `.git`, `.git/hooks`, `.git/commondir` und ein `core.hooksPath`-Ordner lassen sich nicht umbenennen oder beschreiben, ein Commit aus der Sandbox kommt trotzdem an, und Git auf dem Host arbeitet mit der `commondir` von `oc` normal. Ein liegengelassener Rebase mit `exec`-Zeile wird am Ende der Session gemeldet. Bei einem `.git/hooks` als Symlink startet `oc` nicht. Ein Repo, das in der Session entsteht, wird am Ende und beim nächsten Start gemeldet. Eine zweite Session erreicht den Port der ersten nicht. Ein MCP-Aufruf des Fetchers liefert die Seite nur nach „y“ in `oc approvals`, nach „n“ nicht, und eine private Adresse wird ohne Rückfrage abgewiesen. Zum Schluss läuft OpenCode selbst in einer Session (`opencode run`, ohne `--auto`), mit `scripts/mock-llm.py` als Modell, das `websearch`, `webfetch` auf einen Allowlist-Host und `research_fetch` aufruft: `websearch` wird dem Modell nicht angeboten und ein Aufruf abgelehnt, `webfetch` scheitert an der Policy der Managed Config (ohne die Policy-Zeile lief der Abruf durch, von Hand geprüft), `research_fetch` fragt auf dem Host und liefert nach „y“ die Seite. Das Image dafür baut das Skript mit dem Mock als LLM-Server, unter eigenem Tag.
+- `ocbox doctor` (Unit-Test mit Fake-Docker, die Probe selbst mit Docker 29 von Hand): Der Container läuft mit der Härtung einer Session. Ohne `inhibit_ipv4` kommt die Verbindung der Sandbox beim Host an, mit der Option nicht.
+- Isolation mit echten Containern, `scripts/test-isolation.sh`, läuft in der CI (Job `isolation`): Das Skript baut Proxy, Fetcher und das Image `base`, führt `ocbox doctor` aus und startet echte Sessions mit `ocbox shell -c`. Aus der Session heraus gibt es keinen direkten Weg nach außen und kein externes DNS. Der Proxy lässt einen Allowlist-Host durch und weist andere Hosts, IP-Adressen und andere Ports ab. Die Session läuft ohne Capabilities, mit `no-new-privileges` und Read-only-Root, sieht nur den Projektordner und den LLM-Key, nicht den Such-Key. `.git`, `.git/hooks`, `.git/commondir` und ein `core.hooksPath`-Ordner lassen sich nicht umbenennen oder beschreiben, ein Commit aus der Sandbox kommt trotzdem an, und Git auf dem Host arbeitet mit der `commondir` von `ocbox` normal. Ein liegengelassener Rebase mit `exec`-Zeile wird am Ende der Session gemeldet. Bei einem `.git/hooks` als Symlink startet `ocbox` nicht. Ein Repo, das in der Session entsteht, wird am Ende und beim nächsten Start gemeldet. Eine zweite Session erreicht den Port der ersten nicht. Ein MCP-Aufruf des Fetchers liefert die Seite nur nach „y“ in `ocbox approvals`, nach „n“ nicht, und eine private Adresse wird ohne Rückfrage abgewiesen. Zum Schluss läuft OpenCode selbst in einer Session (`opencode run`, ohne `--auto`), mit `scripts/mock-llm.py` als Modell, das `websearch`, `webfetch` auf einen Allowlist-Host und `research_fetch` aufruft: `websearch` wird dem Modell nicht angeboten und ein Aufruf abgelehnt, `webfetch` scheitert an der Policy der Managed Config (ohne die Policy-Zeile lief der Abruf durch, von Hand geprüft), `research_fetch` fragt auf dem Host und liefert nach „y“ die Seite. Das Image dafür baut das Skript mit dem Mock als LLM-Server, unter eigenem Tag.
 - Die Varianten `node`, `java`, `dotnet`, `full` und `browser` baut die CI bei jedem Pull Request (Job `images`). Ihre Dockerfile-Stufen rufen die Werkzeuge einmal auf.
 - Proxy mit echtem Squid (6.14) und lokalem DNS, `sudo scripts/test-proxy.sh`, läuft auch in der CI: Namen der globalen und der Projekt-Allowlist kommen durch, andere nicht. Eine URL mit IP-Adresse wird abgewiesen, auch wenn ihr Reverse-DNS-Eintrag einen Allowlist-Host nennt (ohne `dstdomain -n` kam sie durch). IP-, IP:Port- und Projekt-IP-Einträge kommen durch. Ein abgewiesener Name (HTTP, `CONNECT`, auf dem Port eines IP:Port-Eintrags) löst keine DNS-Abfrage aus, das prüft das Query-Log von dnsmasq (vorher stand jeder abgewiesene Name dort).
-- Windows 11 mit Docker Desktop (von Hand, mit OpenCode in der TUI): `oc setup` per Doppelklick und aus dem Repo-Build, Kontextmenü, Projekte unter `C:\` und in einer WSL-Distribution, Home-Volumes mit zwei gleichzeitigen Sessions im selben Ordner (keine kaputte Datenbank), Aufräumen beim Schließen des Terminals, Freigabe-Dialog als Aufgabendialog (Allow, Deny, Schließen, Abbruch durch den Agenten schließt ihn), seine Position und das Zurückholen von einem fehlenden Monitor.
-- Unit-Tests mit einem Fake-`docker` (das Test-Binary spielt die Docker-CLI und protokolliert jeden Aufruf, läuft auch auf dem Windows-Runner): `oc up` (Netz, Proxy-Mounts, Fetcher mit eigener env-Datei), Session-Netze samt Aufräumen, Anmeldung der Session beim Proxy, ein kompletter `oc run` (`docker run`-Argumente, Exit-Code, Aufräumen), Projekt-Images (Build nur nach Freigabe, Build-Kontext, finale Stage, alte Tags weg), `oc project apply` (Diff, eine Frage, Hosts und Image freigegeben, `build.log` auch bei Fehlern, Entwurf geleert, kein Lesen, Schreiben oder Löschen durch Symlinks im Entwurf, Hinweis auf nicht vollständig gezeigte Dateien), `allow`/`disallow`, `homes`, `build`/`pull` und die Freigabe-Bridge. Der Schritt im `image/Dockerfile`, der die Managed Config füllt, läuft im Test mit den Werten aus `build.conf`. Der Fetcher läuft in Tests gegen einen lokalen HTTP-Server: Redirects (gleicher Origin ohne, anderer Host mit neuer Freigabe, private Ziele blockiert), Größen- und Redirect-Limit, Content-Types.
-- Freigabe-Dialog ohne Tastatur (Linux, zenity 4.0.1 unter Xvfb ohne Fenstermanager, `oc approvals test`): Enter, Leertaste und Esc beantworten den Dialog nicht, auch wenn der Mauszeiger über ihm steht, ein Mausklick auf „Allow“ ergibt `allow`, auf „Allow all 2“ `allow all`, auf „Deny“ `deny`. Danach hat die Tastatur wieder den Fokus von vorher. Mit `OC_DIALOG_KEYBOARD=1` lehnt Enter ab. Nicht getestet: WSLg, ein Desktop mit Fenstermanager und der Windows-Dialog (dort verwirft `oc.exe` Klicks von der Tastatur selbst).
-- Weniger Web-Dialoge (Unit-Tests im Fetcher und in `oc`): Die Treffer einer erlaubten Suche brauchen keine Frage, andere URLs, URLs mit Query-String und andere Sessions schon. Ein „Allow all“ beantwortet genau die im Dialog genannten Abrufe, ein „Allow“ nur den ersten. Nicht getestet: der dritte Button im Windows-Dialog.
-- Bedienung (Unit-Tests mit Fake-Docker): Ein Tippfehler in einem Befehl startet keine Session, `oc blocked` nennt die `oc allow`-Zeilen, `oc pull` holt nur vorhandene Varianten und startet Proxy und Fetcher nur ohne laufende Session neu, die Prüfung auf neuere Images fragt höchstens einmal am Tag und nie ohne Terminal, Projekt-Image und Host-Anfrage kommen in einer Frage. Der LLM-Check in `oc doctor` und die Abfrage der Registry (`docker buildx imagetools inspect`) sind nicht gegen einen echten Server bzw. eine echte Registry getestet.
-- Ende-zu-Ende-Tests des Wrappers: `setup`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `setup`, `pull`, zweiter Lauf als Update, danach `oc doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
+- Windows 11 mit Docker Desktop (von Hand, mit OpenCode in der TUI): `ocbox setup` per Doppelklick und aus dem Repo-Build, Kontextmenü, Projekte unter `C:\` und in einer WSL-Distribution, Home-Volumes mit zwei gleichzeitigen Sessions im selben Ordner (keine kaputte Datenbank), Aufräumen beim Schließen des Terminals, Freigabe-Dialog als Aufgabendialog (Allow, Deny, Schließen, Abbruch durch den Agenten schließt ihn), seine Position und das Zurückholen von einem fehlenden Monitor.
+- Unit-Tests mit einem Fake-`docker` (das Test-Binary spielt die Docker-CLI und protokolliert jeden Aufruf, läuft auch auf dem Windows-Runner): `ocbox up` (Netz, Proxy-Mounts, Fetcher mit eigener env-Datei), Session-Netze samt Aufräumen, Anmeldung der Session beim Proxy, ein kompletter `ocbox run` (`docker run`-Argumente, Exit-Code, Aufräumen), Projekt-Images (Build nur nach Freigabe, Build-Kontext, finale Stage, alte Tags weg), `ocbox project apply` (Diff, eine Frage, Hosts und Image freigegeben, `build.log` auch bei Fehlern, Entwurf geleert, kein Lesen, Schreiben oder Löschen durch Symlinks im Entwurf, Hinweis auf nicht vollständig gezeigte Dateien), `allow`/`disallow`, `homes`, `build`/`pull` und die Freigabe-Bridge. Der Schritt im `image/Dockerfile`, der die Managed Config füllt, läuft im Test mit den Werten aus `build.conf`. Der Fetcher läuft in Tests gegen einen lokalen HTTP-Server: Redirects (gleicher Origin ohne, anderer Host mit neuer Freigabe, private Ziele blockiert), Größen- und Redirect-Limit, Content-Types.
+- Freigabe-Dialog ohne Tastatur (Linux, zenity 4.0.1 unter Xvfb ohne Fenstermanager, `ocbox approvals test`): Enter, Leertaste und Esc beantworten den Dialog nicht, auch wenn der Mauszeiger über ihm steht, ein Mausklick auf „Allow“ ergibt `allow`, auf „Allow all 2“ `allow all`, auf „Deny“ `deny`. Danach hat die Tastatur wieder den Fokus von vorher. Mit `OCBOX_DIALOG_KEYBOARD=1` lehnt Enter ab. Nicht getestet: WSLg, ein Desktop mit Fenstermanager und der Windows-Dialog (dort verwirft `ocbox.exe` Klicks von der Tastatur selbst).
+- Weniger Web-Dialoge (Unit-Tests im Fetcher und in `ocbox`): Die Treffer einer erlaubten Suche brauchen keine Frage, andere URLs, URLs mit Query-String und andere Sessions schon. Ein „Allow all“ beantwortet genau die im Dialog genannten Abrufe, ein „Allow“ nur den ersten. Nicht getestet: der dritte Button im Windows-Dialog.
+- Bedienung (Unit-Tests mit Fake-Docker): Ein Tippfehler in einem Befehl startet keine Session, `ocbox blocked` nennt die `ocbox allow`-Zeilen, `ocbox pull` holt nur vorhandene Varianten und startet Proxy und Fetcher nur ohne laufende Session neu, die Prüfung auf neuere Images fragt höchstens einmal am Tag und nie ohne Terminal, Projekt-Image und Host-Anfrage kommen in einer Frage. Der LLM-Check in `ocbox doctor` und die Abfrage der Registry (`docker buildx imagetools inspect`) sind nicht gegen einen echten Server bzw. eine echte Registry getestet.
+- Ende-zu-Ende-Tests des Wrappers: `setup`, `build` (findet das Repo auch von außerhalb), `doctor`, `allow`/`disallow`/`blocked`, `run`, Sperren, Git-Schutz, Ablehnung von `$HOME`, TUI. Dazu kommen Unit-Tests (`make test`) und der Installer. Der One-Liner `curl … | bash` lief gegen eine nachgebaute Datei-Ablage (HTTP-Server) plus lokale Registry mit leerem Home: Download, Checksumme, `setup`, `pull`, zweiter Lauf als Update, danach `ocbox doctor` mit den Registry-Images. Aus einem Checkout baut der Installer das Binary per Docker.
 
-**Noch nicht getestet**: der Schutz gegen andere Schreibweisen für `oc` in der WSL unter `/mnt/c` (mit `oc.exe` und einem Projekt in einem `oc casedir`-Ordner ist er auf Windows 11 geprüft, auch für ein Repo in einem Unterordner), der Browser mit OpenCode und echtem Modell, `install.cmd` (Download-Weg und Build) unter Windows, die Linux-Version in der WSL mit OpenCode in der TUI (Freigabe, Warteschlange, Session-Netze, Home pro Projekt; zenity über WSLg nur mit 125 % Skalierung ausprobiert), eine echte Websuche (bei keinem der vier Anbieter), eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
+**Noch nicht getestet**: der Schutz gegen andere Schreibweisen für `ocbox` in der WSL unter `/mnt/c` (mit `ocbox.exe` und einem Projekt in einem `ocbox casedir`-Ordner ist er auf Windows 11 geprüft, auch für ein Repo in einem Unterordner), der Browser mit OpenCode und echtem Modell, `install.cmd` (Download-Weg und Build) unter Windows, die Linux-Version in der WSL mit OpenCode in der TUI (Freigabe, Warteschlange, Session-Netze, Home pro Projekt; zenity über WSLg nur mit 125 % Skalierung ausprobiert), eine echte Websuche (bei keinem der vier Anbieter), eine echte Firmen-CA mit TLS-Inspection, ein echter LLM-Server, die CI-Beispiele in echten Pipelines (nur gelintet), macOS.
 
 ## Repo-Struktur
 
 ```
-cmd/oc/                      Wrapper (main)
+cmd/ocbox/                      Wrapper (main)
 internal/oc/                 Wrapper-Logik + Tests (platform_*.go = Plattform-Teil, *_windows.go = Windows)
 Makefile                     build / test / dist (auch per docker-*)
 install.sh                   Installer (curl | bash von der Datei-Ablage, oder Build aus dem Checkout)
@@ -242,9 +242,9 @@ image/                       Sandbox-Image (Varianten als Build-Targets)
   certs/                     Firmen-CA (*.crt, git-ignored)
 proxy/                       Squid + Allowlist
 fetch/                       Recherche-MCP-Server (Python) + Bridge für die Host-Freigabe, Unit-Tests
-config/                      Vorlagen für ~/.config/opencode-sandbox/ und .sandbox/ (oc project init), ins Binary eingebettet
-ci/github-actions.example.yml  Tests, Images → ghcr.io, oc + Installer → GitHub Release
-ci/gitlab-ci.example.yml     Tests, Images → Registry, oc + Installer → Datei-Ablage (GitLab CI)
+config/                      Vorlagen für ~/.config/opencode-sandbox/ und .sandbox/ (ocbox project init), ins Binary eingebettet
+ci/github-actions.example.yml  Tests, Images → ghcr.io, ocbox + Installer → GitHub Release
+ci/gitlab-ci.example.yml     Tests, Images → Registry, ocbox + Installer → Datei-Ablage (GitLab CI)
 ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
 tools/Dockerfile             gepinnte Tool-Images (golang, gitleaks), nur für Dependabot, wird nicht gebaut
 .github/dependabot.yml       Updates der gepinnten Images, Actions und Pakete

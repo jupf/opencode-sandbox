@@ -105,9 +105,9 @@ func TestReloadAllowlistProjects(t *testing.T) {
 	writeFile(t, filepath.Join(u, "user.txt"), "user.org\n")
 	writeFile(t, filepath.Join(proj, "shop-abc.txt"), "# project: /p/shop\nDocs.Foo.dev\n1.2.3.4\napi.baz:8443\n")
 	writeFile(t, filepath.Join(proj, "empty-k.txt"), "# project: /p/empty\n")
-	writeFile(t, filepath.Join(sess, "oc-shop-1.txt"), SessionEntry("172.20.0.0/16", "shop-abc"))
-	writeFile(t, filepath.Join(sess, "oc-empty-2.txt"), SessionEntry("172.21.0.0/16", "empty-k"))
-	writeFile(t, filepath.Join(sess, "oc-none-3.txt"), SessionEntry("172.22.0.0/16", "no-list"))
+	writeFile(t, filepath.Join(sess, "ocbox-shop-1.txt"), SessionEntry("172.20.0.0/16", "shop-abc"))
+	writeFile(t, filepath.Join(sess, "ocbox-empty-2.txt"), SessionEntry("172.21.0.0/16", "empty-k"))
+	writeFile(t, filepath.Join(sess, "ocbox-none-3.txt"), SessionEntry("172.22.0.0/16", "no-list"))
 	writeFile(t, filepath.Join(sess, "bad.txt"), "172.23.0.0/16 ../../etc\n")
 	writeFile(t, filepath.Join(sess, "bad2.txt"), "all shop-abc\n")
 	reload := func() ([]byte, error) {
@@ -151,7 +151,7 @@ func TestReloadAllowlistProjects(t *testing.T) {
 		t.Errorf("project domains = %q", got)
 	}
 	// a session that ended: its rules are gone after the next reload
-	os.Remove(filepath.Join(sess, "oc-shop-1.txt"))
+	os.Remove(filepath.Join(sess, "ocbox-shop-1.txt"))
 	if msg, err := reload(); err != nil {
 		t.Fatalf("%v: %s", err, msg)
 	}

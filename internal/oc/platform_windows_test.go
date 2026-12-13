@@ -8,8 +8,8 @@ import (
 )
 
 func TestArgValue(t *testing.T) {
-	args := []string{"run", "--rm", "-it", "--name", "oc-app-1", "img"}
-	if got := argValue(args, "--name"); got != "oc-app-1" {
+	args := []string{"run", "--rm", "-it", "--name", "ocbox-app-1", "img"}
+	if got := argValue(args, "--name"); got != "ocbox-app-1" {
 		t.Errorf("argValue = %q", got)
 	}
 	if got := argValue([]string{"run", "--name"}, "--name"); got != "" {

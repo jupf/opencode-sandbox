@@ -44,7 +44,7 @@ func WSLHostPath(p string) string {
 // WSL distribution keeps its Linux path. Other paths only get forward slashes.
 func WindowsContainerPath(p string) string {
 	if _, linux, ok := ParseWSLPath(p); ok {
-		return linux // same path as with the Linux oc in that distribution
+		return linux // same path as with the Linux ocbox in that distribution
 	}
 	if m := winDrive.FindStringSubmatch(p); m != nil {
 		rest := strings.TrimRight(strings.ReplaceAll(m[2], `\`, "/"), "/")

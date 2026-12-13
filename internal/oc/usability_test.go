@@ -18,7 +18,7 @@ func TestNearCommand(t *testing.T) {
 			t.Errorf("nearCommand(%q) = %q, want %q", word, got, want)
 		}
 	}
-	// every command of the completion tree is one oc handles itself
+	// every command of the completion tree is one ocbox handles itself
 	for _, c := range completionTree() {
 		found := false
 		for _, k := range ocCommands {
@@ -34,7 +34,7 @@ func TestTypoDoesNotStartASession(t *testing.T) {
 	f := newFakeDocker(t)
 	a, _ := f.app()
 	err := a.Main([]string{"statsu"})
-	if err == nil || !strings.Contains(err.Error(), "oc status") || !strings.Contains(err.Error(), "oc -- statsu") {
+	if err == nil || !strings.Contains(err.Error(), "ocbox status") || !strings.Contains(err.Error(), "ocbox -- statsu") {
 		t.Errorf("err = %v", err)
 	}
 	if len(f.calls("")) != 0 {
@@ -53,29 +53,29 @@ func TestAllowArg(t *testing.T) {
 
 func TestBlockedHints(t *testing.T) {
 	f := newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n")
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n")
 	a, out := f.app()
 	if err := a.Blocked("2h"); err != nil || !strings.Contains(out.String(), "nothing blocked in the last 2h") {
 		t.Errorf("empty: %v %q", err, out.String())
 	}
 	out.Reset()
 	f2 := newFakeDocker(t)
-	f2.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
+	f2.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
 		on("logs", 0, "2026-12-09T20:17:20 172.19.0.4 TCP_DENIED/403 CONNECT docs.example.com:443 -\n"+
 			"2026-12-09T20:17:21 172.19.0.4 TCP_DENIED/403 CONNECT llm.example.internal:4000 -\n")
 	a, out = f2.app()
 	if err := a.Blocked("2h"); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"  oc allow docs.example.com\n", "  oc allow llm.example.internal:4000\n", "no restart needed"} {
+	for _, want := range []string{"  ocbox allow docs.example.com\n", "  ocbox allow llm.example.internal:4000\n", "no restart needed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in %q", want, out.String())
 		}
 	}
 	f3 := newFakeDocker(t)
-	f3.on("inspect -f {{.State.Running}} oc-proxy", 0, "false\n")
+	f3.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "false\n")
 	a, _ = f3.app()
-	if err := a.Blocked("2h"); err == nil || !strings.Contains(err.Error(), "oc up") {
+	if err := a.Blocked("2h"); err == nil || !strings.Contains(err.Error(), "ocbox up") {
 		t.Errorf("proxy down: %v", err)
 	}
 }
@@ -83,15 +83,15 @@ func TestBlockedHints(t *testing.T) {
 func TestLLMKeyHint(t *testing.T) {
 	f := newFakeDocker(t)
 	a, _ := f.app()
-	if h := a.llmKeyHint(); !strings.Contains(h, "no OC_LLM_API_KEY") {
+	if h := a.llmKeyHint(); !strings.Contains(h, "no OCBOX_LLM_API_KEY") {
 		t.Errorf("no env file: %q", h)
 	}
 	env := filepath.Join(a.S.ConfigDir, "env")
-	writeFile(t, env, "OC_SEARCH_API_KEY=s\nOC_LLM_API_KEY=changeme\n")
+	writeFile(t, env, "OCBOX_SEARCH_API_KEY=s\nOCBOX_LLM_API_KEY=changeme\n")
 	if h := a.llmKeyHint(); !strings.Contains(h, "template value") {
 		t.Errorf("changeme: %q", h)
 	}
-	writeFile(t, env, "export OC_LLM_API_KEY = sk-1\n")
+	writeFile(t, env, "export OCBOX_LLM_API_KEY = sk-1\n")
 	if h := a.llmKeyHint(); h != "" || a.llmKey() != "sk-1" {
 		t.Errorf("set: %q %q", h, a.llmKey())
 	}
@@ -102,7 +102,7 @@ func TestSetupNextSteps(t *testing.T) {
 	f := newFakeDocker(t)
 	a, out := f.app()
 	a.S.Registry = "reg.example/x"
-	t.Setenv("OC_INSTALL_DIR", t.TempDir())
+	t.Setenv("OCBOX_INSTALL_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
@@ -110,7 +110,7 @@ func TestSetupNextSteps(t *testing.T) {
 		t.Skipf("setup not possible here: %v", err)
 	}
 	steps := out.String()[strings.Index(out.String(), "Next steps"):]
-	if strings.Contains(steps, "oc allow") || strings.Contains(steps, "oc pull") || !strings.Contains(steps, "3. start:") {
+	if strings.Contains(steps, "ocbox allow") || strings.Contains(steps, "ocbox pull") || !strings.Contains(steps, "3. start:") {
 		t.Errorf("steps = %q", steps)
 	}
 }
@@ -141,20 +141,20 @@ func TestPullAllLocalVariants(t *testing.T) {
 func TestRestartStaleInfra(t *testing.T) {
 	// the proxy runs an older image: restarted when no session runs
 	f := newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
-		on("inspect -f {{.Image}} oc-proxy", 0, "sha256:old\n").
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
+		on("inspect -f {{.Image}} ocbox-proxy", 0, "sha256:old\n").
 		on("image inspect -f {{.Id}}", 0, "sha256:new\n")
 	a, out := f.app()
 	a.restartStaleInfra(f.d)
-	if len(f.calls("rm -f oc-proxy oc-fetch")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
+	if len(f.calls("rm -f ocbox-proxy ocbox-fetch")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
 		t.Errorf("calls %v, out %q", f.calls("rm"), out.String())
 	}
 	// with a session running it only says so
 	f = newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
-		on("inspect -f {{.Image}} oc-proxy", 0, "sha256:old\n").
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
+		on("inspect -f {{.Image}} ocbox-proxy", 0, "sha256:old\n").
 		on("image inspect -f {{.Id}}", 0, "sha256:new\n").
-		on("ps -q --filter label=oc-sandbox-session=1", 0, "abc123\n")
+		on("ps -q --filter label=ocbox-sandbox-session=1", 0, "abc123\n")
 	a, out = f.app()
 	a.restartStaleInfra(f.d)
 	if len(f.calls("rm -f")) != 0 || !strings.Contains(out.String(), "sessions are running") {
@@ -248,7 +248,7 @@ func TestHomesSizeAndGone(t *testing.T) {
 	if err := a.Homes(nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "2.0 KB") || !strings.Contains(out.String(), "oc homes rm --gone") {
+	if !strings.Contains(out.String(), "2.0 KB") || !strings.Contains(out.String(), "ocbox homes rm --gone") {
 		t.Errorf("list = %q", out.String())
 	}
 	if err := a.Homes([]string{"rm", "--gone"}); err != nil {
@@ -270,7 +270,7 @@ func TestOneQuestionForImageAndHosts(t *testing.T) {
 		a, out := f.app()
 		a.tty, a.Stdin = true, strings.NewReader(answer)
 		root := t.TempDir()
-		writeFile(t, filepath.Join(root, ProjectDir, "Dockerfile"), "ARG OC_BASE\nFROM ${OC_BASE}\nRUN true\n")
+		writeFile(t, filepath.Join(root, ProjectDir, "Dockerfile"), "ARG OCBOX_BASE\nFROM ${OCBOX_BASE}\nRUN true\n")
 		writeFile(t, filepath.Join(root, ProjectDir, "allowlist.txt"), "repo.example.org\n")
 		key := HomeKey(root)
 		_, err := a.projectImage(f.d, root, "opencode-sandbox:full", false)
@@ -294,7 +294,7 @@ func TestOneQuestionForImageAndHosts(t *testing.T) {
 	}
 }
 
-// OC_FETCH_SEARCH_RESULTS=0 reaches the fetcher as APPROVE_SEARCH_RESULTS=0;
+// OCBOX_FETCH_SEARCH_RESULTS=0 reaches the fetcher as APPROVE_SEARCH_RESULTS=0;
 // by default the fetcher keeps its own default.
 func TestFetchSearchResultsSwitch(t *testing.T) {
 	for _, off := range []bool{false, true} {
@@ -319,7 +319,7 @@ func TestFetchSearchResultsSwitch(t *testing.T) {
 	if !s.FetchSearchResults {
 		t.Error("default must be on")
 	}
-	settingKeys["OC_FETCH_SEARCH_RESULTS"](s, "0")
+	settingKeys["OCBOX_FETCH_SEARCH_RESULTS"](s, "0")
 	if s.FetchSearchResults {
 		t.Error("0 does not switch it off")
 	}

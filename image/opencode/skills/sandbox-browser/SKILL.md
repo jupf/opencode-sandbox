@@ -9,13 +9,13 @@ Grundlagen zur Sandbox stehen im Skill `sandbox`.
 
 ## Gibt es den Browser?
 
-Den Browser gibt es nur in der Variante **`browser`** (Node.js, Chromium, Playwright MCP). Dann hast du die Tools `browser_*` vom MCP-Server `playwright`. Fehlen sie, läuft eine andere Variante. Dann sag dem Nutzer, er soll `variant=browser` in `.sandbox/config` eintragen (als Entwurf über den Skill `sandbox-image`) oder einmalig `OC_VARIANT=browser oc` starten. Das gilt ab dem nächsten Start.
+Den Browser gibt es nur in der Variante **`browser`** (Node.js, Chromium, Playwright MCP). Dann hast du die Tools `browser_*` vom MCP-Server `playwright`. Fehlen sie, läuft eine andere Variante. Dann sag dem Nutzer, er soll `variant=browser` in `.sandbox/config` eintragen (als Entwurf über den Skill `sandbox-image`) oder einmalig `OCBOX_VARIANT=browser ocbox` starten. Das gilt ab dem nächsten Start.
 
 ## Was der Browser erreicht
 
 - Chromium läuft **in der Sandbox**, headless, mit einem frischen Profil pro Session (keine Cookies, keine Logins von früher).
 - **localhost** erreicht er direkt: Dev-Server, die du in der Sandbox startest (`npm run dev`, `vite`, `python -m http.server`, …).
-- Alles andere geht wie bei `curl` über den Proxy mit Allowlist. Seiten außerhalb der Allowlist laden nicht (`ERR_TUNNEL_CONNECTION_FAILED` oder 403). Bindet die App externe Skripte, Fonts oder APIs ein, fehlen sie im Test, bis der Nutzer die Hosts freigibt (`oc blocked`, `oc allow <host>`). Der Browser ist kein Weg, um im Web zu recherchieren, dafür gibt es `research_fetch`.
+- Alles andere geht wie bei `curl` über den Proxy mit Allowlist. Seiten außerhalb der Allowlist laden nicht (`ERR_TUNNEL_CONNECTION_FAILED` oder 403). Bindet die App externe Skripte, Fonts oder APIs ein, fehlen sie im Test, bis der Nutzer die Hosts freigibt (`ocbox blocked`, `ocbox allow <host>`). Der Browser ist kein Weg, um im Web zu recherchieren, dafür gibt es `research_fetch`.
 - Der Nutzer sieht den Browser nicht und erreicht deinen Dev-Server nicht von seinem Rechner aus. Zeig ihm Ergebnisse als Screenshot oder Video.
 
 ## Eine Änderung im Browser prüfen

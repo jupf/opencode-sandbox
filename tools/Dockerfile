@@ -2,7 +2,7 @@
 # Dependabot (docker) keeps them up to date like the base images; this file
 # is never built. One line per image: FROM <image>:<tag>@sha256:<digest> AS <name>
 #
-#   go        build container for oc: Makefile (GO_IMAGE), install.cmd
+#   go        build container for ocbox: Makefile (GO_IMAGE), install.cmd
 #   gitleaks  secret scan: .github/workflows/ci.yml, scripts/git-hooks/pre-commit
 #
 # Look up an image: awk '$1=="FROM" && $4=="<name>" {print $2}' tools/Dockerfile

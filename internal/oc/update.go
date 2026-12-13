@@ -16,11 +16,11 @@ import (
 // Image updates.
 //
 // The images are shared by all projects on the machine: one pull serves
-// every project that uses the same variant. `oc pull` without a variant
+// every project that uses the same variant. `ocbox pull` without a variant
 // pulls proxy, fetcher and every variant that is present locally (the six
 // variants together are several GB, and most people use one or two).
 //
-// Nobody runs `oc pull` on a hunch, so a session start asks the registry at
+// Nobody runs `ocbox pull` on a hunch, so a session start asks the registry at
 // most once a day whether it has something newer for the images this start
 // uses, and offers to pull. Only digests are compared, nothing is downloaded
 // without a yes.
@@ -52,7 +52,7 @@ func (a *App) Pull(variant string) error {
 		return err
 	}
 	if a.S.Registry == "" {
-		return errors.New("OC_REGISTRY not set (settings file)")
+		return errors.New("OCBOX_REGISTRY not set (settings file)")
 	}
 	variants := []string{variant}
 	if variant == "" {
@@ -95,13 +95,13 @@ func (a *App) restartStaleInfra(d *Docker) {
 	if !stale {
 		return
 	}
-	if out, _ := d.Output(false, "ps", "-q", "--filter", "label=oc-sandbox-session=1"); strings.TrimSpace(out) != "" {
-		a.info("proxy and fetcher still run the old images because sessions are running – restart them when those are done: oc down && oc up")
+	if out, _ := d.Output(false, "ps", "-q", "--filter", "label=ocbox-sandbox-session=1"); strings.TrimSpace(out) != "" {
+		a.info("proxy and fetcher still run the old images because sessions are running – restart them when those are done: ocbox down && ocbox up")
 		return
 	}
 	_ = d.Quiet("rm", "-f", ProxyName, FetchName)
 	if err := a.Up(); err != nil {
-		a.info("warning: restarting proxy and fetcher failed (%v) – try: oc up", err)
+		a.info("warning: restarting proxy and fetcher failed (%v) – try: ocbox up", err)
 		return
 	}
 	a.info("proxy and fetcher restarted with the new images")
@@ -187,14 +187,14 @@ func (a *App) offerUpdate(d *Docker, variant string) {
 	if len(outdated) == 0 {
 		return
 	}
-	fmt.Fprintf(a.Stderr, "oc: the registry has newer images:\n")
+	fmt.Fprintf(a.Stderr, "ocbox: the registry has newer images:\n")
 	for _, img := range outdated {
 		fmt.Fprintf(a.Stderr, "  %s\n", img)
 	}
 	fmt.Fprint(a.Stderr, "Pull now (all variants you have, proxy and fetcher)? [y/N] ")
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 	if !isYes(strings.TrimSpace(line)) {
-		a.info("not pulled – oc asks again tomorrow; any time: oc pull")
+		a.info("not pulled – ocbox asks again tomorrow; any time: ocbox pull")
 		return
 	}
 	if err := a.Pull(""); err != nil {

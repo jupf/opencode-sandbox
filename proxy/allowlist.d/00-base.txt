@@ -1,7 +1,7 @@
 # Base allowlist – maintained in this repo, baked into the proxy image.
 # Team-specific hosts (LLM server, registry): add a file in the CI build
 # (see ci/), personal additions: ~/.config/opencode-sandbox/allowlist.d/*.txt
-# via `oc allow -g <host>` (all projects) or per project via `oc allow <host>`.
+# via `ocbox allow -g <host>` (all projects) or per project via `ocbox allow <host>`.
 
 # --- LLM / tools -------------------------------------------------------------
 # llm.example.internal          your self-hosted LLM server

@@ -15,69 +15,69 @@ import (
 )
 
 // Settings is the effective configuration of the wrapper: defaults, then the
-// settings file (~/.config/opencode-sandbox/settings), then OC_* environment
+// settings file (~/.config/opencode-sandbox/settings), then OCBOX_* environment
 // variables (environment always wins).
 type Settings struct {
-	ConfigDir string // OC_CONFIG_DIR (env only)
-	DataDir   string // OC_DATA_DIR (env only)
-	Repo      string // OC_REPO: repo checkout for `oc build`
+	ConfigDir string // OCBOX_CONFIG_DIR (env only)
+	DataDir   string // OCBOX_DATA_DIR (env only)
+	Repo      string // OCBOX_REPO: repo checkout for `ocbox build`
 
-	Registry       string // OC_REGISTRY, e.g. registry.example.internal/ai-tools
-	Version        string // OC_VERSION, image tag prefix, empty = floating
-	Variant        string // OC_VARIANT, forces a variant
-	DefaultVariant string // OC_DEFAULT_VARIANT
-	Memory         string // OC_MEMORY
-	CPUs           string // OC_CPUS
-	Pids           string // OC_PIDS
-	TmpSize        string // OC_TMP_SIZE
+	Registry       string // OCBOX_REGISTRY, e.g. registry.example.internal/ai-tools
+	Version        string // OCBOX_VERSION, image tag prefix, empty = floating
+	Variant        string // OCBOX_VARIANT, forces a variant
+	DefaultVariant string // OCBOX_DEFAULT_VARIANT
+	Memory         string // OCBOX_MEMORY
+	CPUs           string // OCBOX_CPUS
+	Pids           string // OCBOX_PIDS
+	TmpSize        string // OCBOX_TMP_SIZE
 	DockerArgs     []string
-	Fetch          bool // OC_FETCH (default 1): start the research fetcher
-	// OC_DIALOG_POSITION (default 1): with xdotool, run the approval dialog
+	Fetch          bool // OCBOX_FETCH (default 1): start the research fetcher
+	// OCBOX_DIALOG_POSITION (default 1): with xdotool, run the approval dialog
 	// via X11 and reopen it at its last position (0 = Wayland, no position)
 	DialogPosition bool
-	// OC_DIALOG_KEYBOARD (default 0): the approval dialog can be answered
+	// OCBOX_DIALOG_KEYBOARD (default 0): the approval dialog can be answered
 	// by keyboard, Enter = Deny. Off: mouse only (see dialogKeyboard)
 	DialogKeyboard bool
-	// OC_GIT_SCAN (default 1): protect and watch all git repositories below
+	// OCBOX_GIT_SCAN (default 1): protect and watch all git repositories below
 	// the project directory, not only its own .git (see gitscan.go)
 	GitScan bool
-	// OC_CASE_SENSITIVE (default 1): on a drive that ignores letter case
+	// OCBOX_CASE_SENSITIVE (default 1): on a drive that ignores letter case
 	// (NTFS), make the folders with protected names case-sensitive, so that
 	// .GIT/config is not a way past the mounts (see caseguard.go)
 	CaseSensitive bool
-	// OC_GITCONFIG: what the sandbox gets of the host's git config (system and global):
+	// OCBOX_GITCONFIG: what the sandbox gets of the host's git config (system and global):
 	// "safe" (default: identity, line endings and other harmless settings,
 	// see safeGitKeys), "full" (all of it) or "none"
 	GitConfig string
-	// OC_UPDATE_CHECK (default 1): at a session start ask the registry at
+	// OCBOX_UPDATE_CHECK (default 1): at a session start ask the registry at
 	// most once a day for newer images and offer to pull (see update.go)
 	UpdateCheck bool
-	// OC_FETCH_SEARCH_RESULTS (default 1): the pages an approved search
+	// OCBOX_FETCH_SEARCH_RESULTS (default 1): the pages an approved search
 	// returned are read without another question. 0 = every fetch asks.
-	// The fetcher reads it when it starts (oc down, oc up).
+	// The fetcher reads it when it starts (ocbox down, ocbox up).
 	FetchSearchResults bool
 }
 
 // settingKeys are the keys accepted in the settings file and environment.
 var settingKeys = map[string]func(*Settings, string){
-	"OC_REPO":                 func(s *Settings, v string) { s.Repo = v },
-	"OC_REGISTRY":             func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
-	"OC_VERSION":              func(s *Settings, v string) { s.Version = v },
-	"OC_VARIANT":              func(s *Settings, v string) { s.Variant = v },
-	"OC_DEFAULT_VARIANT":      func(s *Settings, v string) { s.DefaultVariant = v },
-	"OC_MEMORY":               func(s *Settings, v string) { s.Memory = v },
-	"OC_CPUS":                 func(s *Settings, v string) { s.CPUs = v },
-	"OC_PIDS":                 func(s *Settings, v string) { s.Pids = v },
-	"OC_TMP_SIZE":             func(s *Settings, v string) { s.TmpSize = v },
-	"OC_DOCKER_ARGS":          func(s *Settings, v string) { s.DockerArgs = SplitArgs(v) },
-	"OC_FETCH":                func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
-	"OC_DIALOG_POSITION":      func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
-	"OC_DIALOG_KEYBOARD":      func(s *Settings, v string) { s.DialogKeyboard = v == "1" || v == "true" },
-	"OC_GIT_SCAN":             func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
-	"OC_CASE_SENSITIVE":       func(s *Settings, v string) { s.CaseSensitive = v != "0" && v != "false" },
-	"OC_UPDATE_CHECK":         func(s *Settings, v string) { s.UpdateCheck = v != "0" && v != "false" },
-	"OC_FETCH_SEARCH_RESULTS": func(s *Settings, v string) { s.FetchSearchResults = v != "0" && v != "false" },
-	"OC_GITCONFIG":            func(s *Settings, v string) { s.GitConfig = strings.ToLower(strings.TrimSpace(v)) },
+	"OCBOX_REPO":                 func(s *Settings, v string) { s.Repo = v },
+	"OCBOX_REGISTRY":             func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
+	"OCBOX_VERSION":              func(s *Settings, v string) { s.Version = v },
+	"OCBOX_VARIANT":              func(s *Settings, v string) { s.Variant = v },
+	"OCBOX_DEFAULT_VARIANT":      func(s *Settings, v string) { s.DefaultVariant = v },
+	"OCBOX_MEMORY":               func(s *Settings, v string) { s.Memory = v },
+	"OCBOX_CPUS":                 func(s *Settings, v string) { s.CPUs = v },
+	"OCBOX_PIDS":                 func(s *Settings, v string) { s.Pids = v },
+	"OCBOX_TMP_SIZE":             func(s *Settings, v string) { s.TmpSize = v },
+	"OCBOX_DOCKER_ARGS":          func(s *Settings, v string) { s.DockerArgs = SplitArgs(v) },
+	"OCBOX_FETCH":                func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
+	"OCBOX_DIALOG_POSITION":      func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
+	"OCBOX_DIALOG_KEYBOARD":      func(s *Settings, v string) { s.DialogKeyboard = v == "1" || v == "true" },
+	"OCBOX_GIT_SCAN":             func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
+	"OCBOX_CASE_SENSITIVE":       func(s *Settings, v string) { s.CaseSensitive = v != "0" && v != "false" },
+	"OCBOX_UPDATE_CHECK":         func(s *Settings, v string) { s.UpdateCheck = v != "0" && v != "false" },
+	"OCBOX_FETCH_SEARCH_RESULTS": func(s *Settings, v string) { s.FetchSearchResults = v != "0" && v != "false" },
+	"OCBOX_GITCONFIG":            func(s *Settings, v string) { s.GitConfig = strings.ToLower(strings.TrimSpace(v)) },
 }
 
 func defaultSettings() *Settings {
@@ -185,8 +185,8 @@ func unquote(v string) string {
 // production and a map in tests.
 func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, error) {
 	s := defaultSettings()
-	s.ConfigDir = envOr(lookup, "OC_CONFIG_DIR", defaultConfigDir(lookup))
-	s.DataDir = envOr(lookup, "OC_DATA_DIR", defaultDataDir(lookup))
+	s.ConfigDir = envOr(lookup, "OCBOX_CONFIG_DIR", defaultConfigDir(lookup))
+	s.DataDir = envOr(lookup, "OCBOX_DATA_DIR", defaultDataDir(lookup))
 
 	var warnings []string
 	f, err := os.Open(filepath.Join(s.ConfigDir, "settings"))
@@ -260,7 +260,7 @@ func (s *Settings) ImageMain(variant string) string {
 func (s *Settings) ImageProxy() string { return s.registryPrefix() + "opencode-sandbox-proxy:latest" }
 func (s *Settings) ImageFetch() string { return s.registryPrefix() + "opencode-sandbox-fetch:latest" }
 
-// PickVariant: OC_VARIANT, else the project's .sandbox/config file
+// PickVariant: OCBOX_VARIANT, else the project's .sandbox/config file
 // ("variant=java"), else the default. The project file can only pick one of
 // the known variants.
 func PickVariant(s *Settings, projectRoot string) (string, error) {

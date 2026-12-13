@@ -12,17 +12,17 @@ import (
 
 // Network and container names of the shared sandbox infrastructure.
 const (
-	NetEgress = "oc-egress" // normal bridge network for proxy + fetcher
-	ProxyName = "oc-proxy"
-	FetchName = "oc-fetch"
+	NetEgress = "ocbox-egress" // normal bridge network for proxy + fetcher
+	ProxyName = "ocbox-proxy"
+	FetchName = "ocbox-fetch"
 	ProxyURL  = "http://" + ProxyName + ":3128"
 	NoProxy   = FetchName + ",localhost,127.0.0.1"
 	// ProjectLabel holds the host directory of a session container (shown in
 	// the research_fetch approval dialog).
-	ProjectLabel = "oc-sandbox-project"
+	ProjectLabel = "ocbox-sandbox-project"
 	// SessionNetLabel marks the internal network of one session; its value
 	// is the name of the session container.
-	SessionNetLabel = "oc-sandbox-session-net"
+	SessionNetLabel = "ocbox-sandbox-session-net"
 )
 
 var windowsDriveRoot = regexp.MustCompile(`^/mnt/[a-z]$`)
@@ -79,7 +79,7 @@ func CheckWorkdir(dir, home string) (warning string, err error) {
 			return refuse()
 		}
 		for _, sub := range homeSecrets {
-			if under(dir, h+"/"+sub) { // Linux paths, also when checked from oc.exe
+			if under(dir, h+"/"+sub) { // Linux paths, also when checked from ocbox.exe
 				return "", fmt.Errorf("refusing to mount '%s'", dir)
 			}
 		}
@@ -185,7 +185,7 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 		}
 		dirs, _ := FindGitDirs(wd)
 		if len(dirs) > maxGitDirs {
-			return nil, fmt.Errorf("%d git repositories below %s – too many to protect; start oc in one of the projects (or set OC_GIT_SCAN=0 to protect only %s)",
+			return nil, fmt.Errorf("%d git repositories below %s – too many to protect; start ocbox in one of the projects (or set OCBOX_GIT_SCAN=0 to protect only %s)",
 				len(dirs), wd, filepath.Join(wd, ".git"))
 		}
 		for _, d := range dirs {
@@ -263,7 +263,7 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 //   - commondir: git takes config and hooks from the directory named there
 //     (linked worktrees use it). Written by the sandbox, it points git at a
 //     directory with its own config (core.fsmonitor), past the read-only
-//     mounts. A repository normally has none, so oc writes one that names
+//     mounts. A repository normally has none, so ocbox writes one that names
 //     the git directory itself (".") and mounts it read-only. One that
 //     names anything else stops the start: the sandbox may have written it.
 //   - config.worktree: read when the config sets extensions.worktreeConfig.
@@ -417,7 +417,7 @@ type RunOptions struct {
 	ColorTerm  string
 	TTY        bool
 	Protect    []string // from GitProtectMounts
-	Extra      []string // OC_DOCKER_ARGS
+	Extra      []string // OCBOX_DOCKER_ARGS
 	Command    []string
 }
 
@@ -429,8 +429,8 @@ func BuildRunArgs(o RunOptions) []string {
 		tty = "-it"
 	}
 	args := []string{
-		"run", "--rm", tty, "--name", o.Name, "--hostname", "oc-sandbox",
-		"--label", "oc-sandbox=session", "--label", "oc-sandbox-session=1",
+		"run", "--rm", tty, "--name", o.Name, "--hostname", "ocbox-sandbox",
+		"--label", "ocbox-sandbox=session", "--label", "ocbox-sandbox-session=1",
 		"--label", ProjectLabel + "=" + o.HostDir,
 		"--network", o.Network,
 	}
@@ -486,21 +486,21 @@ const opencodeBin = "/usr/local/bin/opencode"
 
 var nameUnsafe = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 
-// ContainerName: oc-<dir>-<pid>, docker-safe.
+// ContainerName: ocbox-<dir>-<pid>, docker-safe.
 func ContainerName(dir string, pid int) string {
 	base := nameUnsafe.ReplaceAllString(filepath.Base(dir), "-")
 	if len(base) > 30 {
 		base = base[:30]
 	}
-	return fmt.Sprintf("oc-%s-%d", base, pid)
+	return fmt.Sprintf("ocbox-%s-%d", base, pid)
 }
 
 // FetchEnvKeys are the env-file keys that only the research fetcher gets: the
 // search API key must not be in the sandbox, or the agent could use the
 // search API (most can also fetch arbitrary URLs) without any approval.
-var FetchEnvKeys = []string{"OC_SEARCH_API_KEY", "OC_SEARCH_PROVIDER"}
+var FetchEnvKeys = []string{"OCBOX_SEARCH_API_KEY", "OCBOX_SEARCH_PROVIDER"}
 
-// SearchProviders are the values of OC_SEARCH_PROVIDER the fetcher knows
+// SearchProviders are the values of OCBOX_SEARCH_PROVIDER the fetcher knows
 // (SEARCH_URLS in fetch/server.py). With another one it does not offer
 // research_search.
 var SearchProviders = []string{"tavily", "brave", "exa", "kagi"}

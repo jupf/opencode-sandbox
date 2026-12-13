@@ -9,11 +9,11 @@ import (
 )
 
 // Placeholder for platforms that are not supported yet (macOS, BSD). The
-// package compiles everywhere; `oc` refuses to run sandboxes.
+// package compiles everywhere; `ocbox` refuses to run sandboxes.
 
 const PlatformSupported = false
 
-var errUnsupported = errors.New("this platform is not supported yet – use oc on Linux, in WSL2 or on Windows")
+var errUnsupported = errors.New("this platform is not supported yet – use ocbox on Linux, in WSL2 or on Windows")
 
 func defaultConfigDir(func(string) (string, bool)) string {
 	d, _ := os.UserConfigDir()
@@ -56,7 +56,7 @@ const (
 	dockerDownHint    = "docker daemon not reachable"
 )
 
-const exeName = "oc"
+const exeName = "ocbox"
 
 func installDir() string {
 	home, _ := os.UserHomeDir()
@@ -78,6 +78,8 @@ func isTerminal(*os.File) bool { return false }
 
 func DialogAsk(string) (AskFunc, string) { return nil, "not supported on this platform" }
 
-func DialogInfo(string) string { return "none (not supported on this platform) – use 'oc approvals'" }
+func DialogInfo(string) string {
+	return "none (not supported on this platform) – use 'ocbox approvals'"
+}
 
 func runDocker(string, []string) (int, error) { return 1, errUnsupported }

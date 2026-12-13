@@ -1,56 +1,56 @@
-# oc wrapper settings. ~/.config/opencode-sandbox/settings
-# KEY=value lines; OC_* environment variables override them.
+# ocbox wrapper settings. ~/.config/opencode-sandbox/settings
+# KEY=value lines; OCBOX_* environment variables override them.
 
-# Image registry. Team builds of oc have it built in; set it to override.
-# Empty value (OC_REGISTRY=) = use locally built images (oc build).
-#OC_REGISTRY=registry.example.internal/ai-tools
+# Image registry. Team builds of ocbox have it built in; set it to override.
+# Empty value (OCBOX_REGISTRY=) = use locally built images (ocbox build).
+#OCBOX_REGISTRY=registry.example.internal/ai-tools
 # Pin an OpenCode version (image tag prefix), empty = floating tags
-#OC_VERSION=2.5.0
+#OCBOX_VERSION=2.5.0
 
-# At a session start oc asks the registry at most once a day whether it has
-# newer images and offers to pull them. 0 = never ask (then: oc pull).
-#OC_UPDATE_CHECK=1
+# At a session start ocbox asks the registry at most once a day whether it has
+# newer images and offers to pull them. 0 = never ask (then: ocbox pull).
+#OCBOX_UPDATE_CHECK=1
 
 # After an approved web search the agent may read the pages that search
 # returned without another question (the search dialog says so). 0 = every
-# page asks. Read when the fetcher starts: oc down, then oc up.
-#OC_FETCH_SEARCH_RESULTS=1
+# page asks. Read when the fetcher starts: ocbox down, then ocbox up.
+#OCBOX_FETCH_SEARCH_RESULTS=1
 
 # LLM URL and models are part of the image, not of these settings: images
 # from your registry contain them, own builds read build.conf in the repo
 # checkout (see build.conf.example).
 
 # Default image variant: base | node | java | dotnet | full | browser
-OC_DEFAULT_VARIANT=full
+OCBOX_DEFAULT_VARIANT=full
 
 # Resource limits for the OpenCode container
-OC_MEMORY=8g
-#OC_CPUS=4
+OCBOX_MEMORY=8g
+#OCBOX_CPUS=4
 
 # Approval dialog reopens where you last put it (Linux: needs xdotool and
 # runs via X11; if it looks blurry with Windows scaling >= 200%, try
 # GDK_SCALE=2 in your shell environment). 0 = let the system place it.
-#OC_DIALOG_POSITION=1
+#OCBOX_DIALOG_POSITION=1
 
 # The approval dialog is answered with the mouse only: it appears while you
 # type, and an Enter meant for OpenCode would deny the request. 1 = keyboard
 # works again, with "Deny" as the default button (Enter and Esc deny).
-#OC_DIALOG_KEYBOARD=0
+#OCBOX_DIALOG_KEYBOARD=0
 
 # Extra docker run args, e.g. environment variables. Publishing ports (-p)
 # does not work: the session network is internal.
-#OC_DOCKER_ARGS="-e FOO=bar"
+#OCBOX_DOCKER_ARGS="-e FOO=bar"
 
 # What the sandbox gets of your git config (system and global): safe
 # (default: name and e-mail, line endings such as core.autocrlf and other
 # harmless settings), full (all of it – the agent
 # can then read tokens in url.*.insteadOf, credential helpers, ...) or none.
-#OC_GITCONFIG=safe
+#OCBOX_GITCONFIG=safe
 
 # Protect and watch every git repository below the project directory, not
 # only its own .git (0 = off, e.g. for a very large tree on a slow disk).
-#OC_GIT_SCAN=1
+#OCBOX_GIT_SCAN=1
 
-# On Windows drives (C:\, /mnt/c in WSL) oc makes empty folders that hold protected
-# names case-sensitive at session start (see 'oc casedir'). 0: change no folders.
-#OC_CASE_SENSITIVE=1
+# On Windows drives (C:\, /mnt/c in WSL) ocbox makes empty folders that hold protected
+# names case-sensitive at session start (see 'ocbox casedir'). 0: change no folders.
+#OCBOX_CASE_SENSITIVE=1

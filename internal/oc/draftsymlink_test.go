@@ -9,7 +9,7 @@ import (
 )
 
 // The draft belongs to the agent, which can put symlinks into it at any
-// time (also while the user reads the diff). oc must never write, delete or
+// time (also while the user reads the diff). ocbox must never write, delete or
 // read through them.
 
 func symlinkOrSkip(t *testing.T, target, name string) {

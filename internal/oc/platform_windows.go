@@ -16,8 +16,8 @@ import (
 
 // Native Windows: docker is Docker Desktop's docker.exe, the project folder
 // (C:\...) is mounted at /c/... in the Linux container, the approval dialog
-// is a Windows message box shown by oc.exe itself (dialog_windows.go), and
-// `oc setup` installs oc.exe for the user (setup_windows.go). No PowerShell,
+// is a Windows message box shown by ocbox.exe itself (dialog_windows.go), and
+// `ocbox setup` installs ocbox.exe for the user (setup_windows.go). No PowerShell,
 // no helper processes besides docker.exe.
 
 // PlatformSupported reports whether this build can run sandboxes.
@@ -58,11 +58,11 @@ func ContainerPath(host string) string { return WindowsContainerPath(host) }
 // corrupted ("database disk image is malformed"). A volume lives in the ext4
 // of the Docker VM; a new one is filled from the image's /home/dev.
 func (a *App) sandboxHome(d *Docker, project string) (string, error) {
-	name := "oc-home-" + HomeKey(project)
+	name := "ocbox-home-" + HomeKey(project)
 	if d.Exists("volume", name) {
 		return name, nil
 	}
-	if out, err := d.Output(true, "volume", "create", "--label", "oc-sandbox=1",
+	if out, err := d.Output(true, "volume", "create", "--label", "ocbox-sandbox=1",
 		"--label", HomeLabel+"="+project, name); err != nil {
 		return "", wrapOut(err, out)
 	}
@@ -81,13 +81,13 @@ func (a *App) listHomes(d *Docker) ([]HomeEntry, error) {
 		if !ok {
 			continue
 		}
-		homes = append(homes, HomeEntry{Key: strings.TrimPrefix(name, "oc-home-"), Project: project, Missing: !projectExists(project)})
+		homes = append(homes, HomeEntry{Key: strings.TrimPrefix(name, "ocbox-home-"), Project: project, Missing: !projectExists(project)})
 	}
 	return homes, nil
 }
 
 func (a *App) removeHome(d *Docker, h HomeEntry) error {
-	if out, err := d.Output(true, "volume", "rm", "oc-home-"+h.Key); err != nil {
+	if out, err := d.Output(true, "volume", "rm", "ocbox-home-"+h.Key); err != nil {
 		return wrapOut(err, out)
 	}
 	return nil
@@ -102,8 +102,8 @@ func (a *App) homeSizes(d *Docker, _ []HomeEntry) map[string]string {
 		return sizes
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if name, size, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok && strings.HasPrefix(name, "oc-home-") {
-			sizes[strings.TrimPrefix(name, "oc-home-")] = size
+		if name, size, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok && strings.HasPrefix(name, "ocbox-home-") {
+			sizes[strings.TrimPrefix(name, "ocbox-home-")] = size
 		}
 	}
 	return sizes
@@ -155,7 +155,7 @@ func sandboxDocker(d *Docker, cwd string, o *RunOptions) (string, []string, erro
 
 // UserArgs: there is no Windows UID to pass on. Docker Desktop shows Windows
 // folders to the container as writable for every user, so the sandbox runs
-// as an unprivileged user instead of root (override: OC_DOCKER_ARGS="--user 0:0").
+// as an unprivileged user instead of root (override: OCBOX_DOCKER_ARGS="--user 0:0").
 func UserArgs() []string { return []string{"--user", "1000:1000"} }
 
 // execDocker: Windows has no exec(), docker runs as a child process.
@@ -178,8 +178,8 @@ func isTerminal(f *os.File) bool {
 
 // runDocker starts docker as a child process and returns its exit code.
 // Ctrl+C reaches every process of the console, docker forwards it into the
-// container – oc ignores it. When the terminal window is closed, Windows
-// ends all its processes; oc removes the session container first, or it
+// container – ocbox ignores it. When the terminal window is closed, Windows
+// ends all its processes; ocbox removes the session container first, or it
 // would keep running without a terminal.
 func runDocker(dockerPath string, args []string) (int, error) {
 	cmd := exec.Command(dockerPath, args...)
@@ -227,10 +227,10 @@ var (
 	procGetCurrentThreadId    = kernel32.NewProc("GetCurrentThreadId")
 )
 
-// ownConsole: oc was started by Explorer (double-click, context menu) and is
+// ownConsole: ocbox was started by Explorer (double-click, context menu) and is
 // the only process in its console, i.e. Windows opened the terminal window
-// just for oc. Measured at start, before docker joins the console. The
-// parent check matters: WSL interop (oc.exe from a WSL shell) also gives oc
+// just for ocbox. Measured at start, before docker joins the console. The
+// parent check matters: WSL interop (ocbox.exe from a WSL shell) also gives ocbox
 // a console of its own.
 var ownConsole = func() bool {
 	if procGetConsoleProcessList.Find() != nil {
@@ -268,5 +268,5 @@ func parentExeName() string {
 
 func ownConsoleWindow() bool { return ownConsole }
 
-// startedByDoubleClick: oc.exe without arguments in its own window.
+// startedByDoubleClick: ocbox.exe without arguments in its own window.
 func startedByDoubleClick() bool { return ownConsole }

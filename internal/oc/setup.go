@@ -9,20 +9,20 @@ import (
 	"time"
 )
 
-// `oc setup` does the same on every platform, for the current user and
+// `ocbox setup` does the same on every platform, for the current user and
 // without admin rights:
-//  1. copies the running oc to installDir() (Linux: ~/.local/bin or
-//     OC_INSTALL_DIR, Windows: %LOCALAPPDATA%\Programs\opencode-sandbox)
+//  1. copies the running ocbox to installDir() (Linux: ~/.local/bin or
+//     OCBOX_INSTALL_DIR, Windows: %LOCALAPPDATA%\Programs\opencode-sandbox)
 //  2. makes it findable (setupPlatform: Windows adds the folder to the user
 //     PATH and an Explorer context menu entry; Linux checks PATH)
-//  3. remembers the repo checkout (OC_REPO) when run from one, for `oc build`
+//  3. remembers the repo checkout (OCBOX_REPO) when run from one, for `ocbox build`
 //  4. creates the missing config files and (Linux) the bash/fish completion
-//  5. pulls the images if a registry is set and oc does not come from a
-//     checkout (there: `oc build`); --no-pull skips it
+//  5. pulls the images if a registry is set and ocbox does not come from a
+//     checkout (there: `ocbox build`); --no-pull skips it
 //  6. checks Docker and the approval dialog and says what is missing
 //
 // install.sh (Linux) and install.cmd (Windows) only get or build the binary and
-// then run `oc setup`. Running it again with a newer oc updates it.
+// then run `ocbox setup`. Running it again with a newer ocbox updates it.
 func (a *App) Setup(args []string) error {
 	noPull := false
 	for _, arg := range args {
@@ -30,7 +30,7 @@ func (a *App) Setup(args []string) error {
 		case "--no-pull":
 			noPull = true
 		default:
-			return fmt.Errorf("unknown option %q (oc setup [--no-pull])", arg)
+			return fmt.Errorf("unknown option %q (ocbox setup [--no-pull])", arg)
 		}
 	}
 	dir := installDir()
@@ -39,7 +39,7 @@ func (a *App) Setup(args []string) error {
 	}
 	dst := filepath.Join(dir, exeName)
 	if err := installSelf(dst); err != nil {
-		return fmt.Errorf("copying oc: %w", err)
+		return fmt.Errorf("copying ocbox: %w", err)
 	}
 	a.info("installed %s (%s)", dst, Version)
 	if err := a.setupPlatform(dir, dst); err != nil {
@@ -60,7 +60,7 @@ func (a *App) Setup(args []string) error {
 	} else if a.S.Registry != "" && repo == "" && !noPull {
 		a.info("pulling the sandbox images (first time: a few GB) …")
 		if err := a.Pull(""); err != nil {
-			a.info("warning: pulling the images failed (%v) – maybe 'docker login <registry>' is needed; retry with: oc pull", err)
+			a.info("warning: pulling the images failed (%v) – maybe 'docker login <registry>' is needed; retry with: ocbox pull", err)
 		}
 	}
 	for _, hint := range dialogHints() {
@@ -72,14 +72,14 @@ func (a *App) Setup(args []string) error {
 	case repo != "":
 		// own build: nothing is in the image yet
 		steps = append(steps,
-			"LLM host:          oc allow -g <your-llm-host>[:port]   (-g = for all projects)",
-			"images:            oc build   (build.conf in the repo, see build.conf.example)")
+			"LLM host:          ocbox allow -g <your-llm-host>[:port]   (-g = for all projects)",
+			"images:            ocbox build   (build.conf in the repo, see build.conf.example)")
 	case a.S.Registry == "":
-		steps = append(steps, "images:            set OC_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then: oc pull")
+		steps = append(steps, "images:            set OCBOX_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then: ocbox pull")
 	case noPull:
-		steps = append(steps, "images:            oc pull")
+		steps = append(steps, "images:            ocbox pull")
 	}
-	steps = append(steps, "check:             oc doctor", "start:             cd <project> && oc")
+	steps = append(steps, "check:             ocbox doctor", "start:             cd <project> && ocbox")
 	fmt.Fprint(a.Stderr, "\nDone. Next steps:\n")
 	for i, st := range steps {
 		fmt.Fprintf(a.Stderr, "  %d. %s\n", i+1, st)
@@ -106,12 +106,12 @@ func (a *App) Uninstall() error {
 		a.info("left to delete by hand: %s (%v)", dst, err)
 	}
 	a.info("left in place: config %s, data %s", a.S.ConfigDir, a.S.DataDir)
-	a.info("containers, images and the project homes stay in Docker: 'oc homes' lists them, 'oc homes rm <name>' removes one; 'oc down', then remove the images in Docker")
+	a.info("containers, images and the project homes stay in Docker: 'ocbox homes' lists them, 'ocbox homes rm <name>' removes one; 'ocbox down', then remove the images in Docker")
 	return nil
 }
 
-// runningFromRepo: the repo checkout the running oc was built in
-// (<repo>/bin/oc), or "".
+// runningFromRepo: the repo checkout the running ocbox was built in
+// (<repo>/bin/ocbox), or "".
 func runningFromRepo() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -127,9 +127,9 @@ func runningFromRepo() string {
 	return ""
 }
 
-// rememberRepo writes OC_REPO into settings, so that `oc build` finds the
-// checkout although the installed binary lives elsewhere. An OC_REPO that
-// points elsewhere (an older or moved checkout) is replaced: `oc build`
+// rememberRepo writes OCBOX_REPO into settings, so that `ocbox build` finds the
+// checkout although the installed binary lives elsewhere. An OCBOX_REPO that
+// points elsewhere (an older or moved checkout) is replaced: `ocbox build`
 // would otherwise keep building from there.
 func (a *App) rememberRepo(repo string) error {
 	p := filepath.Join(a.S.ConfigDir, "settings")
@@ -140,17 +140,17 @@ func (a *App) rememberRepo(repo string) error {
 	lines := strings.Split(string(data), "\n")
 	for i, line := range lines {
 		k, v, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "export "), "=")
-		if !ok || strings.TrimSpace(k) != "OC_REPO" {
+		if !ok || strings.TrimSpace(k) != "OCBOX_REPO" {
 			continue
 		}
 		if unquote(strings.TrimSpace(v)) == repo {
 			return nil
 		}
-		lines[i] = "OC_REPO=" + repo
+		lines[i] = "OCBOX_REPO=" + repo
 		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
 			return err
 		}
-		a.info("updated the repo checkout for 'oc build': OC_REPO=%s (was %s)", repo, unquote(strings.TrimSpace(v)))
+		a.info("updated the repo checkout for 'ocbox build': OCBOX_REPO=%s (was %s)", repo, unquote(strings.TrimSpace(v)))
 		return nil
 	}
 	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -158,14 +158,14 @@ func (a *App) rememberRepo(repo string) error {
 		return err
 	}
 	defer f.Close()
-	if _, err := fmt.Fprintf(f, "\n# repo checkout for oc build\nOC_REPO=%s\n", repo); err != nil {
+	if _, err := fmt.Fprintf(f, "\n# repo checkout for ocbox build\nOCBOX_REPO=%s\n", repo); err != nil {
 		return err
 	}
-	a.info("noted the repo checkout for 'oc build': OC_REPO=%s", repo)
+	a.info("noted the repo checkout for 'ocbox build': OCBOX_REPO=%s", repo)
 	return nil
 }
 
-// installSelf copies the running oc to dst. Linux replaces a running
+// installSelf copies the running ocbox to dst. Linux replaces a running
 // program by rename. Windows cannot, but it can rename the running one: it
 // moves aside and is deleted by the next setup.
 func installSelf(dst string) error {

@@ -79,7 +79,7 @@ func TestCaseSensitiveFolderOnNTFS(t *testing.T) {
 	}
 }
 
-// An existing (non-empty) folder: Windows refuses the flag, oc warns.
+// An existing (non-empty) folder: Windows refuses the flag, ocbox warns.
 func TestExistingFolderOnNTFS(t *testing.T) {
 	wd, protected := caseTestProject(t)
 	if _, err := os.Lstat(filepath.Join(wd, ".GIT", "CONFIG")); err != nil {

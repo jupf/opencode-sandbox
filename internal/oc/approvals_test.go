@@ -84,9 +84,9 @@ func TestTerminalAskDropsStaleInputAndWithdraw(t *testing.T) {
 }
 
 func TestContainerForIP(t *testing.T) {
-	out := "oc-proxy 172.18.0.2/16 \noc-fetch 172.18.0.3/16 \noc-myapp-4242 172.18.0.12/16 fd00::c/64\n\n"
+	out := "ocbox-proxy 172.18.0.2/16 \nocbox-fetch 172.18.0.3/16 \nocbox-myapp-4242 172.18.0.12/16 fd00::c/64\n\n"
 	for ip, want := range map[string]string{
-		"172.18.0.12": "oc-myapp-4242", "fd00::c": "oc-myapp-4242", "172.18.0.1": "", "172.18.0.1/16": "",
+		"172.18.0.12": "ocbox-myapp-4242", "fd00::c": "ocbox-myapp-4242", "172.18.0.1": "", "172.18.0.1/16": "",
 	} {
 		if got := ContainerForIP(out, ip); got != want {
 			t.Errorf("ContainerForIP(%q) = %q, want %q", ip, got, want)

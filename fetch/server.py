@@ -3,9 +3,9 @@
 Two tools (in OpenCode: research_fetch, research_search; search only if a
 search provider is configured, see build_server):
   * ``fetch``: GET a public http(s) URL and return readable text
-  * ``search``: web search via the API of a search provider (OC_SEARCH_PROVIDER:
+  * ``search``: web search via the API of a search provider (OCBOX_SEARCH_PROVIDER:
     tavily, brave, exa or kagi). The API key lives only in this container
-    (OC_SEARCH_API_KEY), never in the sandbox, so the agent cannot call the
+    (OCBOX_SEARCH_API_KEY), never in the sandbox, so the agent cannot call the
     search API (most can also fetch arbitrary URLs) behind our back.
 
 Restrictions (the point of this container):
@@ -17,29 +17,29 @@ Restrictions (the point of this container):
     for the initial URL and every redirect -> no access to internal/private
     networks; the checked IP is the one we connect to (no DNS rebinding)
   * size, time and redirect limits
-  * every request and every decision is logged to stdout (docker logs oc-fetch),
+  * every request and every decision is logged to stdout (docker logs ocbox-fetch),
     URLs without query values and fragment (log_url) – they may hold tokens
 
 Host approval
 -------------
-The MCP endpoint (oc-fetch:8000) is reachable from the sandbox, so a
+The MCP endpoint (ocbox-fetch:8000) is reachable from the sandbox, so a
 permission prompt inside OpenCode alone is no barrier: the agent could call
 the endpoint directly. The approval therefore happens here, in the fetcher:
 
   * The fetcher listens on a Unix socket in its own /tmp (APPROVE_SOCKET). It
     is not shared with any other container.
-  * `oc` on the host runs `docker exec -i oc-fetch python approve_bridge.py`,
+  * `ocbox` on the host runs `docker exec -i ocbox-fetch python approve_bridge.py`,
     which connects stdin/stdout to that socket. Only someone with access to the
     Docker daemon – the host user, not the sandbox – can do that.
   * Before each fetch/search the server sends {"id": n, "kind": "fetch"|"search",
     "url": ..., "host": ..., "query": ..., "client": <IP of the calling sandbox>}
-    to the newest bridge (`oc` maps the IP to the session container and shows
-    its project) and waits for {"id": n, "allow": true|false}. `oc` shows a
-    dialog on the host (or a prompt in `oc approvals`). If the request is
+    to the newest bridge (`ocbox` maps the IP to the session container and shows
+    its project) and waits for {"id": n, "allow": true|false}. `ocbox` shows a
+    dialog on the host (or a prompt in `ocbox approvals`). If the request is
     cancelled (MCP client gave up), the server sends {"id": n, "cancel": true}
-    and `oc` closes the dialog.
+    and `ocbox` closes the dialog.
   * Like OpenCode's own permission prompts, a request simply waits: for the
-    human, for a bridge (no `oc` running yet) and behind earlier requests. Only
+    human, for a bridge (no `ocbox` running yet) and behind earlier requests. Only
     after APPROVE_TIMEOUT (default 11 h, just below OpenCode's 12 h tool
     timeout) the agent gets NO_ANSWER – which, unlike DENIED, tells it the
     user was away, not against it.
@@ -99,7 +99,7 @@ MAX_URL_LEN = 2048
 TIMEOUT = httpx.Timeout(20.0, connect=10.0)
 USER_AGENT = "opencode-sandbox-research/0.2 (+docs lookup)"
 DEFAULT_MAX_CHARS = 20_000
-APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
+APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/ocbox-approve.sock")
 APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
 APPROVE_STREAK = max(1, int(os.environ.get("APPROVE_STREAK", 3)))  # questions in a row from one session
 APPROVE_MAX_WAITING = max(1, int(os.environ.get("APPROVE_MAX_WAITING", 10)))  # per session
@@ -110,7 +110,7 @@ RESULT_TTL = float(os.environ.get("RESULT_TTL", 5 * 60))  # seconds a search res
 RESULT_MAX = 200  # result URLs remembered per session
 MCP_MAX_SESSIONS = max(1, int(os.environ.get("MCP_MAX_SESSIONS", 200)))  # open MCP sessions, all sandboxes
 MCP_SESSION_IDLE = max(60.0, float(os.environ.get("MCP_SESSION_IDLE", 30 * 60)))  # seconds
-SEARCH_URLS = {  # OC_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, SEARCH_RESULTS
+SEARCH_URLS = {  # OCBOX_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, SEARCH_RESULTS
     "tavily": "https://api.tavily.com/search",
     "brave": "https://api.search.brave.com/res/v1/web/search",
     "exa": "https://api.exa.ai/search",
@@ -119,7 +119,7 @@ SEARCH_URLS = {  # OC_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, SEA
 MAX_QUERY_LEN = 400
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-log = logging.getLogger("oc-fetch")
+log = logging.getLogger("ocbox-fetch")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # would log the pinned IP URL; we log ourselves
 
 
@@ -202,9 +202,9 @@ class Approvals:
     async def _newest_bridge(self) -> _Bridge:
         async with self._changed:
             if not self._bridges:
-                log.info("waiting for an approval bridge (start `oc` or `oc approvals` on the host)")
+                log.info("waiting for an approval bridge (start `ocbox` or `ocbox approvals` on the host)")
             await self._changed.wait_for(lambda: bool(self._bridges))
-            return self._bridges[-1]  # newest: e.g. `oc approvals` started after the session
+            return self._bridges[-1]  # newest: e.g. `ocbox approvals` started after the session
 
     def waiting(self, client: str) -> tuple[int, int]:
         """Requests waiting for their turn: (from this client, from others)."""
@@ -717,18 +717,18 @@ def _text(value) -> str:
 
 
 def search_provider() -> str:
-    return os.environ.get("OC_SEARCH_PROVIDER", "").strip().lower() or "tavily"
+    return os.environ.get("OCBOX_SEARCH_PROVIDER", "").strip().lower() or "tavily"
 
 
 def search_unavailable() -> str:
     """Why web search cannot work with the current environment ("" = it can)."""
     provider = search_provider()
     if provider not in SEARCH_URLS:
-        return (f"unknown search provider {provider!r} (OC_SEARCH_PROVIDER on the host: "
+        return (f"unknown search provider {provider!r} (OCBOX_SEARCH_PROVIDER on the host: "
                 f"{', '.join(SEARCH_URLS)})")
-    if not os.environ.get("OC_SEARCH_API_KEY", "").strip():
-        return ("web search is not configured (OC_SEARCH_API_KEY in "
-                "~/.config/opencode-sandbox/env on the host, then `oc down && oc up`)")
+    if not os.environ.get("OCBOX_SEARCH_API_KEY", "").strip():
+        return ("web search is not configured (OCBOX_SEARCH_API_KEY in "
+                "~/.config/opencode-sandbox/env on the host, then `ocbox down && ocbox up`)")
     return ""
 
 
@@ -766,7 +766,7 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
     if reason := search_unavailable():
         return f"UNAVAILABLE: {reason}."
     provider = search_provider()
-    key = os.environ["OC_SEARCH_API_KEY"].strip()
+    key = os.environ["OCBOX_SEARCH_API_KEY"].strip()
     try:
         query = check_query(query)
         p = parse_url(SEARCH_URLS[provider])
@@ -800,7 +800,7 @@ def build_server() -> FastMCP:
     """The MCP server. The search tool is only offered if a search provider
     is configured: without one, the tool and its description stay out of the
     agent's context (instead of answering UNAVAILABLE on every call). The
-    environment is fixed for the container's life (`oc down && oc up`)."""
+    environment is fixed for the container's life (`ocbox down && ocbox up`)."""
     reason = search_unavailable()
     tools = "Read public web pages (fetch) and search the web (search). These are the only ways" \
         if not reason else "Read public web pages (fetch). This is the only way"
@@ -809,7 +809,7 @@ def build_server() -> FastMCP:
         instructions=(f"{tools} to the web: the sandbox network reaches only package registries. "
                       "The user confirms requests on the host. Use them for reading docs, never "
                       "for sending data."),
-        # 0.0.0.0: reached as oc-fetch:8000 from the sandbox network (with the
+        # 0.0.0.0: reached as ocbox-fetch:8000 from the sandbox network (with the
         # default 127.0.0.1, FastMCP rejects that Host header)
         host="0.0.0.0",
         port=8000,

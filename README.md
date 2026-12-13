@@ -9,7 +9,7 @@ Status: Prototyp. Getestet unter Linux mit Docker 29 und unter Windows 11 mit Do
 
 ```
 WSL2 / Linux / Windows (Docker Desktop)
- └─ oc  (Wrapper, Go-Binary)
+ └─ ocbox  (Wrapper, Go-Binary)
      └─ docker run opencode-sandbox:<variante>          Netz: eigenes internes Netz pro Session (keine Route raus)
           ├─ <projekt>        ← nur $PWD, read-write (gleicher Pfad wie auf dem Host)
           │   ├─ .git/hooks   ← read-only
@@ -18,8 +18,8 @@ WSL2 / Linux / Windows (Docker Desktop)
           ├─ /home/dev        ← persistentes Home pro Projekt (OpenCode-State, npm/m2/nuget-Caches)
           └─ /etc/opencode    ← Managed Config und Skills (nicht überschreibbar)
 
- oc-proxy  (Squid)   Session-Netze + oc-egress   Allowlist: LLM-Server, Paket-Registries, pro Projekt mehr
- oc-fetch  (MCP)     Session-Netze + oc-egress   Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
+ ocbox-proxy  (Squid)   Session-Netze + ocbox-egress   Allowlist: LLM-Server, Paket-Registries, pro Projekt mehr
+ ocbox-fetch  (MCP)     Session-Netze + ocbox-egress   Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
 ```
 
 ## Features
@@ -27,26 +27,26 @@ WSL2 / Linux / Windows (Docker Desktop)
 **Isolation**
 - Gemountet wird nur das Projekt, `.git/hooks`, `.git/config` und `.git/commondir` read-only. Container mit eigener UID, `--cap-drop ALL`, read-only Root-Dateisystem ([Konzept](docs/konzept.md))
 - Eigenes internes Netz pro Session ohne Route nach außen und ohne IP auf dem Host: Sessions sehen sich nicht gegenseitig ([Netz pro Session](docs/konzept.md#netz-pro-session))
-- Eigenes Home pro Projekt, damit OpenCode-Verläufe, Configs und Caches nicht zwischen Projekten geteilt werden, verwaltet mit `oc homes` ([Home pro Projekt](docs/konzept.md#home-pro-projekt))
+- Eigenes Home pro Projekt, damit OpenCode-Verläufe, Configs und Caches nicht zwischen Projekten geteilt werden, verwaltet mit `ocbox homes` ([Home pro Projekt](docs/konzept.md#home-pro-projekt))
 - Managed Config mit festem LLM-Provider und Policies, die User- und Projekt-Config nicht aushebeln können ([Managed Config](docs/konzept.md#managed-config-und-policies))
 
 **Netz und Recherche**
-- Squid-Proxy mit Allowlist: global, pro Projekt (`oc allow`, `-g` für alle) und als Vorschlag aus dem Repo (`.sandbox/allowlist.txt`, wird erst nach Rückfrage übernommen). Ports nur ausdrücklich, `oc blocked` zeigt Abgewiesenes ([Allowlist pro Projekt](docs/getting-started.md#allowlist-pro-projekt))
+- Squid-Proxy mit Allowlist: global, pro Projekt (`ocbox allow`, `-g` für alle) und als Vorschlag aus dem Repo (`.sandbox/allowlist.txt`, wird erst nach Rückfrage übernommen). Ports nur ausdrücklich, `ocbox blocked` zeigt Abgewiesenes ([Allowlist pro Projekt](docs/getting-started.md#allowlist-pro-projekt))
 - Web-Tools `research_fetch` und `research_search` statt `webfetch`/`websearch`, Suchanbieter wählbar: Tavily, Brave, Exa oder Kagi. Der API-Key liegt nur im Fetcher ([Netzwerk-Konzept](docs/konzept.md#netzwerk-konzept))
-- Abrufe und Suchen werden auf dem Host freigegeben: Dialog mit Art der Anfrage, Projekt und Warteschlange (zenity unter Linux/WSL, TaskDialog unter Windows), merkt sich die Position. Die Treffer einer erlaubten Suche brauchen keine eigene Frage, mehrere wartende Seiten kommen in einen Dialog, neue Hosts sind markiert. Er wird nur mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. Ohne Dialog geht `oc approvals` im Terminal ([Freigabe auf dem Host](docs/konzept.md#freigabe-auf-dem-host))
+- Abrufe und Suchen werden auf dem Host freigegeben: Dialog mit Art der Anfrage, Projekt und Warteschlange (zenity unter Linux/WSL, TaskDialog unter Windows), merkt sich die Position. Die Treffer einer erlaubten Suche brauchen keine eigene Frage, mehrere wartende Seiten kommen in einen Dialog, neue Hosts sind markiert. Er wird nur mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. Ohne Dialog geht `ocbox approvals` im Terminal ([Freigabe auf dem Host](docs/konzept.md#freigabe-auf-dem-host))
 - Warteschlange pro Session, Anfragen warten statt abzulaufen, Logs ohne Query-Strings
 
 **Images**
 - Varianten `base`, `node`, `java`, `dotnet`, `full`, alle mit Python, `uv`, `psql` und `sqlcmd` ([Varianten](docs/getting-started.md#varianten))
 - Variante `browser`: Chromium mit Playwright MCP, damit die KI Web-Apps selbst im Browser testet, auch Dev-Server auf localhost in der Sandbox, und Abläufe als Video aufnimmt ([Browser-Variante](docs/getting-started.md#browser-variante))
-- Eigenes Image pro Projekt über `.sandbox/Dockerfile`, angelegt mit `oc project init`. Gebaut wird nur nach Freigabe des Inhalts, die Policies des Basis-Images bleiben ([Eigenes Image pro Projekt](docs/getting-started.md#eigenes-image-pro-projekt))
-- Die KI kennt die Sandbox: Skills im Image erklären Netz, Grenzen und alle `oc`-Kommandos. Ein Projekt-Image schreibt sie als Entwurf nach `.sandbox/draft/`, `oc project apply` übernimmt ihn nach einer Rückfrage und baut ([Mit der KI erstellen](docs/getting-started.md#mit-der-ki-erstellen))
+- Eigenes Image pro Projekt über `.sandbox/Dockerfile`, angelegt mit `ocbox project init`. Gebaut wird nur nach Freigabe des Inhalts, die Policies des Basis-Images bleiben ([Eigenes Image pro Projekt](docs/getting-started.md#eigenes-image-pro-projekt))
+- Die KI kennt die Sandbox: Skills im Image erklären Netz, Grenzen und alle `ocbox`-Kommandos. Ein Projekt-Image schreibt sie als Entwurf nach `.sandbox/draft/`, `ocbox project apply` übernimmt ihn nach einer Rückfrage und baut ([Mit der KI erstellen](docs/getting-started.md#mit-der-ki-erstellen))
 - LLM-Server und Modelle werden beim Build eingesetzt (`build.conf`, `models.jsonc`), Downloads im Image sind gegen fest eingetragene SHA-256-Hashes geprüft ([Build-Konfiguration](docs/entwicklung.md#build-konfiguration))
 
 **Installation und Plattformen**
-- Linux, WSL und natives Windows mit Docker Desktop (`oc.exe`, ohne WSL-Distribution und ohne PowerShell, Kontextmenü im Explorer) ([Windows](docs/getting-started.md#windows-docker-desktop))
-- `install.sh` bzw. `install.cmd` laden `oc` mit Prüfsumme und rufen `oc setup` auf, `oc uninstall` macht es rückgängig ([Was `oc setup` macht](docs/getting-started.md#was-oc-setup-macht))
-- `oc doctor` prüft Isolation, LLM-Server und Key. `oc` fragt höchstens einmal am Tag, ob neuere Images gezogen werden sollen ([Images aktualisieren](docs/getting-started.md#images-aktualisieren))
+- Linux, WSL und natives Windows mit Docker Desktop (`ocbox.exe`, ohne WSL-Distribution und ohne PowerShell, Kontextmenü im Explorer) ([Windows](docs/getting-started.md#windows-docker-desktop))
+- `install.sh` bzw. `install.cmd` laden `ocbox` mit Prüfsumme und rufen `ocbox setup` auf, `ocbox uninstall` macht es rückgängig ([Was `ocbox setup` macht](docs/getting-started.md#was-ocbox-setup-macht))
+- `ocbox doctor` prüft Isolation, LLM-Server und Key. `ocbox` fragt höchstens einmal am Tag, ob neuere Images gezogen werden sollen ([Images aktualisieren](docs/getting-started.md#images-aktualisieren))
 - Vorlagen für die Veröffentlichung per CI (GitHub Actions, GitLab, Jenkins) ([Veröffentlichen per CI](docs/entwicklung.md#veröffentlichen-per-ci))
 
 ## Schnellstart
@@ -60,14 +60,14 @@ curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 API-Key in `~/.config/opencode-sandbox/env` eintragen, dann prüfen (Isolation, LLM-Server, Key):
 
 ```bash
-oc doctor
+ocbox doctor
 ```
 
 ```bash
-cd ~/projekte/mein-projekt && oc
+cd ~/projekte/mein-projekt && ocbox
 ```
 
-Hängt ein Build in der Sandbox am Netz, zeigt `oc blocked` den abgewiesenen Host samt dem passenden `oc allow`. Mehr unter [Wenn etwas nicht geht](docs/getting-started.md#wenn-etwas-nicht-geht).
+Hängt ein Build in der Sandbox am Netz, zeigt `ocbox blocked` den abgewiesenen Host samt dem passenden `ocbox allow`. Mehr unter [Wenn etwas nicht geht](docs/getting-started.md#wenn-etwas-nicht-geht).
 
 Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, siehe [Veröffentlichen per CI](docs/entwicklung.md#veröffentlichen-per-ci).
 
@@ -78,4 +78,4 @@ Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, si
 | [Getting Started](docs/getting-started.md) | Begriffe, Voraussetzungen, Installation (Linux/WSL und Windows), Konfiguration, die erste Session, Meldungen und Fehlersuche, Befehle, Image-Varianten, eigenes Image pro Projekt |
 | [Konzept](docs/konzept.md) | Netzwerk und Proxy, Recherche mit Freigabe auf dem Host, Managed Config und Policies, bekannte Grenzen |
 | [Entwicklung](docs/entwicklung.md) | Repo-Checkout und eigene Builds, Veröffentlichen per CI, der Go-Wrapper, was getestet ist, Repo-Struktur |
-| [Ideen](docs/ideen.md) | `oc update`, Ports zum Host, Signatur für Windows |
+| [Ideen](docs/ideen.md) | `ocbox update`, Ports zum Host, Signatur für Windows |

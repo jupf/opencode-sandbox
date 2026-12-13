@@ -4,9 +4,10 @@ image/certs/*
 .env
 fetch/certs/*
 !fetch/certs/README.md
-/bin/oc
-/bin/oc.exe
+/bin/ocbox
+/bin/ocbox.exe
 /dist/
 __pycache__/
 /build.conf
 /image/opencode/models.jsonc
+*.whl

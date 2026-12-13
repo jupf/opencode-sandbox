@@ -108,7 +108,7 @@ RUN case "$LLM_BASE_URL" in http://*|https://*) ;; *) echo "LLM_BASE_URL must be
     sed -i "s#__LLM_BASE_URL__#${LLM_BASE_URL}#; s#__LLM_PROVIDER_NAME__#${LLM_PROVIDER_NAME}#; s#__LLM_PACKAGE__#@opencode/ai/providers/${LLM_API}-compatible#" /etc/opencode/opencode.jsonc; \
     sh /tmp/models/set-models.sh /etc/opencode/opencode.jsonc /tmp/models || exit 1; rm -r /tmp/models; \
     ! grep -q '__[A-Z_]*__' /etc/opencode/opencode.jsonc
-COPY entrypoint.sh /usr/local/bin/oc-entrypoint
+COPY entrypoint.sh /usr/local/bin/ocbox-entrypoint
 COPY gitconfig /etc/gitconfig
 
 ENV HOME=/home/dev \
@@ -139,10 +139,10 @@ ENV HOME=/home/dev \
     GRADLE_USER_HOME=/home/dev/.gradle
 
 # The sandbox user: uid/gid 1000 "dev" (Windows / Docker Desktop always runs
-# the session as 1000:1000; on Linux oc uses the host uid, which has a name
+# the session as 1000:1000; on Linux ocbox uses the host uid, which has a name
 # here only if it is 1000).
 # HOME is replaced at runtime, one per project: a directory on Linux, the volume
-# oc-home-<project> on Windows. A new volume is filled from here, so the
+# ocbox-home-<project> on Windows. A new volume is filled from here, so the
 # dirs the sandbox user writes to exist and belong to dev (the opencode.jsonc
 # mount below .config/opencode would otherwise create it owned by root).
 RUN groupadd --gid 1000 dev \
@@ -151,7 +151,7 @@ RUN groupadd --gid 1000 dev \
     && chown -R dev:dev /home/dev && chmod 1777 /home/dev
 
 WORKDIR /home/dev
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/oc-entrypoint"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/ocbox-entrypoint"]
 CMD ["/usr/local/bin/opencode", "--standalone"]
 
 # Variants: the tool checks run as root with HOME=/home/dev and may leave

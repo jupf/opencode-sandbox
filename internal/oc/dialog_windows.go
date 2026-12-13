@@ -14,7 +14,7 @@ import (
 	"unsafe"
 )
 
-// The research_fetch approval dialog on Windows, shown by oc.exe itself – no
+// The research_fetch approval dialog on Windows, shown by ocbox.exe itself – no
 // extra process, no PowerShell: a TaskDialog (comctl32 v6, see
 // taskdialog_windows.go) with "Allow"/"Deny", or where that is not available
 // a plain message box (user32 MessageBoxW) with Yes/No. Deny/No is the
@@ -174,7 +174,7 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 		posFile = filepath.Join(stateDir, "dialog-position")
 	}
 	posMu.Unlock()
-	if os.Getenv("OC_DIALOG") != "messagebox" && taskDialogAvailable() {
+	if os.Getenv("OCBOX_DIALOG") != "messagebox" && taskDialogAvailable() {
 		tdTrace("approval dialog: task dialog, %s", Version)
 		return taskDialogAsk, ""
 	}
@@ -230,21 +230,21 @@ func messageBoxAsk(ctx context.Context, req ApprovalRequest) Answer {
 	}
 }
 
-// DialogInfo describes the approval dialog for `oc doctor`.
+// DialogInfo describes the approval dialog for `ocbox doctor`.
 func DialogInfo(stateDir string) string {
 	if _, why := DialogAsk(stateDir); why != "" {
-		return "none (" + why + ") – use 'oc approvals'"
+		return "none (" + why + ") – use 'ocbox approvals'"
 	}
 	kind := "Windows message box"
-	if os.Getenv("OC_DIALOG") == "messagebox" {
-		kind += " (OC_DIALOG=messagebox)"
+	if os.Getenv("OCBOX_DIALOG") == "messagebox" {
+		kind += " (OCBOX_DIALOG=messagebox)"
 	} else if taskDialogAvailable() {
 		kind = "Windows task dialog"
 	} else if e := taskDialogError(); e != "" {
 		kind += " (" + e + ")"
 	}
 	if stateDir == "" {
-		return kind + " (shown by oc.exe itself, centred)"
+		return kind + " (shown by ocbox.exe itself, centred)"
 	}
-	return kind + " (shown by oc.exe itself, reopens at its last position)"
+	return kind + " (shown by ocbox.exe itself, reopens at its last position)"
 }

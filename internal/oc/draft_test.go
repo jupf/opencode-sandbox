@@ -67,7 +67,7 @@ func applyFixture(t *testing.T, answer string) (*fakeDocker, *App, *strings.Buil
 	a.tty, a.Stdin = true, strings.NewReader(answer)
 	root := t.TempDir()
 	sb := filepath.Join(root, ProjectDir)
-	writeFile(t, filepath.Join(sb, "Dockerfile"), "ARG OC_BASE\nFROM ${OC_BASE}\nRUN apt-get install -y graphviz\n")
+	writeFile(t, filepath.Join(sb, "Dockerfile"), "ARG OCBOX_BASE\nFROM ${OCBOX_BASE}\nRUN apt-get install -y graphviz\n")
 	pc, _ := LoadProjectContext(root)
 	if err := saveApproval(a.S.DataDir, HomeKey(root), root, pc, time.Now()); err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func applyFixture(t *testing.T, answer string) (*fakeDocker, *App, *strings.Buil
 		t.Fatal(err)
 	}
 	dd := DraftDir(root)
-	writeFile(t, filepath.Join(dd, "Dockerfile"), "ARG OC_BASE\nFROM ${OC_BASE}\nRUN apt-get install -y graphviz plantuml\n")
+	writeFile(t, filepath.Join(dd, "Dockerfile"), "ARG OCBOX_BASE\nFROM ${OCBOX_BASE}\nRUN apt-get install -y graphviz plantuml\n")
 	writeFile(t, filepath.Join(dd, "allowlist.txt"), "repo.example.org\n")
 	writeFile(t, filepath.Join(dd, "files", "setup.sh"), "#!/bin/sh\n")
 	if runtime.GOOS != "windows" {
