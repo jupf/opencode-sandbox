@@ -402,9 +402,9 @@ func TestBridgeOnce(t *testing.T) {
 		Out:       `{"id": 7, "kind": "fetch", "url": "https://docs.example.com/a", "host": "docs.example.com", "client": "172.20.0.2", "waiting_same": 2}` + "\n",
 		ReadLines: 1})
 	var got ApprovalRequest
-	err := bridgeOnce(context.Background(), f.d, func(_ context.Context, req ApprovalRequest) bool {
+	err := bridgeOnce(context.Background(), f.d, func(_ context.Context, req ApprovalRequest) Answer {
 		got = req
-		return true
+		return Allow
 	})
 	if err != nil {
 		t.Fatal(err)

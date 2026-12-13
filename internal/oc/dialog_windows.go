@@ -183,14 +183,15 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 }
 
 // messageBoxAsk: the fallback without comctl32 v6. Yes = allow, No = deny.
-func messageBoxAsk(ctx context.Context, req ApprovalRequest) bool {
+// It has no third button: further waiting requests get their own box.
+func messageBoxAsk(ctx context.Context, req ApprovalRequest) Answer {
 	tdTrace("message box for request %d", req.ID)
 	{
 		// stripInvisible removed all control characters, so no NUL either
 		title, err1 := syscall.UTF16PtrFromString(dialogTitle(req))
 		text, err2 := syscall.UTF16PtrFromString(PlainDialogText(req))
 		if err1 != nil || err2 != nil {
-			return false
+			return Deny
 		}
 		tid := make(chan uintptr, 1)
 		answer := make(chan bool, 1)
@@ -211,7 +212,7 @@ func messageBoxAsk(ctx context.Context, req ApprovalRequest) bool {
 		id := <-tid
 		select {
 		case ok := <-answer:
-			return ok
+			return allowIf(ok)
 		case <-ctx.Done():
 		}
 		// withdrawn by the fetcher: press "No" until the box is gone (it may
@@ -222,7 +223,7 @@ func messageBoxAsk(ctx context.Context, req ApprovalRequest) bool {
 			_, _, _ = procEnumThreadWindows.Call(id, answerNo, 0)
 			select {
 			case <-answer:
-				return false
+				return Deny
 			case <-tick.C:
 			}
 		}

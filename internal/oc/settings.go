@@ -52,42 +52,48 @@ type Settings struct {
 	// OC_UPDATE_CHECK (default 1): at a session start ask the registry at
 	// most once a day for newer images and offer to pull (see update.go)
 	UpdateCheck bool
+	// OC_FETCH_SEARCH_RESULTS (default 1): the pages an approved search
+	// returned are read without another question. 0 = every fetch asks.
+	// The fetcher reads it when it starts (oc down, oc up).
+	FetchSearchResults bool
 }
 
 // settingKeys are the keys accepted in the settings file and environment.
 var settingKeys = map[string]func(*Settings, string){
-	"OC_REPO":            func(s *Settings, v string) { s.Repo = v },
-	"OC_REGISTRY":        func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
-	"OC_VERSION":         func(s *Settings, v string) { s.Version = v },
-	"OC_VARIANT":         func(s *Settings, v string) { s.Variant = v },
-	"OC_DEFAULT_VARIANT": func(s *Settings, v string) { s.DefaultVariant = v },
-	"OC_MEMORY":          func(s *Settings, v string) { s.Memory = v },
-	"OC_CPUS":            func(s *Settings, v string) { s.CPUs = v },
-	"OC_PIDS":            func(s *Settings, v string) { s.Pids = v },
-	"OC_TMP_SIZE":        func(s *Settings, v string) { s.TmpSize = v },
-	"OC_DOCKER_ARGS":     func(s *Settings, v string) { s.DockerArgs = SplitArgs(v) },
-	"OC_FETCH":           func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
-	"OC_DIALOG_POSITION": func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
-	"OC_DIALOG_KEYBOARD": func(s *Settings, v string) { s.DialogKeyboard = v == "1" || v == "true" },
-	"OC_GIT_SCAN":        func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
-	"OC_CASE_SENSITIVE":  func(s *Settings, v string) { s.CaseSensitive = v != "0" && v != "false" },
-	"OC_UPDATE_CHECK":    func(s *Settings, v string) { s.UpdateCheck = v != "0" && v != "false" },
-	"OC_GITCONFIG":       func(s *Settings, v string) { s.GitConfig = strings.ToLower(strings.TrimSpace(v)) },
+	"OC_REPO":                 func(s *Settings, v string) { s.Repo = v },
+	"OC_REGISTRY":             func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
+	"OC_VERSION":              func(s *Settings, v string) { s.Version = v },
+	"OC_VARIANT":              func(s *Settings, v string) { s.Variant = v },
+	"OC_DEFAULT_VARIANT":      func(s *Settings, v string) { s.DefaultVariant = v },
+	"OC_MEMORY":               func(s *Settings, v string) { s.Memory = v },
+	"OC_CPUS":                 func(s *Settings, v string) { s.CPUs = v },
+	"OC_PIDS":                 func(s *Settings, v string) { s.Pids = v },
+	"OC_TMP_SIZE":             func(s *Settings, v string) { s.TmpSize = v },
+	"OC_DOCKER_ARGS":          func(s *Settings, v string) { s.DockerArgs = SplitArgs(v) },
+	"OC_FETCH":                func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
+	"OC_DIALOG_POSITION":      func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
+	"OC_DIALOG_KEYBOARD":      func(s *Settings, v string) { s.DialogKeyboard = v == "1" || v == "true" },
+	"OC_GIT_SCAN":             func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
+	"OC_CASE_SENSITIVE":       func(s *Settings, v string) { s.CaseSensitive = v != "0" && v != "false" },
+	"OC_UPDATE_CHECK":         func(s *Settings, v string) { s.UpdateCheck = v != "0" && v != "false" },
+	"OC_FETCH_SEARCH_RESULTS": func(s *Settings, v string) { s.FetchSearchResults = v != "0" && v != "false" },
+	"OC_GITCONFIG":            func(s *Settings, v string) { s.GitConfig = strings.ToLower(strings.TrimSpace(v)) },
 }
 
 func defaultSettings() *Settings {
 	return &Settings{
-		Registry:       strings.TrimSuffix(DefaultRegistry, "/"),
-		DefaultVariant: "full",
-		Memory:         "8g",
-		Pids:           "4096",
-		TmpSize:        "4g",
-		Fetch:          true,
-		DialogPosition: true,
-		GitScan:        true,
-		CaseSensitive:  true,
-		GitConfig:      "safe",
-		UpdateCheck:    true,
+		Registry:           strings.TrimSuffix(DefaultRegistry, "/"),
+		DefaultVariant:     "full",
+		Memory:             "8g",
+		Pids:               "4096",
+		TmpSize:            "4g",
+		Fetch:              true,
+		DialogPosition:     true,
+		GitScan:            true,
+		CaseSensitive:      true,
+		GitConfig:          "safe",
+		UpdateCheck:        true,
+		FetchSearchResults: true,
 	}
 }
 

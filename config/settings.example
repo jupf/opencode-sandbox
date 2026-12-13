@@ -11,6 +11,11 @@
 # newer images and offers to pull them. 0 = never ask (then: oc pull).
 #OC_UPDATE_CHECK=1
 
+# After an approved web search the agent may read the pages that search
+# returned without another question (the search dialog says so). 0 = every
+# page asks. Read when the fetcher starts: oc down, then oc up.
+#OC_FETCH_SEARCH_RESULTS=1
+
 # LLM URL and models are part of the image, not of these settings: images
 # from your registry contain them, own builds read build.conf in the repo
 # checkout (see build.conf.example).

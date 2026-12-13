@@ -18,8 +18,8 @@ import (
 
 // The approval question as a TaskDialog (comctl32 v6): the main instruction
 // in large type names request type and project, the content lists the
-// values, the footer the waiting requests. Buttons "Allow" and "Deny", Deny
-// is the default; Esc and the close button deny too. Hyperlinks stay off,
+// values, the footer the waiting requests. Buttons "Allow" and "Deny" (and
+// "Allow all N" when more fetches of the session wait), Deny is the default; Esc and the close button deny too. Hyperlinks stay off,
 // so nothing from the sandbox becomes clickable.
 //
 // TaskDialogIndirect is only in comctl32 version 6, which Windows loads for
@@ -90,9 +90,10 @@ const (
 	tdInformationIcon uintptr = 0xFFFD
 	tdShieldIcon      uintptr = 0xFFFC
 
-	idAllow  = 100
-	idDeny   = 101
-	idCancel = 2
+	idAllow    = 100
+	idDeny     = 101
+	idAllowAll = 102
+	idCancel   = 2
 
 	hwndTopmost = ^uintptr(0) // (HWND)-1
 
@@ -246,7 +247,7 @@ type tdConfig [tdcSize]byte
 func (c *tdConfig) u32(off int, v uint32)  { binary.LittleEndian.PutUint32(c[off:], v) }
 func (c *tdConfig) ptr(off int, v uintptr) { binary.LittleEndian.PutUint64(c[off:], uint64(v)) }
 
-func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
+func taskDialogAsk(ctx context.Context, req ApprovalRequest) Answer {
 	tdTrace("request %d (%s, project %q, url %d chars, query %d chars, waiting %d/%d)",
 		req.ID, req.Kind, req.Project, len(req.URL), len(req.Query), req.WaitingSame, req.WaitingOther)
 	instruction, content, footer := TaskDialogText(req)
@@ -261,11 +262,18 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 	}
 	title, ins, cont, foot := u(dialogTitle(req)), u(instruction), u(content), u(footer)
 	// TASKDIALOG_BUTTON {int id; PCWSTR text} packed: 12 bytes each
-	var buttons [24]byte
+	var buttons [36]byte
 	binary.LittleEndian.PutUint32(buttons[0:], idAllow)
 	binary.LittleEndian.PutUint64(buttons[4:], uint64(u("Allow")))
 	binary.LittleEndian.PutUint32(buttons[12:], idDeny)
 	binary.LittleEndian.PutUint64(buttons[16:], uint64(u("Deny")))
+	nButtons := uint32(2)
+	if len(req.Also) > 0 {
+		// last, like the extra button of zenity
+		binary.LittleEndian.PutUint32(buttons[24:], idAllowAll)
+		binary.LittleEndian.PutUint64(buttons[28:], uint64(u(allowAllLabel(req))))
+		nButtons = 3
+	}
 
 	icon := tdInformationIcon
 	if req.IsSearch() {
@@ -283,14 +291,14 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 	c.ptr(36, icon)                                                         // pszMainIcon
 	c.ptr(44, ins)                                                          // pszMainInstruction
 	c.ptr(52, cont)                                                         // pszContent
-	c.u32(60, 2)                                                            // cButtons
+	c.u32(60, nButtons)                                                     // cButtons
 	c.ptr(64, uintptr(unsafe.Pointer(&buttons[0])))                         // pButtons
 	c.u32(72, idDeny)                                                       // nDefaultButton
 	c.ptr(132, foot)                                                        // pszFooter
 	c.ptr(140, tdCallback)                                                  // pfCallback
 	c.ptr(148, id)                                                          // lpCallbackData
 
-	answer := make(chan bool, 1)
+	answer := make(chan Answer, 1)
 	failed := make(chan bool, 1)
 	go func() {
 		runtime.LockOSThread() // the dialog belongs to this thread; it ends with the goroutine
@@ -311,7 +319,14 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 		}
 		clicked := st.clicked.Load()
 		tdTrace("clicked button %d", clicked)
-		answer <- clicked == idAllow && (pressed == 0 || pressed == idAllow)
+		switch {
+		case clicked == idAllow && (pressed == 0 || pressed == idAllow):
+			answer <- Allow
+		case clicked == idAllowAll && nButtons == 3 && (pressed == 0 || pressed == idAllowAll):
+			answer <- AllowAll
+		default:
+			answer <- Deny
+		}
 	}()
 	select {
 	case ok := <-answer:
@@ -327,7 +342,7 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 		case <-answer:
 		case <-failed:
 		}
-		return false
+		return Deny
 	}
 }
 

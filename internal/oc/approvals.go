@@ -25,12 +25,20 @@ import (
 //	fetcher -> host: {"id": 1, "kind": "fetch", "url": "https://...", "host": "docs.example.com", "client": "172.18.0.5"}
 //	fetcher -> host: {"id": 2, "kind": "search", "query": "...", "host": "api.tavily.com", "client": "172.18.0.5"}
 //	host -> fetcher: {"id": 1, "allow": true}
+//	host -> fetcher: {"id": 1, "allow": true, "allow_also": true}   (also the fetches listed under "also")
 //	fetcher -> host: {"id": 1, "cancel": true}   (nobody waits any more: close the dialog)
 //
 // The fetcher asks one question at a time. It stays with one session for up
 // to a few questions in a row before it switches to the next session with
 // waiting requests (see Approvals in fetch/server.py); "waiting_same" and
 // "waiting_other" count the requests still waiting behind this one.
+//
+// Fewer questions (see "Fewer questions" in fetch/server.py): a fetch
+// question lists other fetches of the same session that wait ("also"), and
+// one answer can allow them all; "host_seen" says how often the session was
+// allowed to read from that host before; a search question with
+// "results_free" tells the user that the session may then read the pages the
+// search returns without another question.
 //
 // Like OpenCode's own permission prompts, a question stays open until it is
 // answered; the time limit (and the NO_ANSWER result for the agent) is in the
@@ -48,21 +56,53 @@ type ApprovalRequest struct {
 	// requests still waiting after this one: from the same session, from others
 	WaitingSame  int `json:"waiting_same"`
 	WaitingOther int `json:"waiting_other"`
+	// Also: other fetches of the same session that wait; AllowAll allows them too.
+	Also []AlsoRequest `json:"also"`
+	// HostSeen: fetches from this host the session was allowed before
+	// (nil: the fetcher did not say).
+	HostSeen *int `json:"host_seen"`
+	// ResultsFree (search): the session may read the result pages of this
+	// search without another question.
+	ResultsFree bool `json:"results_free"`
 	// Project is filled in on the host from Client (see ProjectForIP).
 	Project string `json:"-"`
+}
+
+// AlsoRequest is a waiting fetch listed in another fetch's question.
+type AlsoRequest struct {
+	URL  string `json:"url"`
+	Host string `json:"host"`
+}
+
+// Answer is what the human said to a request.
+type Answer int
+
+const (
+	Deny     Answer = iota
+	Allow           // this request
+	AllowAll        // this request and the fetches listed in Also
+)
+
+// allowIf turns a yes/no into an Answer.
+func allowIf(yes bool) Answer {
+	if yes {
+		return Allow
+	}
+	return Deny
 }
 
 // IsSearch reports whether the request is a web search (research_search).
 func (r ApprovalRequest) IsSearch() bool { return r.Kind == "search" }
 
 type approvalAnswer struct {
-	ID    int  `json:"id"`
-	Allow bool `json:"allow"`
+	ID        int  `json:"id"`
+	Allow     bool `json:"allow"`
+	AllowAlso bool `json:"allow_also,omitempty"`
 }
 
-// AskFunc asks the human; anything but an explicit yes is a no. It must
+// AskFunc asks the human; anything but an explicit yes is Deny. It must
 // return soon after ctx is cancelled (the fetcher withdrew the question).
-type AskFunc func(ctx context.Context, req ApprovalRequest) bool
+type AskFunc func(ctx context.Context, req ApprovalRequest) Answer
 
 // ServeApprovals answers requests read from r on w until r ends. Questions
 // are asked one after another; a cancel message withdraws the open one.
@@ -86,7 +126,7 @@ func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) 
 			actx, cancel := context.WithCancel(ctx)
 			cancels[req.ID] = cancel
 			mu.Unlock()
-			allow := ask(actx, req)
+			answer := ask(actx, req)
 			mu.Lock()
 			delete(cancels, req.ID)
 			mu.Unlock()
@@ -95,7 +135,8 @@ func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) 
 			if cancelled {
 				continue // withdrawn or shutting down: nobody waits for an answer
 			}
-			if err := enc.Encode(approvalAnswer{ID: req.ID, Allow: allow}); err != nil {
+			if err := enc.Encode(approvalAnswer{ID: req.ID, Allow: answer != Deny,
+				AllowAlso: answer == AllowAll && len(req.Also) > 0}); err != nil {
 				done <- err
 				return
 			}
@@ -136,7 +177,7 @@ func ServeApprovals(ctx context.Context, r io.Reader, w io.Writer, ask AskFunc) 
 // reconnecting when the fetcher restarts. logf may be nil.
 func (a *App) approvalBridge(ctx context.Context, d *Docker, ask AskFunc, logf func(string, ...any)) {
 	inner := ask
-	ask = func(ctx context.Context, req ApprovalRequest) bool {
+	ask = func(ctx context.Context, req ApprovalRequest) Answer {
 		bridgeTrace("request %d from %s: looking up project", req.ID, req.Client)
 		req.Project = ProjectForIP(d, req.Client)
 		bridgeTrace("request %d: project %q", req.ID, req.Project)
@@ -247,9 +288,10 @@ func (a *App) ApprovalsTest() error {
 	}
 	cwd, _ := os.Getwd()
 	req := ApprovalRequest{ID: 1, Kind: "fetch", URL: "https://example.com/test-page",
-		Host: "example.com", Project: cwd, WaitingSame: 1}
-	allow := ask(context.Background(), req)
-	fmt.Fprintf(a.Stdout, "answer: %s\ndialog: %s\n", map[bool]string{true: "allow", false: "deny"}[allow],
+		Host: "example.com", Project: cwd, WaitingSame: 1, HostSeen: new(int),
+		Also: []AlsoRequest{{URL: "https://example.com/second-page", Host: "example.com"}}}
+	answer := ask(context.Background(), req)
+	fmt.Fprintf(a.Stdout, "answer: %s\ndialog: %s\n", [...]string{"deny", "allow", "allow all"}[answer],
 		DialogInfo(a.dialogState()))
 	return nil
 }
@@ -258,7 +300,7 @@ func (a *App) ApprovalsTest() error {
 // while no question is open are dropped, so a stray "y" never approves the
 // next request.
 func TerminalAsk(out io.Writer, lines <-chan string) AskFunc {
-	return func(ctx context.Context, req ApprovalRequest) bool {
+	return func(ctx context.Context, req ApprovalRequest) Answer {
 		for drained := false; !drained; {
 			select {
 			case <-lines:
@@ -266,19 +308,26 @@ func TerminalAsk(out io.Writer, lines <-chan string) AskFunc {
 				drained = true
 			}
 		}
-		fmt.Fprintf(out, "\n%s %s\nallow? [y/N] ", time.Now().Format("15:04:05"), Describe(req))
+		prompt := "allow? [y/N] "
+		if len(req.Also) > 0 {
+			prompt = fmt.Sprintf("allow? [y/N/a] (a = all %d) ", len(req.Also)+1)
+		}
+		fmt.Fprintf(out, "\n%s %s\n%s", time.Now().Format("15:04:05"), Describe(req), prompt)
 		select {
 		case l := <-lines:
-			allow := isYes(l)
-			if allow {
+			switch {
+			case len(req.Also) > 0 && strings.EqualFold(strings.TrimSpace(l), "a"):
+				fmt.Fprintf(out, "-> all %d allowed\n", len(req.Also)+1)
+				return AllowAll
+			case isYes(l):
 				fmt.Fprintln(out, "-> allowed")
-			} else {
-				fmt.Fprintln(out, "-> denied")
+				return Allow
 			}
-			return allow
+			fmt.Fprintln(out, "-> denied")
+			return Deny
 		case <-ctx.Done():
 			fmt.Fprintln(out, "\n-> withdrawn (the agent stopped waiting)")
-			return false
+			return Deny
 		}
 	}
 }
@@ -302,9 +351,28 @@ var dialogKeyboard atomic.Bool
 // timeout: the question stays until answered or withdrawn by the fetcher.
 func ZenityArgs(req ApprovalRequest) []string {
 	// the title names project and request type: it is what the taskbar shows
-	return []string{"--question", "--title", dialogTitle(req),
+	args := []string{"--question", "--title", dialogTitle(req),
 		"--text", dialogText(req), "--ok-label", "Allow", "--cancel-label", "Deny",
 		"--default-cancel", "--width", "720"}
+	if len(req.Also) > 0 {
+		// zenity prints the label of an extra button and exits with 1
+		args = append(args, "--extra-button", allowAllLabel(req))
+	}
+	return args
+}
+
+// allowAllLabel is the button that allows the request and those in Also.
+func allowAllLabel(req ApprovalRequest) string {
+	return fmt.Sprintf("Allow all %d", len(req.Also)+1)
+}
+
+// alsoFields are the other waiting fetches of the session, as dialog fields.
+func alsoFields(req ApprovalRequest) []dialogField {
+	var fs []dialogField
+	for i, a := range req.Also {
+		fs = append(fs, dialogField{fmt.Sprintf("Also waiting (%d of %d)", i+1, len(req.Also)), a.URL})
+	}
+	return fs
 }
 
 // ProjectName is the last element of a project path (Linux or Windows).
@@ -356,9 +424,25 @@ type dialogField struct{ label, value string }
 // most important first.
 func dialogFields(req ApprovalRequest) (string, []dialogField) {
 	if req.IsSearch() {
-		return "research_search", []dialogField{{"Search", req.Query}, {"Sent to", req.Host}, {"Project", req.Project}}
+		fs := []dialogField{{"Search", req.Query}, {"Sent to", req.Host}}
+		if req.ResultsFree {
+			fs = append(fs, dialogField{"Includes", "reading the pages this search returns, without another question"})
+		}
+		return "research_search", append(fs, dialogField{"Project", req.Project})
 	}
-	return "research_fetch", []dialogField{{"Host", req.Host}, {"URL", req.URL}, {"Project", req.Project}}
+	host := "Host"
+	switch {
+	case req.HostSeen == nil:
+	case *req.HostSeen <= 0:
+		host = "Host (new in this session)"
+	case *req.HostSeen == 1:
+		host = "Host (allowed once before in this session)"
+	default:
+		host = fmt.Sprintf("Host (allowed %d times before in this session)", *req.HostSeen)
+	}
+	fs := []dialogField{{host, req.Host}, {"URL", req.URL}}
+	fs = append(fs, alsoFields(req)...)
+	return "research_fetch", append(fs, dialogField{"Project", req.Project})
 }
 
 // waitingText tells how many requests wait behind this one.
