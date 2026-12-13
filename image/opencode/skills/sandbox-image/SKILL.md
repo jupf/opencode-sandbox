@@ -1,6 +1,6 @@
 ---
 name: sandbox-image
-description: Draft a project image for this sandbox (.sandbox/Dockerfile on top of a variant), the project's variant or the hosts it needs (.sandbox/allowlist.txt). You cannot write .sandbox/ itself; you write a draft in .sandbox/draft/ and the user takes it over with `oc project apply`. Load it when the project needs system packages, tools, another language version or network hosts the sandbox does not have.
+description: Draft a project image for this sandbox (.sandbox/Dockerfile on top of a variant), the project's variant or the hosts it needs (.sandbox/allowlist.txt). You cannot write .sandbox/ itself; you write a draft in .sandbox/draft/ and the user takes it over with `ocbox project apply`. Load it when the project needs system packages, tools, another language version or network hosts the sandbox does not have.
 ---
 
 # Projekt-Image, Variante und Hosts als Entwurf
@@ -10,18 +10,18 @@ Grundlagen zur Sandbox stehen im Skill `sandbox`.
 ## Erst prüfen, ob es ein Image braucht
 
 1. **Andere Variante:** `base`, `node`, `java`, `dotnet`, `full`, `browser` (Node.js mit Chromium und Playwright MCP). Reicht eine davon, genügt `variant=<name>` in `config`.
-2. **Nur ein Host fehlt:** Dann genügt ein Eintrag in `allowlist.txt` oder `oc allow <host>` durch den Nutzer.
+2. **Nur ein Host fehlt:** Dann genügt ein Eintrag in `allowlist.txt` oder `ocbox allow <host>` durch den Nutzer.
 3. **Projektabhängigkeiten** (npm, pip/uv, Maven, NuGet) installiert das Projekt selbst im Projektordner oder im Home. Dafür braucht es kein Image.
 4. Ein **Image** braucht es für Systempakete (`apt`), Werkzeuge außerhalb der Paketmanager oder eine andere Version einer Sprache bzw. eines SDK.
 
 ## Wie es abläuft
 
-- `.sandbox/` im Projekt ist für dich **read-only**. Lies zuerst, was dort schon liegt: `Dockerfile`, `config`, `allowlist.txt` und Dateien, die das Dockerfile kopiert. Siehst du `.sandbox/` nicht, wurde die Session in einem Unterordner gestartet. Dann bitte den Nutzer, `oc` in der Projektwurzel zu starten.
-- Schreib deine Änderungen nach **`.sandbox/draft/`**, mit denselben Pfaden wie in `.sandbox/`. Leg dort nur die Dateien ab, die neu sind oder sich ändern sollen, jeweils mit **vollständigem Inhalt** (kein Patch). Löschen kannst du über den Entwurf nichts. Symlinks sind nicht erlaubt. `build.log` und `.gitignore` in `draft/` gehören `oc`, die fasst du nicht an.
-- Dann sagst du dem Nutzer, er soll **im Projektordner auf dem Host `oc project apply`** ausführen. `oc` zeigt alle Änderungen als Diff, fragt einmal und übernimmt dann alles. Die Hosts aus `allowlist.txt` werden für das Projekt freigegeben, und das Image wird sofort gebaut. Danach ist der Entwurf leer.
+- `.sandbox/` im Projekt ist für dich **read-only**. Lies zuerst, was dort schon liegt: `Dockerfile`, `config`, `allowlist.txt` und Dateien, die das Dockerfile kopiert. Siehst du `.sandbox/` nicht, wurde die Session in einem Unterordner gestartet. Dann bitte den Nutzer, `ocbox` in der Projektwurzel zu starten.
+- Schreib deine Änderungen nach **`.sandbox/draft/`**, mit denselben Pfaden wie in `.sandbox/`. Leg dort nur die Dateien ab, die neu sind oder sich ändern sollen, jeweils mit **vollständigem Inhalt** (kein Patch). Löschen kannst du über den Entwurf nichts. Symlinks sind nicht erlaubt. `build.log` und `.gitignore` in `draft/` gehören `ocbox`, die fasst du nicht an.
+- Dann sagst du dem Nutzer, er soll **im Projektordner auf dem Host `ocbox project apply`** ausführen. `ocbox` zeigt alle Änderungen als Diff, fragt einmal und übernimmt dann alles. Die Hosts aus `allowlist.txt` werden für das Projekt freigegeben, und das Image wird sofort gebaut. Danach ist der Entwurf leer.
 - Die Ausgabe des Builds steht anschließend in **`.sandbox/draft/build.log`**. Die letzte Zeile beginnt mit `RESULT:` und sagt, ob der Build geklappt hat. Lies sie, wenn der Nutzer sich meldet.
-- **Build fehlgeschlagen:** Die Dateien sind trotzdem schon in `.sandbox/` übernommen. Kopiere die betroffene Datei aus `.sandbox/` nach `.sandbox/draft/`, korrigiere sie dort und bitte wieder um `oc project apply`.
-- **Das neue Image gilt erst ab dem nächsten Start.** Deine laufende Session hat noch das alte. Der Nutzer beendet OpenCode und startet `oc` neu (`oc -c` setzt die Sitzung fort).
+- **Build fehlgeschlagen:** Die Dateien sind trotzdem schon in `.sandbox/` übernommen. Kopiere die betroffene Datei aus `.sandbox/` nach `.sandbox/draft/`, korrigiere sie dort und bitte wieder um `ocbox project apply`.
+- **Das neue Image gilt erst ab dem nächsten Start.** Deine laufende Session hat noch das alte. Der Nutzer beendet OpenCode und startet `ocbox` neu (`ocbox -c` setzt die Sitzung fort).
 - Selbst bauen oder testen kannst du nicht, in der Sandbox gibt es kein Docker. Schreib deshalb vorsichtig und nimm Paketnamen, die du sicher kennst. Im Zweifel schlägst du sie mit `research_fetch` nach (der Nutzer muss jede URL freigeben).
 
 ## Die Dateien
@@ -38,16 +38,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-- Behalte `ARG OC_BASE` und `FROM ${OC_BASE}` bei. `oc` setzt dafür das Image der Variante aus `config` ein. Das Basis-Image ist Debian (trixie).
+- Behalte `ARG OC_BASE` und `FROM ${OC_BASE}` bei. `ocbox` setzt dafür das Image der Variante aus `config` ein. Das Basis-Image ist Debian (trixie).
 - Der Build läuft als root. Die Session läuft später als normaler Benutzer (UID 1000 bzw. die UID des Nutzers), Home `/home/dev`. Installiere deshalb systemweit (`/usr/local`, `/opt`) und nicht nach `/root` oder `/home/dev`, denn das Home wird zur Laufzeit ersetzt.
 - Build-Kontext ist `.sandbox/` ohne `config`, `allowlist.txt` und `draft/`. Dateien für `COPY` legst du also nach `.sandbox/draft/<pfad>` und kopierst sie mit `COPY <pfad> /ziel`.
 - Downloads beim Build laufen **nicht** über die Allowlist, sondern direkt über die Docker-Engine des Nutzers. Lade nur von offiziellen Quellen, mit fester Version und, wo möglich, mit Prüfsumme (`sha256sum -c`). Keine Secrets ins Image.
-- `/etc/opencode`, `opencode`, `ENTRYPOINT` und `CMD` stellt `oc` nach dem Build wieder her. Änderungen daran wirken nicht, versuch es also gar nicht erst.
+- `/etc/opencode`, `opencode`, `ENTRYPOINT` und `CMD` stellt `ocbox` nach dem Build wieder her. Änderungen daran wirken nicht, versuch es also gar nicht erst.
 - Fasse `apt-get update` und `install` in einem `RUN` zusammen und räum `/var/lib/apt/lists` auf.
 - Setze `ENV` für Werkzeuge, die nicht in `/usr/local/bin` liegen (z.B. `ENV PATH=/opt/tool/bin:$PATH`).
-- Ein Dockerfile nur mit `ARG`, `FROM` und Kommentaren ignoriert `oc` und nimmt das Image der Variante.
+- Ein Dockerfile nur mit `ARG`, `FROM` und Kommentaren ignoriert `ocbox` und nimmt das Image der Variante.
 
-**Playwright-Version** (nur Variante `browser`): Die eigenen End-to-End-Tests des Projekts brauchen den Chromium-Build ihrer Playwright-Version. Die Vorlage von `oc project init browser` hat dafür einen auskommentierten Block. Aktiv sieht er so aus:
+**Playwright-Version** (nur Variante `browser`): Die eigenen End-to-End-Tests des Projekts brauchen den Chromium-Build ihrer Playwright-Version. Die Vorlage von `ocbox project init browser` hat dafür einen auskommentierten Block. Aktiv sieht er so aus:
 
 ```dockerfile
 # check=skip=InvalidDefaultArgInFrom
@@ -74,4 +74,4 @@ variant=java
 
 ## Was du dem Nutzer sagst
 
-Fass kurz zusammen, was im Entwurf steht und warum. Dann nennst du den Schritt: „Bitte führe im Projektordner `oc project apply` aus und prüfe den Diff. Danach `oc` neu starten.“
+Fass kurz zusammen, was im Entwurf steht und warum. Dann nennst du den Schritt: „Bitte führe im Projektordner `ocbox project apply` aus und prüfe den Diff. Danach `ocbox` neu starten.“

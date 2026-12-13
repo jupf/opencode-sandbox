@@ -5,17 +5,17 @@
 Noch nicht umgesetzt. Bekannte Grenzen des heutigen Stands stehen im [Konzept](konzept.md#bekannte-grenzen-und-offene-punkte).
 
 
-## `oc update` (Selbst-Update)
+## `ocbox update` (Selbst-Update)
 
-Heute aktualisiert man `oc`, indem man den Installer erneut ausführt, und die Images mit `oc pull`. Ein eingebautes `oc update` würde beides zusammenfassen.
+Heute aktualisiert man `ocbox`, indem man den Installer erneut ausführt, und die Images mit `ocbox pull`. Ein eingebautes `ocbox update` würde beides zusammenfassen.
 
 - **Download-URL im Binary:** Wie `OC_DEFAULT_REGISTRY` kommt eine Make-Variable `OC_DEFAULT_DOWNLOAD_URL` dazu, die die CI beim Bauen einsetzt und `OC_DOWNLOAD_URL` überschreiben kann. Die Registry-URL allein reicht nicht, denn das Binary liegt in der Datei-Ablage, nicht in der Docker-Registry.
 - **Ablauf:**
-  1. **Prüfen:** `…/oc/latest/SHA256SUMS` holen und mit dem Hash des laufenden Binarys vergleichen. Sind sie gleich, gibt es kein Update. Eine eigene Versionsdatei ist nicht nötig.
-  2. **Binary tauschen:** `oc-linux-<arch>` laden, Checksumme prüfen, als temporäre Datei ins Installationsverzeichnis schreiben und per `rename` über das alte Binary legen. Das ist atomar und funktioniert unter Linux auch, während `oc` läuft.
-  3. **Images:** `oc pull` für die verwendete Variante, dazu Proxy und Fetcher.
+  1. **Prüfen:** `…/ocbox/latest/SHA256SUMS` holen und mit dem Hash des laufenden Binarys vergleichen. Sind sie gleich, gibt es kein Update. Eine eigene Versionsdatei ist nicht nötig.
+  2. **Binary tauschen:** `ocbox-linux-<arch>` laden, Checksumme prüfen, als temporäre Datei ins Installationsverzeichnis schreiben und per `rename` über das alte Binary legen. Das ist atomar und funktioniert unter Linux auch, während `ocbox` läuft.
+  3. **Images:** `ocbox pull` für die verwendete Variante, dazu Proxy und Fetcher.
   4. **Infrastruktur:** Proxy und Fetcher nur neu starten, wenn sich ihr Image geändert hat. Laufende Sessions bleiben unberührt.
-- **Optionen:** `oc update --check` (nur anzeigen) und `oc update --binary-only`.
+- **Optionen:** `ocbox update --check` (nur anzeigen) und `ocbox update --binary-only`.
 - **Tests:** Gegen eine nachgebaute Datei-Ablage wie beim Installer, mit Fehlerfällen: falsche Checksumme, kein Netz, Installationsverzeichnis nicht beschreibbar.
 - **Später möglich:**
   - Signaturen (minisign/cosign, öffentlicher Schlüssel im Binary). Heute kommen Binary und Checksumme vom selben Server.
@@ -26,21 +26,21 @@ Heute aktualisiert man `oc`, indem man den Installer erneut ausführt, und die I
 
 Ein Dev-Server in der Sandbox ist vom Host aus nicht erreichbar (siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte)).
 
-- **Idee:** `oc port <port>` startet für die laufende Session einen kleinen Weiterleitungs-Container (z.B. `socat`), der im Session-Netz und in einem normalen Netz hängt und den Port nur auf `127.0.0.1` des Hosts veröffentlicht. Er stirbt mit der Session.
+- **Idee:** `ocbox port <port>` startet für die laufende Session einen kleinen Weiterleitungs-Container (z.B. `socat`), der im Session-Netz und in einem normalen Netz hängt und den Port nur auf `127.0.0.1` des Hosts veröffentlicht. Er stirbt mit der Session.
 - Wichtig: nur Richtung Host → Sandbox, und nur ausdrücklich freigegebene Ports, sonst wäre das ein Weg aus dem internen Netz.
 
-## Docker-Stack des Projekts (`oc stack`)
+## Docker-Stack des Projekts (`ocbox stack`)
 
 Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, Frontend), kann der Agent sie in der Sandbox nicht starten: Dort gibt es keinen Docker-Socket. Den Socket hineinzugeben, wäre faktisch root auf dem Host und hebelt die Isolation aus.
 
-- **Idee:** `oc stack up` startet die Compose-Datei des Projekts **auf dem Host**, mit einer Override-Datei, die `oc` erzeugt. Alle Dienste hängen im Netz der Session. Der Agent erreicht sie per Dienstname (`http://web:3000`) mit `curl`, dem Browser (Variante `browser`) und den Tests des Projekts. Der Stack endet mit der Session.
+- **Idee:** `ocbox stack up` startet die Compose-Datei des Projekts **auf dem Host**, mit einer Override-Datei, die `ocbox` erzeugt. Alle Dienste hängen im Netz der Session. Der Agent erreicht sie per Dienstname (`http://web:3000`) mit `curl`, dem Browser (Variante `browser`) und den Tests des Projekts. Der Stack endet mit der Session.
 - **Kein freies Internet für die Dienste:** Der Code darin stammt vom Agenten. Die Dienste hängen deshalb nur an internen Netzen und gehen wie die Sandbox über den Proxy mit Allowlist. Images ziehen und bauen passiert vorher auf dem Host, wie beim Projekt-Image.
 - **Regeln für die Compose-Datei**, durchgesetzt in der Override-Datei bzw. durch Ablehnen:
   - keine `ports` (die Sandbox erreicht die Dienste ohnehin, der Host braucht sie nicht),
   - keine `privileged`, `cap_add`, `devices`, `network_mode: host`, `pid`/`ipc: host`, kein Docker-Socket,
   - Bind-Mounts nur innerhalb des Projektordners, `.git` und `.sandbox` nur read-only,
   - Speicher- und CPU-Limit wie bei der Session.
-- **Freigabe:** Vor dem ersten Start und nach jeder Änderung an Compose-Datei oder Dockerfiles zeigt `oc` den Diff und fragt einmal, wie beim Projekt-Image.
+- **Freigabe:** Vor dem ersten Start und nach jeder Änderung an Compose-Datei oder Dockerfiles zeigt `ocbox` den Diff und fragt einmal, wie beim Projekt-Image.
 - **Steuerung durch den Agenten:** Nach einer Code-Änderung muss der Agent den Stack neu starten können. Dafür gibt es Tools, die wie die Web-Tools über die Bridge auf dem Host laufen: `stack_restart [dienst]` und `stack_logs [dienst]` ohne Rückfrage, `stack_rebuild` nur mit Freigabe auf dem Host, wenn sich Compose-Datei oder Dockerfiles geändert haben.
 - **Nicht vorgesehen:** Docker in der Sandbox selbst (z.B. Testcontainers). Das bräuchte Docker-in-Docker mit Privilegien oder Sysbox auf dem Host.
 - **Bis dahin:** Was ohne Docker läuft (`npm run dev`, `python -m …`), startet der Agent direkt in der Sandbox und testet es dort.
@@ -48,7 +48,7 @@ Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, F
 
 ## Windows: Signatur und schöneres Kontextmenü
 
-- **Code-Signatur:** `oc-windows-*.exe` in der CI mit dem Firmenzertifikat signieren (`signtool` bzw. `osslsigncode`). Das nimmt die SmartScreen-Warnung beim Download und senkt das Risiko, dass AV/EDR oder AppLocker/WDAC das unbekannte Programm blockieren.
+- **Code-Signatur:** `ocbox-windows-*.exe` in der CI mit dem Firmenzertifikat signieren (`signtool` bzw. `osslsigncode`). Das nimmt die SmartScreen-Warnung beim Download und senkt das Risiko, dass AV/EDR oder AppLocker/WDAC das unbekannte Programm blockieren.
 - **Icon und Versionsinfo** im Binary (eine `.syso`-Ressource), damit Kontextmenü und Taskleiste ein eigenes Symbol zeigen.
 - **Windows 11 Kurzmenü:** Ganz oben im neuen Kontextmenü erscheinen nur Einträge von Apps mit Paket-Identität (signiertes MSIX mit `IExplorerCommand`). Erst sinnvoll, wenn es ohnehin signiert wird.
 
@@ -68,7 +68,7 @@ Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, F
   - Pro Aufruf ein frisches Profil: keine Cookies, keine Logins, keine Downloads, keine Extensions, kein `file:`, `chrome:` oder `data:`.
   - Prompt Injection bleibt wie bei jedem Abruf, auch in Screenshots.
 - **Image:** Chromium bringt etwa 400 MB mit. Der Renderer bekommt deshalb ein eigenes, optionales Image.
-- **Aufwand:** Renderer-Container mit Playwright, Filter-Proxy, Tool und Freigabe im Fetcher, `oc`-Anbindung (Start, `oc doctor`), Tests.
+- **Aufwand:** Renderer-Container mit Playwright, Filter-Proxy, Tool und Freigabe im Fetcher, `ocbox`-Anbindung (Start, `ocbox doctor`), Tests.
 
 ## TLS-Namen im Proxy prüfen
 
@@ -79,6 +79,6 @@ Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, F
 
 ## Eigener Klon für den Agenten
 
-- **Problem:** Der Schutz von Git auf dem Host ist eine Liste einzelner Dateien (`config`, `hooks`, `commondir`, `config.worktree`, Hooks-Pfad, siehe [Konzept](konzept.md#bekannte-grenzen-und-offene-punkte)). Findet sich ein weiterer Weg, über den Git etwas aus dem Git-Verzeichnis ausführt, ist er offen, bis `oc` ihn kennt.
-- **Idee:** Der Agent arbeitet auf einem eigenen Klon im Sandbox-Home. Der Host benutzt dieses Git-Verzeichnis nie als Repo, sondern holt die Commits mit `git fetch` ab (z.B. `oc fetch`). Aus der Sperrliste wird so eine Positivliste: Vom Agenten kommen nur Objekte und Refs, keine Konfiguration.
+- **Problem:** Der Schutz von Git auf dem Host ist eine Liste einzelner Dateien (`config`, `hooks`, `commondir`, `config.worktree`, Hooks-Pfad, siehe [Konzept](konzept.md#bekannte-grenzen-und-offene-punkte)). Findet sich ein weiterer Weg, über den Git etwas aus dem Git-Verzeichnis ausführt, ist er offen, bis `ocbox` ihn kennt.
+- **Idee:** Der Agent arbeitet auf einem eigenen Klon im Sandbox-Home. Der Host benutzt dieses Git-Verzeichnis nie als Repo, sondern holt die Commits mit `git fetch` ab (z.B. `ocbox fetch`). Aus der Sperrliste wird so eine Positivliste: Vom Agenten kommen nur Objekte und Refs, keine Konfiguration.
 - **Preis:** Der Arbeitsordner auf dem Host zeigt die Änderungen des Agenten erst nach dem Abholen, Editor und Sandbox sehen nicht mehr dieselben Dateien.

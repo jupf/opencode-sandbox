@@ -81,9 +81,9 @@ const (
 	dockerDownHint    = "docker daemon not reachable"
 )
 
-const exeName = "oc"
+const exeName = "ocbox"
 
-// installDir: where `oc setup` puts oc (OC_INSTALL_DIR, else ~/.local/bin).
+// installDir: where `ocbox setup` puts ocbox (OC_INSTALL_DIR, else ~/.local/bin).
 func installDir() string {
 	if d := os.Getenv("OC_INSTALL_DIR"); d != "" {
 		return d
@@ -92,7 +92,7 @@ func installDir() string {
 	return filepath.Join(home, ".local", "bin")
 }
 
-// setupPlatform: on Linux a shell finds oc through PATH; ~/.local/bin is in
+// setupPlatform: on Linux a shell finds ocbox through PATH; ~/.local/bin is in
 // it on most distributions once it exists (after a new login).
 func (a *App) setupPlatform(dir, _ string) error {
 	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
@@ -109,7 +109,7 @@ func (a *App) uninstallPlatform() error { return nil }
 // dialogHints: what is missing for the approval dialog.
 func dialogHints() []string {
 	if _, err := exec.LookPath("zenity"); err != nil {
-		return []string{"warning: zenity not found – approve web research with 'oc approvals' in a second terminal, or install the dialog: sudo apt install zenity xdotool"}
+		return []string{"warning: zenity not found – approve web research with 'ocbox approvals' in a second terminal, or install the dialog: sudo apt install zenity xdotool"}
 	}
 	if _, err := exec.LookPath("xdotool"); err != nil {
 		return []string{"tip: with xdotool the approval dialog reopens where you last put it: sudo apt install xdotool"}
@@ -127,7 +127,7 @@ func UserArgs() []string {
 	return []string{"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())}
 }
 
-// execDocker replaces the oc process with docker (signals, TTY and exit code
+// execDocker replaces the ocbox process with docker (signals, TTY and exit code
 // then behave exactly as if docker had been started directly).
 func execDocker(dockerPath string, args []string) error {
 	return syscall.Exec(dockerPath, append([]string{"docker"}, args...), os.Environ())
@@ -292,11 +292,11 @@ func DialogEnv(env []string) []string {
 	return append(env, "LC_ALL=C.UTF-8")
 }
 
-// DialogInfo describes the approval dialog for `oc doctor`.
+// DialogInfo describes the approval dialog for `ocbox doctor`.
 func DialogInfo(stateDir string) string {
 	ask, why := DialogAsk(stateDir)
 	if ask == nil {
-		return "none (" + why + ") – use 'oc approvals'"
+		return "none (" + why + ") – use 'ocbox approvals'"
 	}
 	keys := "answered with the mouse only"
 	if dialogKeyboard.Load() {
@@ -419,16 +419,16 @@ func loadDialogPosition(posFile string) (int, int, bool) {
 	return px, py, true
 }
 
-// runDocker starts docker as a child process (instead of replacing oc) so
-// that oc can keep serving approvals while the session runs. It returns the
+// runDocker starts docker as a child process (instead of replacing ocbox) so
+// that ocbox can keep serving approvals while the session runs. It returns the
 // exit code of docker.
 func runDocker(dockerPath string, args []string) (int, error) {
 	cmd := exec.Command(dockerPath, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// Ctrl-C without a TTY reaches docker directly (same process group),
-	// docker forwards it into the container. oc must not die first, so it
+	// docker forwards it into the container. ocbox must not die first, so it
 	// catches the signals (caught, not ignored: ignoring would be inherited
-	// by docker) and forwards those that only reach oc.
+	// by docker) and forwards those that only reach ocbox.
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)

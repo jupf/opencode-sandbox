@@ -14,7 +14,7 @@ func roMount(p string) string { return p + ":" + ContainerPath(p) + ":ro" }
 func rwMount(p string) string { return p + ":" + ContainerPath(p) }
 
 // .git/commondir makes git take config and hooks from another directory.
-// oc writes one that names the git directory itself and mounts it
+// ocbox writes one that names the git directory itself and mounts it
 // read-only; git on the host keeps working with it.
 func TestGitProtectMountsCommondir(t *testing.T) {
 	repo, _ := filepath.EvalSymlinks(t.TempDir())
@@ -180,7 +180,7 @@ func TestWarnUnfinishedRebase(t *testing.T) {
 }
 
 // While a session runs in an overlapping folder, a git directory that no
-// session start has seen stops the start (race between oc's symlink check
+// session start has seen stops the start (race between ocbox's symlink check
 // and docker's mount).
 func TestConcurrentGitCheck(t *testing.T) {
 	wd, _ := filepath.EvalSymlinks(t.TempDir())

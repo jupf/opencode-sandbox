@@ -28,18 +28,18 @@ the endpoint directly. The approval therefore happens here, in the fetcher:
 
   * The fetcher listens on a Unix socket in its own /tmp (APPROVE_SOCKET). It
     is not shared with any other container.
-  * `oc` on the host runs `docker exec -i oc-fetch python approve_bridge.py`,
+  * `ocbox` on the host runs `docker exec -i oc-fetch python approve_bridge.py`,
     which connects stdin/stdout to that socket. Only someone with access to the
     Docker daemon – the host user, not the sandbox – can do that.
   * Before each fetch/search the server sends {"id": n, "kind": "fetch"|"search",
     "url": ..., "host": ..., "query": ..., "client": <IP of the calling sandbox>}
-    to the newest bridge (`oc` maps the IP to the session container and shows
-    its project) and waits for {"id": n, "allow": true|false}. `oc` shows a
-    dialog on the host (or a prompt in `oc approvals`). If the request is
+    to the newest bridge (`ocbox` maps the IP to the session container and shows
+    its project) and waits for {"id": n, "allow": true|false}. `ocbox` shows a
+    dialog on the host (or a prompt in `ocbox approvals`). If the request is
     cancelled (MCP client gave up), the server sends {"id": n, "cancel": true}
-    and `oc` closes the dialog.
+    and `ocbox` closes the dialog.
   * Like OpenCode's own permission prompts, a request simply waits: for the
-    human, for a bridge (no `oc` running yet) and behind earlier requests. Only
+    human, for a bridge (no `ocbox` running yet) and behind earlier requests. Only
     after APPROVE_TIMEOUT (default 11 h, just below OpenCode's 12 h tool
     timeout) the agent gets NO_ANSWER – which, unlike DENIED, tells it the
     user was away, not against it.
@@ -202,9 +202,9 @@ class Approvals:
     async def _newest_bridge(self) -> _Bridge:
         async with self._changed:
             if not self._bridges:
-                log.info("waiting for an approval bridge (start `oc` or `oc approvals` on the host)")
+                log.info("waiting for an approval bridge (start `ocbox` or `ocbox approvals` on the host)")
             await self._changed.wait_for(lambda: bool(self._bridges))
-            return self._bridges[-1]  # newest: e.g. `oc approvals` started after the session
+            return self._bridges[-1]  # newest: e.g. `ocbox approvals` started after the session
 
     def waiting(self, client: str) -> tuple[int, int]:
         """Requests waiting for their turn: (from this client, from others)."""
@@ -728,7 +728,7 @@ def search_unavailable() -> str:
                 f"{', '.join(SEARCH_URLS)})")
     if not os.environ.get("OC_SEARCH_API_KEY", "").strip():
         return ("web search is not configured (OC_SEARCH_API_KEY in "
-                "~/.config/opencode-sandbox/env on the host, then `oc down && oc up`)")
+                "~/.config/opencode-sandbox/env on the host, then `ocbox down && ocbox up`)")
     return ""
 
 
@@ -800,7 +800,7 @@ def build_server() -> FastMCP:
     """The MCP server. The search tool is only offered if a search provider
     is configured: without one, the tool and its description stay out of the
     agent's context (instead of answering UNAVAILABLE on every call). The
-    environment is fixed for the container's life (`oc down && oc up`)."""
+    environment is fixed for the container's life (`ocbox down && ocbox up`)."""
     reason = search_unavailable()
     tools = "Read public web pages (fetch) and search the web (search). These are the only ways" \
         if not reason else "Read public web pages (fetch). This is the only way"

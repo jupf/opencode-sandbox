@@ -139,7 +139,7 @@ ENV HOME=/home/dev \
     GRADLE_USER_HOME=/home/dev/.gradle
 
 # The sandbox user: uid/gid 1000 "dev" (Windows / Docker Desktop always runs
-# the session as 1000:1000; on Linux oc uses the host uid, which has a name
+# the session as 1000:1000; on Linux ocbox uses the host uid, which has a name
 # here only if it is 1000).
 # HOME is replaced at runtime, one per project: a directory on Linux, the volume
 # oc-home-<project> on Windows. A new volume is filled from here, so the

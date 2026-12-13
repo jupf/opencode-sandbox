@@ -243,7 +243,7 @@ func lastLine(s string) string {
 	return s
 }
 
-// Approvals answers research_fetch requests in this terminal (`oc approvals`).
+// Approvals answers research_fetch requests in this terminal (`ocbox approvals`).
 // While it runs it takes precedence over the dialog of running sessions (the
 // fetcher asks the newest bridge).
 func (a *App) Approvals() error {
@@ -252,7 +252,7 @@ func (a *App) Approvals() error {
 		return err
 	}
 	if !d.Running(FetchName) {
-		return fmt.Errorf("%s not running (oc up)", FetchName)
+		return fmt.Errorf("%s not running (ocbox up)", FetchName)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -274,7 +274,7 @@ func (a *App) Approvals() error {
 var bridgeTrace = func(string, ...any) {}
 
 // dialogTrace, when set, gets diagnostic lines from the dialog code
-// (`oc approvals test`).
+// (`ocbox approvals test`).
 var dialogTrace func(format string, args ...any)
 
 // ApprovalsTest shows a sample approval dialog without a session, so the
@@ -395,7 +395,7 @@ func kindLabel(req ApprovalRequest) string {
 	return "Read a web page"
 }
 
-// Describe is the question shown in the terminal (`oc approvals`).
+// Describe is the question shown in the terminal (`ocbox approvals`).
 func Describe(req ApprovalRequest) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s  ·  %s\n", strings.ToUpper(kindLabel(req)), stripInvisible(ProjectName(req.Project)))
@@ -490,7 +490,7 @@ func dialogText(req ApprovalRequest) string {
 			b.WriteString("      " + pangoEscape(l) + "\n")
 		}
 	}
-	footer := "Requested by the agent via " + tool + " (oc sandbox). It waits until you answer."
+	footer := "Requested by the agent via " + tool + " (ocbox sandbox). It waits until you answer."
 	if w := waitingText(req); w != "" {
 		footer = w + ".  " + footer
 	}
@@ -514,7 +514,7 @@ func PlainDialogText(req ApprovalRequest) string {
 	if w := waitingText(req); w != "" {
 		b.WriteString("\n(" + w + ")\n")
 	}
-	b.WriteString("\nRequested by the agent via " + tool + " (oc sandbox). It waits until you answer.\n\nAllow = Yes / Ja,  Deny = No / Nein")
+	b.WriteString("\nRequested by the agent via " + tool + " (ocbox sandbox). It waits until you answer.\n\nAllow = Yes / Ja,  Deny = No / Nein")
 	return b.String()
 }
 
@@ -536,7 +536,7 @@ func TaskDialogText(req ApprovalRequest) (instruction, content, footer string) {
 		}
 	}
 	content = strings.TrimRight(b.String(), "\n")
-	footer = "Requested by the agent via " + tool + " (oc sandbox). It waits until you answer."
+	footer = "Requested by the agent via " + tool + " (ocbox sandbox). It waits until you answer."
 	if w := waitingText(req); w != "" {
 		footer = w + ".  " + footer
 	}
@@ -610,7 +610,7 @@ func hardWrap(s string, n int) []string {
 	return lines
 }
 
-// ExitCode is returned by commands that want oc to exit with a specific code
+// ExitCode is returned by commands that want ocbox to exit with a specific code
 // (e.g. the exit code of the sandbox session).
 type ExitCode int
 

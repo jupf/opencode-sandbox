@@ -66,7 +66,7 @@ func TestCheckWorkdir(t *testing.T) {
 }
 
 func TestCheckWorkdirSymlinkedHome(t *testing.T) {
-	// $HOME is a symlink (/home/u -> /data/u): oc compares the resolved
+	// $HOME is a symlink (/home/u -> /data/u): ocbox compares the resolved
 	// working directory, so the resolved home must count as home too
 	real, _ := filepath.EvalSymlinks(t.TempDir())
 	link := filepath.Join(t.TempDir(), "home-link")

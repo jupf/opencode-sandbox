@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The sandbox skill (image/opencode/skills/sandbox) explains the oc
+// The sandbox skill (image/opencode/skills/sandbox) explains the ocbox
 // commands to the agent. It must not fall behind the usage text.
 func TestSandboxSkillKnowsAllCommands(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "image", "opencode", "skills", "sandbox", "SKILL.md"))
@@ -19,13 +19,13 @@ func TestSandboxSkillKnowsAllCommands(t *testing.T) {
 	var out strings.Builder
 	a := &App{S: defaultSettings(), Stdout: &out, Stderr: &out}
 	a.usage()
-	cmd := regexp.MustCompile(`^  oc ([a-z]+)(?: ([a-z]+))?`)
+	cmd := regexp.MustCompile(`^  ocbox ([a-z]+)(?: ([a-z]+))?`)
 	for _, l := range strings.Split(out.String(), "\n") {
 		m := cmd.FindStringSubmatch(l)
 		if m == nil {
 			continue
 		}
-		name := "oc " + m[1]
+		name := "ocbox " + m[1]
 		if m[1] == "project" && m[2] != "" {
 			name += " " + m[2]
 		}

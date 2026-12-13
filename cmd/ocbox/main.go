@@ -1,7 +1,7 @@
-// Command oc runs OpenCode in a sandboxed Docker container.
+// Command ocbox runs OpenCode in a sandboxed Docker container.
 //
-//	oc [opencode args]   start OpenCode for the current directory
-//	oc help              all commands
+//	ocbox [opencode args]   start OpenCode for the current directory
+//	ocbox help              all commands
 package main
 
 import (
@@ -15,7 +15,7 @@ import (
 func main() {
 	s, warnings, err := oc.LoadSettings(os.LookupEnv)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "oc: %v\n", err)
+		fmt.Fprintf(os.Stderr, "ocbox: %v\n", err)
 		os.Exit(1)
 	}
 	// no warnings in completion scripts: shells source the output and show
@@ -24,7 +24,7 @@ func main() {
 		warnings = nil
 	}
 	for _, w := range warnings {
-		fmt.Fprintf(os.Stderr, "oc: warning: %s\n", w)
+		fmt.Fprintf(os.Stderr, "ocbox: warning: %s\n", w)
 	}
 	app := &oc.App{S: s, Stdout: os.Stdout, Stderr: os.Stderr}
 	if err := app.Main(os.Args[1:]); err != nil {
@@ -32,7 +32,7 @@ func main() {
 		if errors.As(err, &code) {
 			os.Exit(int(code))
 		}
-		fmt.Fprintf(os.Stderr, "oc: %v\n", err)
+		fmt.Fprintf(os.Stderr, "ocbox: %v\n", err)
 		os.Exit(1)
 	}
 }

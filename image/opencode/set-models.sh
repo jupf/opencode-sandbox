@@ -9,9 +9,9 @@
 # map of the selfhosted provider (1:1, see models.example.jsonc).
 #
 #   LLM_DEFAULT_MODEL  key of the default model; required with models.jsonc
-#                      (`oc build` passes the first key if build.conf has none)
+#                      (`ocbox build` passes the first key if build.conf has none)
 #
-# `oc build` validates models.jsonc properly (JSON, keys) before the build;
+# `ocbox build` validates models.jsonc properly (JSON, keys) before the build;
 # this script only does cheap checks for CI builds.
 set -eu
 cfg=$1

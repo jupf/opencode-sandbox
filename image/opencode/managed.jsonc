@@ -58,7 +58,7 @@
       // The agent's only way to the web: research_fetch (GET, public IPs only)
       // and research_search (search provider API; the key is only in the fetcher;
       // without a key the fetcher does not offer this tool at all). Every
-      // request is approved by the human ON THE HOST (dialog or `oc approvals`)
+      // request is approved by the human ON THE HOST (dialog or `ocbox approvals`)
       // – enforced in the fetcher, so calling http://oc-fetch:8000/mcp directly
       // from the shell does not get around it.
       "research": {
@@ -89,9 +89,9 @@
     }
   },
 
-  // Skills about the sandbox itself: how it works, the `oc` commands, drafts
-  // for the project image (.sandbox/draft, `oc project apply`). Loaded on
-  // demand; a project image cannot change them (oc restores /etc/opencode).
+  // Skills about the sandbox itself: how it works, the `ocbox` commands, drafts
+  // for the project image (.sandbox/draft, `ocbox project apply`). Loaded on
+  // demand; a project image cannot change them (ocbox restores /etc/opencode).
   "skills": ["/etc/opencode/skills"],
 
   // --- Policies: hard limits (allow/deny), last matching statement wins --------

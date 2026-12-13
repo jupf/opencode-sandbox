@@ -10,16 +10,11 @@ import (
 	"strings"
 )
 
-// `oc completion bash|zsh|fish` prints a completion script for oc's own
+// `ocbox completion bash|zsh|fish` prints a completion script for ocbox's own
 // commands. Everything else on the command line goes to OpenCode, so the
 // scripts fall back to file names there.
 //
-// fish ships completions/oc.fish for the OpenShift CLI, which runs
-// `oc completion fish | source`: answering it here makes fish work without
-// any setup (before, the unknown command went to OpenCode and fish sourced
-// its help text).
-
-// compCmd is one command (or subcommand) of oc for the completion scripts.
+// compCmd is one command (or subcommand) of ocbox for the completion scripts.
 type compCmd struct {
 	Name, Desc string
 	Words      []string  // values for the following arguments
@@ -39,8 +34,8 @@ func completionTree() []compCmd {
 		{Name: "fetchlog", Desc: "follow the research fetcher log"},
 		{Name: "approvals", Desc: "approve web tool requests in this terminal",
 			Subs: []compCmd{{Name: "test", Desc: "show a sample approval dialog"}}},
-		{Name: "setup", Desc: "install oc and create missing config", Words: []string{"--no-pull"}},
-		{Name: "uninstall", Desc: "undo oc setup"},
+		{Name: "setup", Desc: "install ocbox and create missing config", Words: []string{"--no-pull"}},
+		{Name: "uninstall", Desc: "undo ocbox setup"},
 		{Name: "build", Desc: "build images locally", Words: append([]string{"--project"}, Variants...)},
 		{Name: "project", Desc: "show variant, allowlist and image of this project", Subs: []compCmd{
 			{Name: "init", Desc: "create .sandbox/ with templates", Words: Variants},
@@ -65,7 +60,7 @@ var completionShells = []string{"bash", "zsh", "fish"}
 // Completion prints the completion script for one shell.
 func (a *App) Completion(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: oc completion %s", strings.Join(completionShells, "|"))
+		return fmt.Errorf("usage: ocbox completion %s", strings.Join(completionShells, "|"))
 	}
 	script, err := CompletionScript(args[0])
 	if err != nil {
@@ -99,8 +94,8 @@ func names(cmds []compCmd) []string {
 
 func bashCompletion(cmds []compCmd) string {
 	var b strings.Builder
-	b.WriteString(`# bash completion for oc (opencode-sandbox), from: oc completion bash
-_oc() {
+	b.WriteString(`# bash completion for ocbox (opencode-sandbox), from: ocbox completion bash
+_ocbox() {
   local cur=${COMP_WORDS[COMP_CWORD]}
   local cmd=${COMP_WORDS[1]} sub=${COMP_WORDS[2]}
   local words=""
@@ -130,7 +125,7 @@ _oc() {
   fi
   [[ -n $words ]] && COMPREPLY=($(compgen -W "$words" -- "$cur"))
 }
-complete -o default -F _oc oc
+complete -o default -F _ocbox ocbox
 `)
 	return b.String()
 }
@@ -154,13 +149,13 @@ func zshWords(words []string) string {
 
 func zshCompletion(cmds []compCmd) string {
 	var b strings.Builder
-	b.WriteString(`#compdef oc
-# zsh completion for oc (opencode-sandbox), from: oc completion zsh
-_oc() {
+	b.WriteString(`#compdef ocbox
+# zsh completion for ocbox (opencode-sandbox), from: ocbox completion zsh
+_ocbox() {
   local -a items
   if (( CURRENT == 2 )); then
 `)
-	fmt.Fprintf(&b, "    items=(%s)\n    _describe -t commands 'oc command' items\n    return\n  fi\n  case $words[2] in\n", zshDescribe(cmds))
+	fmt.Fprintf(&b, "    items=(%s)\n    _describe -t commands 'ocbox command' items\n    return\n  fi\n  case $words[2] in\n", zshDescribe(cmds))
 	for _, c := range cmds {
 		switch {
 		case c.Dirs:
@@ -183,9 +178,9 @@ _oc() {
   esac
 }
 if [[ ${zsh_eval_context[-1]} == loadautofunc ]]; then
-  _oc "$@"
+  _ocbox "$@"
 else
-  compdef _oc oc
+  compdef _ocbox ocbox
 fi
 `)
 	return b.String()
@@ -193,36 +188,35 @@ fi
 
 func fishCompletion(cmds []compCmd) string {
 	var b strings.Builder
-	b.WriteString(`# fish completion for oc (opencode-sandbox), from: oc completion fish
-# (replaces fish's own oc.fish, which is for the OpenShift CLI)
-complete -c oc -e
+	b.WriteString(`# fish completion for ocbox (opencode-sandbox), from: ocbox completion fish
+complete -c ocbox -e
 `)
 	for _, c := range cmds {
-		fmt.Fprintf(&b, "complete -c oc -f -n __fish_use_subcommand -a %s -d %s\n", shQuote(c.Name), shQuote(c.Desc))
+		fmt.Fprintf(&b, "complete -c ocbox -f -n __fish_use_subcommand -a %s -d %s\n", shQuote(c.Name), shQuote(c.Desc))
 	}
 	for _, c := range cmds {
 		seen := "__fish_seen_subcommand_from " + c.Name
 		switch {
 		case c.Dirs:
-			fmt.Fprintf(&b, "complete -c oc -f -n %s -a '(__fish_complete_directories (commandline -ct))'\n", shQuote(seen))
+			fmt.Fprintf(&b, "complete -c ocbox -f -n %s -a '(__fish_complete_directories (commandline -ct))'\n", shQuote(seen))
 		case len(c.Subs) > 0:
 			subs := strings.Join(names(c.Subs), " ")
 			cond := seen + "; and not __fish_seen_subcommand_from " + subs
 			for _, s := range c.Subs {
-				fmt.Fprintf(&b, "complete -c oc -f -n %s -a %s -d %s\n", shQuote(cond), shQuote(s.Name), shQuote(s.Desc))
+				fmt.Fprintf(&b, "complete -c ocbox -f -n %s -a %s -d %s\n", shQuote(cond), shQuote(s.Name), shQuote(s.Desc))
 			}
 			for _, s := range c.Subs {
 				cond := seen + "; and __fish_seen_subcommand_from " + s.Name
 				if len(s.Words) > 0 {
-					fmt.Fprintf(&b, "complete -c oc -f -n %s -a %s\n", shQuote(cond), shQuote(strings.Join(s.Words, " ")))
+					fmt.Fprintf(&b, "complete -c ocbox -f -n %s -a %s\n", shQuote(cond), shQuote(strings.Join(s.Words, " ")))
 				} else {
-					fmt.Fprintf(&b, "complete -c oc -f -n %s\n", shQuote(cond))
+					fmt.Fprintf(&b, "complete -c ocbox -f -n %s\n", shQuote(cond))
 				}
 			}
 		case len(c.Words) > 0:
-			fmt.Fprintf(&b, "complete -c oc -f -n %s -a %s\n", shQuote(seen), shQuote(strings.Join(c.Words, " ")))
+			fmt.Fprintf(&b, "complete -c ocbox -f -n %s -a %s\n", shQuote(seen), shQuote(strings.Join(c.Words, " ")))
 		default:
-			fmt.Fprintf(&b, "complete -c oc -f -n %s\n", shQuote(seen))
+			fmt.Fprintf(&b, "complete -c ocbox -f -n %s\n", shQuote(seen))
 		}
 	}
 	return b.String()
@@ -233,14 +227,14 @@ func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// fishLoader is the fish completion file oc setup writes: it loads the
-// script from the installed oc, so it never goes stale.
-const fishLoader = "# from oc setup (opencode-sandbox)\noc completion fish | source\n"
+// fishLoader is the fish completion file ocbox setup writes: it loads the
+// script from the installed ocbox, so it never goes stale.
+const fishLoader = "# from ocbox setup (opencode-sandbox)\noc completion fish | source\n"
 
-// completionFiles: where oc setup puts the completion files on Linux, with
+// completionFiles: where ocbox setup puts the completion files on Linux, with
 // their content. bash-completion loads the bash file on demand; the fish
-// file is only written if fish is installed (fish's own oc.fish already
-// runs `oc completion fish`; ours also replaces an empty one a user created
+// file is only written if fish is installed (fish's own ocbox.fish already
+// runs `ocbox completion fish`; ours also replaces an empty one a user created
 // to silence the old error). zsh needs a line in .zshrc, see the docs.
 func completionFiles() map[string]string {
 	if runtime.GOOS != "linux" {
@@ -255,18 +249,18 @@ func completionFiles() map[string]string {
 		data = filepath.Join(home, ".local", "share")
 	}
 	script, _ := CompletionScript("bash")
-	files := map[string]string{filepath.Join(data, "bash-completion", "completions", "oc"): script}
+	files := map[string]string{filepath.Join(data, "bash-completion", "completions", "ocbox"): script}
 	if _, err := exec.LookPath("fish"); err == nil {
 		conf := os.Getenv("XDG_CONFIG_HOME")
 		if conf == "" {
 			conf = filepath.Join(home, ".config")
 		}
-		files[filepath.Join(conf, "fish", "completions", "oc.fish")] = fishLoader
+		files[filepath.Join(conf, "fish", "completions", "ocbox.fish")] = fishLoader
 	}
 	return files
 }
 
-// ownCompletionFile: the file at p is missing, empty or was written by oc.
+// ownCompletionFile: the file at p is missing, empty or was written by ocbox.
 func ownCompletionFile(p string) bool {
 	data, err := os.ReadFile(p)
 	if os.IsNotExist(err) {
@@ -284,7 +278,7 @@ func ownCompletionFile(p string) bool {
 func (a *App) installCompletions(files map[string]string) {
 	for p, content := range files {
 		if !ownCompletionFile(p) {
-			a.info("left alone (not from oc): %s – 'oc completion %s' prints the script", p, shellOf(p))
+			a.info("left alone (not from ocbox): %s – 'ocbox completion %s' prints the script", p, shellOf(p))
 			continue
 		}
 		err := os.MkdirAll(filepath.Dir(p), 0o755)

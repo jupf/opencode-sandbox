@@ -237,7 +237,7 @@ func TestProjectMounts(t *testing.T) {
 	if m, err := ProjectMounts(filepath.Join(root, "sub"), root); m != nil || err != nil {
 		t.Errorf(".sandbox outside the mounted dir must not be mounted: %v %v", m, err)
 	}
-	// a symlinked draft would make oc write where it points
+	// a symlinked draft would make ocbox write where it points
 	if runtime.GOOS != "windows" {
 		root2 := t.TempDir()
 		os.MkdirAll(filepath.Join(root2, ProjectDir), 0o755)

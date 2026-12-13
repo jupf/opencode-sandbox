@@ -36,7 +36,7 @@ jobs:
 
   isolation:
     # what the sandbox promises, with real containers: builds proxy, fetcher
-    # and the base image, runs oc doctor and sessions, and tries from inside
+    # and the base image, runs ocbox doctor and sessions, and tries from inside
     # what an agent must not be able to do (network, git on the host, other
     # sessions, web access without approval)
     runs-on: ubuntu-latest
@@ -74,8 +74,8 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -count=1 ./...
-      - name: build oc.exe
-        run: go build -trimpath -o oc.exe ./cmd/oc
+      - name: build ocbox.exe
+        run: go build -trimpath -o ocbox.exe ./cmd/ocbox
 
   gitleaks:
     runs-on: ubuntu-latest

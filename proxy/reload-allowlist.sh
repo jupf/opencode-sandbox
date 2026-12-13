@@ -7,7 +7,7 @@
 #
 # Global: every *.txt in ALLOWLIST_DIRS (not their subdirectories).
 # Per project: PROJECT_DIR/<key>.txt applies to the sessions in SESSION_DIR,
-# one file per session with the line "<subnet> <key>" (written by oc on the
+# one file per session with the line "<subnet> <key>" (written by ocbox on the
 # host; the proxy is connected to every session network, so the client
 # address names the session).
 set -eu

@@ -1,12 +1,12 @@
 # Build configuration of the sandbox images. Copy to build.conf (git-ignored)
-# and adjust. `oc build` reads build.conf from the repo checkout; CI passes
+# and adjust. `ocbox build` reads build.conf from the repo checkout; CI passes
 # the same names as variables / build args. The values end up in the managed
 # OpenCode config of the image – users who pull images never need this file.
 #
 # The models themselves (IDs, limits, capabilities, variants) are in
 # image/opencode/models.jsonc (git-ignored; template models.example.jsonc).
 #
-# After a change: oc build (and push the images if you publish them).
+# After a change: ocbox build (and push the images if you publish them).
 
 # API of your LLM endpoint:
 #   openai     OpenAI chat completions (vLLM, SGLang, Ollama, LiteLLM, …)
@@ -14,7 +14,7 @@
 #              OpenCode then uses prompt caching (cache_control) on its own
 #LLM_API=openai
 
-# Your LLM endpoint (also: oc allow -g <host>[:port]), e.g. https://api.anthropic.com/v1
+# Your LLM endpoint (also: ocbox allow -g <host>[:port]), e.g. https://api.anthropic.com/v1
 LLM_BASE_URL=https://llm.example.internal/v1
 
 # Name of that provider in OpenCode (model list, status line)

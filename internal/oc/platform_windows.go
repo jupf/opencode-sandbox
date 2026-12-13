@@ -16,8 +16,8 @@ import (
 
 // Native Windows: docker is Docker Desktop's docker.exe, the project folder
 // (C:\...) is mounted at /c/... in the Linux container, the approval dialog
-// is a Windows message box shown by oc.exe itself (dialog_windows.go), and
-// `oc setup` installs oc.exe for the user (setup_windows.go). No PowerShell,
+// is a Windows message box shown by ocbox.exe itself (dialog_windows.go), and
+// `ocbox setup` installs ocbox.exe for the user (setup_windows.go). No PowerShell,
 // no helper processes besides docker.exe.
 
 // PlatformSupported reports whether this build can run sandboxes.
@@ -178,8 +178,8 @@ func isTerminal(f *os.File) bool {
 
 // runDocker starts docker as a child process and returns its exit code.
 // Ctrl+C reaches every process of the console, docker forwards it into the
-// container – oc ignores it. When the terminal window is closed, Windows
-// ends all its processes; oc removes the session container first, or it
+// container – ocbox ignores it. When the terminal window is closed, Windows
+// ends all its processes; ocbox removes the session container first, or it
 // would keep running without a terminal.
 func runDocker(dockerPath string, args []string) (int, error) {
 	cmd := exec.Command(dockerPath, args...)
@@ -227,10 +227,10 @@ var (
 	procGetCurrentThreadId    = kernel32.NewProc("GetCurrentThreadId")
 )
 
-// ownConsole: oc was started by Explorer (double-click, context menu) and is
+// ownConsole: ocbox was started by Explorer (double-click, context menu) and is
 // the only process in its console, i.e. Windows opened the terminal window
-// just for oc. Measured at start, before docker joins the console. The
-// parent check matters: WSL interop (oc.exe from a WSL shell) also gives oc
+// just for ocbox. Measured at start, before docker joins the console. The
+// parent check matters: WSL interop (ocbox.exe from a WSL shell) also gives ocbox
 // a console of its own.
 var ownConsole = func() bool {
 	if procGetConsoleProcessList.Find() != nil {
@@ -268,5 +268,5 @@ func parentExeName() string {
 
 func ownConsoleWindow() bool { return ownConsole }
 
-// startedByDoubleClick: oc.exe without arguments in its own window.
+// startedByDoubleClick: ocbox.exe without arguments in its own window.
 func startedByDoubleClick() bool { return ownConsole }

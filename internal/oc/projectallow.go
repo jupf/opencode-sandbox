@@ -17,15 +17,15 @@ import (
 //
 // Next to the global allowlist (baked into the proxy image plus the user's
 // allowlist.d/*.txt) every project can have hosts of its own:
-// ConfigDir/allowlist.d/projects/<key>.txt, written only by oc on the host.
+// ConfigDir/allowlist.d/projects/<key>.txt, written only by ocbox on the host.
 // The proxy is connected to every session network, so the client address
 // tells it which session (and project) a request comes from: for each
-// session oc writes DataDir/run/sessions/<container>.txt with
+// session ocbox writes DataDir/run/sessions/<container>.txt with
 // "<subnet> <project key>", mounted read-only into the proxy, and
 // reload-allowlist turns both into src-bound ACLs.
 //
 // A project may ask for hosts in .sandbox/allowlist.txt. That file is
-// writable by the agent, so it is only a request: oc shows the hosts that are
+// writable by the agent, so it is only a request: ocbox shows the hosts that are
 // not allowed yet and adds them to the host-side list after a yes in the
 // terminal. Each version of the request is asked once.
 
@@ -222,7 +222,7 @@ func (a *App) answerProjectRequest(root, key string, miss []string, raw []byte, 
 			a.info("allowed for this project: %s", h)
 		}
 	} else if len(miss) > 0 {
-		a.info("hosts not allowed – oc asks again when %s changes (or: oc allow <host>)", file)
+		a.info("hosts not allowed – ocbox asks again when %s changes (or: ocbox allow <host>)", file)
 	}
 	return writeState(requestStatePath(a.S.DataDir, key), raw)
 }
@@ -239,10 +239,10 @@ func (a *App) askProjectRequest(root, key string) error {
 		return writeState(requestStatePath(a.S.DataDir, key), raw)
 	}
 	if !a.interactive() {
-		a.info("%s asks for %s – not allowed without a terminal (allow with 'oc allow <host>' in the project)", file, strings.Join(miss, ", "))
+		a.info("%s asks for %s – not allowed without a terminal (allow with 'ocbox allow <host>' in the project)", file, strings.Join(miss, ", "))
 		return nil
 	}
-	fmt.Fprintf(a.Stderr, "oc: %s asks for network access to:\n\n", file)
+	fmt.Fprintf(a.Stderr, "ocbox: %s asks for network access to:\n\n", file)
 	for _, h := range miss {
 		fmt.Fprintf(a.Stderr, "  %s\n", h)
 	}
@@ -285,4 +285,4 @@ func (a *App) allowScope(args []string) (path, key, root string, hosts []string,
 }
 
 // errNoHosts is the usage error of allow/disallow.
-var errNoHosts = errors.New("usage: oc allow|disallow [-g|--global] <host|.domain|ip[/cidr]>[:port]...")
+var errNoHosts = errors.New("usage: ocbox allow|disallow [-g|--global] <host|.domain|ip[/cidr]>[:port]...")

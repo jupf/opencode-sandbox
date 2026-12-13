@@ -1,19 +1,19 @@
-# oc wrapper settings. ~/.config/opencode-sandbox/settings
+# ocbox wrapper settings. ~/.config/opencode-sandbox/settings
 # KEY=value lines; OC_* environment variables override them.
 
-# Image registry. Team builds of oc have it built in; set it to override.
-# Empty value (OC_REGISTRY=) = use locally built images (oc build).
+# Image registry. Team builds of ocbox have it built in; set it to override.
+# Empty value (OC_REGISTRY=) = use locally built images (ocbox build).
 #OC_REGISTRY=registry.example.internal/ai-tools
 # Pin an OpenCode version (image tag prefix), empty = floating tags
 #OC_VERSION=2.5.0
 
-# At a session start oc asks the registry at most once a day whether it has
-# newer images and offers to pull them. 0 = never ask (then: oc pull).
+# At a session start ocbox asks the registry at most once a day whether it has
+# newer images and offers to pull them. 0 = never ask (then: ocbox pull).
 #OC_UPDATE_CHECK=1
 
 # After an approved web search the agent may read the pages that search
 # returned without another question (the search dialog says so). 0 = every
-# page asks. Read when the fetcher starts: oc down, then oc up.
+# page asks. Read when the fetcher starts: ocbox down, then ocbox up.
 #OC_FETCH_SEARCH_RESULTS=1
 
 # LLM URL and models are part of the image, not of these settings: images
@@ -51,6 +51,6 @@ OC_MEMORY=8g
 # only its own .git (0 = off, e.g. for a very large tree on a slow disk).
 #OC_GIT_SCAN=1
 
-# On Windows drives (C:\, /mnt/c in WSL) oc makes empty folders that hold protected
-# names case-sensitive at session start (see 'oc casedir'). 0: change no folders.
+# On Windows drives (C:\, /mnt/c in WSL) ocbox makes empty folders that hold protected
+# names case-sensitive at session start (see 'ocbox casedir'). 0: change no folders.
 #OC_CASE_SENSITIVE=1

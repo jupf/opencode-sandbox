@@ -1,6 +1,6 @@
 // Models of your self-hosted LLM server for the sandbox image.
 //
-// Copy to models.jsonc (same folder, git-ignored) and adjust; `oc build`
+// Copy to models.jsonc (same folder, git-ignored) and adjust; `ocbox build`
 // puts it into the image. Without models.jsonc the image gets this example.
 //
 // The content is the "models" map of the OpenCode provider "selfhosted", 1:1

@@ -24,7 +24,7 @@ import (
 // Project images.
 //
 // A project can bring its own image: .sandbox/Dockerfile builds on the
-// sandbox image of its variant (ARG OC_BASE / FROM ${OC_BASE}). oc builds it
+// sandbox image of its variant (ARG OC_BASE / FROM ${OC_BASE}). ocbox builds it
 // on start, tagged with a hash of the build context and the base image ID,
 // so it is rebuilt only when one of them changes.
 //
@@ -123,7 +123,7 @@ func (pc *ProjectContext) Dockerfile() []byte {
 var dockerInstr = regexp.MustCompile(`^\s*([A-Za-z]+)`)
 
 // DockerfileIsEmpty reports whether a Dockerfile only has comments, ARG and
-// FROM lines (like the untouched template of `oc project init`). Such a
+// FROM lines (like the untouched template of `ocbox project init`). Such a
 // project uses the base image.
 func DockerfileIsEmpty(data []byte) bool {
 	cont := false
@@ -443,7 +443,7 @@ func LineDiff(a, b []string, ctx int) []string {
 
 // projectImage returns the image for a session in root: the project image
 // (built if needed, after the user approved a new version) or base.
-// force rebuilds without cache (`oc build --project`).
+// force rebuilds without cache (`ocbox build --project`).
 func (a *App) projectImage(d *Docker, root, base string, force bool) (string, error) {
 	pc, err := LoadProjectContext(root)
 	if err != nil || pc == nil {
@@ -522,16 +522,16 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 // the same question ("i" builds the image without allowing them).
 func (a *App) confirmProjectImage(df, changes string, hosts []string) (ok, withHosts bool, err error) {
 	if !a.interactive() {
-		return false, false, fmt.Errorf("%s is new or changed and needs your approval – run 'oc build --project' in a terminal", df)
+		return false, false, fmt.Errorf("%s is new or changed and needs your approval – run 'ocbox build --project' in a terminal", df)
 	}
-	fmt.Fprintf(a.Stderr, "oc: %s is new or changed since you last approved it:\n\n%s\n", df, changes)
-	fmt.Fprint(a.Stderr, "oc: the build runs on your Docker engine with full network access (not through the allowlist).\n")
+	fmt.Fprintf(a.Stderr, "ocbox: %s is new or changed since you last approved it:\n\n%s\n", df, changes)
+	fmt.Fprint(a.Stderr, "ocbox: the build runs on your Docker engine with full network access (not through the allowlist).\n")
 	if len(hosts) == 0 {
 		fmt.Fprint(a.Stderr, "Build this image? [y/N] ")
 		line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 		return isYes(strings.TrimSpace(line)), false, nil
 	}
-	fmt.Fprintf(a.Stderr, "oc: %s also asks for network access to:\n\n", filepath.Join(filepath.Dir(df), projectRequestName))
+	fmt.Fprintf(a.Stderr, "ocbox: %s also asks for network access to:\n\n", filepath.Join(filepath.Dir(df), projectRequestName))
 	for _, h := range hosts {
 		fmt.Fprintf(a.Stderr, "  %s\n", h)
 	}
@@ -585,7 +585,7 @@ func ProjectMounts(wd, root string) ([]string, error) {
 	}, nil
 }
 
-// Project runs `oc project [init [variant] | apply]`.
+// Project runs `ocbox project [init [variant] | apply]`.
 func (a *App) Project(args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -599,7 +599,7 @@ func (a *App) Project(args []string) error {
 		return a.ProjectApply(root)
 	}
 	if args[0] != "init" || len(args) > 2 {
-		return errors.New("usage: oc project [init [variant] | apply]")
+		return errors.New("usage: ocbox project [init [variant] | apply]")
 	}
 	variant := ""
 	if len(args) == 2 {
@@ -639,7 +639,7 @@ func (a *App) projectInit(root, variant string) error {
 		}
 		a.info("created %s", p)
 	}
-	a.info("add build steps to the Dockerfile and hosts to allowlist.txt; oc asks you on the next start")
+	a.info("add build steps to the Dockerfile and hosts to allowlist.txt; ocbox asks you on the next start")
 	return nil
 }
 
@@ -654,7 +654,7 @@ func (a *App) projectStatus(root string) error {
 	key := HomeKey(root)
 	allowed := ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))
 	if len(allowed) == 0 {
-		line("allowlist:", "none of its own (oc allow <host> in the project)")
+		line("allowlist:", "none of its own (ocbox allow <host> in the project)")
 	} else {
 		line("allowlist:", strings.Join(allowed, " "))
 	}
@@ -664,7 +664,7 @@ func (a *App) projectStatus(root string) error {
 		}
 	}
 	if draftWaiting(root) {
-		line("draft:", "waiting in "+DraftDir(root)+" – review and apply with 'oc project apply'")
+		line("draft:", "waiting in "+DraftDir(root)+" – review and apply with 'ocbox project apply'")
 	}
 	base := a.S.ImageMain(variant)
 	pc, err := LoadProjectContext(root)
@@ -673,7 +673,7 @@ func (a *App) projectStatus(root string) error {
 		line("image:", "error: "+err.Error())
 		return nil
 	case pc == nil:
-		line("image:", base+" (no "+filepath.Join(ProjectDir, "Dockerfile")+"; create one with 'oc project init')")
+		line("image:", base+" (no "+filepath.Join(ProjectDir, "Dockerfile")+"; create one with 'ocbox project init')")
 		return nil
 	case DockerfileIsEmpty(pc.Dockerfile()):
 		line("image:", base+" (Dockerfile has no build steps yet)")
@@ -682,7 +682,7 @@ func (a *App) projectStatus(root string) error {
 	if ap := loadApproval(a.S.DataDir, key); ap != nil && ap.Hash == pc.Hash {
 		line("approved:", "yes ("+ap.Approved.Local().Format("2006-01-02 15:04")+")")
 	} else {
-		line("approved:", "no – oc shows the changes and asks on the next start")
+		line("approved:", "no – ocbox shows the changes and asks on the next start")
 	}
 	d, err := a.dockerCLI()
 	if err != nil {
@@ -690,7 +690,7 @@ func (a *App) projectStatus(root string) error {
 	}
 	baseID, err := d.Output(false, "image", "inspect", "-f", "{{.Id}}", base)
 	if err != nil {
-		line("image:", "base image "+base+" missing (oc pull / oc build)")
+		line("image:", "base image "+base+" missing (ocbox pull / ocbox build)")
 		return nil
 	}
 	tag := ProjectImageTag(key, pc.Hash, strings.TrimSpace(baseID))

@@ -18,7 +18,7 @@ func TestNearCommand(t *testing.T) {
 			t.Errorf("nearCommand(%q) = %q, want %q", word, got, want)
 		}
 	}
-	// every command of the completion tree is one oc handles itself
+	// every command of the completion tree is one ocbox handles itself
 	for _, c := range completionTree() {
 		found := false
 		for _, k := range ocCommands {
@@ -34,7 +34,7 @@ func TestTypoDoesNotStartASession(t *testing.T) {
 	f := newFakeDocker(t)
 	a, _ := f.app()
 	err := a.Main([]string{"statsu"})
-	if err == nil || !strings.Contains(err.Error(), "oc status") || !strings.Contains(err.Error(), "oc -- statsu") {
+	if err == nil || !strings.Contains(err.Error(), "ocbox status") || !strings.Contains(err.Error(), "ocbox -- statsu") {
 		t.Errorf("err = %v", err)
 	}
 	if len(f.calls("")) != 0 {
@@ -67,7 +67,7 @@ func TestBlockedHints(t *testing.T) {
 	if err := a.Blocked("2h"); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"  oc allow docs.example.com\n", "  oc allow llm.example.internal:4000\n", "no restart needed"} {
+	for _, want := range []string{"  ocbox allow docs.example.com\n", "  ocbox allow llm.example.internal:4000\n", "no restart needed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in %q", want, out.String())
 		}
@@ -75,7 +75,7 @@ func TestBlockedHints(t *testing.T) {
 	f3 := newFakeDocker(t)
 	f3.on("inspect -f {{.State.Running}} oc-proxy", 0, "false\n")
 	a, _ = f3.app()
-	if err := a.Blocked("2h"); err == nil || !strings.Contains(err.Error(), "oc up") {
+	if err := a.Blocked("2h"); err == nil || !strings.Contains(err.Error(), "ocbox up") {
 		t.Errorf("proxy down: %v", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestSetupNextSteps(t *testing.T) {
 		t.Skipf("setup not possible here: %v", err)
 	}
 	steps := out.String()[strings.Index(out.String(), "Next steps"):]
-	if strings.Contains(steps, "oc allow") || strings.Contains(steps, "oc pull") || !strings.Contains(steps, "3. start:") {
+	if strings.Contains(steps, "ocbox allow") || strings.Contains(steps, "ocbox pull") || !strings.Contains(steps, "3. start:") {
 		t.Errorf("steps = %q", steps)
 	}
 }
@@ -248,7 +248,7 @@ func TestHomesSizeAndGone(t *testing.T) {
 	if err := a.Homes(nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "2.0 KB") || !strings.Contains(out.String(), "oc homes rm --gone") {
+	if !strings.Contains(out.String(), "2.0 KB") || !strings.Contains(out.String(), "ocbox homes rm --gone") {
 		t.Errorf("list = %q", out.String())
 	}
 	if err := a.Homes([]string{"rm", "--gone"}); err != nil {

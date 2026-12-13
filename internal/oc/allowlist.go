@@ -118,7 +118,7 @@ func RemoveHosts(path string, hosts []string) ([]string, error) {
 	return removed, os.WriteFile(path, []byte(out), 0o644)
 }
 
-// HostCount is one line of `oc blocked`: host:port, count, last time.
+// HostCount is one line of `ocbox blocked`: host:port, count, last time.
 type HostCount struct {
 	Host  string
 	Count int

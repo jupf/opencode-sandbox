@@ -19,13 +19,13 @@ import (
 // prepare changes in .sandbox/draft/, which is mounted writable on top. The
 // draft holds the files of .sandbox/ that are new or changed (Dockerfile,
 // allowlist.txt, config, files the Dockerfile copies), at the same paths.
-// `oc project apply` shows all changes at once, asks once, copies them into
+// `ocbox project apply` shows all changes at once, asks once, copies them into
 // .sandbox/, records the approvals of the image and of the requested hosts
 // (so the next start does not ask again) and builds the image. The build
 // output goes to .sandbox/draft/build.log, where the agent can read it.
 //
 // The draft is no part of the build context. Its .gitignore ("*") keeps it
-// out of git, so the folder oc creates on start does not show up there.
+// out of git, so the folder ocbox creates on start does not show up there.
 
 const (
 	draftDirName   = "draft"
@@ -47,7 +47,7 @@ func draftOwnFile(rel string) bool {
 // readTree reads the regular files below dir (slash-separated paths, sorted).
 // skip(rel, isDir) leaves out a file or a whole directory. Symlinks and
 // special files are refused. Everything is read through an os.Root: the
-// agent can change the draft while oc reads it, and a file or directory
+// agent can change the draft while ocbox reads it, and a file or directory
 // swapped for a symlink to a host file between the check and the read
 // must not bring that file into the diff (and into .sandbox).
 func readTree(dir string, skip func(rel string, isDir bool) bool) ([]ContextFile, error) {
@@ -172,7 +172,7 @@ func mergeDraft(cur, draft []ContextFile) []ContextFile {
 }
 
 // ensureDraftDir creates .sandbox/draft with its .gitignore. A symlinked
-// .sandbox or draft is refused: oc would write wherever it points.
+// .sandbox or draft is refused: ocbox would write wherever it points.
 func ensureDraftDir(root string) error {
 	for _, d := range []string{filepath.Join(root, ProjectDir), DraftDir(root)} {
 		fi, err := os.Lstat(d)
@@ -265,7 +265,7 @@ func (a *App) interactive() bool {
 	return a.tty || isTerminal(os.Stdin)
 }
 
-// ProjectApply runs `oc project apply`.
+// ProjectApply runs `ocbox project apply`.
 func (a *App) ProjectApply(root string) error {
 	draft, err := LoadDraft(root)
 	if err != nil {
@@ -288,11 +288,11 @@ func (a *App) ProjectApply(root string) error {
 		return nil
 	}
 	if !a.interactive() {
-		return errors.New("'oc project apply' needs a terminal to ask you")
+		return errors.New("'ocbox project apply' needs a terminal to ask you")
 	}
-	fmt.Fprintf(a.Stderr, "oc: changes from %s:\n\n%s\n", dd, changes)
+	fmt.Fprintf(a.Stderr, "ocbox: changes from %s:\n\n%s\n", dd, changes)
 	if _, ok := fileByPath(draft, "Dockerfile"); ok {
-		fmt.Fprintf(a.Stderr, "oc: the build runs on your Docker engine with full network access (not through the allowlist).\n")
+		fmt.Fprintf(a.Stderr, "ocbox: the build runs on your Docker engine with full network access (not through the allowlist).\n")
 	}
 	fmt.Fprintf(a.Stderr, "Apply these changes%s? [y/N] ", a.applyWhat(root, draft))
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
@@ -391,7 +391,7 @@ func (a *App) applyBuild(root string) error {
 		return err
 	}
 	defer logf.Close()
-	fmt.Fprintf(logf, "oc project apply – %s\n\n", time.Now().Format(time.RFC3339))
+	fmt.Fprintf(logf, "ocbox project apply – %s\n\n", time.Now().Format(time.RFC3339))
 	ld := *d
 	ld.Stdout = io.MultiWriter(d.Stdout, logf)
 	ld.Stderr = io.MultiWriter(d.Stderr, logf)
@@ -407,7 +407,7 @@ func (a *App) applyBuild(root string) error {
 }
 
 // createBuildLog creates .sandbox/draft/build.log. The draft belongs to the
-// agent: a build.log that is a symlink must not make oc overwrite the file
+// agent: a build.log that is a symlink must not make ocbox overwrite the file
 // it points to (~/.bashrc). Removed first and opened through an os.Root,
 // which refuses a symlink that leads out of the draft (also one created
 // again in between).

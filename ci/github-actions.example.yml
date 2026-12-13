@@ -1,5 +1,5 @@
-# Example GitHub Actions workflow: test oc, build the sandbox images and push
-# them to GitHub Container Registry (ghcr.io), publish the oc binaries and the
+# Example GitHub Actions workflow: test ocbox, build the sandbox images and push
+# them to GitHub Container Registry (ghcr.io), publish the ocbox binaries and the
 # installer as GitHub Release assets.
 # Copy to .github/workflows/release.yml in your copy of this repo.
 #
@@ -35,7 +35,7 @@ env:
   OPENCODE_VERSION: "2.5.0"
 
 jobs:
-  oc:
+  ocbox:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

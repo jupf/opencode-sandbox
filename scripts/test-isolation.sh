@@ -1,38 +1,38 @@
 #!/usr/bin/env bash
 # What the sandbox promises, tested with real containers: builds the images
-# (proxy, fetcher, base), runs `oc doctor` and real sessions (`oc shell -c`),
+# (proxy, fetcher, base), runs `ocbox doctor` and real sessions (`ocbox shell -c`),
 # and tries from inside what an agent must not be able to do. At the end
 # OpenCode itself runs in a session, with scripts/mock-llm.py as its model.
 #
 #   make build && scripts/test-isolation.sh            # builds the images first
 #   scripts/test-isolation.sh --no-build               # the images of the last run
 #
-# Needs docker, git, a built bin/oc (or OC=<path>) and internet access (the
+# Needs docker, git, a built bin/ocbox (or OC=<path>) and internet access (the
 # proxy must reach registry.npmjs.org, the fetcher example.com). Uses a
 # config and data directory of its own and a sandbox image of its own
 # (opencode-sandbox:isolation-test-base, with the mock as LLM server; your
 # build.conf and models.jsonc are not used). The images of proxy and fetcher
 # are rebuilt from this checkout, and the containers oc-proxy and oc-fetch
-# are shared with a normal installation: stop that one first (oc down).
+# are shared with a normal installation: stop that one first (ocbox down).
 # Runs in the CI job "isolation".
 set -u
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-OC=${OC:-$repo/bin/oc}
+OC=${OC:-$repo/bin/ocbox}
 build=1
 [ "${1:-}" = "--no-build" ] && build=0
 
 [ -x "$OC" ] || { echo "no $OC – run 'make build' first"; exit 2; }
 for c in oc-proxy oc-fetch; do
 	if docker inspect "$c" >/dev/null 2>&1; then
-		echo "container $c exists – stop your sandbox first (oc down)"; exit 2
+		echo "container $c exists – stop your sandbox first (ocbox down)"; exit 2
 	fi
 done
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/oc-isolation.XXXXXX")
 export OC_CONFIG_DIR=$tmp/config OC_DATA_DIR=$tmp/data OC_REPO=$tmp/repo OC_VARIANT=base OC_VERSION=isolation-test
 mock_port=8099
-# no approval dialog, also on a desktop: approvals are answered by `oc approvals` below
+# no approval dialog, also on a desktop: approvals are answered by `ocbox approvals` below
 unset DISPLAY WAYLAND_DISPLAY
 mkdir -p "$OC_CONFIG_DIR" "$OC_DATA_DIR"
 cp "$repo/config/opencode.example.jsonc" "$OC_CONFIG_DIR/opencode.jsonc"
@@ -77,12 +77,12 @@ if [ "$build" = 1 ]; then
 	cp -r "$repo/image" "$repo/proxy" "$repo/fetch" "$tmp/repo/"
 	rm -f "$tmp/repo/image/opencode/models.jsonc"
 	echo "LLM_BASE_URL=http://127.0.0.1:$mock_port/v1" >"$tmp/repo/build.conf"
-	(cd "$tmp" && "$OC" build base) || { echo "FAIL  oc build"; exit 1; }
+	(cd "$tmp" && "$OC" build base) || { echo "FAIL  ocbox build"; exit 1; }
 fi
 
-echo "--- oc doctor"
+echo "--- ocbox doctor"
 out=$tmp/doctor.txt
-if (cd "$tmp" && "$OC" doctor) >"$out" 2>&1; then ok "oc doctor ends without error"; else bad "oc doctor ends without error" "$out"; fi
+if (cd "$tmp" && "$OC" doctor) >"$out" 2>&1; then ok "ocbox doctor ends without error"; else bad "ocbox doctor ends without error" "$out"; fi
 has "doctor: no direct way out" "$out" "blocked (good)"
 has "doctor: no external DNS" "$out" "no external DNS (good)"
 has "doctor: host not reachable via the session network" "$out" "not reachable (good)"
@@ -162,7 +162,7 @@ fi
 git -C "$p1" log --format=%s -1 >"$tmp/log.txt" 2>&1
 has "the commit arrived on the host" "$tmp/log.txt" "from the sandbox"
 git -C "$p1" status >"$tmp/status.txt" 2>&1
-has "git on the host works with oc's commondir" "$tmp/status.txt" "On branch"
+has "git on the host works with ocbox's commondir" "$tmp/status.txt" "On branch"
 
 # a rebase left behind with an exec line is reported at the end
 out=$tmp/session2b.txt
@@ -196,7 +196,7 @@ has "core.hooksPath: hooks read-only" "$out" "hook=readonly"
 has "core.hooksPath: directory cannot be renamed" "$out" "mvhooks=refused"
 has "core.hooksPath: parent cannot be renamed" "$out" "mvparent=refused"
 
-# a symlink where oc mounts: docker would follow it to a host directory
+# a symlink where ocbox mounts: docker would follow it to a host directory
 p3=$tmp/work/p3
 newrepo "$p3"
 mkdir -p "$tmp/hostsecret"

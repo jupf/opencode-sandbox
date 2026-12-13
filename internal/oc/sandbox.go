@@ -79,7 +79,7 @@ func CheckWorkdir(dir, home string) (warning string, err error) {
 			return refuse()
 		}
 		for _, sub := range homeSecrets {
-			if under(dir, h+"/"+sub) { // Linux paths, also when checked from oc.exe
+			if under(dir, h+"/"+sub) { // Linux paths, also when checked from ocbox.exe
 				return "", fmt.Errorf("refusing to mount '%s'", dir)
 			}
 		}
@@ -185,7 +185,7 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 		}
 		dirs, _ := FindGitDirs(wd)
 		if len(dirs) > maxGitDirs {
-			return nil, fmt.Errorf("%d git repositories below %s – too many to protect; start oc in one of the projects (or set OC_GIT_SCAN=0 to protect only %s)",
+			return nil, fmt.Errorf("%d git repositories below %s – too many to protect; start ocbox in one of the projects (or set OC_GIT_SCAN=0 to protect only %s)",
 				len(dirs), wd, filepath.Join(wd, ".git"))
 		}
 		for _, d := range dirs {
@@ -263,7 +263,7 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 //   - commondir: git takes config and hooks from the directory named there
 //     (linked worktrees use it). Written by the sandbox, it points git at a
 //     directory with its own config (core.fsmonitor), past the read-only
-//     mounts. A repository normally has none, so oc writes one that names
+//     mounts. A repository normally has none, so ocbox writes one that names
 //     the git directory itself (".") and mounts it read-only. One that
 //     names anything else stops the start: the sandbox may have written it.
 //   - config.worktree: read when the config sets extensions.worktreeConfig.

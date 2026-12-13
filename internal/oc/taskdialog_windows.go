@@ -23,7 +23,7 @@ import (
 // so nothing from the sandbox becomes clickable.
 //
 // TaskDialogIndirect is only in comctl32 version 6, which Windows loads for
-// programs whose manifest asks for it. oc.exe has no manifest (no resource
+// programs whose manifest asks for it. ocbox.exe has no manifest (no resource
 // compiler, standard library only), so the dialog thread activates an
 // activation context from a small manifest file instead (CreateActCtxW),
 // and loads comctl32 inside it.
@@ -109,7 +109,7 @@ var (
 	tdDialogs  sync.Map // callback data (dialog number) -> *tdState
 	tdNext     atomic.Uint64
 	// tdFailed: TaskDialogIndirect returned an error once; from then on the
-	// message box is used and `oc doctor` shows the error.
+	// message box is used and `ocbox doctor` shows the error.
 	tdFailed   atomic.Value // string
 	tdCallback = syscall.NewCallback(func(hwnd, msg, wparam, lparam, data uintptr) uintptr {
 		if msg != tdnTimer {
@@ -180,7 +180,7 @@ type actCtx struct {
 }
 
 // taskDialogAvailable loads comctl32 v6 once and reports whether
-// TaskDialogIndirect is there (Windows Vista and later, 64-bit oc.exe).
+// TaskDialogIndirect is there (Windows Vista and later, 64-bit ocbox.exe).
 func taskDialogAvailable() bool {
 	tdOnce.Do(func() {
 		if unsafe.Sizeof(uintptr(0)) != 8 || procCreateActCtxW.Find() != nil {
@@ -346,7 +346,7 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) Answer {
 	}
 }
 
-// Trace lines go to dialogTrace (oc approvals test) and to dialog.log in
+// Trace lines go to dialogTrace (ocbox approvals test) and to dialog.log in
 // the user cache dir, so a dialog that never shows can be looked into
 // after a session. The file is kept small.
 var traceMu sync.Mutex

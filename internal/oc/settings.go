@@ -20,7 +20,7 @@ import (
 type Settings struct {
 	ConfigDir string // OC_CONFIG_DIR (env only)
 	DataDir   string // OC_DATA_DIR (env only)
-	Repo      string // OC_REPO: repo checkout for `oc build`
+	Repo      string // OC_REPO: repo checkout for `ocbox build`
 
 	Registry       string // OC_REGISTRY, e.g. registry.example.internal/ai-tools
 	Version        string // OC_VERSION, image tag prefix, empty = floating
@@ -54,7 +54,7 @@ type Settings struct {
 	UpdateCheck bool
 	// OC_FETCH_SEARCH_RESULTS (default 1): the pages an approved search
 	// returned are read without another question. 0 = every fetch asks.
-	// The fetcher reads it when it starts (oc down, oc up).
+	// The fetcher reads it when it starts (ocbox down, ocbox up).
 	FetchSearchResults bool
 }
 

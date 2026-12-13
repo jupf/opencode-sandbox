@@ -272,7 +272,7 @@ func TestHomesRemoveFromSubdirectory(t *testing.T) {
 	gitInit(t, repo)
 	sub := filepath.Join(repo, "src", "pkg")
 	os.MkdirAll(sub, 0o755)
-	home, _ := a.sandboxHome(f.d, ProjectRoot(sub, ExecGit)) // what oc does when started in sub
+	home, _ := a.sandboxHome(f.d, ProjectRoot(sub, ExecGit)) // what ocbox does when started in sub
 	t.Chdir(sub)
 	if err := a.Homes([]string{"rm", "."}); err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestHomesRemoveFromSubdirectory(t *testing.T) {
 	}
 }
 
-// buildRepo is a minimal repo checkout for `oc build`.
+// buildRepo is a minimal repo checkout for `ocbox build`.
 func buildRepo(t *testing.T, buildConf string) string {
 	repo := t.TempDir()
 	writeFile(t, filepath.Join(repo, "image", "Dockerfile"), "FROM scratch\n")
@@ -387,7 +387,7 @@ func TestBaseImage(t *testing.T) {
 	f.on("image inspect opencode-sandbox:full", 1, "").on("image inspect reg.example/x/opencode-sandbox:full", 1, "")
 	a, _ := f.app()
 	a.S.Registry = ""
-	if _, err := a.baseImage(f.d, "full"); err == nil || !strings.Contains(err.Error(), "oc build full") {
+	if _, err := a.baseImage(f.d, "full"); err == nil || !strings.Contains(err.Error(), "ocbox build full") {
 		t.Errorf("local image missing: %v", err)
 	}
 	a.S.Registry = "reg.example/x"
@@ -420,7 +420,7 @@ func TestBridgeOnce(t *testing.T) {
 
 func TestRunSession(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the temp dir is below %LOCALAPPDATA%, which oc refuses to mount")
+		t.Skip("the temp dir is below %LOCALAPPDATA%, which ocbox refuses to mount")
 	}
 	f := newFakeDocker(t)
 	f.on("network inspect -f {{range .IPAM.Config}}", 0, "172.30.0.0/16 \n").
@@ -490,13 +490,13 @@ func TestRunRefusesHome(t *testing.T) {
 
 func TestRunNeedsUserConfig(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the temp dir is below %LOCALAPPDATA%, which oc refuses to mount")
+		t.Skip("the temp dir is below %LOCALAPPDATA%, which ocbox refuses to mount")
 	}
 	f := newFakeDocker(t)
 	a, _ := f.app()
 	a.S.Fetch = false
 	t.Chdir(t.TempDir())
-	if err := a.Run(false, nil); err == nil || !strings.Contains(err.Error(), "oc setup") {
+	if err := a.Run(false, nil); err == nil || !strings.Contains(err.Error(), "ocbox setup") {
 		t.Errorf("error = %v", err)
 	}
 	if len(f.calls("run --rm")) != 0 {
@@ -520,7 +520,7 @@ func TestCheckOwnDirs(t *testing.T) {
 			t.Errorf("%s should be allowed: %v", dir, err)
 		}
 	}
-	// a symlink to the data dir: oc compares resolved paths
+	// a symlink to the data dir: ocbox compares resolved paths
 	link := filepath.Join(base, "link")
 	if os.Symlink(data, link) == nil {
 		if err := checkOwnDirs(filepath.Join(base, "data", "opencode-sandbox", "homes"), cfg, link); err == nil {
@@ -531,7 +531,7 @@ func TestCheckOwnDirs(t *testing.T) {
 
 func TestRunRefusesOwnDataDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the temp dir is below %LOCALAPPDATA%, which oc refuses to mount anyway")
+		t.Skip("the temp dir is below %LOCALAPPDATA%, which ocbox refuses to mount anyway")
 	}
 	f := newFakeDocker(t)
 	a, _ := f.app()
@@ -539,7 +539,7 @@ func TestRunRefusesOwnDataDir(t *testing.T) {
 	homes := filepath.Join(a.S.DataDir, "homes")
 	os.MkdirAll(homes, 0o755)
 	t.Chdir(homes)
-	if err := a.Run(false, nil); err == nil || !strings.Contains(err.Error(), "oc's own files") {
+	if err := a.Run(false, nil); err == nil || !strings.Contains(err.Error(), "ocbox's own files") {
 		t.Errorf("error = %v", err)
 	}
 	if len(f.calls("")) != 0 {

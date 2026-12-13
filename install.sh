@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Gets the OpenCode sandbox wrapper `oc` (download or build) and runs
-# `oc setup`, which installs it into ~/.local/bin – like install.cmd on Windows.
+# Gets the OpenCode sandbox wrapper `ocbox` (download or build) and runs
+# `ocbox setup`, which installs it into ~/.local/bin – like install.cmd on Windows.
 # Run it inside WSL2 (Docker Desktop with WSL integration enabled) or on Linux.
 #
 # For your team: CI publishes this script next to the binaries (any static
@@ -10,13 +10,13 @@
 #   curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 #   curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh | bash
 #
-# Running it again updates oc to the latest published version.
+# Running it again updates ocbox to the latest published version.
 #
-# From a repo checkout (development) it builds oc from source instead:
+# From a repo checkout (development) it builds ocbox from source instead:
 #   ./install.sh            (needs Go, or Docker for a golang container)
 #
 # Environment:
-#   OC_DOWNLOAD_URL   where oc-linux-<arch> + SHA256SUMS are (set by CI)
+#   OC_DOWNLOAD_URL   where ocbox-linux-<arch> + SHA256SUMS are (set by CI)
 #   OC_INSTALL_DIR    install directory (default ~/.local/bin)
 #
 # Options (like install.cmd):
@@ -46,24 +46,24 @@ main() {
   local repo=""
   if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    [[ -f "$repo/cmd/oc/main.go" ]] || repo=""
+    [[ -f "$repo/cmd/ocbox/main.go" ]] || repo=""
   fi
 
   local bin
   # (the placeholder is spelled in two parts here, so CI's sed leaves it alone)
   if [[ -n "$OC_DOWNLOAD_URL" && "$OC_DOWNLOAD_URL" != "__OC_""DOWNLOAD_URL__" ]]; then
     install_download "$arch"
-    bin="$OC_TMP/oc-linux-$arch"
+    bin="$OC_TMP/ocbox-linux-$arch"
   elif [[ -n "$repo" ]]; then
     install_build "$repo"
-    bin="$repo/bin/oc"
+    bin="$repo/bin/ocbox"
   else
     die "no download URL configured – use the install.sh published by your CI, set OC_DOWNLOAD_URL, or run it from a repo checkout"
   fi
 
   "$bin" version >/dev/null || die "the binary does not run: $bin"
 
-  # the rest is the same on every platform: oc setup copies oc to
+  # the rest is the same on every platform: ocbox setup copies ocbox to
   # ~/.local/bin (OC_INSTALL_DIR), creates the config, pulls the images
   local args=() a
   for a in "$@"; do
@@ -83,20 +83,20 @@ install_download() {
   OC_TMP="$(mktemp -d)"
   trap 'rm -r -f -- "$OC_TMP"' EXIT
   local tmp=$OC_TMP
-  say "downloading oc ($arch) from ${OC_DOWNLOAD_URL%/}"
-  curl -fsSL "${OC_DOWNLOAD_URL%/}/oc-linux-$arch" -o "$tmp/oc-linux-$arch" || die "download failed"
+  say "downloading ocbox ($arch) from ${OC_DOWNLOAD_URL%/}"
+  curl -fsSL "${OC_DOWNLOAD_URL%/}/ocbox-linux-$arch" -o "$tmp/ocbox-linux-$arch" || die "download failed"
   curl -fsSL "${OC_DOWNLOAD_URL%/}/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "download of SHA256SUMS failed"
-  (cd "$tmp" && grep " oc-linux-$arch\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch"
-  chmod 0755 "$tmp/oc-linux-$arch"
+  (cd "$tmp" && grep " ocbox-linux-$arch\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch"
+  chmod 0755 "$tmp/ocbox-linux-$arch"
 }
 
 install_build() {
   local repo=$1
   if command -v go >/dev/null; then
-    say "building oc with local Go"
+    say "building ocbox with local Go"
     make -C "$repo" build
   elif command -v docker >/dev/null && docker info >/dev/null 2>&1; then
-    say "building oc in a golang container"
+    say "building ocbox in a golang container"
     make -C "$repo" docker-build
   else
     die "building from source needs Go or a running Docker"

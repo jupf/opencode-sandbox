@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-// `oc completion` must answer itself: before, it went to OpenCode, and
-// fish's own oc.fish (`oc completion fish | source`) sourced OpenCode's help.
+// `ocbox completion` must answer itself: before, it went to OpenCode, and
+// fish's own ocbox.fish (`ocbox completion fish | source`) sourced OpenCode's help.
 func TestCompletionDoesNotStartASandbox(t *testing.T) {
 	f := newFakeDocker(t)
 	a, out := f.app()
@@ -21,7 +21,7 @@ func TestCompletionDoesNotStartASandbox(t *testing.T) {
 		if err := a.Main([]string{"completion", sh}); err != nil {
 			t.Fatalf("%s: %v", sh, err)
 		}
-		if !strings.Contains(out.String(), "oc completion "+sh) {
+		if !strings.Contains(out.String(), "ocbox completion "+sh) {
 			t.Errorf("%s: no script: %q", sh, out)
 		}
 	}
@@ -36,17 +36,17 @@ func TestCompletionDoesNotStartASandbox(t *testing.T) {
 	}
 }
 
-// every command in `oc help` is completed, and nothing else
+// every command in `ocbox help` is completed, and nothing else
 func TestCompletionCoversUsage(t *testing.T) {
 	var out bytes.Buffer
 	a := &App{S: &Settings{ConfigDir: "/cfg", DefaultVariant: "base"}, Stdout: &out, Stderr: &out}
 	a.usage()
 	seen := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(?m)^  oc ([a-z]+)`).FindAllStringSubmatch(out.String(), -1) {
+	for _, m := range regexp.MustCompile(`(?m)^  ocbox ([a-z]+)`).FindAllStringSubmatch(out.String(), -1) {
 		seen[m[1]] = true
 	}
 	for _, m := range regexp.MustCompile(`\| ([a-z]+)`).FindAllStringSubmatch(out.String(), -1) {
-		seen[m[1]] = true // oc up | down | status
+		seen[m[1]] = true // ocbox up | down | status
 	}
 	delete(seen, "run") // an OpenCode command, shown as an example
 	var want, got []string
@@ -71,7 +71,7 @@ func completionScriptFile(t *testing.T, shell string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(t.TempDir(), "oc."+shell)
+	p := filepath.Join(t.TempDir(), "ocbox."+shell)
 	if err := os.WriteFile(p, []byte(script), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -102,13 +102,13 @@ func TestBashCompletion(t *testing.T) {
 	bash := needShell(t, "bash")
 	script := completionScriptFile(t, "bash")
 	cases := map[string]string{
-		"oc pro":            "project",
-		"oc project ":       "init apply",
-		"oc project init j": "java",
-		"oc build --p":      "--project",
-		"oc completion f":   "fish",
-		"oc approvals ":     "test",
-		"oc run x":          "", // OpenCode arguments: bash's file names
+		"ocbox pro":            "project",
+		"ocbox project ":       "init apply",
+		"ocbox project init j": "java",
+		"ocbox build --p":      "--project",
+		"ocbox completion f":   "fish",
+		"ocbox approvals ":     "test",
+		"ocbox run x":          "", // OpenCode arguments: bash's file names
 	}
 	for line, want := range cases {
 		words := strings.Fields(line)
@@ -119,7 +119,7 @@ func TestBashCompletion(t *testing.T) {
 		for _, w := range words {
 			quoted = append(quoted, shQuote(w))
 		}
-		cmd := `source "$1"; COMP_WORDS=(` + strings.Join(quoted, " ") + `); COMP_CWORD=$((${#COMP_WORDS[@]}-1)); _oc; echo "${COMPREPLY[*]}"`
+		cmd := `source "$1"; COMP_WORDS=(` + strings.Join(quoted, " ") + `); COMP_CWORD=$((${#COMP_WORDS[@]}-1)); _ocbox; echo "${COMPREPLY[*]}"`
 		out, err := exec.Command(bash, "-c", cmd, "bash", script).CombinedOutput()
 		if err != nil || strings.TrimSpace(string(out)) != want {
 			t.Errorf("%q: got %q, want %q (%v)", line, out, want, err)
@@ -131,11 +131,11 @@ func TestFishCompletion(t *testing.T) {
 	fish := needShell(t, "fish")
 	script := completionScriptFile(t, "fish")
 	cases := map[string]string{
-		"oc pro":            "project",
-		"oc project ":       "apply init",
-		"oc project init j": "java",
-		"oc homes ":         "rm",
-		"oc completion ":    "bash fish zsh",
+		"ocbox pro":            "project",
+		"ocbox project ":       "apply init",
+		"ocbox project init j": "java",
+		"ocbox homes ":         "rm",
+		"ocbox completion ":    "bash fish zsh",
 	}
 	for line, want := range cases {
 		out, err := exec.Command(fish, "--no-config", "-c", `source $argv[1]; complete -C $argv[2]`, script, line).CombinedOutput()
@@ -156,13 +156,13 @@ func TestInstallCompletions(t *testing.T) {
 	dir := t.TempDir()
 	var log bytes.Buffer
 	a := &App{S: &Settings{}, Stdout: &log, Stderr: &log}
-	fresh := filepath.Join(dir, "bash-completion", "completions", "oc")
-	empty := filepath.Join(dir, "fish", "completions", "oc.fish") // the old workaround
-	mine := filepath.Join(dir, "mine", "oc")
+	fresh := filepath.Join(dir, "bash-completion", "completions", "ocbox")
+	empty := filepath.Join(dir, "fish", "completions", "ocbox.fish") // the old workaround
+	mine := filepath.Join(dir, "mine", "ocbox")
 	os.MkdirAll(filepath.Dir(empty), 0o755)
 	os.WriteFile(empty, nil, 0o644)
 	os.MkdirAll(filepath.Dir(mine), 0o755)
-	os.WriteFile(mine, []byte("complete -F _my oc\n"), 0o644)
+	os.WriteFile(mine, []byte("complete -F _my ocbox\n"), 0o644)
 	files := map[string]string{fresh: "# x (opencode-sandbox)\n", empty: fishLoader, mine: "# y (opencode-sandbox)\n"}
 
 	a.installCompletions(files)
@@ -170,7 +170,7 @@ func TestInstallCompletions(t *testing.T) {
 	if read(fresh) != files[fresh] || read(empty) != fishLoader {
 		t.Errorf("not written: %q %q", read(fresh), read(empty))
 	}
-	if read(mine) != "complete -F _my oc\n" || !strings.Contains(log.String(), "left alone") {
+	if read(mine) != "complete -F _my ocbox\n" || !strings.Contains(log.String(), "left alone") {
 		t.Errorf("user's file touched: %q\n%s", read(mine), log.String())
 	}
 	// again (update): ours are replaced

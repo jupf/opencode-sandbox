@@ -83,7 +83,7 @@ func FindGitDirs(wd string) (dirs, files []string) {
 	return dirs, files
 }
 
-// gitSeenPath is where oc keeps the git directories a project had at the
+// gitSeenPath is where ocbox keeps the git directories a project had at the
 // start of its last session.
 func gitSeenPath(dataDir, key string) string {
 	return filepath.Join(dataDir, "git-dirs", key+".txt")
@@ -240,7 +240,7 @@ func overlaps(a, b string) bool {
 }
 
 // concurrentGitCheck guards against a race with a session that is already
-// running in an overlapping directory. oc checks that .git, hooks and config
+// running in an overlapping directory. ocbox checks that .git, hooks and config
 // are no symlinks, and docker resolves the mount sources a moment later. In
 // a repository that the running session created (and that is therefore not
 // protected there), its agent could switch hooks between a directory and a

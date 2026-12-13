@@ -259,7 +259,7 @@ func TestSandboxGitConfig(t *testing.T) {
 }
 
 // The sandbox writes its home. A .config that it turned into a symlink
-// must not make oc create directories where it points.
+// must not make ocbox create directories where it points.
 func TestDirHomeRefusesSymlinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows homes are docker volumes")
@@ -278,7 +278,7 @@ func TestDirHomeRefusesSymlinks(t *testing.T) {
 		t.Error("a symlinked .config was accepted")
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-		t.Errorf("oc created %v outside the home", entries)
+		t.Errorf("ocbox created %v outside the home", entries)
 	}
 }
 

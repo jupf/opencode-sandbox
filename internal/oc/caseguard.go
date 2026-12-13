@@ -12,7 +12,7 @@ import (
 // Other spellings of protected names.
 //
 // A mount hangs on one name. On a file system that ignores letter case (NTFS
-// on C:\ with oc.exe, the same drive as /mnt/c in WSL) the sandbox reaches
+// on C:\ with ocbox.exe, the same drive as /mnt/c in WSL) the sandbox reaches
 // .git/config also as .GIT/config, and where NTFS keeps 8.3 short names also
 // as GIT~1/config: the same file on the host, but in the container another
 // path, past the read-only mounts of GitProtectMounts and ProjectMounts.
@@ -25,11 +25,11 @@ import (
 //     the mounted directory, must have it: .GIT then no longer names .git,
 //     for any program. Windows sets the flag only on an EMPTY directory, and
 //     directories created in a flagged one inherit it. So a project has to
-//     be cloned or copied into a folder made by `oc casedir` once; at session
-//     start oc sets the flag where it still can (empty directories), and
+//     be cloned or copied into a folder made by `ocbox casedir` once; at session
+//     start ocbox sets the flag where it still can (empty directories), and
 //     warns if a protected name is reachable in another spelling.
 //   - Short names: a protected name has at most one, and it does not change
-//     while the name is a mount point. oc mounts the same file or directory
+//     while the name is a mount point. ocbox mounts the same file or directory
 //     read-only at the short name as well.
 //
 // The sandbox runs as a Linux process without access to the Windows API, but
@@ -262,14 +262,14 @@ func (a *App) guardCase(wd string, protected []string) (mounts, watch []string) 
 	if p, alias := caseAlias(wd, protected); p != "" {
 		reason := "OC_CASE_SENSITIVE=0 is set"
 		if why != nil {
-			reason = fmt.Sprintf("oc could not make %s case-sensitive: %v", visible(failed[0]), why)
+			reason = fmt.Sprintf("ocbox could not make %s case-sensitive: %v", visible(failed[0]), why)
 		} else if a.S.CaseSensitive {
 			reason = "this file system has no case-sensitive folders"
 		}
 		a.warn("this drive ignores letter case: the sandbox reaches %s also as\n"+
 			"  %s, past the read-only mounts. The protection of git and the project image is not\n"+
 			"  reliable here (%s).\n"+
-			"  Once per project: 'oc casedir %s' creates an empty case-sensitive folder; clone or\n"+
+			"  Once per project: 'ocbox casedir %s' creates an empty case-sensitive folder; clone or\n"+
 			"  copy (not move) the project into it. Or keep the project inside WSL.",
 			visible(p), visible(alias), reason, visible(wd+"-cs"))
 	}
@@ -291,20 +291,20 @@ func (a *App) warnCaseLost(watch []string) bool {
 		}
 		fmt.Fprintf(a.Stderr, "  %s\n", visible(d))
 	}
-	fmt.Fprint(a.Stderr, "oc had set that at the start; if you did not change it, the sandbox did. Through another\n"+
+	fmt.Fprint(a.Stderr, "ocbox had set that at the start; if you did not change it, the sandbox did. Through another\n"+
 		"spelling (.GIT/config) it could then write what git on this computer runs. Look at 'config' and\n"+
 		"'hooks' of the repositories in there (and at "+ProjectDir+") before you use git or build the project image.\n\n")
 	return true
 }
 
-// CaseDir runs `oc casedir <folder>`: an empty folder whose entries are
+// CaseDir runs `ocbox casedir <folder>`: an empty folder whose entries are
 // looked up case-sensitively. Folders created in it inherit that, so a
 // project cloned or copied into it has no other spellings (.GIT) anywhere.
 // Windows sets the flag only on an empty folder, hence a command of its own
 // instead of a change to the project at session start.
 func (a *App) CaseDir(args []string) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: oc casedir <folder>")
+		return errors.New("usage: ocbox casedir <folder>")
 	}
 	dir, err := filepath.Abs(args[0])
 	if err != nil {

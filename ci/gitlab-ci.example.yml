@@ -1,5 +1,5 @@
-# Example GitLab CI pipeline: test oc, build the sandbox images and push them
-# to a Docker registry, publish the oc binaries + installer as static files.
+# Example GitLab CI pipeline: test ocbox, build the sandbox images and push them
+# to a Docker registry, publish the ocbox binaries + installer as static files.
 # Copy to .gitlab-ci.yml in your copy of this repo.
 #
 # Required CI/CD variables:
@@ -27,18 +27,18 @@ variables:
 
 stages: [test, build]
 
-oc-test:
+ocbox-test:
   image: golang:1.27
   stage: test
   script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - make vet test
 
-# oc wrapper binaries -> $FILES_URL/opencode-sandbox/oc/<version>/ and .../latest/
+# ocbox wrapper binaries -> $FILES_URL/opencode-sandbox/ocbox/<version>/ and .../latest/
 # plus the installer for your team:
 #   curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash
 #   Windows: download $FILES_URL/opencode-sandbox/install.cmd and double-click it
-oc-binary:
+ocbox-binary:
   image: golang:1.27
   stage: build
   script:
@@ -48,10 +48,10 @@ oc-binary:
       for dir in "$VERSION" latest; do
         for f in dist/*; do
           curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "$f" \
-            "$FILES_URL/opencode-sandbox/oc/$dir/$(basename "$f")"
+            "$FILES_URL/opencode-sandbox/ocbox/$dir/$(basename "$f")"
         done
       done
-    - make installers OC_DOWNLOAD_URL="$FILES_URL/opencode-sandbox/oc/latest"
+    - make installers OC_DOWNLOAD_URL="$FILES_URL/opencode-sandbox/ocbox/latest"
     - for f in install.sh install.cmd; do curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "dist/$f" "$FILES_URL/opencode-sandbox/$f"; done
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

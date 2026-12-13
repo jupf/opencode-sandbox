@@ -207,9 +207,9 @@ func TestCheckBaseURL(t *testing.T) {
 }
 
 // TestDockerfileConfigStep runs the RUN step of image/Dockerfile that fills
-// in the managed config (with the paths moved to a temp dir): what oc build
+// in the managed config (with the paths moved to a temp dir): what ocbox build
 // accepts must end up unchanged in valid JSON, what it refuses must also fail
-// in a CI build without oc.
+// in a CI build without ocbox.
 func TestDockerfileConfigStep(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs sh, awk, sed")
@@ -264,7 +264,7 @@ func TestDockerfileConfigStep(t *testing.T) {
 		"https://h/v1?a=1&b=2", "https://h/#x", `https://h/"x`, "https://h/ v1", "llm/v1"} {
 		m, err := run(url, "Firma LLM", "openai")
 		if want := checkBaseURL(url); (want == nil) != (err == nil) {
-			t.Errorf("%q: oc build says %v, the Dockerfile step says %v", url, want, err)
+			t.Errorf("%q: ocbox build says %v, the Dockerfile step says %v", url, want, err)
 			continue
 		}
 		if err != nil {
@@ -279,7 +279,7 @@ func TestDockerfileConfigStep(t *testing.T) {
 		}
 	}
 	// LLM_API picks the provider package (OpenAI chat completions / Anthropic
-	// Messages API with prompt caching), anything else fails like in oc build
+	// Messages API with prompt caching), anything else fails like in ocbox build
 	for api, pkg := range map[string]string{"openai": "@opencode/ai/providers/openai-compatible",
 		"anthropic": "@opencode/ai/providers/anthropic-compatible", "claude": "", "": "", "openai#x": ""} {
 		m, err := run("https://api.anthropic.com/v1", "Claude", api)
@@ -288,7 +288,7 @@ func TestDockerfileConfigStep(t *testing.T) {
 				t.Errorf("LLM_API=%q should fail", api)
 			}
 			if api != "" && checkLLMAPI(api) == nil {
-				t.Errorf("oc build accepts LLM_API=%q", api)
+				t.Errorf("ocbox build accepts LLM_API=%q", api)
 			}
 			continue
 		}
@@ -304,10 +304,10 @@ func TestDockerfileConfigStep(t *testing.T) {
 		_, err := run("https://h/v1", name, "openai")
 		want := checkProviderName(name)
 		if name == "" {
-			want = errors.New("the Dockerfile refuses an empty name") // oc build then passes no build arg
+			want = errors.New("the Dockerfile refuses an empty name") // ocbox build then passes no build arg
 		}
 		if (want == nil) != (err == nil) {
-			t.Errorf("name %q: oc build says %v, the Dockerfile step says %v", name, want, err)
+			t.Errorf("name %q: ocbox build says %v, the Dockerfile step says %v", name, want, err)
 		}
 	}
 }

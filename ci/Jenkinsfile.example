@@ -1,5 +1,5 @@
-// Example Jenkins pipeline: test oc, build the sandbox images and push them to
-// a Docker registry, publish the oc binaries + installer as static files.
+// Example Jenkins pipeline: test ocbox, build the sandbox images and push them to
+// a Docker registry, publish the ocbox binaries + installer as static files.
 // Copy to "Jenkinsfile" in your copy of this repo (Multibranch Pipeline or
 // Pipeline job with "Pipeline script from SCM").
 //
@@ -36,7 +36,7 @@ pipeline {
 
   parameters {
     string(name: 'OPENCODE_VERSION', defaultValue: '2.5.0', description: 'OpenCode release (github.com/anomalyco/opencode)')
-    booleanParam(name: 'PUSH', defaultValue: true, description: 'Push images and publish oc (only on the default branch)')
+    booleanParam(name: 'PUSH', defaultValue: true, description: 'Push images and publish ocbox (only on the default branch)')
   }
 
   environment {
@@ -67,7 +67,7 @@ pipeline {
       }
     }
 
-    stage('oc: test') {
+    stage('ocbox: test') {
       steps {
         sh '''
           set -eu
@@ -80,7 +80,7 @@ pipeline {
 
     stage('Build') {
       parallel {
-        stage('oc binary') {
+        stage('ocbox binary') {
           steps {
             sh '''
               set -eu
@@ -158,16 +158,16 @@ pipeline {
               docker push "$IMAGE_PREFIX/opencode-sandbox:$v"
               docker push "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$v"
             done
-            # oc wrapper binaries + installer -> $FILES_URL
+            # ocbox wrapper binaries + installer -> $FILES_URL
             # colleagues: curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash (Windows: install.cmd)
             for dir in "$(echo "$GIT_COMMIT" | cut -c1-8)" latest; do
               for f in dist/*; do
                 curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "$f" \
-                  "$FILES_URL/opencode-sandbox/oc/$dir/$(basename "$f")"
+                  "$FILES_URL/opencode-sandbox/ocbox/$dir/$(basename "$f")"
               done
             done
             for f in install.sh install.cmd; do
-              sed "s#__OC_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/oc/latest#" "$f" > "dist/$f"
+              sed "s#__OC_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/ocbox/latest#" "$f" > "dist/$f"
               curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "dist/$f" "$FILES_URL/opencode-sandbox/$f"
             done
           '''

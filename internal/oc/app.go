@@ -26,7 +26,7 @@ var (
 	Version = "dev"
 	// DefaultRegistry is the registry the images come from (e.g.
 	// registry.example.internal/ai-tools or ghcr.io/<owner>). Team builds set
-	// it, so `oc` works without any settings; OC_REGISTRY overrides it.
+	// it, so `ocbox` works without any settings; OC_REGISTRY overrides it.
 	DefaultRegistry = ""
 )
 
@@ -43,7 +43,7 @@ type App struct {
 }
 
 func (a *App) info(format string, args ...any) {
-	fmt.Fprintf(a.Stderr, "oc: "+format+"\n", args...)
+	fmt.Fprintf(a.Stderr, "ocbox: "+format+"\n", args...)
 }
 
 // warn prints a security warning and remembers it: before OpenCode takes
@@ -90,7 +90,7 @@ func (a *App) dockerCLI() (*Docker, error) {
 }
 
 // Main dispatches a command line (without the program name). Unknown first
-// arguments go to OpenCode, so `oc run "..."`, `oc -c`, `oc models` work.
+// arguments go to OpenCode, so `ocbox run "..."`, `ocbox -c`, `ocbox models` work.
 func (a *App) Main(args []string) error {
 	cmd := ""
 	if len(args) > 0 {
@@ -101,7 +101,7 @@ func (a *App) Main(args []string) error {
 		rest = args[1:]
 	}
 	if cmd == "" && startedByDoubleClick() {
-		// oc.exe double-clicked in Explorer (e.g. right after the download):
+		// ocbox.exe double-clicked in Explorer (e.g. right after the download):
 		// install instead of starting a sandbox in the Downloads folder, and
 		// keep the window open so the result can be read
 		err := a.Setup(nil)
@@ -116,12 +116,12 @@ func (a *App) Main(args []string) error {
 		a.usage()
 		return nil
 	case "version":
-		fmt.Fprintf(a.Stdout, "oc %s\n", Version)
+		fmt.Fprintf(a.Stdout, "ocbox %s\n", Version)
 		return nil
 	case "completion":
 		return a.Completion(rest)
 	case "--":
-		// everything after it goes to OpenCode, also a word oc knows itself
+		// everything after it goes to OpenCode, also a word ocbox knows itself
 		return a.Run(false, rest)
 	case "shell":
 		return a.Run(true, rest)
@@ -168,24 +168,24 @@ func (a *App) Main(args []string) error {
 		return a.Doctor()
 	default:
 		if near := nearCommand(cmd); near != "" {
-			return fmt.Errorf("unknown command %q – did you mean 'oc %s'? (to pass it to OpenCode: oc -- %s)", cmd, near, strings.Join(args, " "))
+			return fmt.Errorf("unknown command %q – did you mean 'ocbox %s'? (to pass it to OpenCode: ocbox -- %s)", cmd, near, strings.Join(args, " "))
 		}
 		return a.Run(false, args)
 	}
 }
 
-// ocCommands are the first words oc handles itself.
+// ocCommands are the first words ocbox handles itself.
 var ocCommands = []string{"help", "version", "completion", "shell", "open", "setup", "uninstall", "allow",
 	"disallow", "allowlist", "blocked", "log", "fetchlog", "approvals", "homes", "casedir", "project", "build",
 	"pull", "up", "down", "status", "doctor"}
 
 // openCodeCommands are subcommands of OpenCode that are one typo away from
-// a command of oc (stats/status): they pass through without the question.
+// a command of ocbox (stats/status): they pass through without the question.
 var openCodeCommands = []string{"run", "serve", "web", "auth", "models", "agent", "mcp", "session", "stats",
 	"export", "import", "upgrade", "attach", "acp", "github", "pr", "debug"}
 
-// nearCommand returns the oc command that word is probably a typo of, or "".
-// Every unknown first word goes to OpenCode, so "oc statsu" would start a
+// nearCommand returns the ocbox command that word is probably a typo of, or "".
+// Every unknown first word goes to OpenCode, so "ocbox statsu" would start a
 // session instead of saying that there is no such command. Only words of
 // four letters or more that are one edit (or one swap of neighbours) away
 // from a command count; options and paths never do.
@@ -269,7 +269,7 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	root := ProjectRoot(cwd, ExecGit)
 	if !samePath(root, cwd) {
-		a.info("only %s is mounted, the project (git root) is %s: this session has no .git and no %s. Start oc in the git root to use git in the sandbox", cwd, root, ProjectDir+"/draft")
+		a.info("only %s is mounted, the project (git root) is %s: this session has no .git and no %s. Start ocbox in the git root to use git in the sandbox", cwd, root, ProjectDir+"/draft")
 	}
 	variant, err := PickVariant(a.S, root)
 	if err != nil {
@@ -288,7 +288,7 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 	if draftWaiting(root) {
-		a.info("a draft is waiting in %s – review and apply it with 'oc project apply'", DraftDir(root))
+		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply'", DraftDir(root))
 	}
 	projectMounts, err := ProjectMounts(cwd, root)
 	if err != nil {
@@ -327,7 +327,7 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	userConfig := filepath.Join(a.S.ConfigDir, "opencode.jsonc")
 	if _, err := os.Stat(userConfig); err != nil {
-		return fmt.Errorf("no %s – run 'oc setup'", userConfig)
+		return fmt.Errorf("no %s – run 'ocbox setup'", userConfig)
 	}
 	opts := RunOptions{
 		Name:       ContainerName(cwd, os.Getpid()),
@@ -354,7 +354,7 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	opts.EnvFile = sandboxEnv
 	if a.llmKey() == "" && !shell {
-		a.info("warning: %s – OpenCode cannot use the LLM server without it; 'oc doctor' checks the server", a.llmKeyHint())
+		a.info("warning: %s – OpenCode cannot use the LLM server without it; 'ocbox doctor' checks the server", a.llmKeyHint())
 	}
 	if opts.GitConfig, err = a.sandboxGitConfig(home, ExecGit); err != nil {
 		return err
@@ -380,10 +380,10 @@ func (a *App) Run(shell bool, args []string) error {
 	defer cancel()
 	if a.S.Fetch {
 		if ask, why := DialogAsk(a.dialogState()); ask == nil {
-			a.info("research_fetch: no approval dialog (%s) – approve in a second terminal with 'oc approvals'", why)
+			a.info("research_fetch: no approval dialog (%s) – approve in a second terminal with 'ocbox approvals'", why)
 		} else {
 			// serve approvals from this session while it runs (silently: the
-			// TUI owns the terminal; decisions are in 'oc fetchlog')
+			// TUI owns the terminal; decisions are in 'ocbox fetchlog')
 			go a.approvalBridge(ctx, d, ask, nil)
 		}
 	}
@@ -392,7 +392,7 @@ func (a *App) Run(shell bool, args []string) error {
 	warnedRebase := a.warnUnfinishedGit(sessionGitDirs(cwd, a.S.GitScan))
 	warnedCase := a.warnCaseLost(caseDirs)
 	if (warnedNew || warnedRebase || warnedCase) && ownConsoleWindow() {
-		// started from Explorer: the window closes when oc exits
+		// started from Explorer: the window closes when ocbox exits
 		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	}
@@ -562,7 +562,7 @@ func SafeGitConfig(kvs []gitKV) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("# written by oc: the harmless part of the git config on the host (OC_GITCONFIG=full passes all of it)\n")
+	b.WriteString("# written by ocbox: the harmless part of the git config on the host (OC_GITCONFIG=full passes all of it)\n")
 	section := ""
 	for _, key := range safeGitKeys { // grouped by section
 		v, ok := vals[key]
@@ -611,10 +611,10 @@ func FullGitConfig(kvs []gitKV) string {
 	if b.Len() == 0 {
 		return ""
 	}
-	return "# written by oc: the git config on the host (system and global)\n" + b.String()
+	return "# written by ocbox: the git config on the host (system and global)\n" + b.String()
 }
 
-// checkOwnDirs refuses a working directory that is oc's config or data
+// checkOwnDirs refuses a working directory that is ocbox's config or data
 // directory, lies below one or contains one – wherever they are
 // (OC_CONFIG_DIR, OC_DATA_DIR). They hold the allowlists, the approvals of
 // project images, every project's home and the session files of the
@@ -630,7 +630,7 @@ func checkOwnDirs(dir string, own ...string) error {
 			o = real
 		}
 		if samePath(dir, o) || hasPathPrefix(dir, o) || hasPathPrefix(o, dir) {
-			return fmt.Errorf("refusing to mount '%s' – it holds oc's own files (%s)", dir, o)
+			return fmt.Errorf("refusing to mount '%s' – it holds ocbox's own files (%s)", dir, o)
 		}
 	}
 	return nil
@@ -644,17 +644,17 @@ func (a *App) baseImage(d *Docker, variant string) (string, error) {
 		return image, nil
 	}
 	if a.S.Registry == "" {
-		return "", fmt.Errorf("image %s missing – run 'oc build %s'", image, variant)
+		return "", fmt.Errorf("image %s missing – run 'ocbox build %s'", image, variant)
 	}
 	return image, d.Run("pull", image)
 }
 
 // Open runs OpenCode in dir (the Explorer context menu calls
-// `oc open "<folder>"`). Errors stay on screen until Enter, because the
-// terminal window closes when oc exits.
+// `ocbox open "<folder>"`). Errors stay on screen until Enter, because the
+// terminal window closes when ocbox exits.
 func (a *App) Open(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: oc open <directory> [opencode args]")
+		return errors.New("usage: ocbox open <directory> [opencode args]")
 	}
 	if err := os.Chdir(args[0]); err != nil {
 		return a.pauseOnError(err)
@@ -662,14 +662,14 @@ func (a *App) Open(args []string) error {
 	return a.pauseOnError(a.Run(false, args[1:]))
 }
 
-// pauseOnError shows err and waits for Enter where oc runs in its own
+// pauseOnError shows err and waits for Enter where ocbox runs in its own
 // terminal window (Windows: started from Explorer). Elsewhere it returns err.
 func (a *App) pauseOnError(err error) error {
 	var code ExitCode
 	if err == nil || errors.As(err, &code) || !ownConsoleWindow() {
 		return err
 	}
-	fmt.Fprintf(a.Stderr, "oc: %v\n\nPress Enter to close this window.", err)
+	fmt.Fprintf(a.Stderr, "ocbox: %v\n\nPress Enter to close this window.", err)
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	return ExitCode(1)
 }
@@ -714,7 +714,7 @@ func (a *App) startInfra(d *Docker, name, image string, extra ...string) error {
 	if out, err := d.Output(true, args...); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 	}
-	connectInfra(d, name) // sessions that kept running across oc down / oc up
+	connectInfra(d, name) // sessions that kept running across ocbox down / ocbox up
 	return nil
 }
 
@@ -830,7 +830,7 @@ func (a *App) Allow(args []string) error {
 	}
 	if key != "" {
 		if _, err := ExecGit(root, "rev-parse", "--git-dir"); err != nil {
-			a.info("%s is not a git repository: the entry counts only for sessions started in this folder. For all projects (e.g. the LLM server): oc allow -g <host>", root)
+			a.info("%s is not a git repository: the entry counts only for sessions started in this folder. For all projects (e.g. the LLM server): ocbox allow -g <host>", root)
 		}
 	}
 	a.reloadProxy()
@@ -867,7 +867,7 @@ func (a *App) Disallow(args []string) error {
 		if key == "" {
 			a.info("some hosts were not in your global allowlist (central entries can only change in the repo)")
 		} else {
-			a.info("some hosts were not in the allowlist of this project (global ones: oc disallow --global)")
+			a.info("some hosts were not in the allowlist of this project (global ones: ocbox disallow --global)")
 		}
 	}
 	a.reloadProxy()
@@ -892,7 +892,7 @@ func (a *App) Allowlist() error {
 	fmt.Fprintln(a.Stdout, "# global (all projects)")
 	if !d.Running(ProxyName) {
 		// the proxy merges its built-in list with the user's: show at least that one
-		fmt.Fprintln(a.Stdout, "# (proxy not running: only your own entries, without the list built into the proxy image – oc up)")
+		fmt.Fprintln(a.Stdout, "# (proxy not running: only your own entries, without the list built into the proxy image – ocbox up)")
 		for _, e := range ReadAllowlist(UserAllowlist(a.S.ConfigDir)) {
 			fmt.Fprintln(a.Stdout, e)
 		}
@@ -924,7 +924,7 @@ func (a *App) blocked(since string, hints bool) (int, error) {
 		return 0, err
 	}
 	if !d.Running(ProxyName) {
-		return 0, errors.New("proxy not running (oc up)")
+		return 0, errors.New("proxy not running (ocbox up)")
 	}
 	logs, _ := d.Output(true, "logs", "--since", since, ProxyName)
 	hosts := ParseBlocked(logs)
@@ -945,14 +945,14 @@ func (a *App) blocked(since string, hints bool) (int, error) {
 			break
 		}
 		if n, err := NormalizeHost(allowArg(hc.Host)); err == nil {
-			fmt.Fprintf(a.Stdout, "  oc allow %s\n", n)
+			fmt.Fprintf(a.Stdout, "  ocbox allow %s\n", n)
 		}
 	}
 	fmt.Fprintln(a.Stdout, "It works at once: repeat the command in the sandbox, no restart needed.")
 	return len(hosts), nil
 }
 
-// allowArg turns a blocked host:port into the argument for `oc allow`: an
+// allowArg turns a blocked host:port into the argument for `ocbox allow`: an
 // entry without port covers 80 and 443.
 func allowArg(hostPort string) string {
 	for _, p := range []string{":443", ":80"} {
@@ -974,7 +974,7 @@ func (a *App) Logs(name, since string) error {
 
 // Images -----------------------------------------------------------------------
 
-// findRepo locates the repo checkout (for `oc build`): OC_REPO, then upwards
+// findRepo locates the repo checkout (for `ocbox build`): OC_REPO, then upwards
 // from the executable and from the working directory.
 func (a *App) findRepo() (string, error) {
 	isRepo := func(d string) bool { return fileExists(filepath.Join(d, "image", "Dockerfile")) }
@@ -1003,7 +1003,7 @@ func (a *App) findRepo() (string, error) {
 			}
 		}
 	}
-	return "", errors.New("repo checkout not found – set OC_REPO or run oc build inside the repo")
+	return "", errors.New("repo checkout not found – set OC_REPO or run ocbox build inside the repo")
 }
 
 // Build builds proxy, fetcher and the given variants from the repo, or
@@ -1015,7 +1015,7 @@ func (a *App) Build(variants []string) error {
 	}
 	if len(variants) > 0 && variants[0] == "--project" {
 		if len(variants) > 1 {
-			return errors.New("usage: oc build --project")
+			return errors.New("usage: ocbox build --project")
 		}
 		return a.buildProject(d)
 	}
@@ -1081,7 +1081,7 @@ func (a *App) Build(variants []string) error {
 			return err
 		}
 	}
-	a.info("built. Restart infra with: oc down && oc up")
+	a.info("built. Restart infra with: ocbox down && ocbox up")
 	return nil
 }
 
@@ -1094,7 +1094,7 @@ func (a *App) buildProject(d *Docker) error {
 	if pc, err := LoadProjectContext(root); err != nil {
 		return err
 	} else if pc == nil {
-		return fmt.Errorf("no %s – create one with 'oc project init'", filepath.Join(root, ProjectDir, "Dockerfile"))
+		return fmt.Errorf("no %s – create one with 'ocbox project init'", filepath.Join(root, ProjectDir, "Dockerfile"))
 	}
 	variant, err := PickVariant(a.S, root)
 	if err != nil {
@@ -1180,7 +1180,7 @@ func checkModels(repo string, conf map[string]string) error {
 // Config -------------------------------------------------------------------------
 
 // createConfig creates the user config from the embedded templates (never
-// overwrites). Part of `oc setup` on every platform.
+// overwrites). Part of `ocbox setup` on every platform.
 func (a *App) createConfig() error {
 	allow := filepath.Join(a.S.ConfigDir, "allowlist.d")
 	if err := os.MkdirAll(allow, 0o755); err != nil {
@@ -1195,7 +1195,7 @@ func (a *App) createConfig() error {
 		{"opencode.jsonc", templates.OpenCodeConfig, 0o644, ""},
 		{"env", templates.Env, 0o600, " (put API keys here)"},
 		{"settings", templates.Settings, 0o644, ""},
-		{filepath.Join("allowlist.d", "user.txt"), []byte("# personal allowlist additions (oc allow / oc disallow)\n"), 0o644, ""},
+		{filepath.Join("allowlist.d", "user.txt"), []byte("# personal allowlist additions (ocbox allow / ocbox disallow)\n"), 0o644, ""},
 	}
 	for _, f := range files {
 		p := filepath.Join(a.S.ConfigDir, f.name)
@@ -1232,17 +1232,17 @@ else
     r=$(curl -s -o /dev/null -w "%{http_code} %{http_connect}" -m 10 -H "Authorization: Bearer $OC_LLM_API_KEY" "$url/models")
   fi
   c=${r%% *}; connect=${r##* }
-  if [ "$connect" = 403 ]; then echo "$url BLOCKED by the proxy (!) – allow it: oc allow -g $hostport"
+  if [ "$connect" = 403 ]; then echo "$url BLOCKED by the proxy (!) – allow it: ocbox allow -g $hostport"
   else case "$c" in
     2*) echo "$url ok (HTTP $c, key accepted)" ;;
     401) echo "$url reachable, but the key was rejected (!) (HTTP 401) – check OC_LLM_API_KEY in the env file" ;;
-    403) echo "$url HTTP 403 (!) – not on the allowlist (oc blocked, then oc allow -g $hostport) or the key has no access" ;;
+    403) echo "$url HTTP 403 (!) – not on the allowlist (ocbox blocked, then ocbox allow -g $hostport) or the key has no access" ;;
     404|405) echo "$url reachable (HTTP $c for /models, this server has no model list; key not checked)" ;;
     000) echo "$url NOT reachable (!) (no answer: host name, port or server down?)" ;;
     *) echo "$url HTTP $c (!)" ;;
   esac; fi
 fi
-# the host itself: oc listens on OC_PROBE_PORT on all its addresses and counts who gets through
+# the host itself: ocbox listens on OC_PROBE_PORT on all its addresses and counts who gets through
 for ip in $OC_PROBE_ADDRS; do curl -s -o /dev/null -m 3 --noproxy "*" "http://$ip:$OC_PROBE_PORT/" || true; done
 exit $bad
 `
@@ -1281,7 +1281,7 @@ func (a *App) Doctor() error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Stdout, "oc %s\n", Version)
+	fmt.Fprintf(a.Stdout, "ocbox %s\n", Version)
 	if err := a.Up(); err != nil {
 		return err
 	}
@@ -1299,7 +1299,7 @@ func (a *App) Doctor() error {
 	defer removeSessionNet(d, network)
 	// Can the session reach the host? Without inhibit_ipv4 (older Docker)
 	// the bridge of the network has an address on the host, and everything
-	// listening on 0.0.0.0 there is reachable. oc listens itself and counts.
+	// listening on 0.0.0.0 there is reachable. ocbox listens itself and counts.
 	var hits atomic.Int32
 	probePort := 0
 	if ln, err := net.Listen("tcp4", "0.0.0.0:0"); err == nil {
@@ -1348,7 +1348,7 @@ func (a *App) Doctor() error {
 		case err != nil:
 			line("images:", "not compared with the registry ("+err.Error()+")")
 		case len(outdated) > 0:
-			line("images:", "newer in the registry: "+strings.Join(outdated, ", ")+" – oc pull")
+			line("images:", "newer in the registry: "+strings.Join(outdated, ", ")+" – ocbox pull")
 		default:
 			line("images:", "up to date")
 		}
@@ -1431,7 +1431,7 @@ func (a *App) dialogState() string {
 func (a *App) doctorApprovals(d *Docker) {
 	line := func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
 	if d.Quiet("exec", FetchName, "test", "-f", "/app/approve_bridge.py") != nil {
-		line("fetch approval bridge:", "MISSING – fetcher image too old, research_fetch is always denied (oc build / oc pull)")
+		line("fetch approval bridge:", "MISSING – fetcher image too old, research_fetch is always denied (ocbox build / ocbox pull)")
 		return
 	}
 	line("fetch approval bridge:", "ok")
@@ -1454,7 +1454,7 @@ func (a *App) doctorApprovals(d *Docker) {
 	case fetcherKey:
 		line("research_search:", "ok (provider "+provider+", OC_SEARCH_API_KEY in the fetcher)")
 	case hostKey:
-		line("research_search:", "key in env file, but not in the running fetcher – restart: oc down && oc up")
+		line("research_search:", "key in env file, but not in the running fetcher – restart: ocbox down && ocbox up")
 	default:
 		line("research_search:", "off, tool not offered (no OC_SEARCH_API_KEY in the env file)")
 	}
@@ -1462,51 +1462,51 @@ func (a *App) doctorApprovals(d *Docker) {
 }
 
 func (a *App) usage() {
-	fmt.Fprintf(a.Stdout, `oc %s – OpenCode in a Docker sandbox (only the current directory is mounted)
+	fmt.Fprintf(a.Stdout, `ocbox %s – OpenCode in a Docker sandbox (only the current directory is mounted)
 
-  oc [opencode args]        run OpenCode in the current directory
-  oc run "prompt"           any opencode subcommand works the same way
-  oc -- <args>              pass everything to OpenCode, also a word oc knows
-                            itself (oc -- --help is the help of OpenCode)
-  oc shell                  bash in the same sandbox (debugging)
-  oc open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
+  ocbox [opencode args]        run OpenCode in the current directory
+  ocbox run "prompt"           any opencode subcommand works the same way
+  ocbox -- <args>              pass everything to OpenCode, also a word ocbox knows
+                               itself (ocbox -- --help is the help of OpenCode)
+  ocbox shell                  bash in the same sandbox (debugging)
+  ocbox open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
 
-  oc allow <host>[:port]... allow egress to a host for this project (.domain =
-                            incl. subdomains; without port: 80 and 443 only)
-  oc allow -g <host>...     the same for all projects (global)
-  oc disallow [-g] <host>.. remove a host from the project's (global) allowlist
-  oc allowlist              show the global and this project's allowlist
-  oc blocked [since]        hosts the proxy denied (default: last 2h), with the
-                            oc allow commands for them
-  oc log [since]            follow the proxy log
-  oc fetchlog [since]       follow the research fetcher log
-  oc approvals              approve the requests of the web tools in this terminal
-  oc approvals test         show a sample approval dialog (nothing is fetched)
+  ocbox allow <host>[:port]... allow egress to a host for this project (.domain =
+                               incl. subdomains; without port: 80 and 443 only)
+  ocbox allow -g <host>...     the same for all projects (global)
+  ocbox disallow [-g] <host>.. remove a host from the project's (global) allowlist
+  ocbox allowlist              show the global and this project's allowlist
+  ocbox blocked [since]        hosts the proxy denied (default: last 2h), with the
+                               ocbox allow commands for them
+  ocbox log [since]            follow the proxy log
+  ocbox fetchlog [since]       follow the research fetcher log
+  ocbox approvals              approve the requests of the web tools in this terminal
+  ocbox approvals test         show a sample approval dialog (nothing is fetched)
 
-  oc setup [--no-pull]      install oc for this user, create missing config in
-                            %s, pull the images
-                            (Windows: also PATH entry and Explorer menu)
-  oc uninstall              remove the installed oc (Windows: PATH entry and
-                            Explorer menu); config and data stay
-  oc build [variant...]     build images locally from the repo checkout
-  oc build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
-  oc project                show variant, allowlist, image and a waiting draft of this project
-  oc project init [variant] create .sandbox/ with Dockerfile and config templates
-  oc project apply          take over the agent's draft from .sandbox/draft/
-                            (shows the changes, asks once, builds the image)
-  oc pull [variant]         pull proxy, fetcher and the variants you have (or one
-                            variant) from OC_REGISTRY; oc checks for newer ones
-                            once a day at a session start and asks
-  oc homes                  list the project homes (/home/dev of each project) with their size
-  oc homes rm <name|dir>    remove one (rm --gone: those of projects that are gone)
-  oc casedir <folder>       create an empty case-sensitive folder for a project (Windows drives)
-  oc up | down | status     manage proxy + fetcher containers
-  oc doctor                 check sandbox network isolation
-  oc version                version of this wrapper
-  oc completion bash|zsh|fish  shell completion script (oc setup installs bash
-                            and fish; zsh: source <(oc completion zsh) in .zshrc)
+  ocbox setup [--no-pull]      install ocbox for this user, create missing config in
+                               %s, pull the images
+                               (Windows: also PATH entry and Explorer menu)
+  ocbox uninstall              remove the installed ocbox (Windows: PATH entry and
+                               Explorer menu); config and data stay
+  ocbox build [variant...]     build images locally from the repo checkout
+  ocbox build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
+  ocbox project                show variant, allowlist, image and a waiting draft of this project
+  ocbox project init [variant] create .sandbox/ with Dockerfile and config templates
+  ocbox project apply          take over the agent's draft from .sandbox/draft/
+                               (shows the changes, asks once, builds the image)
+  ocbox pull [variant]         pull proxy, fetcher and the variants you have (or one
+                               variant) from OC_REGISTRY; ocbox checks for newer ones
+                               once a day at a session start and asks
+  ocbox homes                  list the project homes (/home/dev of each project) with their size
+  ocbox homes rm <name|dir>    remove one (rm --gone: those of projects that are gone)
+  ocbox casedir <folder>       create an empty case-sensitive folder for a project (Windows drives)
+  ocbox up | down | status     manage proxy + fetcher containers
+  ocbox doctor                 check sandbox network isolation
+  ocbox version                version of this wrapper
+  ocbox completion bash|zsh|fish  shell completion script (ocbox setup installs bash
+                               and fish; zsh: source <(ocbox completion zsh) in .zshrc)
 
 Variants: %s (default: %s; per project via .sandbox/config
-containing "variant=java", or OC_VARIANT=... oc)
+containing "variant=java", or OC_VARIANT=... ocbox)
 `, Version, a.S.ConfigDir, strings.Join(Variants, " "), a.S.DefaultVariant)
 }

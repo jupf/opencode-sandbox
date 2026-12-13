@@ -1,6 +1,6 @@
 """Connects stdin/stdout to the fetcher's approval socket.
 
-Started by `oc` on the host via `docker exec -i oc-fetch python -I /app/approve_bridge.py`.
+Started by `ocbox` on the host via `docker exec -i oc-fetch python -I /app/approve_bridge.py`.
 Only the host (whoever can talk to the Docker daemon) can start it; the
 sandbox has no access to this container's /tmp.
 Protocol (one JSON object per line):

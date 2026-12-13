@@ -128,7 +128,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     async def test_waits_for_a_bridge(self):
         pending = asyncio.create_task(self.ap.ask(q("https://x.example/", "x.example")))
         await asyncio.sleep(0.2)
-        self.assertFalse(pending.done(), "must wait while no `oc` is running")
+        self.assertFalse(pending.done(), "must wait while no `ocbox` is running")
         w, task = await self.bridge(True)
         self.assertTrue(await asyncio.wait_for(pending, 2))
         w.close(); task.cancel()
