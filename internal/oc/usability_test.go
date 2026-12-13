@@ -293,3 +293,34 @@ func TestOneQuestionForImageAndHosts(t *testing.T) {
 		}
 	}
 }
+
+// OC_FETCH_SEARCH_RESULTS=0 reaches the fetcher as APPROVE_SEARCH_RESULTS=0;
+// by default the fetcher keeps its own default.
+func TestFetchSearchResultsSwitch(t *testing.T) {
+	for _, off := range []bool{false, true} {
+		f := newFakeDocker(t)
+		a, _ := f.app()
+		a.S.FetchSearchResults = !off
+		if err := a.Up(); err != nil {
+			t.Fatal(err)
+		}
+		var run string
+		for _, c := range f.calls("run -d --name " + FetchName) {
+			run = c.String()
+		}
+		if run == "" {
+			t.Fatal("fetcher not started")
+		}
+		if got := strings.Contains(run, "-e APPROVE_SEARCH_RESULTS=0"); got != off {
+			t.Errorf("off=%v: %s", off, run)
+		}
+	}
+	s := defaultSettings()
+	if !s.FetchSearchResults {
+		t.Error("default must be on")
+	}
+	settingKeys["OC_FETCH_SEARCH_RESULTS"](s, "0")
+	if s.FetchSearchResults {
+		t.Error("0 does not switch it off")
+	}
+}

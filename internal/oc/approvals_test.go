@@ -20,10 +20,10 @@ func TestServeApprovals(t *testing.T) {
 	}, "\n") + "\n"
 	var asked []string
 	answered := make(chan struct{}, 2)
-	ask := func(_ context.Context, r ApprovalRequest) bool {
+	ask := func(_ context.Context, r ApprovalRequest) Answer {
 		asked = append(asked, r.Host)
 		defer func() { answered <- struct{}{} }()
-		return r.Host == "docs.example.com"
+		return allowIf(r.Host == "docs.example.com")
 	}
 	pr, pw := io.Pipe()
 	var out bytes.Buffer
@@ -57,7 +57,7 @@ func TestTerminalAsk(t *testing.T) {
 		var out bytes.Buffer
 		ask := TerminalAsk(&out, lines)
 		done := make(chan bool)
-		go func() { done <- ask(context.Background(), req) }()
+		go func() { done <- ask(context.Background(), req) == Allow }()
 		time.Sleep(10 * time.Millisecond) // prompt shown, buffer drained
 		lines <- tc.answer
 		if got := <-done; got != tc.want {
@@ -75,7 +75,7 @@ func TestTerminalAskDropsStaleInputAndWithdraw(t *testing.T) {
 	var out bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	if TerminalAsk(&out, lines)(ctx, ApprovalRequest{ID: 1, URL: "u", Host: "h"}) {
+	if TerminalAsk(&out, lines)(ctx, ApprovalRequest{ID: 1, URL: "u", Host: "h"}) != Deny {
 		t.Fatal("stale 'y' approved a request")
 	}
 	if !strings.Contains(out.String(), "withdrawn") {
@@ -123,13 +123,13 @@ func TestServeApprovalsCancel(t *testing.T) {
 	var out bytes.Buffer
 	var outMu sync.Mutex
 	asked := make(chan string, 4)
-	ask := func(ctx context.Context, r ApprovalRequest) bool {
+	ask := func(ctx context.Context, r ApprovalRequest) Answer {
 		asked <- r.Host
 		if r.Host == "slow.example" {
 			<-ctx.Done() // a dialog nobody answers
-			return true  // must not be sent: the question was withdrawn
+			return Allow // must not be sent: the question was withdrawn
 		}
-		return true
+		return Allow
 	}
 	done := make(chan error)
 	go func() { done <- ServeApprovals(context.Background(), pr, lockedWriter{&out, &outMu}, ask) }()
@@ -157,14 +157,14 @@ func TestServeApprovalsCancelBeforeAsked(t *testing.T) {
 	var hosts []string
 	var mu sync.Mutex
 	release := make(chan struct{})
-	ask := func(_ context.Context, r ApprovalRequest) bool {
+	ask := func(_ context.Context, r ApprovalRequest) Answer {
 		mu.Lock()
 		hosts = append(hosts, r.Host)
 		mu.Unlock()
 		if r.Host == "a" {
 			<-release // b and its cancel arrive while a is still open
 		}
-		return true
+		return Allow
 	}
 	go func() { time.Sleep(30 * time.Millisecond); close(release) }()
 	var out bytes.Buffer
@@ -266,5 +266,106 @@ func TestDialogShowsWaiting(t *testing.T) {
 	}
 	if ProjectName("/home/u/app/") != "app" || ProjectName(`C:\x\y`) != "y" || ProjectName("") != "" {
 		t.Error("ProjectName")
+	}
+}
+
+func TestAllowAllAnswer(t *testing.T) {
+	in := `{"id":1,"url":"https://a.example/1","host":"a.example","host_seen":2,"also":[{"url":"https://a.example/2","host":"a.example"}]}` + "\n" +
+		`{"id":2,"url":"https://b.example/","host":"b.example"}` + "\n"
+	var seen []ApprovalRequest
+	answered := make(chan struct{}, 2)
+	ask := func(_ context.Context, r ApprovalRequest) Answer {
+		seen = append(seen, r)
+		defer func() { answered <- struct{}{} }()
+		return AllowAll // for request 2 there is nothing else to allow
+	}
+	pr, pw := io.Pipe()
+	var out bytes.Buffer
+	var mu sync.Mutex
+	done := make(chan error)
+	go func() { done <- ServeApprovals(context.Background(), pr, lockedWriter{&out, &mu}, ask) }()
+	fmt.Fprint(pw, in)
+	<-answered
+	<-answered
+	time.Sleep(10 * time.Millisecond) // second answer written
+	pw.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	want := "{\"id\":1,\"allow\":true,\"allow_also\":true}\n{\"id\":2,\"allow\":true}\n"
+	if out.String() != want {
+		t.Errorf("answers = %q, want %q", out.String(), want)
+	}
+	if len(seen) != 2 || len(seen[0].Also) != 1 || seen[0].HostSeen == nil || *seen[0].HostSeen != 2 || seen[1].HostSeen != nil {
+		t.Errorf("requests = %+v", seen)
+	}
+}
+
+func TestDialogShowsAlsoAndHostHistory(t *testing.T) {
+	n := func(i int) *int { return &i }
+	req := ApprovalRequest{Kind: "fetch", URL: "https://a.example/1", Host: "a.example", Project: "/p/app", HostSeen: n(0),
+		Also: []AlsoRequest{{URL: "https://a.example/2‮", Host: "a.example"}, {URL: "https://b.example/", Host: "b.example"}}}
+	txt := Describe(req)
+	for _, want := range []string{"Host (new in this session):", "Also waiting (1 of 2):", "https://a.example/2", "https://b.example/"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("%q missing in:\n%s", want, txt)
+		}
+	}
+	if strings.Contains(txt, "‮") {
+		t.Error("invisible character of an also-URL shown")
+	}
+	args := strings.Join(ZenityArgs(req), "\x00")
+	if !strings.Contains(args, "--extra-button\x00Allow all 3") {
+		t.Errorf("no allow-all button: %q", args)
+	}
+	req.Also, req.HostSeen = nil, n(1)
+	if strings.Contains(strings.Join(ZenityArgs(req), " "), "--extra-button") {
+		t.Error("allow-all button without waiting fetches")
+	}
+	if !strings.Contains(Describe(req), "Host (allowed once before in this session):") {
+		t.Errorf("host history missing:\n%s", Describe(req))
+	}
+	req.HostSeen = nil
+	if !strings.Contains(Describe(req), "  Host: ") {
+		t.Errorf("plain host label expected:\n%s", Describe(req))
+	}
+	search := ApprovalRequest{Kind: "search", Query: "q", Host: "api.search.example", ResultsFree: true}
+	if !strings.Contains(Describe(search), "pages this search returns") {
+		t.Errorf("search dialog does not announce the free result pages:\n%s", Describe(search))
+	}
+	search.ResultsFree = false
+	if strings.Contains(Describe(search), "Includes") {
+		t.Error("free result pages announced although switched off")
+	}
+}
+
+func TestTerminalAskAll(t *testing.T) {
+	req := ApprovalRequest{ID: 1, URL: "https://a.example/", Host: "a.example", Also: []AlsoRequest{{URL: "https://a.example/2"}}}
+	for in, want := range map[string]Answer{"a": AllowAll, "A ": AllowAll, "y": Allow, "": Deny} {
+		lines := make(chan string, 1)
+		var out bytes.Buffer
+		ask := TerminalAsk(&out, lines)
+		done := make(chan Answer)
+		go func() { done <- ask(context.Background(), req) }()
+		time.Sleep(20 * time.Millisecond)
+		lines <- in
+		if got := <-done; got != want {
+			t.Errorf("%q -> %v, want %v", in, got, want)
+		}
+		if !strings.Contains(out.String(), "[y/N/a]") {
+			t.Errorf("prompt: %q", out.String())
+		}
+	}
+	// without waiting fetches "a" is no yes
+	lines := make(chan string, 1)
+	var out bytes.Buffer
+	done := make(chan Answer)
+	go func() {
+		done <- TerminalAsk(&out, lines)(context.Background(), ApprovalRequest{ID: 2, URL: "u", Host: "h"})
+	}()
+	time.Sleep(20 * time.Millisecond)
+	lines <- "a"
+	if got := <-done; got != Deny {
+		t.Errorf("a without also -> %v", got)
 	}
 }

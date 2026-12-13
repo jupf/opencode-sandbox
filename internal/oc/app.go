@@ -747,8 +747,11 @@ func (a *App) Up() error {
 		if err != nil {
 			return err
 		}
-		return a.startInfra(d, FetchName, a.S.ImageFetch(), "--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp",
-			"--env-file", fetchEnv)
+		args := []string{"--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp", "--env-file", fetchEnv}
+		if !a.S.FetchSearchResults {
+			args = append(args, "-e", "APPROVE_SEARCH_RESULTS=0")
+		}
+		return a.startInfra(d, FetchName, a.S.ImageFetch(), args...)
 	}
 	return nil
 }

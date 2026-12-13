@@ -162,44 +162,116 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 		xdotool = "" // no X11 server or turned off: the compositor places the dialog
 	}
 	posFile := filepath.Join(stateDir, "dialog-position")
-	return func(ctx context.Context, req ApprovalRequest) bool {
+	return func(ctx context.Context, req ApprovalRequest) Answer {
 		cmd := exec.CommandContext(ctx, zenity, ZenityArgs(req)...)
 		cmd.Env = DialogEnv(os.Environ())
-		// stdin/stdout/stderr stay unconnected: the TUI owns the terminal
+		// stdin and stderr stay unconnected: the TUI owns the terminal.
+		// stdout carries the label of the extra button ("Allow all n").
+		var stdout strings.Builder
+		cmd.Stdout = &stdout
+		// exit 0 = "Allow"; Deny, closed window, withdrawn (killed) = error;
+		// the extra button also exits with 1 and prints its label
+		answer := func(err error) Answer {
+			if ctx.Err() != nil {
+				return Deny
+			}
+			if err != nil && len(req.Also) > 0 && strings.TrimSpace(stdout.String()) == allowAllLabel(req) {
+				return AllowAll
+			}
+			return allowIf(err == nil)
+		}
 		if xdotool == "" {
-			return cmd.Run() == nil // exit 0 = "Allow"; Deny, closed window, withdrawn (killed) = error
+			return answer(cmd.Run())
 		}
 		cmd.Env = append(cmd.Env, "GDK_BACKEND=x11")
-		// where the keyboard is now: it goes back there when the dialog takes it
-		focusBack := ""
-		if !dialogKeyboard.Load() {
-			focusBack = focusedWindow(xdotool)
-			if focusBack == "" {
-				// no window has the keyboard (WSLg: it is in a Windows
-				// program): the root window takes it instead
-				out, _ := exec.Command(xdotool, "search", "--maxdepth", "0", "--name", ".*").Output()
-				focusBack, _, _ = strings.Cut(strings.TrimSpace(string(out)), "\n")
-			}
-		}
+		guard := newKeyboardGuard(xdotool)
 		if err := cmd.Start(); err != nil {
-			return false
+			guard.release()
+			return Deny
 		}
 		done := make(chan struct{})
-		go keepDialogPosition(xdotool, cmd.Process.Pid, posFile, focusBack, done)
+		go keepDialogPosition(xdotool, cmd.Process.Pid, posFile, guard, done)
 		err := cmd.Wait()
 		close(done)
-		return err == nil
+		return answer(err)
 	}, ""
 }
 
-// focusedWindow is the X window with the keyboard focus, "" if none has it
-// (X then reports None or PointerRoot, 0 or 1).
-func focusedWindow(xdotool string) string {
-	out, err := exec.Command(xdotool, "getwindowfocus", "-f").Output()
-	if id := strings.TrimSpace(string(out)); err == nil && id != "0" && id != "1" {
-		return id
+// keyboardGuard keeps the keyboard away from the dialog (the default, see
+// dialogKeyboard). zenity has no switch for that, so whenever a key could
+// reach the dialog, the focus goes to the window that had it before the
+// dialog opened. Enter, Space and Esc then never reach the dialog, a click
+// on its buttons still does. Between two looks (100 ms) a key can get
+// through.
+//
+// Without a window that had the focus (WSLg: the keyboard is in a Windows
+// program; a bare X server: the focus follows the pointer), the focus is set
+// to None, where X drops the keys. The root window is no place for it: X
+// hands the keys of a focused ancestor to the window under the pointer,
+// which is the dialog as soon as the mouse is on it.
+type keyboardGuard struct {
+	xdotool string
+	back    string // window that gets the focus: an id, or "0" (None)
+	root    string
+	before  string // focus before the dialog, as X reported it
+	setNone bool
+}
+
+func newKeyboardGuard(xdotool string) *keyboardGuard {
+	if dialogKeyboard.Load() {
+		return nil
 	}
-	return ""
+	g := &keyboardGuard{xdotool: xdotool, back: "0"}
+	out, _ := exec.Command(xdotool, "search", "--maxdepth", "0", "--name", ".*").Output()
+	g.root, _, _ = strings.Cut(strings.TrimSpace(string(out)), "\n")
+	g.before = g.focus()
+	switch {
+	case g.follows(g.before):
+		// before the dialog is there: it would have the keys at once
+		_ = exec.Command(xdotool, "windowfocus", "0").Run()
+		g.setNone = true
+	case g.before != "" && g.before != "0":
+		g.back = g.before
+	}
+	return g
+}
+
+// focus is the X window with the keyboard focus: an id, "0" (None), "1"
+// (PointerRoot) or "" (unknown).
+func (g *keyboardGuard) focus() string {
+	out, err := exec.Command(g.xdotool, "getwindowfocus", "-f").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// follows: with this focus the keys go to the window under the pointer.
+func (g *keyboardGuard) follows(focus string) bool {
+	return focus == "1" || (g.root != "" && focus == g.root)
+}
+
+// look takes the keyboard away if the dialog wid has it or could get it.
+func (g *keyboardGuard) look(wid string) {
+	if g == nil || g.back == wid {
+		return
+	}
+	if f := g.focus(); f == wid || g.follows(f) {
+		_ = exec.Command(g.xdotool, "windowfocus", g.back).Run()
+		g.setNone = g.setNone || g.back == "0"
+	}
+}
+
+// release: the dialog is gone. A focus of None would leave the keyboard
+// dead on an X server without a window manager, so it goes back to what it
+// was (a window manager has given it to a window by now).
+func (g *keyboardGuard) release() {
+	if g == nil || !g.setNone || g.before == "" || g.before == "0" {
+		return
+	}
+	if g.focus() == "0" {
+		_ = exec.Command(g.xdotool, "windowfocus", g.before).Run()
+	}
 }
 
 // DialogEnv: zenity refuses every argument that is not valid in the
@@ -243,13 +315,9 @@ func DialogInfo(stateDir string) string {
 // then follows where the user drags it and saves the last position when the
 // dialog closes (done).
 //
-// focusBack != "": the dialog must not be answered by keyboard (the default,
-// see dialogKeyboard). zenity has no switch for that, so whenever the dialog
-// window has the keyboard focus, it goes back to the window that had it
-// before (or to the root window): Enter, Space and Esc then never reach the
-// dialog, a click on its buttons still does. Between two looks (100 ms) a
-// key can get through.
-func keepDialogPosition(xdotool string, pid int, posFile, focusBack string, done <-chan struct{}) {
+// guard != nil: the dialog must not be answered by keyboard, see keyboardGuard.
+func keepDialogPosition(xdotool string, pid int, posFile string, guard *keyboardGuard, done <-chan struct{}) {
+	defer guard.release()
 	x := func(args ...string) string {
 		out, _ := exec.Command(xdotool, args...).Output()
 		return strings.TrimSpace(string(out))
@@ -287,9 +355,7 @@ func keepDialogPosition(xdotool string, pid int, posFile, focusBack string, done
 			}
 			return
 		case <-tick.C:
-			if focusBack != "" && focusBack != wid && focusedWindow(xdotool) == wid {
-				x("windowfocus", focusBack)
-			}
+			guard.look(wid)
 			if n%3 != 0 {
 				continue
 			}

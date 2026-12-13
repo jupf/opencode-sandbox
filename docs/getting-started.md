@@ -18,7 +18,7 @@ Die Doku ist deutsch, die Meldungen von `oc` und der Freigabe-Dialog sind englis
 | Allowlist-Eintrag | Ein Host, den Programme in der Sandbox über den Proxy erreichen dürfen: `oc allow` |
 | Host-Anfrage des Projekts | Hosts, die ein Repo in `.sandbox/allowlist.txt` vorschlägt. Sie gelten erst nach einem „y“ im Terminal |
 | Web-Tools | `research_fetch` und `research_search`, der einzige Weg der KI ins freie Web |
-| Web-Freigabe | Die Antwort im Dialog (oder in `oc approvals`) auf eine einzelne Anfrage der Web-Tools |
+| Web-Freigabe | Die Antwort im Dialog (oder in `oc approvals`) auf eine Anfrage der Web-Tools |
 | Image-Freigabe | Das „y“ im Terminal, bevor `oc` ein neues oder geändertes Projekt-Image baut |
 
 ## Installation
@@ -141,6 +141,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
   - `OC_CASE_SENSITIVE=0`: auf Windows-Laufwerken beim Start keine (leeren) Ordner case-sensitiv stellen, siehe [Projekte unter `C:\`](#projekte-unter-c)
   - `OC_DIALOG_POSITION=0`: Dialog nicht an der letzten Position öffnen (Linux: nicht über X11)
   - `OC_DIALOG_KEYBOARD=1`: Der Dialog lässt sich auch per Tastatur beantworten, „Deny“ ist der Standard-Button. Ohne die Einstellung geht es nur mit der Maus, siehe [Der Freigabe-Dialog](#der-freigabe-dialog)
+  - `OC_FETCH_SEARCH_RESULTS=0`: Auch die Treffer einer erlaubten Suche fragen einzeln, siehe [Der Freigabe-Dialog](#der-freigabe-dialog). Wirkt nach `oc down` und `oc up`
   - `OC_UPDATE_CHECK=0`: beim Start nicht nach neueren Images fragen, siehe [Images aktualisieren](#images-aktualisieren)
   - `OC_FETCH=0`: die Web-Tools abschalten (kein Fetcher, kein Dialog)
   - `OC_VERSION`: eine OpenCode-Version festlegen (Präfix des Image-Tags, z.B. `2.5.0`), leer nimmt den laufenden Stand
@@ -168,14 +169,17 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
 
 ### Der Freigabe-Dialog
 
-Jede Anfrage der Web-Tools zeigt einen Dialog auf dem eigenen Bildschirm, außerhalb des Terminals: oben die Art der Anfrage und das Projekt, darunter Host und vollständige URL bzw. der Suchbegriff, unten wie viele Anfragen noch warten.
+Die Web-Tools fragen mit einem Dialog auf dem eigenen Bildschirm, außerhalb des Terminals: oben die Art der Anfrage und das Projekt, darunter Host und vollständige URL bzw. der Suchbegriff, unten wie viele Anfragen noch warten.
 
 - **Lesen, dann klicken.** Über die URL selbst (Pfad, Query) könnten Daten aus dem Projekt nach draußen gehen. „Allow“ ruft die Seite ab, „Deny“ sagt der KI, dass sie es nicht noch einmal versuchen soll.
+- **Eine Suche, dann ihre Treffer.** Wer eine Websuche erlaubt, erlaubt damit auch das Lesen der Seiten, die diese Suche liefert. Der Suchdialog sagt das („Includes: …“). Alle anderen Seiten fragen einzeln. `OC_FETCH_SEARCH_RESULTS=0` schaltet das ab.
+- **Mehrere auf einmal.** Warten mehrere Seiten desselben Projekts, zeigt der Dialog sie zusammen („Also waiting“), mit einem Button „Allow all N“. „Allow“ gilt nur für die oberste URL.
+- **Neuer Host?** Über dem Host steht, ob das Projekt in dieser Session schon von dort gelesen hat („new in this session“). Bei einem neuen Host genauer hinsehen.
 - **Nur mit der Maus.** Der Dialog erscheint, während man tippt. Damit ein Enter, das für OpenCode gedacht war, keine Anfrage ablehnt, nimmt er keine Tastatureingaben an. Unter Windows gilt das für Enter, Leertaste, Esc und Alt+F4. Unter Linux gibt `oc` den Tastaturfokus an das vorherige Fenster zurück, das braucht `xdotool` und den X11-Modus (`OC_DIALOG_POSITION` nicht auf 0). Ohne `xdotool` und im einfachen Meldungsfenster unter Windows funktioniert die Tastatur weiter. `OC_DIALOG_KEYBOARD=1` schaltet die Tastatur bewusst ein, „Deny“ ist dann der Standard-Button.
 - **Er wartet.** Eine Anfrage läuft nicht ab. Wer kurz weg ist, findet den Dialog bei der Rückkehr vor.
 - **Kein Dialog?** `oc approvals` in einem zweiten Terminal beantwortet die Anfragen dort. `oc approvals test` zeigt einen Beispieldialog, `oc doctor` nennt die Art des Dialogs.
 
-Die Einzelheiten (Warteschlange, Weiterleitungen, Logs) stehen im Konzept unter [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host).
+Die Einzelheiten (Suchtreffer, Warteschlange, Weiterleitungen, Logs) stehen im Konzept unter [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host).
 
 ### Meldungen und was zu tun ist
 

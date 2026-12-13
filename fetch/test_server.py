@@ -14,6 +14,9 @@ import httpx
 import server
 
 
+server.APPROVE_GATHER = 0  # the tests of the queue order send one request at a time
+
+
 def q(url, host, client=""):
     return {"kind": "fetch", "url": url, "host": host, "client": client}
 
@@ -298,6 +301,52 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cm.exception.prefix, "DENIED")
         w.close(); task.cancel()
 
+
+    async def test_one_answer_for_the_listed_fetches(self):
+        server.APPROVE_GATHER = 0.05
+        self.addCleanup(setattr, server, "APPROVE_GATHER", 0)
+        seen = []
+        reader, writer = await asyncio.open_unix_connection(self.path)
+        await asyncio.sleep(0.05)
+        tasks = [asyncio.create_task(self.ap.ask(q(f"https://x.example/{i}", "x.example"))) for i in range(3)]
+        tasks.append(asyncio.create_task(self.ap.ask(
+            {"kind": "search", "url": "", "host": "s.example", "query": "x", "client": ""})))
+        # the first question lists the two other fetches, not the search
+        first = json.loads(await asyncio.wait_for(reader.readline(), 2))
+        seen.append(first)
+        self.assertEqual([a["url"] for a in first["also"]], ["https://x.example/1", "https://x.example/2"])
+        self.assertEqual(first["waiting_same"], 3)
+        writer.write((json.dumps({"id": first["id"], "allow": True, "allow_also": True}) + "\n").encode())
+        await writer.drain()
+        self.assertEqual(await asyncio.wait_for(asyncio.gather(*tasks[:3]), 2), [True, True, True])
+        # the search still asks by itself
+        nxt = json.loads(await asyncio.wait_for(reader.readline(), 2))
+        self.assertEqual(nxt["kind"], "search")
+        self.assertNotIn("also", nxt)
+        writer.write((json.dumps({"id": nxt["id"], "allow": False, "allow_also": True}) + "\n").encode())
+        await writer.drain()
+        self.assertFalse(await asyncio.wait_for(tasks[3], 2))
+        writer.close()
+
+    async def test_plain_allow_answers_only_the_question(self):
+        server.APPROVE_GATHER = 0.05
+        self.addCleanup(setattr, server, "APPROVE_GATHER", 0)
+        reader, writer = await asyncio.open_unix_connection(self.path)
+        await asyncio.sleep(0.05)
+        tasks = [asyncio.create_task(self.ap.ask(q(f"https://x.example/{i}", "x.example"))) for i in range(2)]
+        first = json.loads(await asyncio.wait_for(reader.readline(), 2))
+        self.assertEqual(len(first["also"]), 1)
+        writer.write((json.dumps({"id": first["id"], "allow": True}) + "\n").encode())
+        await writer.drain()
+        self.assertTrue(await asyncio.wait_for(tasks[0], 2))
+        second = json.loads(await asyncio.wait_for(reader.readline(), 2))
+        self.assertEqual(second["url"], "https://x.example/1")
+        self.assertFalse(tasks[1].done())
+        # a deny with allow_also set allows nothing
+        writer.write((json.dumps({"id": second["id"], "allow": False, "allow_also": True}) + "\n").encode())
+        await writer.drain()
+        self.assertFalse(await asyncio.wait_for(tasks[1], 2))
+        writer.close()
 
 class Redirects(unittest.TestCase):
     def test_same_origin(self):
@@ -636,6 +685,61 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         out = await server.fetch(self.url("/page"), self.ctx)
         self.assertTrue(out.startswith("DENIED:"), out)
         self.assertEqual(self.requests, [])
+
+
+    async def test_results_of_an_approved_search_need_no_question(self):
+        server._results.clear()
+        server._host_seen.clear()
+        me = "172.18.0.9"
+        n = server.remember_results(me, "install guide other.test", [
+            self.url("/page"), self.url("/text?token=abc"), self.url("/json", host="other.test"),
+            self.url("/other"), "ftp://docs.test/x", {"not": "a url"}])
+        self.assertEqual(n, 2)  # /page and /other: no query string, host not named in the query
+        out = await server.fetch(self.url("/page"), self.ctx)
+        self.assertIn("Install guide", out)
+        self.assertEqual(self.questions, [])
+        # another session (IP) has no results
+        self.assertFalse(server.is_result("172.18.0.10", server.parse_url(self.url("/page"))))
+        # with a query string, or on the host the query named: asks
+        await server.fetch(self.url("/text?token=abc"), self.ctx)
+        await server.fetch(self.url("/json", host="other.test"), self.ctx)
+        self.assertEqual([q["url"] for q in self.questions],
+                         [self.url("/text?token=abc"), self.url("/json", host="other.test")])
+        # the label for the dialog: how often this session read from the host
+        self.assertEqual([q["host_seen"] for q in self.questions], [1, 0])
+        # a result that redirects to another origin asks for that origin
+        self.questions.clear()
+        await server.fetch(self.url("/other"), self.ctx)
+        self.assertEqual([q["host"] for q in self.questions], ["other.test"])
+        # after RESULT_TTL the page asks again
+        self.questions.clear()
+        for u in server._results[me]:
+            server._results[me][u] = 0.0
+        await server.fetch(self.url("/page"), self.ctx)
+        self.assertEqual(len(self.questions), 1)
+
+    async def test_host_named_in_the_query_is_not_free(self):
+        for query, url in [
+            ("see https://evil.test/x for details", "https://evil.test/secret"),
+            ("site:EVIL.test notes", "https://evil.test/a"),
+            ("evil.test", "https://data.evil.test/a"),      # a subdomain of the named host
+            ("data.evil.test", "https://evil.test/a"),      # and its parent
+            ("bücher.test katalog", "https://xn--bcher-kva.test/a"),
+        ]:
+            server._results.clear()
+            self.assertEqual(server.remember_results("172.18.0.9", query, [url]), 0, query)
+        server._results.clear()
+        self.assertEqual(server.remember_results("172.18.0.9", "node.js fetch api v1.2", ["https://docs.test/fetch"]), 1)
+
+    async def test_search_results_switch(self):
+        server._results.clear()
+        saved, server.APPROVE_SEARCH_RESULTS = server.APPROVE_SEARCH_RESULTS, False
+        try:
+            self.assertEqual(server.remember_results("172.18.0.9", "x", [self.url("/page")]), 0)
+            await server.fetch(self.url("/page"), self.ctx)
+            self.assertEqual(len(self.questions), 1)
+        finally:
+            server.APPROVE_SEARCH_RESULTS = saved
 
 
 if __name__ == "__main__":

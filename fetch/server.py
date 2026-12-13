@@ -51,6 +51,27 @@ the endpoint directly. The approval therefore happens here, in the fetcher:
     The question tells the host how many requests wait behind it.
   * A redirect to another origin (scheme, host or port) needs a new approval;
     only http -> https on the same host (default ports) passes.
+
+Fewer questions, without giving the agent a free URL
+----------------------------------------------------
+A research task is one search and a handful of pages. One dialog per page
+trains the user to click "Allow" without reading, which is worse than
+fewer questions that are read:
+
+  * Pages a search returned (APPROVE_SEARCH_RESULTS, default on): the URLs
+    in the results of an approved search come from the search provider, not
+    from the agent, so they cannot carry data out of the sandbox. Exactly
+    these URLs can be fetched by the same session without a new question for
+    RESULT_TTL. Not covered: URLs with a query string, and URLs whose host
+    was named in the query (the agent would have chosen the destination). A
+    redirect to another origin still asks. The search question says so
+    ("results_free").
+  * Several fetches of one session waiting: the question for the first one
+    lists up to APPROVE_BATCH others ("also"), and the host may answer
+    {"allow": true, "allow_also": true} to allow all listed ones at once.
+    Every URL is still shown in full.
+  * "host_seen" tells the host how often this session was already allowed to
+    read from the host of the URL: a new host deserves a closer look.
 """
 
 from __future__ import annotations
@@ -82,6 +103,11 @@ APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/oc-approve.sock")
 APPROVE_TIMEOUT = float(os.environ.get("APPROVE_TIMEOUT", 11 * 3600))  # seconds, 0 = no limit
 APPROVE_STREAK = max(1, int(os.environ.get("APPROVE_STREAK", 3)))  # questions in a row from one session
 APPROVE_MAX_WAITING = max(1, int(os.environ.get("APPROVE_MAX_WAITING", 10)))  # per session
+APPROVE_BATCH = max(0, int(os.environ.get("APPROVE_BATCH", 5)))  # other waiting fetches listed in one question
+APPROVE_SEARCH_RESULTS = os.environ.get("APPROVE_SEARCH_RESULTS", "1") not in ("0", "false")
+APPROVE_GATHER = float(os.environ.get("APPROVE_GATHER", 0.2))  # seconds to wait for fetches of the same step
+RESULT_TTL = float(os.environ.get("RESULT_TTL", 5 * 60))  # seconds a search result stays readable without a question
+RESULT_MAX = 200  # result URLs remembered per session
 MCP_MAX_SESSIONS = max(1, int(os.environ.get("MCP_MAX_SESSIONS", 200)))  # open MCP sessions, all sandboxes
 MCP_SESSION_IDLE = max(60.0, float(os.environ.get("MCP_SESSION_IDLE", 30 * 60)))  # seconds
 SEARCH_URLS = {  # OC_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, SEARCH_RESULTS
@@ -135,6 +161,15 @@ class NoAnswer(Blocked):
 # --- host approval -------------------------------------------------------------
 
 
+@dataclass
+class _Waiting:
+    """A request waiting for its turn. decided: answered together with an
+    earlier question of the same session ("allow_also")."""
+    question: dict
+    turn: asyncio.Future
+    decided: bool | None = None
+
+
 class Approvals:
     """Approval requests to the host via bridges connected to a Unix socket.
 
@@ -145,8 +180,8 @@ class Approvals:
         self._bridges: list[_Bridge] = []
         self._changed = asyncio.Condition()
         self._next_id = 0
-        # client -> futures waiting for their turn; dict order = turn order
-        self._queues: dict[str, collections.deque[asyncio.Future[None]]] = {}
+        # client -> requests waiting for their turn; dict order = turn order
+        self._queues: dict[str, collections.deque[_Waiting]] = {}
         self._busy = False
         self._current: str | None = None
         self._streak = 0
@@ -194,7 +229,7 @@ class Approvals:
             client = self._pick()
             if client is None:
                 return
-            turn = self._queues[client].popleft()
+            turn = self._queues[client].popleft().turn
             if turn.done():
                 # cancelled, but its task has not run its cleanup yet (a
                 # session ends: all its requests are cancelled at once)
@@ -222,29 +257,54 @@ class Approvals:
             raise Blocked(f"{len(queue)} approval requests of this session are already waiting for the user. "
                           "Wait for their answers before asking for more.")
         turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        queue.append(turn)
+        entry = _Waiting(question, turn)
+        queue.append(entry)
         if self._busy:
             log.info("queued (%d waiting from this session): %s", len(queue), question.get("log", "?"))
         self._dispatch()
         try:
             await turn
         except asyncio.CancelledError:
-            if turn.done() and not turn.cancelled():
+            if entry.decided is not None:
+                pass  # answered with an earlier question: it never held the turn
+            elif turn.done() and not turn.cancelled():
                 self._release()  # got the turn just as it was cancelled
-            elif turn in queue:
-                queue.remove(turn)
+            elif entry in queue:
+                queue.remove(entry)
             raise
+        if entry.decided is not None:
+            return entry.decided
         try:
             same, other = self.waiting(client)
             msg = {k: v for k, v in question.items() if k != "log"}
             msg.update(waiting_same=same, waiting_other=other)
+            also: list[_Waiting] = []
+            if question.get("kind") == "fetch" and APPROVE_BATCH:
+                # an agent asks for several pages in one step: give the
+                # others a moment to arrive before the question goes out
+                await asyncio.sleep(APPROVE_GATHER)
+                same, other = self.waiting(client)
+                msg.update(waiting_same=same, waiting_other=other)
+                # other fetches of this session that wait: one answer can allow them too
+                also = [e for e in self._queues.get(client, ()) if e.question.get("kind") == "fetch"][:APPROVE_BATCH]
+                if also:
+                    msg["also"] = [{"url": e.question["url"], "host": e.question["host"]} for e in also]
             while True:
                 bridge = await self._newest_bridge()
                 self._next_id += 1
                 try:
-                    return await bridge.request(self._next_id, msg)
+                    allow, allow_also = await bridge.request(self._next_id, msg)
                 except ConnectionError:
                     log.info("approval bridge went away, asking the next one")
+                    continue
+                if allow and allow_also:
+                    for e in also:  # only those the user saw; later ones ask again
+                        if e in self._queues.get(client, ()) and not e.turn.done():
+                            self._queues[client].remove(e)
+                            e.decided = True
+                            e.turn.set_result(None)
+                            log.info("approved together with the question before: %s", e.question.get("log", "?"))
+                return allow
         finally:
             self._release()
 
@@ -255,13 +315,15 @@ class _Bridge:
     writer: asyncio.StreamWriter
 
     def __post_init__(self) -> None:
-        self._pending: dict[int, asyncio.Future[bool]] = {}
+        self._pending: dict[int, asyncio.Future[tuple[bool, bool]]] = {}
 
     def _send(self, msg: dict) -> None:
         self.writer.write((json.dumps(msg) + "\n").encode())
 
-    async def request(self, rid: int, question: dict) -> bool:
-        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+    async def request(self, rid: int, question: dict) -> tuple[bool, bool]:
+        """Returns (allow, allow_also): the answer, and whether it also
+        allows the requests listed under "also"."""
+        fut: asyncio.Future[tuple[bool, bool]] = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
         try:
             self._send({**question, "id": rid})
@@ -285,12 +347,13 @@ class _Bridge:
                 try:
                     msg = json.loads(line)
                     rid, allow = int(msg["id"]), msg.get("allow") is True
+                    allow_also = allow and msg.get("allow_also") is True
                 except (ValueError, KeyError, TypeError):
                     log.warning("approval bridge: bad message %r", line[:200])
                     continue
                 fut = self._pending.get(rid)
                 if fut and not fut.done():
-                    fut.set_result(allow)
+                    fut.set_result((allow, allow_also))
         except OSError:
             pass
         for fut in self._pending.values():
@@ -422,8 +485,72 @@ async def _approve(question: dict) -> None:
                      "or ask the user what to use instead.")
 
 
+# What a session (client IP) was allowed before. An IP can go to another
+# session later, hence the time limit on the results; the host counter only
+# changes a label in the dialog.
+_results: dict[str, dict[str, float]] = {}   # client -> result URL -> readable until (monotonic)
+_host_seen: dict[str, collections.Counter] = {}  # client -> host -> approved fetches
+
+
+def _hosts_named(query: str) -> set[str]:
+    """Everything in a search query that could be a host name, lower case and
+    in its ASCII (IDNA) form too, so that a host written with non-ASCII
+    letters is found again in the punycode host of a result."""
+    hosts = set()
+    for tok in re.findall(r"[^\s/@:?#\"'()<>\[\],;=&|\\]+\.[^\s/@:?#\"'()<>\[\],;=&|\\]+", query.lower()):
+        tok = tok.strip(".")
+        hosts.add(tok)
+        try:
+            hosts.add(tok.encode("idna").decode("ascii"))
+        except UnicodeError:
+            pass
+    hosts.discard("")
+    return hosts
+
+
+def remember_results(caller: str, query: str, urls: list) -> int:
+    """Remember the URLs of an approved search: the session may fetch exactly
+    these without another question (see the module docstring)."""
+    if not APPROVE_SEARCH_RESULTS:
+        return 0
+    now = asyncio.get_running_loop().time()
+    known = _results.setdefault(caller, {})
+    for u in [u for u, until in known.items() if until < now]:
+        del known[u]
+    named, n = _hosts_named(query), 0
+    for url in urls:
+        try:
+            p = parse_url(_text(url))
+        except Blocked:
+            continue
+        host = p.host.lower()
+        if urlsplit(p.url).query or any(host == h or host.endswith("." + h) or h.endswith("." + host) for h in named):
+            continue  # could carry data, or the agent named the destination itself
+        if len(known) >= RESULT_MAX and p.url not in known:
+            break
+        known[p.url] = now + RESULT_TTL
+        n += 1
+    return n
+
+
+def is_result(caller: str, p: Parsed) -> bool:
+    until = _results.get(caller, {}).get(p.url)
+    return until is not None and until >= asyncio.get_running_loop().time()
+
+
 def _fetch_question(p: Parsed, caller: str) -> dict:
-    return {"kind": "fetch", "url": p.url, "host": p.host, "client": caller}
+    return {"kind": "fetch", "url": p.url, "host": p.host, "client": caller,
+            "host_seen": _host_seen.get(caller, {}).get(p.host, 0)}
+
+
+async def _approve_fetch(p: Parsed, caller: str, first: bool = False) -> None:
+    """Approval for one URL. The first URL of a call (not a redirect target)
+    passes without a question if an approved search of this session returned it."""
+    if first and is_result(caller, p):
+        log.info("approved as a result of an approved search: %s", log_url(p.url))
+    else:
+        await _approve(_fetch_question(p, caller))
+    _host_seen.setdefault(caller, collections.Counter())[p.host] += 1
 
 
 def origin(p: Parsed) -> tuple[str, str, int]:
@@ -456,7 +583,7 @@ async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
                                  headers={"User-Agent": USER_AGENT,
                                           "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
         p = parse_url(url)
-        await _approve(_fetch_question(p, caller))  # before any DNS lookup
+        await _approve_fetch(p, caller, first=True)  # before any DNS lookup
         approved = origin(p)
         t = await _target(p)
         for _ in range(MAX_REDIRECTS + 1):
@@ -467,7 +594,7 @@ async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
                     log.info("redirect -> %s", log_url(url))
                     p = parse_url(url)
                     if not same_origin(approved, p):  # another host, port or scheme: ask again
-                        await _approve(_fetch_question(p, caller))
+                        await _approve_fetch(p, caller)
                         approved = origin(p)
                     t = await _target(p)
                     continue
@@ -491,7 +618,9 @@ async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> s
     """Fetch a public web page (GET) and return it as markdown or plain text.
 
     The user confirms every URL on the host, so a call can take a while (it
-    waits until the user answers). Results starting with DENIED: the user said
+    waits until the user answers). Only a URL that an approved search of this
+    session returned is fetched without a question. Ask for several pages at
+    once rather than one after another: the user can then allow them together. Results starting with DENIED: the user said
     no, do not retry. NO_ANSWER: the user was away, not a denial. BLOCKED: the
     URL is not allowed (private address, bad URL, too large, ...).
 
@@ -603,14 +732,19 @@ def search_unavailable() -> str:
     return ""
 
 
-def format_results(results: list, query: str) -> str:
+def format_results(results: list, query: str, free: int = 0) -> str:
     if not results:
         return f"No results for: {query}"
     lines = [f"Search results for: {query}", ""]
     for i, (title, url, snippet) in enumerate(results, 1):
         lines.append(f"{i}. {_text(title) or '(no title)'}\n   {_text(url)}\n   {_text(snippet)[:600]}")
     lines.append("")
-    lines.append("Read a result with the fetch tool (research_fetch).")
+    if free:
+        lines.append("Read a result with the fetch tool (research_fetch). The user already agreed to these pages "
+                     f"with the search: for the next {_duration(RESULT_TTL)} a result URL exactly as printed above "
+                     "is fetched without another question (not URLs with a query string).")
+    else:
+        lines.append("Read a result with the fetch tool (research_fetch).")
     return "\n".join(lines)
 
 
@@ -636,7 +770,8 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
     try:
         query = check_query(query)
         p = parse_url(SEARCH_URLS[provider])
-        await _approve({"kind": "search", "url": "", "host": p.host, "query": query, "client": caller})
+        await _approve({"kind": "search", "url": "", "host": p.host, "query": query, "client": caller,
+                        "results_free": APPROVE_SEARCH_RESULTS})
         t = await _target(p)
         req = SEARCH_REQUEST[provider](query, max(1, min(int(max_results), 10)), key)
         req["headers"] = {**req["headers"], "User-Agent": USER_AGENT}
@@ -650,8 +785,9 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
             log.warning("search error %s %s: %s", provider, resp.status_code, resp.text[:200])
             return f"ERROR: search API ({provider}) answered HTTP {resp.status_code}"
         results = SEARCH_RESULTS[provider](resp.json())[:10]
-        log.info("search ok: %s", log_query(query))
-        return format_results(results, query)
+        free = remember_results(caller, query, [r[1] for r in results])
+        log.info("search ok: %s (%d results, %d readable without a question)", log_query(query), len(results), free)
+        return format_results(results, query, free)
     except Blocked as e:
         log.warning("search blocked %s: %s", log_query(query), e)
         return f"{e.prefix}: {e}"
