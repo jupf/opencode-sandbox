@@ -269,9 +269,9 @@ func (a *App) guardCase(wd string, protected []string) (mounts, watch []string) 
 		a.warn("this drive ignores letter case: the sandbox reaches %s also as\n"+
 			"  %s, past the read-only mounts. The protection of git and the project image is not\n"+
 			"  reliable here (%s).\n"+
-			"  Once per project: 'oc casedir <new folder>' creates an empty case-sensitive folder; clone or\n"+
+			"  Once per project: 'oc casedir %s' creates an empty case-sensitive folder; clone or\n"+
 			"  copy (not move) the project into it. Or keep the project inside WSL.",
-			visible(p), visible(alias), reason)
+			visible(p), visible(alias), reason, visible(wd+"-cs"))
 	}
 	return g.Mounts, watch
 }

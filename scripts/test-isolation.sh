@@ -88,6 +88,7 @@ has "doctor: no external DNS" "$out" "no external DNS (good)"
 has "doctor: host not reachable via the session network" "$out" "not reachable (good)"
 has "doctor: fetcher up" "$out" "up (HTTP"
 has "doctor: allowlisted registry reachable" "$out" "HTTP 200"
+has "doctor: LLM server checked" "$out" "LLM server:"
 
 echo "--- network and container limits of a session"
 p1=$tmp/work/p1

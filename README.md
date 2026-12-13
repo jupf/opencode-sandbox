@@ -2,6 +2,9 @@
 
 [OpenCode](https://opencode.ai) 2 in einem Docker-Container. Gemountet wird nur das aktuelle Projektverzeichnis, und ins Netz geht es ausschließlich über einen Allowlist-Proxy. Gedacht für Teams, die OpenCode mit einem **selbst gehosteten LLM** nutzen (vLLM, SGLang, Ollama, llama.cpp, LiteLLM, …) und den Agenten trotzdem nicht frei aufs Dateisystem und ins Netz lassen wollen.
 
+**Benutzen:** Dein Team hat die Sandbox schon eingerichtet? Dann reicht der [Schnellstart](#schnellstart), danach [Die erste Session](docs/getting-started.md#die-erste-session).
+**Fürs Team einrichten:** LLM-Server eintragen, Images bauen und veröffentlichen, siehe [Entwicklung](docs/entwicklung.md).
+
 Status: Prototyp. Getestet unter Linux mit Docker 29 und unter Windows 11 mit Docker Desktop, siehe [Was getestet ist](docs/entwicklung.md#was-getestet-ist).
 
 ```
@@ -30,7 +33,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 **Netz und Recherche**
 - Squid-Proxy mit Allowlist: global, pro Projekt (`oc allow`, `-g` für alle) und als Vorschlag aus dem Repo (`.sandbox/allowlist.txt`, wird erst nach Rückfrage übernommen). Ports nur ausdrücklich, `oc blocked` zeigt Abgewiesenes ([Allowlist pro Projekt](docs/getting-started.md#allowlist-pro-projekt))
 - Web-Tools `research_fetch` und `research_search` statt `webfetch`/`websearch`, Suchanbieter wählbar: Tavily, Brave, Exa oder Kagi. Der API-Key liegt nur im Fetcher ([Netzwerk-Konzept](docs/konzept.md#netzwerk-konzept))
-- Jeder Abruf und jede Suche wird auf dem Host freigegeben: Dialog mit Art der Anfrage, Projekt und Warteschlange (zenity unter Linux/WSL, TaskDialog unter Windows), merkt sich die Position. Ohne Dialog geht `oc approvals` im Terminal ([Freigabe auf dem Host](docs/konzept.md#freigabe-auf-dem-host))
+- Jeder Abruf und jede Suche wird auf dem Host freigegeben: Dialog mit Art der Anfrage, Projekt und Warteschlange (zenity unter Linux/WSL, TaskDialog unter Windows), merkt sich die Position. Er wird nur mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. Ohne Dialog geht `oc approvals` im Terminal ([Freigabe auf dem Host](docs/konzept.md#freigabe-auf-dem-host))
 - Warteschlange pro Session, Anfragen warten statt abzulaufen, Logs ohne Query-Strings
 
 **Images**
@@ -43,7 +46,8 @@ WSL2 / Linux / Windows (Docker Desktop)
 **Installation und Plattformen**
 - Linux, WSL und natives Windows mit Docker Desktop (`oc.exe`, ohne WSL-Distribution und ohne PowerShell, Kontextmenü im Explorer) ([Windows](docs/getting-started.md#windows-docker-desktop))
 - `install.sh` bzw. `install.cmd` laden `oc` mit Prüfsumme und rufen `oc setup` auf, `oc uninstall` macht es rückgängig ([Was `oc setup` macht](docs/getting-started.md#was-oc-setup-macht))
-- `oc doctor` prüft die Isolation, Vorlagen für die Veröffentlichung per CI (GitHub Actions, GitLab, Jenkins) ([Veröffentlichen per CI](docs/entwicklung.md#veröffentlichen-per-ci))
+- `oc doctor` prüft Isolation, LLM-Server und Key. `oc` fragt höchstens einmal am Tag, ob neuere Images gezogen werden sollen ([Images aktualisieren](docs/getting-started.md#images-aktualisieren))
+- Vorlagen für die Veröffentlichung per CI (GitHub Actions, GitLab, Jenkins) ([Veröffentlichen per CI](docs/entwicklung.md#veröffentlichen-per-ci))
 
 ## Schnellstart
 
@@ -53,7 +57,7 @@ Voraussetzungen unter Linux bzw. WSL: Docker und `sudo apt install curl zenity x
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 ```
 
-API-Key in `~/.config/opencode-sandbox/env` eintragen, dann:
+API-Key in `~/.config/opencode-sandbox/env` eintragen, dann prüfen (Isolation, LLM-Server, Key):
 
 ```bash
 oc doctor
@@ -63,13 +67,15 @@ oc doctor
 cd ~/projekte/mein-projekt && oc
 ```
 
+Hängt ein Build in der Sandbox am Netz, zeigt `oc blocked` den abgewiesenen Host samt dem passenden `oc allow`. Mehr unter [Wenn etwas nicht geht](docs/getting-started.md#wenn-etwas-nicht-geht).
+
 Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, siehe [Veröffentlichen per CI](docs/entwicklung.md#veröffentlichen-per-ci).
 
 ## Dokumentation
 
 | Dokument | Inhalt |
 |---|---|
-| [Getting Started](docs/getting-started.md) | Voraussetzungen, Installation (Linux/WSL und Windows), Konfiguration, Befehle, Image-Varianten, eigenes Image pro Projekt |
+| [Getting Started](docs/getting-started.md) | Begriffe, Voraussetzungen, Installation (Linux/WSL und Windows), Konfiguration, die erste Session, Meldungen und Fehlersuche, Befehle, Image-Varianten, eigenes Image pro Projekt |
 | [Konzept](docs/konzept.md) | Netzwerk und Proxy, Recherche mit Freigabe auf dem Host, Managed Config und Policies, bekannte Grenzen |
 | [Entwicklung](docs/entwicklung.md) | Repo-Checkout und eigene Builds, Veröffentlichen per CI, der Go-Wrapper, was getestet ist, Repo-Struktur |
 | [Ideen](docs/ideen.md) | `oc update`, Ports zum Host, Signatur für Windows |

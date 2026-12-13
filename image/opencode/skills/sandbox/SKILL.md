@@ -34,12 +34,13 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
 | Kommando | Zweck |
 |---|---|
 | `oc` | OpenCode im aktuellen Ordner starten. Alle OpenCode-Argumente gehen durch, z.B. `oc -c` (weitermachen), `oc run "…"`, `oc -m selfhosted/<modell>` |
+| `oc -- <argumente>` | Alles dahinter geht an OpenCode, auch ein Wort, das `oc` selbst kennt (`oc -- --help`). Ein Tippfehler in einem `oc`-Befehl startet keine Session, sondern fragt nach |
 | `oc shell` | Bash in derselben Sandbox, z.B. zum Ausprobieren |
 | `oc open <ordner>` | OpenCode in einem anderen Ordner starten (Windows: Kontextmenü „Open OpenCode sandbox here“) |
 | `oc allow [-g] <host>[:port]` | Host für dieses Projekt (mit `-g` für alle) freigeben. `.example.com` schließt Subdomains ein, IPs und CIDR gehen auch |
 | `oc disallow [-g] <host>` | Freigabe entfernen |
 | `oc allowlist` | Globale Allowlist und die des Projekts anzeigen |
-| `oc blocked [2h]` | Vom Proxy abgewiesene Hosts anzeigen. Erste Anlaufstelle, wenn ein Download hängt oder 403 kommt |
+| `oc blocked [2h]` | Vom Proxy abgewiesene Hosts anzeigen, darunter die passenden `oc allow`-Zeilen. Erste Anlaufstelle, wenn ein Download hängt oder 403 kommt |
 | `oc log` / `oc fetchlog` | Proxy- bzw. Web-Tool-Log live mitlesen |
 | `oc approvals` | Anfragen der Web-Tools im Terminal freigeben, wenn kein Dialog erscheint |
 | `oc approvals test` | Einen Beispieldialog zeigen, es wird nichts abgerufen |
@@ -47,10 +48,10 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
 | `oc project init [variante]` | `.sandbox/` mit Vorlagen für `Dockerfile`, `config` und `allowlist.txt` anlegen |
 | `oc project apply` | Deinen Entwurf aus `.sandbox/draft/` übernehmen: zeigt die Änderungen, fragt einmal, baut das Image |
 | `oc build --project` | Das Projekt-Image ohne Cache neu bauen |
-| `oc build [variante…]` / `oc pull [variante]` | Sandbox-Images aus dem Repo bauen bzw. aus der Registry holen |
-| `oc homes` / `oc homes rm <name>` | Die Homes der Projekte anzeigen bzw. eins löschen (z.B. bei kaputten Caches) |
+| `oc build [variante…]` / `oc pull [variante]` | Sandbox-Images aus dem Repo bauen bzw. aus der Registry holen. `oc pull` ohne Variante holt Proxy, Fetcher und alle lokal vorhandenen Varianten. `oc` fragt beim Start höchstens einmal am Tag selbst, ob es neuere Images holen soll |
+| `oc homes` / `oc homes rm <name>` | Die Homes der Projekte mit Größe anzeigen bzw. eins löschen (z.B. bei kaputten Caches), `oc homes rm --gone` löscht die Homes nicht mehr vorhandener Projekte |
 | `oc casedir <ordner>` | Auf Windows-Laufwerken: leeren case-sensitiven Ordner anlegen, in den das Projekt geklont oder kopiert wird (dann führt `.GIT` nicht am Git-Schutz vorbei) |
-| `oc doctor` | Prüfen, ob Isolation, Proxy und Web-Tools funktionieren |
+| `oc doctor` | Prüfen, ob Isolation, Proxy, LLM-Server (erreichbar, Key angenommen) und Web-Tools funktionieren und ob es neuere Images gibt |
 | `oc up` / `oc down` / `oc status` | Proxy und Fetcher starten, stoppen, anzeigen |
 | `oc setup` / `oc uninstall` | Installieren und fehlende Config anlegen bzw. die Installation entfernen |
 | `oc version` / `oc help` | Version bzw. Übersicht |
@@ -61,7 +62,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `oc`
 Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). Du siehst sie nicht.
 
 - `env`: `OC_LLM_API_KEY`, für die Websuche `OC_SEARCH_PROVIDER` (`tavily`, `brave`, `exa`, `kagi`) und `OC_SEARCH_API_KEY`. Ohne Key gibt es das Tool `research_search` gar nicht. Danach `oc down && oc up`.
-- `settings`: `OC_DEFAULT_VARIANT`, `OC_MEMORY`, `OC_CPUS`, `OC_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OC_GITCONFIG` (`safe`, `full`, `none`: du siehst von der Git-Konfiguration des Nutzers normalerweise nur Name, E-Mail, Zeilenenden wie `core.autocrlf` und ähnlich harmlose Einstellungen), `OC_GIT_SCAN`, `OC_DIALOG_POSITION=0`, `OC_REGISTRY`.
+- `settings`: `OC_DEFAULT_VARIANT`, `OC_MEMORY`, `OC_CPUS`, `OC_DOCKER_ARGS` (z.B. `-e FOO=bar`), `OC_GITCONFIG` (`safe`, `full`, `none`: du siehst von der Git-Konfiguration des Nutzers normalerweise nur Name, E-Mail, Zeilenenden wie `core.autocrlf` und ähnlich harmlose Einstellungen), `OC_GIT_SCAN`, `OC_DIALOG_POSITION=0`, `OC_DIALOG_KEYBOARD=1`, `OC_UPDATE_CHECK=0`, `OC_REGISTRY`.
 - `opencode.jsonc`: persönliche Agents, Commands, Permissions. Provider, Modelle und die Sicherheitsregeln stehen fest im Image und lassen sich dort nicht ändern.
 - **Variante wählen:** pro Projekt `variant=java` in `.sandbox/config`, einmalig `OC_VARIANT=node oc`, sonst `OC_DEFAULT_VARIANT`. Eine neue Variante gilt erst ab dem nächsten Start.
 
@@ -70,4 +71,7 @@ Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-san
 - „npm/pip/mvn hängt oder gibt 403“: `oc blocked`, dann `oc allow <host>`. Den Befehl danach einfach erneut ausführen, ein Neustart ist nicht nötig.
 - „Mir fehlt ein Werkzeug“: Prüfe zuerst, ob eine andere Variante reicht. Sonst ein Projekt-Image (Skill `sandbox-image`).
 - „Der Dialog kommt nicht“: `oc approvals` in einem zweiten Terminal, `oc doctor` zeigt, wie freigegeben wird.
+- „Der Dialog reagiert nicht auf Enter“: Das ist Absicht, er wird mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. `OC_DIALOG_KEYBOARD=1` in `settings` schaltet die Tastatur ein.
+- „OpenCode erreicht das Modell nicht“: `oc doctor`, die Zeile `LLM server:` nennt den Grund und den Handgriff (meist `oc allow -g <host>[:port]` oder der Key in `env`).
+- „Git geht hier nicht“: Wurde `oc` in einem Unterordner des Repos gestartet, ist `.git` nicht eingehängt. In der Git-Wurzel starten.
 - „Modell wechseln“: `/models` in OpenCode oder `oc -m selfhosted/<schlüssel>`.
