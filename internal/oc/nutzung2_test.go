@@ -1,0 +1,477 @@
+package oc
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Words are commands of ocbox, options go to OpenCode: an unknown word never
+// starts a session, whether it looks like a typo, an OpenCode command or a path.
+func TestUnknownWordIsAnError(t *testing.T) {
+	for word, want := range map[string]string{
+		"run":           `"run" is a command of OpenCode`,
+		"models":        "ocbox -- models",
+		"frobnicate":    "'ocbox help' lists the commands",
+		"../other/repo": "ocbox -- ../other/repo",
+		"statsu":        "did you mean 'ocbox status'",
+	} {
+		f := newFakeDocker(t)
+		a, _ := f.app()
+		err := a.Main([]string{word, "x"})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", word, err, want)
+		}
+		if len(f.calls("")) != 0 {
+			t.Errorf("%s: docker was called: %v", word, f.calls(""))
+		}
+	}
+}
+
+func TestCommandHelp(t *testing.T) {
+	for _, c := range ocCommands {
+		if commandHelp[c] == "" || !strings.HasPrefix(commandHelp[c], "ocbox "+c) {
+			t.Errorf("no help text for %q", c)
+		}
+	}
+	for c := range commandHelp {
+		if !slices.Contains(ocCommands, c) {
+			t.Errorf("help for %q, which is no command", c)
+		}
+	}
+	// --help behind a command shows its help and does nothing else
+	for _, args := range [][]string{{"allow", "--help"}, {"allow", "-g", "-h"}, {"shell", "--help"}, {"doctor", "--help"},
+		{"pull", "--help"}, {"project", "init", "--help"}, {"help", "allow"}, {"uninstall", "--help"}} {
+		f := newFakeDocker(t)
+		a, out := f.app()
+		if err := a.Main(args); err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
+		cmd := args[0]
+		if cmd == "help" {
+			cmd = args[1]
+		}
+		if !strings.HasPrefix(out.String(), "ocbox "+cmd) {
+			t.Errorf("%v: output %q", args, out.String())
+		}
+		if len(f.calls("")) != 0 {
+			t.Errorf("%v: docker was called: %v", args, f.calls(""))
+		}
+	}
+	// shell and open hand later arguments on: only the first one is theirs
+	if wantsHelp("shell", []string{"-c", "ls --help"}) || wantsHelp("open", []string{"dir", "--help"}) {
+		t.Error("--help further back belongs to bash / OpenCode")
+	}
+	a, _ := newFakeDocker(t).app()
+	if err := a.Main([]string{"help", "alow"}); err == nil || !strings.Contains(err.Error(), "ocbox help allow") {
+		t.Errorf("help alow: %v", err)
+	}
+}
+
+func TestVariantOption(t *testing.T) {
+	a, out := newFakeDocker(t).app()
+	if err := a.Main([]string{"--variant", "node", "help", "up"}); err != nil || a.S.Variant != "node" || !strings.HasPrefix(out.String(), "ocbox up") {
+		t.Errorf("--variant node: %v, variant %q, out %q", err, a.S.Variant, out.String())
+	}
+	a, _ = newFakeDocker(t).app()
+	if err := a.Main([]string{"--variant=java", "help", "up"}); err != nil || a.S.Variant != "java" {
+		t.Errorf("--variant=java: %v %q", err, a.S.Variant)
+	}
+	for _, args := range [][]string{{"--variant"}, {"--variant", "cobol"}, {"--variant=", "shell"}} {
+		a, _ = newFakeDocker(t).app()
+		if err := a.Main(args); err == nil || !strings.Contains(err.Error(), "base node java") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestParseBlockedHitsWithDockerTimestamps(t *testing.T) {
+	hits := parseBlockedHits("2026-12-13T20:17:20.123456789Z 2026-12-13T20:17:20 172.19.0.4 TCP_DENIED/403 CONNECT docs.example.com:443 -\n" +
+		"2026-12-13T20:17:21 172.20.0.4 TCP_DENIED/403 GET http://a.example/x -\n" +
+		"2026-12-13T20:17:22.5Z 2026-12-13T20:17:22 172.19.0.4 TCP_TUNNEL/200 CONNECT pypi.org:443 -\n")
+	if len(hits) != 2 || hits[0].Host != "docs.example.com:443" || hits[0].IP != "172.19.0.4" ||
+		!hits[0].Time.Equal(time.Date(2026, 12, 13, 20, 17, 20, 123456789, time.UTC)) ||
+		hits[1].Host != "a.example:80" || !hits[1].Time.IsZero() || hits[1].When != "2026-12-13T20:17:21" {
+		t.Errorf("hits = %+v", hits)
+	}
+}
+
+func TestRecordFor(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	recs := []sessionRecord{
+		{Container: "a", Subnet: "172.19.0.0/16", Key: "shop", Start: t0, End: t0.Add(time.Hour)},
+		{Container: "b", Subnet: "172.20.0.0/16", Key: "blog", Start: t0},
+		{Container: "c", Subnet: "172.19.0.0/16", Key: "blog", Start: t0.Add(2 * time.Hour)}, // docker handed the subnet out again
+	}
+	for _, c := range []struct {
+		ip   string
+		at   time.Duration
+		want string
+	}{
+		{"172.19.0.4", 10 * time.Minute, "shop"},
+		{"172.19.0.4", 90 * time.Minute, ""}, // between the two sessions
+		{"172.19.0.4", 3 * time.Hour, "blog"},
+		{"172.20.0.9", 5 * time.Hour, "blog"}, // still running
+		{"172.21.0.4", time.Minute, ""},
+		{"172.19.0.4", -time.Hour, ""},
+	} {
+		got := ""
+		if r := recordFor(recs, c.ip, t0.Add(c.at)); r != nil {
+			got = r.Key
+		}
+		if got != c.want {
+			t.Errorf("%s at +%v: %q, want %q", c.ip, c.at, got, c.want)
+		}
+	}
+	if r := recordFor(recs, "172.19.0.4", time.Time{}); r == nil || r.Container != "c" {
+		t.Errorf("without a time: %+v", r)
+	}
+}
+
+// in runs fn in dir.
+func in(t *testing.T, dir string, fn func()) {
+	t.Helper()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(old) }()
+	fn()
+}
+
+const twoProjectsLog = "2026-12-13T10:10:00Z x 172.19.0.4 TCP_DENIED/403 CONNECT shop-cdn.example:443 -\n" +
+	"2026-12-13T10:11:00Z x 172.20.0.4 TCP_DENIED/403 CONNECT blog-fonts.example:443 -\n" +
+	"2026-12-13T10:12:00Z x 172.20.0.4 TCP_DENIED/403 CONNECT blog-fonts.example:443 -\n"
+
+// twoProjects: an app with sessions of two projects on record; returns the
+// directory of the first one ("shop").
+func twoProjects(t *testing.T, f *fakeDocker) (*App, *strings.Builder, string) {
+	t.Helper()
+	a, out := f.app()
+	shop, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	dir := sessionHistoryDir(a.S.DataDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "s1.json"), `{"container":"s1","subnet":"172.19.0.0/16","key":"`+HomeKey(ProjectRoot(shop, ExecGit))+`","root":"/p/shop","start":"`+t0.Format(time.RFC3339)+`"}`)
+	writeFile(t, filepath.Join(dir, "s2.json"), `{"container":"s2","subnet":"172.20.0.0/16","key":"blog-1","root":"/p/blog","start":"`+t0.Format(time.RFC3339)+`"}`)
+	return a, out, shop
+}
+
+func TestBlockedShowsOnlyTheProject(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").on("logs --timestamps", 0, twoProjectsLog)
+	a, out, shop := twoProjects(t, f)
+	in(t, shop, func() {
+		if err := a.Blocked(nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got := out.String()
+	if !strings.Contains(got, "ocbox allow shop-cdn.example\n") || strings.Contains(got, "blog-fonts") ||
+		!strings.Contains(got, "2 more request(s) were blocked for other projects") {
+		t.Errorf("project view:\n%s", got)
+	}
+	out.Reset()
+	if err := a.Blocked([]string{"-a", "1d"}); err != nil {
+		t.Fatal(err)
+	}
+	got = out.String()
+	if !strings.Contains(got, "# /p/shop\n") || !strings.Contains(got, "# /p/blog\n      2  blog-fonts.example:443") {
+		t.Errorf("all projects:\n%s", got)
+	}
+	if c := f.calls("logs"); len(c) != 2 || !hasArgs(c[1].Args, "--since", "1d") {
+		t.Errorf("logs calls: %v", c)
+	}
+	if err := a.Blocked([]string{"--frob"}); err == nil {
+		t.Error("unknown option accepted")
+	}
+}
+
+func TestAllowWithoutHostOffersBlocked(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").on("logs --timestamps", 0,
+		twoProjectsLog+"2026-12-13T10:13:00Z x 172.19.0.4 TCP_DENIED/403 CONNECT shop-api.example:8443 -\n")
+	a, out, shop := twoProjects(t, f)
+	a.tty = true
+	key := HomeKey(ProjectRoot(shop, ExecGit))
+	in(t, shop, func() {
+		a.Stdin = strings.NewReader("\n")
+		if err := a.Allow(nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)); len(got) != 0 {
+			t.Errorf("Enter allowed %v", got)
+		}
+		a.Stdin = strings.NewReader("7\n")
+		if err := a.Allow(nil); err == nil {
+			t.Error("a number outside the list was accepted")
+		}
+		a.Stdin = strings.NewReader("2\n")
+		if err := a.Allow(nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(out.String(), "blog-fonts") {
+		t.Errorf("hosts of another project offered:\n%s", out)
+	}
+	got := ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))
+	// equal counts sort by name: 1 shop-api.example:8443, 2 shop-cdn.example
+	if len(got) != 1 || got[0] != "shop-cdn.example" {
+		t.Errorf("allowed %v\n%s", got, out)
+	}
+}
+
+func TestWebOutcomes(t *testing.T) {
+	logs := "2026-12-13 10:00:00 INFO asking the host: https://a.example/ (from 172.19.0.4)\n" +
+		"2026-12-13 10:00:01 INFO denied: https://a.example/ (from 172.19.0.4)\n" +
+		"2026-12-13 10:00:02 INFO approved: https://b.example/ (from 172.19.0.4)\n" +
+		"2026-12-13 10:00:03 INFO no answer: search len=3 (from 172.19.0.4)\n" +
+		"2026-12-13 10:00:04 INFO denied: https://c.example/ (from 172.20.0.4)\n" +
+		"2026-12-13 10:00:05 INFO denied: https://old.example/\n"
+	if d, n := webOutcomes(logs, "172.19.0.0/16"); d != 1 || n != 1 {
+		t.Errorf("denied %d, no answer %d", d, n)
+	}
+}
+
+func TestSessionSummary(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}}", 0, "true\n").
+		on("logs --timestamps", 0, twoProjectsLog).
+		on("logs --since", 0, "t INFO denied: https://a.example/ (from 172.19.0.4)\n")
+	a, out := f.app()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(DraftDir(root), "Dockerfile"), "FROM x\n")
+	start := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	if !a.sessionSummary(f.d, root, "172.19.0.0/16", start) {
+		t.Fatal("nothing said")
+	}
+	got := out.String()
+	for _, want := range []string{"the proxy blocked these hosts in this session", "ocbox allow shop-cdn.example\n",
+		"web requests of this session: 1 denied", "ocbox project apply"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "blog-fonts") {
+		t.Errorf("hosts of another session:\n%s", got)
+	}
+	if c := f.calls("logs --timestamps"); len(c) != 1 || !hasArgs(c[0].Args, "--since", "2026-12-13T10:00:00Z") {
+		t.Errorf("logs: %v", c)
+	}
+	// a quiet session says nothing
+	f2 := newFakeDocker(t)
+	f2.on("inspect -f {{.State.Running}}", 0, "true\n")
+	a, out = f2.app()
+	if a.sessionSummary(f2.d, t.TempDir(), "172.19.0.0/16", start) || out.Len() != 0 {
+		t.Errorf("quiet session: %q", out.String())
+	}
+}
+
+// Proxy and fetcher restart by themselves when their image or settings
+// changed, but not under a running session.
+func TestInfraRestartsWhenConfigChanged(t *testing.T) {
+	const label = `inspect -f {{index .Config.Labels "ocbox-config"}}`
+	want := func(a *App, f *fakeDocker) string {
+		f.reset()
+		if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil {
+			t.Fatal(err)
+		}
+		c := f.calls("run -d")
+		if len(c) != 1 {
+			t.Fatalf("not started: %v", f.calls(""))
+		}
+		for i, arg := range c[0].Args {
+			if arg == "--label" && strings.HasPrefix(c[0].Args[i+1], infraConfigLabel+"=") {
+				return strings.TrimPrefix(c[0].Args[i+1], infraConfigLabel+"=")
+			}
+		}
+		t.Fatal("no config label")
+		return ""
+	}
+	f := newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:1\n")
+	a, _ := f.app()
+	hash := want(a, f)
+
+	// same config: stays
+	f = newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:1\n").
+		on("inspect -f {{.State.Running}}", 0, "true\n").on(label, 0, hash+"\n")
+	a, _ = f.app()
+	if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil || len(f.calls("rm")) != 0 {
+		t.Errorf("unchanged container was replaced: %v %v", err, f.calls(""))
+	}
+	// other settings, no session: replaced
+	a, out := f.app()
+	if err := a.startInfra(f.d, "ocbox-x", "img", "other", "--flag"); err != nil || len(f.calls("run -d")) != 1 ||
+		!strings.Contains(out.String(), "restarting ocbox-x") {
+		t.Errorf("changed settings: %v %v %q", err, f.calls(""), out.String())
+	}
+	// a new image under a running session: stays, and Up would say so
+	f = newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:2\n").
+		on("inspect -f {{.State.Running}}", 0, "true\n").on(label, 0, hash+"\n").on("ps -q", 0, "abc\n")
+	a, _ = f.app()
+	if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil || len(f.calls("rm")) != 0 || !a.infraStale {
+		t.Errorf("restarted under a session: %v %v stale=%v", err, f.calls(""), a.infraStale)
+	}
+}
+
+func TestSetupAsksForTheKey(t *testing.T) {
+	a, out := newFakeDocker(t).app()
+	env := filepath.Join(a.S.ConfigDir, "env")
+	writeFile(t, env, "# keys\nOCBOX_LLM_API_KEY=changeme\nOCBOX_SEARCH_API_KEY=s\n")
+	a.tty, a.Stdin = true, strings.NewReader("sk 1\n")
+	a.askLLMKey()
+	if a.llmKey() != "changeme" || !strings.Contains(out.String(), "not saved") {
+		t.Errorf("a key with a space was saved: %q", out.String())
+	}
+	a.Stdin = strings.NewReader("\n")
+	a.askLLMKey()
+	if a.llmKey() != "changeme" {
+		t.Error("Enter changed the key")
+	}
+	a.Stdin = strings.NewReader("sk-123\n")
+	a.askLLMKey()
+	data, _ := os.ReadFile(env)
+	if string(data) != "# keys\nOCBOX_LLM_API_KEY=sk-123\nOCBOX_SEARCH_API_KEY=s\n" {
+		t.Errorf("env = %q", data)
+	}
+	out.Reset()
+	a.Stdin = strings.NewReader("other\n")
+	a.askLLMKey() // a key is set: no question
+	if out.Len() != 0 || a.llmKey() != "sk-123" {
+		t.Errorf("asked again: %q", out.String())
+	}
+	a.tty = false
+	writeFile(t, env, "OCBOX_LLM_API_KEY=changeme\n")
+	a.askLLMKey() // no terminal (curl | bash without a tty): no question
+	if out.Len() != 0 {
+		t.Errorf("asked without a terminal: %q", out.String())
+	}
+}
+
+func TestDoctorEndsWithAVerdict(t *testing.T) {
+	f := newFakeDocker(t).on("run --rm", 0, "LLM server:   https://llm BLOCKED by the proxy (!) – allow it\n")
+	a, out := f.app()
+	writeFile(t, filepath.Join(a.S.ConfigDir, "env"), "OCBOX_LLM_API_KEY=sk-1\n")
+	if err := a.Doctor(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), " problem(s) – see the lines marked (!)") || strings.Contains(out.String(), "all good") {
+		t.Errorf("doctor:\n%s", out)
+	}
+	f = newFakeDocker(t).on("exec "+FetchName+" sh", 0, "")
+	a, out = f.app()
+	a.S.DialogPosition = false
+	writeFile(t, filepath.Join(a.S.ConfigDir, "env"), "OCBOX_LLM_API_KEY=sk-1\nOCBOX_SEARCH_API_KEY=k\n")
+	if err := a.Doctor(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out.String(), "ocbox: all good – start with: cd <project> && ocbox\n") {
+		t.Errorf("doctor:\n%s", out)
+	}
+}
+
+func TestStatusNamesTheProjects(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
+		on("ps --filter label=ocbox-sandbox-session=1", 0, "s1\t/p/shop\topencode-sandbox:node\t5 minutes ago\ns2\t/p/blog\topencode-sandbox:full\t2 hours ago\n").
+		on("exec ocbox-fetch cat", 0, `{"172.19.0.4": 2}`)
+	a, out, _ := twoProjects(t, f)
+	if err := a.Status(); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"proxy    running", "fetcher  not running", "2 session(s):",
+		"  /p/shop  (opencode-sandbox:node, started 5 minutes ago)  –  2 web request(s) waiting for your answer\n",
+		"  /p/blog  (opencode-sandbox:full, started 2 hours ago)\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	a, out = newFakeDocker(t).app()
+	if err := a.Status(); err != nil || !strings.Contains(out.String(), "no sessions running") {
+		t.Errorf("no sessions: %v\n%s", err, out)
+	}
+}
+
+func TestUninstallAllAsksFirst(t *testing.T) {
+	f := newFakeDocker(t).on("image ls", 0, "reg.example/x/opencode-sandbox:full\t2GB\nopencode-sandbox-proxy:latest\t40MB\nnode:24\t1GB\n")
+	a, out := f.app()
+	a.Stdin = strings.NewReader("n\n")
+	if ok, err := a.removeEverything(); ok || err == nil {
+		t.Errorf("removed without a terminal: %v %v", ok, err)
+	}
+	a.tty = true
+	writeFile(t, filepath.Join(a.S.ConfigDir, "env"), "OCBOX_LLM_API_KEY=sk-1\n")
+	if ok, err := a.removeEverything(); ok || err != nil {
+		t.Errorf("n: %v %v", ok, err)
+	}
+	if !fileExists(filepath.Join(a.S.ConfigDir, "env")) || len(f.calls("rmi")) != 0 {
+		t.Error("removed after a no")
+	}
+	if !strings.Contains(out.String(), "reg.example/x/opencode-sandbox:full  (2GB)") || strings.Contains(out.String(), "node:24") {
+		t.Errorf("list:\n%s", out)
+	}
+	a.Stdin = strings.NewReader("y\n")
+	if ok, err := a.removeEverything(); !ok || err != nil {
+		t.Fatalf("y: %v %v", ok, err)
+	}
+	c := f.calls("rmi")
+	if fileExists(a.S.ConfigDir) || fileExists(a.S.DataDir) || len(c) != 1 ||
+		!hasArgs(c[0].Args, "reg.example/x/opencode-sandbox:full", "opencode-sandbox-proxy:latest") {
+		t.Errorf("after yes: %v", c)
+	}
+	// not under a running session
+	f = newFakeDocker(t).on("ps -q --filter label=ocbox-sandbox-session=1", 0, "abc\n")
+	a, _ = f.app()
+	a.tty, a.Stdin = true, strings.NewReader("y\n")
+	if ok, err := a.removeEverything(); ok || err == nil || !strings.Contains(err.Error(), "sessions are still running") {
+		t.Errorf("under a session: %v %v", ok, err)
+	}
+}
+
+// lockedBuf: the bell rings from a timer goroutine.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func TestBell(t *testing.T) {
+	var w lockedBuf
+	slow := withBell(func(ctx context.Context, _ ApprovalRequest) Answer {
+		time.Sleep(80 * time.Millisecond)
+		return Allow
+	}, 10*time.Millisecond, &w)
+	if slow(context.Background(), ApprovalRequest{}) != Allow || w.String() != "\a" {
+		t.Errorf("slow answer: %q", w.String())
+	}
+	var w2 lockedBuf
+	fast := withBell(func(context.Context, ApprovalRequest) Answer { return Deny }, time.Hour, &w2)
+	if fast(context.Background(), ApprovalRequest{}) != Deny || w2.String() != "" {
+		t.Errorf("fast answer rang: %q", w2.String())
+	}
+}

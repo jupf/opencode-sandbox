@@ -22,6 +22,21 @@ Heute aktualisiert man `ocbox`, indem man den Installer erneut ausführt, und di
   - Ein stiller Update-Hinweis höchstens einmal am Tag mit kurzem Timeout, damit eine hängende Datei-Ablage den Start nicht blockiert.
 - **Aufwand:** etwa 150 Zeilen plus Tests. Der One-Liner bleibt für Neuinstallation und Reparatur.
 
+## Ganzes Repo aus einem Unterordner
+
+Startet man `ocbox` in `repo/src`, ist nur dieser Ordner eingehängt, ohne `.git`. Wer bewusst im Unterordner arbeitet und trotzdem Git braucht, muss in die Git-Wurzel wechseln.
+
+- **Idee:** `ocbox --root` hängt die Git-Wurzel ein und setzt das Arbeitsverzeichnis in der Sandbox auf den Unterordner.
+- Das hängt mehr ein als den aktuellen Ordner und ändert damit einen Grundsatz. Deshalb nur als ausdrückliche Option, nie von selbst.
+
+## Dateien vor der KI verbergen
+
+Die KI liest alles im eingehängten Ordner, auch `.env`-Dateien.
+
+- **Idee:** Eine Zeile `hide=.env,secrets/` in `.sandbox/config`. Die genannten Dateien sind in der Sandbox leer, die Ordner ebenfalls.
+- Eine automatische Erkennung von Geheimnissen ist bewusst nicht vorgesehen: Über Dateinamen findet man nur einen Teil (nicht `appsettings.Development.json`, nichts im Code oder in der Git-Historie) und meldet viel Harmloses (`.env` mit `PORT=3000`, `.env.example`). Eine Meldung, die ausbleibt, liest sich dann wie eine Entwarnung.
+- Zu klären: Tests und Dev-Server in der Sandbox brauchen die versteckten Dateien oft, und die Git-Historie enthält, was je eingecheckt war.
+
 ## Ports zum Host
 
 Ein Dev-Server in der Sandbox ist vom Host aus nicht erreichbar (siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte)).

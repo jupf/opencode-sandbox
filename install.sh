@@ -72,7 +72,13 @@ main() {
       *) die "unknown option $a (install.sh [--no-pull])" ;;
     esac
   done
-  "$bin" setup "${args[@]}"
+  # with `curl ... | bash` stdin is the pipe with this script: give setup the
+  # terminal, so that it can ask for the API key
+  if [ -t 1 ] && { : </dev/tty; } 2>/dev/null; then
+    "$bin" setup "${args[@]}" </dev/tty
+  else
+    "$bin" setup "${args[@]}"
+  fi
 }
 
 install_download() {

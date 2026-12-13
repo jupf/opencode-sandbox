@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -40,6 +41,9 @@ type App struct {
 	tty    bool // tests: answer prompts from Stdin as if it were a terminal
 	// security warnings printed before a session starts (see warn)
 	startWarnings []string
+	// proxy or fetcher run with an older image or older settings and could
+	// not be restarted because sessions are running (see startInfra)
+	infraStale bool
 }
 
 func (a *App) info(format string, args ...any) {
@@ -89,9 +93,29 @@ func (a *App) dockerCLI() (*Docker, error) {
 	return a.docker, nil
 }
 
-// Main dispatches a command line (without the program name). Unknown first
-// arguments go to OpenCode, so `ocbox run "..."`, `ocbox -c`, `ocbox models` work.
+// Main dispatches a command line (without the program name). A first word
+// is a command of ocbox; options (`ocbox -c`) and everything after `--`
+// (`ocbox -- run "..."`) go to OpenCode.
 func (a *App) Main(args []string) error {
+	// --variant <v> before everything else: the image variant of this start
+	for len(args) > 0 {
+		v, ok := strings.CutPrefix(args[0], "--variant=")
+		n := 1
+		if !ok && args[0] == "--variant" {
+			if len(args) < 2 {
+				return fmt.Errorf("--variant needs a variant (one of: %s)", strings.Join(Variants, " "))
+			}
+			v, ok, n = args[1], true, 2
+		}
+		if !ok {
+			break
+		}
+		if !validVariant(v) {
+			return fmt.Errorf("unknown variant %q (one of: %s)", v, strings.Join(Variants, " "))
+		}
+		a.S.Variant = v
+		args = args[n:]
+	}
 	cmd := ""
 	if len(args) > 0 {
 		cmd = args[0]
@@ -111,13 +135,20 @@ func (a *App) Main(args []string) error {
 		}
 		return a.pauseOnError(err)
 	}
+	if wantsHelp(cmd, rest) {
+		return a.CommandHelp(cmd)
+	}
 	switch cmd {
 	case "help", "-h", "--help":
+		if len(rest) > 0 {
+			return a.CommandHelp(rest[0])
+		}
 		a.usage()
 		return nil
 	case "version":
-		fmt.Fprintf(a.Stdout, "ocbox %s\n", Version)
-		return nil
+		return a.VersionInfo()
+	case "restart":
+		return a.Restart()
 	case "completion":
 		return a.Completion(rest)
 	case "--":
@@ -130,7 +161,7 @@ func (a *App) Main(args []string) error {
 	case "setup":
 		return a.Setup(rest)
 	case "uninstall":
-		return a.Uninstall()
+		return a.Uninstall(rest)
 	case "allow":
 		return a.Allow(rest)
 	case "disallow":
@@ -138,7 +169,7 @@ func (a *App) Main(args []string) error {
 	case "allowlist":
 		return a.Allowlist()
 	case "blocked":
-		return a.Blocked(optArg(rest, "2h"))
+		return a.Blocked(rest)
 	case "log":
 		return a.Logs(ProxyName, optArg(rest, "10m"))
 	case "fetchlog":
@@ -167,26 +198,35 @@ func (a *App) Main(args []string) error {
 	case "doctor":
 		return a.Doctor()
 	default:
-		if near := nearCommand(cmd); near != "" {
-			return fmt.Errorf("unknown command %q – did you mean 'ocbox %s'? (to pass it to OpenCode: ocbox -- %s)", cmd, near, strings.Join(args, " "))
+		// Words are commands of ocbox, options belong to OpenCode: `ocbox -c`
+		// starts a session, `ocbox statsu` and `ocbox run` do not. What
+		// happens never depends on whether ocbox happens to know a word.
+		if cmd == "" || strings.HasPrefix(cmd, "-") {
+			return a.Run(false, args)
 		}
-		return a.Run(false, args)
+		pass := "ocbox -- " + strings.Join(args, " ")
+		if slices.Contains(openCodeCommands, cmd) {
+			return fmt.Errorf("%q is a command of OpenCode, not of ocbox – pass it on with: %s", cmd, pass)
+		}
+		if near := nearCommand(cmd); near != "" {
+			return fmt.Errorf("unknown command %q – did you mean 'ocbox %s'? (to pass it to OpenCode: %s)", cmd, near, pass)
+		}
+		return fmt.Errorf("unknown command %q – 'ocbox help' lists the commands; to pass it to OpenCode: %s", cmd, pass)
 	}
 }
 
 // ocCommands are the first words ocbox handles itself.
 var ocCommands = []string{"help", "version", "completion", "shell", "open", "setup", "uninstall", "allow",
 	"disallow", "allowlist", "blocked", "log", "fetchlog", "approvals", "homes", "casedir", "project", "build",
-	"pull", "up", "down", "status", "doctor"}
+	"pull", "up", "down", "restart", "status", "doctor"}
 
-// openCodeCommands are subcommands of OpenCode that are one typo away from
-// a command of ocbox (stats/status): they pass through without the question.
+// openCodeCommands are subcommands of OpenCode: the error for them says
+// how to pass them on, and none of them counts as a typo (stats/status).
 var openCodeCommands = []string{"run", "serve", "web", "auth", "models", "agent", "mcp", "session", "stats",
 	"export", "import", "upgrade", "attach", "acp", "github", "pr", "debug"}
 
-// nearCommand returns the ocbox command that word is probably a typo of, or "".
-// Every unknown first word goes to OpenCode, so "ocbox statsu" would start a
-// session instead of saying that there is no such command. Only words of
+// nearCommand returns the ocbox command that word is probably a typo of, or
+// "", for the error message about an unknown command. Only words of
 // four letters or more that are one edit (or one swap of neighbours) away
 // from a command count; options and paths never do.
 func nearCommand(word string) string {
@@ -374,24 +414,34 @@ func (a *App) Run(shell bool, args []string) error {
 		return fmt.Errorf("session network: %w", err)
 	}
 	defer unregister()
+	subnet, _ := sessionSubnet(d, net)
+	started := time.Now()
+	ended := a.recordSession(opts.Name, subnet, HomeKey(root), root)
+	defer ended()
 	opts.Network = net
 	runArgs := append(prefix, BuildRunArgs(opts)...)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if a.S.Fetch {
 		if ask, why := DialogAsk(a.dialogState()); ask == nil {
-			a.info("research_fetch: no approval dialog (%s) – approve in a second terminal with 'ocbox approvals'", why)
+			a.info("web tools: no approval dialog (%s) – approve in a second terminal with 'ocbox approvals'", why)
 		} else {
 			// serve approvals from this session while it runs (silently: the
 			// TUI owns the terminal; decisions are in 'ocbox fetchlog')
+			if a.S.DialogBell && isTerminal(os.Stderr) {
+				ask = withBell(ask, bellAfter, os.Stderr)
+			}
 			go a.approvalBridge(ctx, d, ask, nil)
 		}
 	}
 	code, err := runDocker(dockerPath, runArgs)
+	cancel() // no dialog or bell after the session
+	ended()
+	summed := a.sessionSummary(d, root, subnet, started)
 	warnedNew := scan.end(a)
 	warnedRebase := a.warnUnfinishedGit(sessionGitDirs(cwd, a.S.GitScan))
 	warnedCase := a.warnCaseLost(caseDirs)
-	if (warnedNew || warnedRebase || warnedCase) && ownConsoleWindow() {
+	if (summed || warnedNew || warnedRebase || warnedCase) && ownConsoleWindow() {
 		// started from Explorer: the window closes when ocbox exits
 		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
@@ -699,12 +749,33 @@ func (a *App) ensureNetworks(d *Docker) error {
 	return nil
 }
 
-func (a *App) startInfra(d *Docker, name, image string, extra ...string) error {
+// infraConfigLabel holds a hash of what a proxy or fetcher container was
+// started with: its image, its arguments and (fetcher) its env file.
+const infraConfigLabel = "ocbox-config"
+
+// startInfra starts proxy or fetcher if it is not running. A running one is
+// replaced when its image or its settings changed since it started (a new
+// search key in the env file, OCBOX_FETCH_SEARCH_RESULTS, a pulled or built
+// image) – nobody remembers `ocbox restart` after editing a file. With a
+// session running it stays, because a restart cuts that session's
+// downloads and waiting web requests; Up says so once.
+func (a *App) startInfra(d *Docker, name, image, config string, extra ...string) error {
+	id, _ := d.Output(false, "image", "inspect", "-f", "{{.Id}}", image)
+	want := hashOf([]byte(strings.TrimSpace(id) + "\x00" + strings.Join(extra, "\x00") + "\x00" + config))
 	if d.Running(name) {
-		return nil
+		have, err := d.Output(false, "inspect", "-f", `{{index .Config.Labels "`+infraConfigLabel+`"}}`, name)
+		if err != nil || strings.TrimSpace(id) == "" || strings.TrimSpace(have) == want {
+			return nil
+		}
+		if out, _ := d.Output(false, "ps", "-q", "--filter", "label=ocbox-sandbox-session=1"); strings.TrimSpace(out) != "" {
+			a.infraStale = true
+			return nil
+		}
+		a.info("restarting %s: its image or settings changed", name)
 	}
 	_ = d.Quiet("rm", "-f", name)
-	args := []string{"run", "-d", "--name", name, "--label", "ocbox-sandbox=1", "--restart", "unless-stopped",
+	args := []string{"run", "-d", "--name", name, "--label", "ocbox-sandbox=1", "--label", infraConfigLabel + "=" + want,
+		"--restart", "unless-stopped",
 		"--network", NetEgress, "--security-opt", "no-new-privileges",
 		"--memory", "512m", "--pids-limit", "256",
 		// bounded logs (docker's default json-file grows forever)
@@ -735,7 +806,13 @@ func (a *App) Up() error {
 	if err := a.ensureNetworks(d); err != nil {
 		return err
 	}
-	if err := a.startInfra(d, ProxyName, a.S.ImageProxy(),
+	a.infraStale = false
+	defer func() {
+		if a.infraStale {
+			a.info("the image or settings of proxy and fetcher changed, but sessions are running – when they are done: ocbox restart")
+		}
+	}()
+	if err := a.startInfra(d, ProxyName, a.S.ImageProxy(), "",
 		"--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "CHOWN",
 		"--cap-add", "DAC_OVERRIDE", "--cap-add", "KILL",
 		"-v", allowDir+":/etc/squid/allowlist.user.d:ro",
@@ -751,8 +828,51 @@ func (a *App) Up() error {
 		if !a.S.FetchSearchResults {
 			args = append(args, "-e", "APPROVE_SEARCH_RESULTS=0")
 		}
-		return a.startInfra(d, FetchName, a.S.ImageFetch(), args...)
+		env, _ := os.ReadFile(fetchEnv)
+		return a.startInfra(d, FetchName, a.S.ImageFetch(), string(env), args...)
 	}
+	return nil
+}
+
+// Restart stops proxy and fetcher and starts them again. Open sessions are
+// connected again (connectInfra).
+func (a *App) Restart() error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	_ = d.Quiet("rm", "-f", ProxyName, FetchName)
+	if err := a.Up(); err != nil {
+		return err
+	}
+	a.info("proxy and fetcher restarted")
+	return nil
+}
+
+// VersionInfo prints the version of ocbox and, when docker answers, the
+// OpenCode version and age of the default variant's image – without
+// starting a container.
+func (a *App) VersionInfo() error {
+	fmt.Fprintf(a.Stdout, "ocbox %s\n", Version)
+	d, err := FindDocker(a.Stdout, a.Stderr)
+	if err != nil {
+		return nil
+	}
+	image := a.S.ImageMain(a.S.DefaultVariant)
+	out, err := d.Output(false, "image", "inspect", "-f", `{{index .Config.Labels "`+OpenCodeLabel+`"}}	{{.Created}}`, image)
+	if err != nil {
+		fmt.Fprintf(a.Stdout, "image %s: not present\n", image)
+		return nil
+	}
+	oc, created, _ := strings.Cut(strings.TrimSpace(out), "\t")
+	line := "image " + image
+	if oc != "" {
+		line += ": OpenCode " + oc
+	}
+	if t, err := time.Parse(time.RFC3339Nano, created); err == nil {
+		line += ", built " + ago(time.Since(t))
+	}
+	fmt.Fprintln(a.Stdout, line)
 	return nil
 }
 
@@ -765,16 +885,6 @@ func (a *App) Down() error {
 	_ = d.Quiet("rm", "-f", ProxyName, FetchName)
 	a.info("proxy and fetcher stopped")
 	return nil
-}
-
-// Status lists all sandbox containers.
-func (a *App) Status() error {
-	d, err := a.dockerCLI()
-	if err != nil {
-		return err
-	}
-	return d.Run("ps", "-a", "--filter", "label=ocbox-sandbox",
-		"--format", "table {{.Names}}\t{{.Status}}\t{{.Image}}")
 }
 
 // Allowlist ---------------------------------------------------------------------
@@ -808,7 +918,9 @@ func (a *App) Allow(args []string) error {
 		return err
 	}
 	if len(hosts) == 0 {
-		return errNoHosts
+		if hosts, err = a.pickBlocked(key, root); err != nil || len(hosts) == 0 {
+			return err
+		}
 	}
 	norm := make([]string, 0, len(hosts))
 	for _, h := range hosts {
@@ -835,6 +947,58 @@ func (a *App) Allow(args []string) error {
 	}
 	a.reloadProxy()
 	return nil
+}
+
+// pickBlocked is `ocbox allow` without a host: it lists what the proxy denied
+// in the last 2 hours (for the project key, or with -g for all projects)
+// and asks which of these hosts to allow. The names come from the sandbox,
+// so nothing is preselected and Enter allows none.
+func (a *App) pickBlocked(key, root string) ([]string, error) {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return nil, err
+	}
+	if !a.interactive() || !d.Running(ProxyName) {
+		return nil, errNoHosts
+	}
+	hits := blockedHits(d, "2h")
+	scope := "for all projects"
+	if key != "" {
+		hits, _ = a.projectHits(hits, key)
+		scope = "for project " + ProjectName(root)
+	}
+	var hosts []string
+	for _, hc := range countHits(hits) {
+		if n, err := NormalizeHost(allowArg(hc.Host)); err == nil && !slices.Contains(hosts, n) && len(hosts) < 20 {
+			hosts = append(hosts, n)
+		}
+	}
+	if len(hosts) == 0 {
+		return nil, fmt.Errorf("nothing was blocked %s in the last 2h – name the host: ocbox allow [-g] <host>[:port]", scope)
+	}
+	fmt.Fprintf(a.Stderr, "ocbox: the proxy blocked these hosts %s in the last 2h:\n\n", scope)
+	for i, h := range hosts {
+		fmt.Fprintf(a.Stderr, "  %2d  %s\n", i+1, visible(h))
+	}
+	fmt.Fprint(a.Stderr, "\nThe names come from the sandbox: allow only hosts you know and the project needs.\nAllow which? (numbers like 1 3, a = all, Enter = none) ")
+	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
+	var picked []string
+	for _, f := range strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\r' || r == '\n' }) {
+		if f == "a" || f == "all" {
+			return hosts, nil
+		}
+		n, err := strconv.Atoi(f)
+		if err != nil || n < 1 || n > len(hosts) {
+			return nil, fmt.Errorf("%q is not a number from the list – nothing allowed", f)
+		}
+		if !slices.Contains(picked, hosts[n-1]) {
+			picked = append(picked, hosts[n-1])
+		}
+	}
+	if len(picked) == 0 {
+		a.info("nothing allowed")
+	}
+	return picked, nil
 }
 
 // Disallow removes hosts from the personal allowlist.
@@ -911,45 +1075,107 @@ func (a *App) Allowlist() error {
 	return nil
 }
 
-// Blocked shows which hosts the proxy denied, and the commands that would
-// allow them.
-func (a *App) Blocked(since string) error {
-	_, err := a.blocked(since, true)
-	return err
-}
-
-func (a *App) blocked(since string, hints bool) (int, error) {
+// Blocked shows which hosts the proxy denied for the current project (-a:
+// for all projects), and the commands that would allow them.
+func (a *App) Blocked(args []string) error {
+	since, all := "2h", false
+	for _, x := range args {
+		switch x {
+		case "-a", "--all":
+			all = true
+		default:
+			if strings.HasPrefix(x, "-") {
+				return fmt.Errorf("unknown option %q (ocbox blocked [-a] [since], e.g. ocbox blocked 30m)", x)
+			}
+			since = x
+		}
+	}
 	d, err := a.dockerCLI()
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if !d.Running(ProxyName) {
-		return 0, errors.New("proxy not running (ocbox up)")
+		return errors.New("proxy not running (ocbox up)")
 	}
-	logs, _ := d.Output(true, "logs", "--since", since, ProxyName)
-	hosts := ParseBlocked(logs)
-	for _, hc := range hosts {
-		fmt.Fprintf(a.Stdout, "%7d  %s  (last %s)\n", hc.Count, visible(hc.Host), strings.Replace(hc.Last, "T", " ", 1))
+	hits := blockedHits(d, since)
+	if all {
+		hosts := a.printBlockedByProject(hits)
+		if hosts == 0 {
+			a.info("nothing blocked in the last %s", since)
+		}
+		return nil
 	}
-	if !hints {
-		return len(hosts), nil
+	_, key, root, _, err := a.allowScope(nil)
+	if err != nil {
+		return err
 	}
+	mine, others := a.projectHits(hits, key)
+	hosts := countHits(mine)
+	a.printBlocked(hosts)
 	if len(hosts) == 0 {
-		a.info("nothing blocked in the last %s", since)
-		return 0, nil
+		a.info("nothing blocked for project %s in the last %s", ProjectName(root), since)
+	} else {
+		a.printAllowHints(hosts)
 	}
-	// the names come from the sandbox: allow only what the project needs
-	fmt.Fprintln(a.Stdout, "\nTo allow one for this project (-g: for all projects), if you know the host and the project needs it:")
-	for i, hc := range hosts {
-		if i == 10 {
-			break
-		}
-		if n, err := NormalizeHost(allowArg(hc.Host)); err == nil {
-			fmt.Fprintf(a.Stdout, "  ocbox allow %s\n", n)
+	if others > 0 {
+		a.info("%d more request(s) were blocked for other projects – all of them: ocbox blocked -a", others)
+	}
+	return nil
+}
+
+// projectHits splits the hits: those of the project key, and the number of
+// the others. A hit ocbox cannot place (no record of its session) counts
+// for the project when no session of another project had that address, so
+// that nothing gets lost.
+func (a *App) projectHits(hits []blockedHit, key string) (mine []blockedHit, others int) {
+	recs := loadSessionRecords(a.S.DataDir)
+	for _, hit := range hits {
+		if r := recordFor(recs, hit.IP, hit.Time); r == nil || r.Key == key {
+			mine = append(mine, hit)
+		} else {
+			others++
 		}
 	}
-	fmt.Fprintln(a.Stdout, "It works at once: repeat the command in the sandbox, no restart needed.")
-	return len(hosts), nil
+	return mine, others
+}
+
+// printBlockedByProject lists the hits of every project under its name and
+// returns the number of lines.
+func (a *App) printBlockedByProject(hits []blockedHit) int {
+	recs := loadSessionRecords(a.S.DataDir)
+	byProject := map[string][]blockedHit{}
+	var order []string
+	for _, hit := range hits {
+		name := "(unknown session)"
+		if r := recordFor(recs, hit.IP, hit.Time); r != nil {
+			name = r.Root
+		}
+		if _, ok := byProject[name]; !ok {
+			order = append(order, name)
+		}
+		byProject[name] = append(byProject[name], hit)
+	}
+	slices.Sort(order)
+	n := 0
+	for _, name := range order {
+		fmt.Fprintf(a.Stdout, "# %s\n", visible(name))
+		hosts := countHits(byProject[name])
+		a.printBlocked(hosts)
+		n += len(hosts)
+	}
+	if n > 0 {
+		fmt.Fprintln(a.Stdout, "\nTo allow a host, run 'ocbox allow <host>' in the folder of its project (ocbox blocked there shows the lines to copy).")
+	}
+	return n
+}
+
+// recentlyBlocked are the hosts the proxy denied lately, for all projects
+// (ocbox doctor).
+func (a *App) recentlyBlocked(d *Docker, since string) []HostCount {
+	if !d.Running(ProxyName) {
+		return nil
+	}
+	return countHits(blockedHits(d, since))
 }
 
 // allowArg turns a blocked host:port into the argument for `ocbox allow`: an
@@ -1081,7 +1307,7 @@ func (a *App) Build(variants []string) error {
 			return err
 		}
 	}
-	a.info("built. Restart infra with: ocbox down && ocbox up")
+	a.info("built. Proxy and fetcher restart with the new images at the next start (now: ocbox restart)")
 	return nil
 }
 
@@ -1297,6 +1523,10 @@ func (a *App) Doctor() error {
 		return fmt.Errorf("session network: %w", err)
 	}
 	defer removeSessionNet(d, network)
+	if subnet, err := sessionSubnet(d, network); err == nil {
+		// so that what the checks below get denied shows up under no project
+		defer a.recordSession(name, subnet, "", "(ocbox doctor)")()
+	}
 	// Can the session reach the host? Without inhibit_ipv4 (older Docker)
 	// the bridge of the network has an address on the host, and everything
 	// listening on 0.0.0.0 there is reachable. ocbox listens itself and counts.
@@ -1328,9 +1558,17 @@ func (a *App) Doctor() error {
 		"-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
 		"-e", "OCBOX_PROBE_ADDRS="+strings.Join(probeAddrs(d, network), " "), "-e", fmt.Sprintf("OCBOX_PROBE_PORT=%d", probePort),
 		"--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
+	// the checks print as they go; a copy tells the summary what they found
+	var checks, rest strings.Builder
+	shown := d.Stdout
+	d.Stdout = io.MultiWriter(shown, &checks)
 	runErr := d.Run(args...)
+	d.Stdout = shown
 	failed := false
-	line := func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
+	line := func(k, v string) {
+		fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v)
+		fmt.Fprintln(&rest, v)
+	}
 	switch {
 	case probePort == 0:
 		line("host via the session network:", "not tested (could not listen)")
@@ -1354,14 +1592,20 @@ func (a *App) Doctor() error {
 		}
 	}
 	if a.S.Fetch {
-		a.doctorApprovals(d)
+		a.doctorApprovals(d, line)
 	}
-	a.info("blocked recently:")
-	if _, err := a.blocked("10m", false); err != nil {
-		return err
+	if hosts := a.recentlyBlocked(d, "10m"); len(hosts) > 0 {
+		a.info("blocked by the proxy in the last 10 minutes:")
+		a.printBlocked(hosts)
 	}
 	if failed || runErr != nil {
 		return errors.New("doctor: a check failed – see the lines marked bad above")
+	}
+	// the last line is the answer to "can I start?"
+	if n := strings.Count(checks.String()+rest.String(), "(!)"); n > 0 {
+		a.info("%d problem(s) – see the lines marked (!) above", n)
+	} else {
+		a.info("all good – start with: cd <project> && ocbox")
 	}
 	return nil
 }
@@ -1428,10 +1672,12 @@ func (a *App) dialogState() string {
 }
 
 // doctorApprovals reports how research_fetch requests get approved.
-func (a *App) doctorApprovals(d *Docker) {
-	line := func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
+func (a *App) doctorApprovals(d *Docker, line func(k, v string)) {
+	if line == nil {
+		line = func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
+	}
 	if d.Quiet("exec", FetchName, "test", "-f", "/app/approve_bridge.py") != nil {
-		line("fetch approval bridge:", "MISSING – fetcher image too old, research_fetch is always denied (ocbox build / ocbox pull)")
+		line("fetch approval bridge:", "MISSING (!) – fetcher image too old, research_fetch is always denied (ocbox build / ocbox pull)")
 		return
 	}
 	line("fetch approval bridge:", "ok")
@@ -1454,59 +1700,9 @@ func (a *App) doctorApprovals(d *Docker) {
 	case fetcherKey:
 		line("research_search:", "ok (provider "+provider+", OCBOX_SEARCH_API_KEY in the fetcher)")
 	case hostKey:
-		line("research_search:", "key in env file, but not in the running fetcher – restart: ocbox down && ocbox up")
+		line("research_search:", "key in env file, but not in the running fetcher (!) – restart: ocbox restart")
 	default:
 		line("research_search:", "off, tool not offered (no OCBOX_SEARCH_API_KEY in the env file)")
 	}
 	line("fetch approval dialog:", DialogInfo(a.dialogState()))
-}
-
-func (a *App) usage() {
-	fmt.Fprintf(a.Stdout, `ocbox %s – OpenCode in a Docker sandbox (only the current directory is mounted)
-
-  ocbox [opencode args]        run OpenCode in the current directory
-  ocbox run "prompt"           any opencode subcommand works the same way
-  ocbox -- <args>              pass everything to OpenCode, also a word ocbox knows
-                               itself (ocbox -- --help is the help of OpenCode)
-  ocbox shell                  bash in the same sandbox (debugging)
-  ocbox open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
-
-  ocbox allow <host>[:port]... allow egress to a host for this project (.domain =
-                               incl. subdomains; without port: 80 and 443 only)
-  ocbox allow -g <host>...     the same for all projects (global)
-  ocbox disallow [-g] <host>.. remove a host from the project's (global) allowlist
-  ocbox allowlist              show the global and this project's allowlist
-  ocbox blocked [since]        hosts the proxy denied (default: last 2h), with the
-                               ocbox allow commands for them
-  ocbox log [since]            follow the proxy log
-  ocbox fetchlog [since]       follow the research fetcher log
-  ocbox approvals              approve the requests of the web tools in this terminal
-  ocbox approvals test         show a sample approval dialog (nothing is fetched)
-
-  ocbox setup [--no-pull]      install ocbox for this user, create missing config in
-                               %s, pull the images
-                               (Windows: also PATH entry and Explorer menu)
-  ocbox uninstall              remove the installed ocbox (Windows: PATH entry and
-                               Explorer menu); config and data stay
-  ocbox build [variant...]     build images locally from the repo checkout
-  ocbox build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
-  ocbox project                show variant, allowlist, image and a waiting draft of this project
-  ocbox project init [variant] create .sandbox/ with Dockerfile and config templates
-  ocbox project apply          take over the agent's draft from .sandbox/draft/
-                               (shows the changes, asks once, builds the image)
-  ocbox pull [variant]         pull proxy, fetcher and the variants you have (or one
-                               variant) from OCBOX_REGISTRY; ocbox checks for newer ones
-                               once a day at a session start and asks
-  ocbox homes                  list the project homes (/home/dev of each project) with their size
-  ocbox homes rm <name|dir>    remove one (rm --gone: those of projects that are gone)
-  ocbox casedir <folder>       create an empty case-sensitive folder for a project (Windows drives)
-  ocbox up | down | status     manage proxy + fetcher containers
-  ocbox doctor                 check sandbox network isolation
-  ocbox version                version of this wrapper
-  ocbox completion bash|zsh|fish  shell completion script (ocbox setup installs bash
-                               and fish; zsh: source <(ocbox completion zsh) in .zshrc)
-
-Variants: %s (default: %s; per project via .sandbox/config
-containing "variant=java", or OCBOX_VARIANT=... ocbox)
-`, Version, a.S.ConfigDir, strings.Join(Variants, " "), a.S.DefaultVariant)
 }

@@ -31,7 +31,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 - Managed Config mit festem LLM-Provider und Policies, die User- und Projekt-Config nicht aushebeln können ([Managed Config](docs/konzept.md#managed-config-und-policies))
 
 **Netz und Recherche**
-- Squid-Proxy mit Allowlist: global, pro Projekt (`ocbox allow`, `-g` für alle) und als Vorschlag aus dem Repo (`.sandbox/allowlist.txt`, wird erst nach Rückfrage übernommen). Ports nur ausdrücklich, `ocbox blocked` zeigt Abgewiesenes ([Allowlist pro Projekt](docs/getting-started.md#allowlist-pro-projekt))
+- Squid-Proxy mit Allowlist: global, pro Projekt (`ocbox allow`, `-g` für alle) und als Vorschlag aus dem Repo (`.sandbox/allowlist.txt`, wird erst nach Rückfrage übernommen). Ports nur ausdrücklich, `ocbox blocked` zeigt, was für das Projekt abgewiesen wurde, und am Ende jeder Session fasst `ocbox` es samt den passenden `ocbox allow`-Zeilen zusammen ([Allowlist pro Projekt](docs/getting-started.md#allowlist-pro-projekt))
 - Web-Tools `research_fetch` und `research_search` statt `webfetch`/`websearch`, Suchanbieter wählbar: Tavily, Brave, Exa oder Kagi. Der API-Key liegt nur im Fetcher ([Netzwerk-Konzept](docs/konzept.md#netzwerk-konzept))
 - Abrufe und Suchen werden auf dem Host freigegeben: Dialog mit Art der Anfrage, Projekt und Warteschlange (zenity unter Linux/WSL, TaskDialog unter Windows), merkt sich die Position. Die Treffer einer erlaubten Suche brauchen keine eigene Frage, mehrere wartende Seiten kommen in einen Dialog, neue Hosts sind markiert. Er wird nur mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. Ohne Dialog geht `ocbox approvals` im Terminal ([Freigabe auf dem Host](docs/konzept.md#freigabe-auf-dem-host))
 - Warteschlange pro Session, Anfragen warten statt abzulaufen, Logs ohne Query-Strings
@@ -46,7 +46,8 @@ WSL2 / Linux / Windows (Docker Desktop)
 **Installation und Plattformen**
 - Linux, WSL und natives Windows mit Docker Desktop (`ocbox.exe`, ohne WSL-Distribution und ohne PowerShell, Kontextmenü im Explorer) ([Windows](docs/getting-started.md#windows-docker-desktop))
 - `install.sh` bzw. `install.cmd` laden `ocbox` mit Prüfsumme und rufen `ocbox setup` auf, `ocbox uninstall` macht es rückgängig ([Was `ocbox setup` macht](docs/getting-started.md#was-ocbox-setup-macht))
-- `ocbox doctor` prüft Isolation, LLM-Server und Key. `ocbox` fragt höchstens einmal am Tag, ob neuere Images gezogen werden sollen ([Images aktualisieren](docs/getting-started.md#images-aktualisieren))
+- `ocbox doctor` prüft Isolation, LLM-Server und Key und endet mit einem klaren Urteil. `ocbox` fragt höchstens einmal am Tag, ob neuere Images gezogen werden sollen, und startet Proxy und Fetcher selbst neu, wenn sich Einstellungen oder Images geändert haben ([Images aktualisieren](docs/getting-started.md#images-aktualisieren), [Wann Einstellungen wirken](docs/getting-started.md#wann-einstellungen-wirken))
+- Feste Regel auf der Kommandozeile: Wörter sind Befehle von `ocbox`, Optionen und alles nach `--` gehen an OpenCode. `ocbox help <befehl>` erklärt jeden Befehl mit Beispielen ([Was an OpenCode geht](docs/getting-started.md#was-an-opencode-geht))
 - Vorlagen für die Veröffentlichung per CI (GitHub Actions, GitLab, Jenkins) ([Veröffentlichen per CI](docs/entwicklung.md#veröffentlichen-per-ci))
 
 ## Schnellstart
@@ -57,11 +58,7 @@ Voraussetzungen unter Linux bzw. WSL: Docker und `sudo apt install curl zenity x
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 ```
 
-API-Key in `~/.config/opencode-sandbox/env` eintragen, dann prüfen (Isolation, LLM-Server, Key):
-
-```bash
-ocbox doctor
-```
+Der Installer fragt nach dem API-Key des LLM-Servers und prüft am Ende Isolation, LLM-Server und Key. Steht dort `all good`:
 
 ```bash
 cd ~/projekte/mein-projekt && ocbox

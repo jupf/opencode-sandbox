@@ -1,6 +1,8 @@
 package oc
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,8 +68,14 @@ func (a *App) Setup(args []string) error {
 	for _, hint := range dialogHints() {
 		a.info("%s", hint)
 	}
+	a.askLLMKey()
+	checked := a.setupDoctor()
 	env := filepath.Join(a.S.ConfigDir, "env")
-	steps := []string{"API key into       " + env}
+	var steps []string
+	keyMissing := a.llmKey() == "" || a.llmKey() == "changeme"
+	if keyMissing {
+		steps = append(steps, "API key into       "+env)
+	}
 	switch {
 	case repo != "":
 		// own build: nothing is in the image yet
@@ -79,7 +87,10 @@ func (a *App) Setup(args []string) error {
 	case noPull:
 		steps = append(steps, "images:            ocbox pull")
 	}
-	steps = append(steps, "check:             ocbox doctor", "start:             cd <project> && ocbox")
+	if !checked || keyMissing {
+		steps = append(steps, "check:             ocbox doctor")
+	}
+	steps = append(steps, "start:             cd <project> && ocbox")
 	fmt.Fprint(a.Stderr, "\nDone. Next steps:\n")
 	for i, st := range steps {
 		fmt.Fprintf(a.Stderr, "  %d. %s\n", i+1, st)
@@ -87,10 +98,168 @@ func (a *App) Setup(args []string) error {
 	return nil
 }
 
+// askLLMKey asks for the API key of the LLM server when the env file still
+// holds the template value, and writes it there: the one step of the
+// installation that needed an editor and a path. Only in a terminal; Enter
+// skips it.
+func (a *App) askLLMKey() {
+	env := filepath.Join(a.S.ConfigDir, "env")
+	if a.llmKey() != "changeme" || !a.interactive() {
+		return
+	}
+	fmt.Fprintf(a.Stderr, "\nAPI key of your LLM server (hidden while you type; Enter = later, in %s): ", env)
+	var key string
+	if a.Stdin != nil {
+		line, _ := bufio.NewReader(a.Stdin).ReadString('\n')
+		key = strings.TrimSpace(line)
+	} else {
+		key = readSecret(os.Stdin)
+		fmt.Fprintln(a.Stderr)
+	}
+	if key == "" {
+		return
+	}
+	if strings.ContainsAny(key, " \t\r\n\"'") {
+		a.info("that does not look like a key (spaces or quotes) – not saved, put it into %s", env)
+		return
+	}
+	data, err := os.ReadFile(env)
+	if err != nil {
+		a.info("warning: %v", err)
+		return
+	}
+	lines := strings.Split(string(data), "\n")
+	for i, l := range lines {
+		if k, _, ok := strings.Cut(strings.TrimSpace(l), "="); ok && strings.TrimSpace(strings.TrimPrefix(k, "export ")) == "OCBOX_LLM_API_KEY" {
+			lines[i] = "OCBOX_LLM_API_KEY=" + key
+		}
+	}
+	if err := os.WriteFile(env, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		a.info("warning: %v", err)
+		return
+	}
+	a.info("saved the key in %s", env)
+}
+
+// setupDoctor runs `ocbox doctor` at the end of setup when the images are
+// there, so that the installation ends with "all good" or with what is
+// left to do. Reports whether it ran.
+func (a *App) setupDoctor() bool {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return false
+	}
+	images := []string{a.S.ImageProxy(), a.S.ImageMain(a.S.DefaultVariant)}
+	if a.S.Fetch {
+		images = append(images, a.S.ImageFetch())
+	}
+	for _, img := range images {
+		if !d.Exists("image", img) {
+			return false
+		}
+	}
+	fmt.Fprint(a.Stderr, "\nChecking the installation (ocbox doctor):\n")
+	if err := a.Doctor(); err != nil {
+		a.info("%v", err)
+	}
+	return true
+}
+
+// removeEverything is `ocbox uninstall --all`: it shows what the sandbox
+// left on this machine, asks once and removes it – containers, networks,
+// images, the homes of all projects, config and data. ok: it did.
+func (a *App) removeEverything() (ok bool, err error) {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return false, err
+	}
+	if !a.interactive() {
+		return false, errors.New("ocbox uninstall --all asks before it removes anything – run it in a terminal")
+	}
+	ids := func(args ...string) []string {
+		out, _ := d.Output(false, args...)
+		return strings.Fields(out)
+	}
+	if len(ids("ps", "-q", "--filter", "label=ocbox-sandbox-session=1")) > 0 {
+		return false, errors.New("sessions are still running (ocbox status) – end them first")
+	}
+	containers := ids("ps", "-aq", "--filter", "label=ocbox-sandbox")
+	networks := ids("network", "ls", "-q", "--filter", "label=ocbox-sandbox")
+	var images, imageLines []string
+	out, _ := d.Output(false, "image", "ls", "--format", "{{.Repository}}:{{.Tag}}\t{{.Size}}")
+	for _, l := range strings.Split(out, "\n") {
+		ref, size, _ := strings.Cut(strings.TrimSpace(l), "\t")
+		repo := ref
+		if i := strings.LastIndex(repo, ":"); i >= 0 {
+			repo = repo[:i]
+		}
+		if i := strings.LastIndex(repo, "/"); i >= 0 {
+			repo = repo[i+1:]
+		}
+		if strings.HasPrefix(repo, "opencode-sandbox") && !strings.HasSuffix(ref, ":<none>") {
+			images = append(images, ref)
+			imageLines = append(imageLines, fmt.Sprintf("%s  (%s)", ref, size))
+		}
+	}
+	homes, _ := a.listHomes(d)
+	sizes := a.homeSizes(d, homes)
+	fmt.Fprint(a.Stderr, "ocbox: this removes everything the sandbox keeps on this computer:\n\n")
+	fmt.Fprintf(a.Stderr, "  %d container(s) and %d network(s) (proxy, fetcher, leftovers)\n", len(containers), len(networks))
+	fmt.Fprintf(a.Stderr, "  %d image(s)\n", len(images))
+	for _, l := range imageLines {
+		fmt.Fprintf(a.Stderr, "      %s\n", l)
+	}
+	fmt.Fprintf(a.Stderr, "  %d project home(s): OpenCode history and package caches\n", len(homes))
+	for _, h := range homes {
+		fmt.Fprintf(a.Stderr, "      %s  %s\n", visible(h.Project), sizes[h.Key])
+	}
+	fmt.Fprintf(a.Stderr, "  config  %s  (your API keys, allowlists, settings)\n", a.S.ConfigDir)
+	fmt.Fprintf(a.Stderr, "  data    %s\n", a.S.DataDir)
+	fmt.Fprint(a.Stderr, "\nYour projects themselves are not touched. This cannot be undone. Remove all of it? [y/N] ")
+	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
+	if !isYes(strings.TrimSpace(line)) {
+		a.info("nothing removed")
+		return false, nil
+	}
+	left := func(what string, err error) {
+		if err != nil {
+			a.info("left to remove by hand: %s (%v)", what, err)
+		}
+	}
+	if len(containers) > 0 {
+		left("containers", d.Quiet(append([]string{"rm", "-f"}, containers...)...))
+	}
+	if len(networks) > 0 {
+		left("networks", d.Quiet(append([]string{"network", "rm"}, networks...)...))
+	}
+	for _, h := range homes {
+		left("home of "+h.Project, a.removeHome(d, h))
+	}
+	if len(images) > 0 {
+		left("images", d.Quiet(append([]string{"rmi", "-f"}, images...)...))
+	}
+	left(a.S.DataDir, os.RemoveAll(a.S.DataDir))
+	left(a.S.ConfigDir, os.RemoveAll(a.S.ConfigDir))
+	a.info("removed containers, networks, images, project homes, config and data")
+	return true, nil
+}
+
 // Uninstall undoes setup: the platform part (Windows: context menu and PATH
 // entry), then the installed binary where the system allows it. Config,
-// data, images and project homes stay.
-func (a *App) Uninstall() error {
+// data, images and project homes stay, unless --all removes them too.
+func (a *App) Uninstall(args []string) error {
+	all := false
+	for _, arg := range args {
+		if arg != "--all" {
+			return fmt.Errorf("unknown option %q (ocbox uninstall [--all])", arg)
+		}
+		all = true
+	}
+	if all {
+		if ok, err := a.removeEverything(); err != nil || !ok {
+			return err
+		}
+	}
 	if err := a.uninstallPlatform(); err != nil {
 		return err
 	}
@@ -105,8 +274,10 @@ func (a *App) Uninstall() error {
 	} else if !os.IsNotExist(err) {
 		a.info("left to delete by hand: %s (%v)", dst, err)
 	}
-	a.info("left in place: config %s, data %s", a.S.ConfigDir, a.S.DataDir)
-	a.info("containers, images and the project homes stay in Docker: 'ocbox homes' lists them, 'ocbox homes rm <name>' removes one; 'ocbox down', then remove the images in Docker")
+	if !all {
+		a.info("left in place: config %s, data %s, and in Docker the containers, images and project homes", a.S.ConfigDir, a.S.DataDir)
+		a.info("to remove those too, install ocbox again and run: ocbox uninstall --all")
+	}
 	return nil
 }
 

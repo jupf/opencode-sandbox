@@ -56,6 +56,7 @@ func TestAllowAndDisallowProject(t *testing.T) {
 	if !strings.Contains(out.String(), "not in the allowlist of this project") {
 		t.Errorf("no hint about the missing host: %s", out)
 	}
+	a.Stdin = strings.NewReader("") // no terminal: no question about blocked hosts
 	if err := a.Allow(nil); err != errNoHosts {
 		t.Errorf("no hosts: %v", err)
 	}

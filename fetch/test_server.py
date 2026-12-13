@@ -93,6 +93,8 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.path = os.path.join(self.dir.name, "a.sock")
         self.ap = server.Approvals()
         server.approvals = self.ap
+        self.addCleanup(setattr, server, "STATUS_FILE", server.STATUS_FILE)
+        server.STATUS_FILE = os.path.join(self.dir.name, "status.json")
         self.srv = await asyncio.start_unix_server(self.ap.handle_bridge, path=self.path)
 
     async def asyncTearDown(self):
@@ -292,6 +294,38 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         await self.answer_all(w, seen)
         self.assertTrue(await asyncio.wait_for(third, 2))
         self.assertEqual([m["host"] for m in seen if "url" in m], ["a.example", "c.example"])
+        w.close(); task.cancel()
+
+    async def test_status_file_counts_open_requests(self):
+        """`ocbox status` reads it: requests without an answer, per client."""
+        def status():
+            with open(server.STATUS_FILE) as f:
+                return json.load(f)
+        seen = []
+        w, task = await self.bridge(None, seen)
+        a = {**q("https://x.example/1", "x.example"), "client": "172.19.0.4"}
+        b = {**q("https://x.example/2", "x.example"), "client": "172.19.0.4"}
+        c = {**q("https://y.example/", "y.example"), "client": "172.20.0.4"}
+        tasks = [asyncio.create_task(self.ap.ask(x)) for x in (a, b, c)]
+        await asyncio.sleep(0.1)
+        self.assertEqual(status(), {"172.19.0.4": 2, "172.20.0.4": 1})  # the one being asked counts too
+        tasks[2].cancel()
+        await asyncio.sleep(0.05)
+        self.assertEqual(status(), {"172.19.0.4": 2})
+        for t in tasks[:2]:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self.assertEqual(status(), {})
+        w.close(); task.cancel()
+
+    async def test_outcome_lines_name_the_client(self):
+        """ocbox sums up denied requests per session from "(from <ip>)"."""
+        w, task = await self.bridge(False)
+        question = {**server._fetch_question(server.parse_url("https://a.example/"), ""), "client": "172.19.0.4"}
+        with self.assertLogs(server.log, "INFO") as logs:
+            with self.assertRaises(server.Denied):
+                await server._approve(question)
+        self.assertTrue(any(":denied: " in l and l.endswith(" (from 172.19.0.4)") for l in logs.output), logs.output)
         w.close(); task.cancel()
 
     async def test_denied_prefix(self):

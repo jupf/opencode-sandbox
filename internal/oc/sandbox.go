@@ -20,6 +20,9 @@ const (
 	// ProjectLabel holds the host directory of a session container (shown in
 	// the research_fetch approval dialog).
 	ProjectLabel = "ocbox-sandbox-project"
+	// OpenCodeLabel is the label of the sandbox images that holds the
+	// OpenCode version (image/Dockerfile), for `ocbox version`.
+	OpenCodeLabel = "ocbox-opencode-version"
 	// SessionNetLabel marks the internal network of one session; its value
 	// is the name of the session container.
 	SessionNetLabel = "ocbox-sandbox-session-net"

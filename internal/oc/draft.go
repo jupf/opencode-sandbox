@@ -262,6 +262,9 @@ func draftWaiting(root string) bool {
 
 // interactive reports whether the user can answer in the terminal.
 func (a *App) interactive() bool {
+	if a.Stdin != nil {
+		return a.tty // tests: the reader decides, not the stdin of the test run
+	}
 	return a.tty || isTerminal(os.Stdin)
 }
 

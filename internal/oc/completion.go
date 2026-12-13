@@ -11,7 +11,7 @@ import (
 )
 
 // `ocbox completion bash|zsh|fish` prints a completion script for ocbox's own
-// commands. Everything else on the command line goes to OpenCode, so the
+// commands. Options and everything after `--` go to OpenCode, so the
 // scripts fall back to file names there.
 //
 // compCmd is one command (or subcommand) of ocbox for the completion scripts.
@@ -29,13 +29,13 @@ func completionTree() []compCmd {
 		{Name: "allow", Desc: "allow egress to a host", Words: []string{"-g", "--global"}},
 		{Name: "disallow", Desc: "remove a host from the allowlist", Words: []string{"-g", "--global"}},
 		{Name: "allowlist", Desc: "show the global and project allowlist"},
-		{Name: "blocked", Desc: "hosts the proxy denied"},
+		{Name: "blocked", Desc: "hosts the proxy denied for this project", Words: []string{"-a", "--all"}},
 		{Name: "log", Desc: "follow the proxy log"},
 		{Name: "fetchlog", Desc: "follow the research fetcher log"},
 		{Name: "approvals", Desc: "approve web tool requests in this terminal",
 			Subs: []compCmd{{Name: "test", Desc: "show a sample approval dialog"}}},
 		{Name: "setup", Desc: "install ocbox and create missing config", Words: []string{"--no-pull"}},
-		{Name: "uninstall", Desc: "undo ocbox setup"},
+		{Name: "uninstall", Desc: "undo ocbox setup", Words: []string{"--all"}},
 		{Name: "build", Desc: "build images locally", Words: append([]string{"--project"}, Variants...)},
 		{Name: "project", Desc: "show variant, allowlist and image of this project", Subs: []compCmd{
 			{Name: "init", Desc: "create .sandbox/ with templates", Words: Variants},
@@ -47,12 +47,24 @@ func completionTree() []compCmd {
 		{Name: "casedir", Desc: "create a case-sensitive project folder", Dirs: true},
 		{Name: "up", Desc: "start proxy and fetcher"},
 		{Name: "down", Desc: "stop proxy and fetcher"},
-		{Name: "status", Desc: "status of proxy and fetcher"},
-		{Name: "doctor", Desc: "check sandbox network isolation"},
-		{Name: "version", Desc: "version of this wrapper"},
-		{Name: "help", Desc: "all commands"},
+		{Name: "restart", Desc: "restart proxy and fetcher"},
+		{Name: "status", Desc: "proxy, fetcher and the running sessions"},
+		{Name: "doctor", Desc: "check isolation, LLM server, images and dialog"},
+		{Name: "version", Desc: "version of ocbox and of the images"},
+		{Name: "help", Desc: "all commands, or one in detail", Words: helpTopics()},
 		{Name: "completion", Desc: "print a shell completion script", Words: completionShells},
 	}
+}
+
+// helpTopics are the commands `ocbox help <command>` explains.
+func helpTopics() []string {
+	var t []string
+	for _, c := range ocCommands {
+		if c != "help" {
+			t = append(t, c)
+		}
+	}
+	return t
 }
 
 var completionShells = []string{"bash", "zsh", "fish"}
@@ -229,7 +241,7 @@ func shQuote(s string) string {
 
 // fishLoader is the fish completion file ocbox setup writes: it loads the
 // script from the installed ocbox, so it never goes stale.
-const fishLoader = "# from ocbox setup (opencode-sandbox)\noc completion fish | source\n"
+const fishLoader = "# from ocbox setup (opencode-sandbox)\nocbox completion fish | source\n"
 
 // completionFiles: where ocbox setup puts the completion files on Linux, with
 // their content. bash-completion loads the bash file on demand; the fish

@@ -204,7 +204,7 @@ func TestDoctorSearchTool(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(a.S.ConfigDir, "env"), []byte(c.env), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		a.doctorApprovals(f.d)
+		a.doctorApprovals(f.d, nil)
 		if !strings.Contains(out.String(), c.want) {
 			t.Errorf("env %q: want %q in\n%s", c.env, c.want, out)
 		}

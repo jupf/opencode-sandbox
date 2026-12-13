@@ -3,6 +3,7 @@
 package oc
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 // Platform-specific parts. Everything that differs between Linux/WSL and a
@@ -106,13 +108,28 @@ func (a *App) setupPlatform(dir, _ string) error {
 
 func (a *App) uninstallPlatform() error { return nil }
 
+// installHint is the command that installs packages with the package
+// manager of this distribution; the packages have the same names on
+// Debian/Ubuntu, Arch, Fedora and openSUSE.
+func installHint(pkgs ...string) string {
+	list := strings.Join(pkgs, " ")
+	for _, pm := range []struct{ bin, cmd string }{
+		{"apt-get", "sudo apt install "}, {"pacman", "sudo pacman -S "}, {"dnf", "sudo dnf install "}, {"zypper", "sudo zypper install "},
+	} {
+		if _, err := exec.LookPath(pm.bin); err == nil {
+			return pm.cmd + list
+		}
+	}
+	return "install the package(s) " + list
+}
+
 // dialogHints: what is missing for the approval dialog.
 func dialogHints() []string {
 	if _, err := exec.LookPath("zenity"); err != nil {
-		return []string{"warning: zenity not found – approve web research with 'ocbox approvals' in a second terminal, or install the dialog: sudo apt install zenity xdotool"}
+		return []string{"warning: zenity not found – approve web research with 'ocbox approvals' in a second terminal, or install the dialog: " + installHint("zenity", "xdotool")}
 	}
 	if _, err := exec.LookPath("xdotool"); err != nil {
-		return []string{"tip: with xdotool the approval dialog reopens where you last put it: sudo apt install xdotool"}
+		return []string{"tip: with xdotool the approval dialog reopens where you last put it, stays above other windows and ignores the keyboard: " + installHint("xdotool")}
 	}
 	return nil
 }
@@ -152,7 +169,7 @@ func isTerminal(f *os.File) bool {
 func DialogAsk(stateDir string) (AskFunc, string) {
 	zenity, err := exec.LookPath("zenity")
 	if err != nil {
-		return nil, "zenity not installed (sudo apt install zenity)"
+		return nil, "zenity not installed (" + installHint("zenity") + ")"
 	}
 	if os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") == "" {
 		return nil, "no graphical display (WSLg off? WAYLAND_DISPLAY and DISPLAY are empty)"
@@ -334,6 +351,13 @@ func keepDialogPosition(xdotool string, pid int, posFile string, guard *keyboard
 	if wid == "" {
 		return
 	}
+	// The dialog gets no keyboard focus, so nothing brings it to the front:
+	// keep it above the other windows and mark it in the task bar, or it
+	// waits unseen behind the terminal. xdotool before 2021 (Debian 12,
+	// Ubuntu 22.04) has no windowstate; there the loop below raises it
+	// once a second instead.
+	x("windowstate", "--add", "ABOVE", wid)
+	x("set_window", "--urgency", "1", wid)
 	// windowmove places the frame, getwindowgeometry reports the client area:
 	// measure the difference once, or the dialog creeps with every reopen
 	offX, offY := 0, 0
@@ -356,6 +380,9 @@ func keepDialogPosition(xdotool string, pid int, posFile string, guard *keyboard
 			return
 		case <-tick.C:
 			guard.look(wid)
+			if n%10 == 0 {
+				x("windowraise", wid)
+			}
 			if n%3 != 0 {
 				continue
 			}
@@ -451,4 +478,35 @@ func runDocker(dockerPath string, args []string) (int, error) {
 		return 1, err
 	}
 	return 0, nil
+}
+
+// readSecret reads a line from the terminal f without showing it.
+func readSecret(f *os.File) string {
+	fd := f.Fd()
+	var old syscall.Termios
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TCGETS, uintptr(unsafe.Pointer(&old))); e == 0 {
+		quiet := old
+		quiet.Lflag &^= syscall.ECHO
+		restore := func() {
+			_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TCSETS, uintptr(unsafe.Pointer(&old)))
+		}
+		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TCSETS, uintptr(unsafe.Pointer(&quiet))); e == 0 {
+			defer restore()
+			// Ctrl-C must not leave the terminal without echo
+			sigs, done := make(chan os.Signal, 1), make(chan struct{})
+			signal.Notify(sigs, os.Interrupt)
+			defer signal.Stop(sigs)
+			defer close(done)
+			go func() {
+				select {
+				case <-sigs:
+					restore()
+					os.Exit(130)
+				case <-done:
+				}
+			}()
+		}
+	}
+	line, _ := bufio.NewReader(f).ReadString('\n')
+	return strings.TrimSpace(line)
 }

@@ -55,7 +55,7 @@ func TestBlockedHints(t *testing.T) {
 	f := newFakeDocker(t)
 	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n")
 	a, out := f.app()
-	if err := a.Blocked("2h"); err != nil || !strings.Contains(out.String(), "nothing blocked in the last 2h") {
+	if err := a.Blocked([]string{"2h"}); err != nil || !strings.Contains(out.String(), "in the last 2h") {
 		t.Errorf("empty: %v %q", err, out.String())
 	}
 	out.Reset()
@@ -64,7 +64,7 @@ func TestBlockedHints(t *testing.T) {
 		on("logs", 0, "2026-12-09T20:17:20 172.19.0.4 TCP_DENIED/403 CONNECT docs.example.com:443 -\n"+
 			"2026-12-09T20:17:21 172.19.0.4 TCP_DENIED/403 CONNECT llm.example.internal:4000 -\n")
 	a, out = f2.app()
-	if err := a.Blocked("2h"); err != nil {
+	if err := a.Blocked([]string{"2h"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"  ocbox allow docs.example.com\n", "  ocbox allow llm.example.internal:4000\n", "no restart needed"} {
@@ -75,7 +75,7 @@ func TestBlockedHints(t *testing.T) {
 	f3 := newFakeDocker(t)
 	f3.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "false\n")
 	a, _ = f3.app()
-	if err := a.Blocked("2h"); err == nil || !strings.Contains(err.Error(), "ocbox up") {
+	if err := a.Blocked([]string{"2h"}); err == nil || !strings.Contains(err.Error(), "ocbox up") {
 		t.Errorf("proxy down: %v", err)
 	}
 }

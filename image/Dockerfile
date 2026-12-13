@@ -18,6 +18,11 @@
 # overwritten upstream does not change the build. Dependabot proposes new
 # digests and versions as pull requests (see .github/dependabot.yml).
 
+# The OpenCode release. Declared before the first FROM so that both the
+# download stage and the label of the image (ocbox version) see it; its
+# hashes are in the download stage.
+ARG OPENCODE_VERSION=2.5.0
+
 # --- toolchain sources (only used to COPY binaries from) --------------------
 FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS node-src
 FROM eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS java-src
@@ -34,7 +39,7 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # file from the same server as the download (that only catches broken
 # downloads, not a replaced release). Changing a version means changing its
 # hashes: sha256sum of the files from the release page.
-ARG OPENCODE_VERSION=2.5.0
+ARG OPENCODE_VERSION
 ARG OPENCODE_SHA256_AMD64=2f98ccdfaeb230b02cefc2088cf550bd35bc4e25118d1e4def4da953acd3e128
 ARG OPENCODE_SHA256_ARM64=23ca0076a63c187405eb16a659cb4de319200b16d022915baa84fda5f759836c
 ARG SQLCMD_VERSION=1.11.0
@@ -66,6 +71,8 @@ RUN set -eu; \
 
 # --- base --------------------------------------------------------------------
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
+ARG OPENCODE_VERSION
+LABEL ocbox-opencode-version="${OPENCODE_VERSION}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash ca-certificates curl git git-lfs jq less make patch procps \
