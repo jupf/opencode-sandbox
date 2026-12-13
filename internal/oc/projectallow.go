@@ -190,24 +190,53 @@ func hashOf(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// askProjectRequest asks once per version of .sandbox/allowlist.txt for
-// the hosts the project list does not have yet.
-func (a *App) askProjectRequest(root, key string) error {
+// pendingProjectHosts are the hosts .sandbox/allowlist.txt asks for that
+// the project list does not have and that were not asked about yet (once
+// per version of the file), with the content of the file for the record.
+func (a *App) pendingProjectHosts(root, key string) (miss []string, raw []byte) {
 	hosts, invalid, raw := ProjectRequest(root)
 	if raw == nil {
-		return nil
+		return nil, nil
 	}
 	state := requestStatePath(a.S.DataDir, key)
 	if old, err := os.ReadFile(state); err == nil && strings.TrimSpace(string(old)) == hashOf(raw) {
-		return nil
+		return nil, raw
 	}
 	file := filepath.Join(root, ProjectDir, projectRequestName)
 	for _, e := range invalid {
 		a.info("warning: %s: not a host, ignored: %s", file, visible(e))
 	}
-	miss := missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)))
+	return missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))), raw
+}
+
+// answerProjectRequest records the answer for this version of the file and,
+// on a yes, adds the hosts to the project's allowlist.
+func (a *App) answerProjectRequest(root, key string, miss []string, raw []byte, allow bool) error {
+	file := filepath.Join(root, ProjectDir, projectRequestName)
+	if allow {
+		added, err := addProjectHosts(a.S.ConfigDir, key, root, miss, time.Now())
+		if err != nil {
+			return err
+		}
+		for _, h := range added {
+			a.info("allowed for this project: %s", h)
+		}
+	} else if len(miss) > 0 {
+		a.info("hosts not allowed – oc asks again when %s changes (or: oc allow <host>)", file)
+	}
+	return writeState(requestStatePath(a.S.DataDir, key), raw)
+}
+
+// askProjectRequest asks once per version of .sandbox/allowlist.txt for
+// the hosts the project list does not have yet.
+func (a *App) askProjectRequest(root, key string) error {
+	miss, raw := a.pendingProjectHosts(root, key)
+	if raw == nil {
+		return nil
+	}
+	file := filepath.Join(root, ProjectDir, projectRequestName)
 	if len(miss) == 0 {
-		return writeState(state, raw)
+		return writeState(requestStatePath(a.S.DataDir, key), raw)
 	}
 	if !a.interactive() {
 		a.info("%s asks for %s – not allowed without a terminal (allow with 'oc allow <host>' in the project)", file, strings.Join(miss, ", "))
@@ -219,18 +248,7 @@ func (a *App) askProjectRequest(root, key string) error {
 	}
 	fmt.Fprintf(a.Stderr, "\nAllow these hosts for this project? [y/N] ")
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
-	if isYes(strings.TrimSpace(line)) {
-		added, err := addProjectHosts(a.S.ConfigDir, key, root, miss, time.Now())
-		if err != nil {
-			return err
-		}
-		for _, h := range added {
-			a.info("allowed for this project: %s", h)
-		}
-	} else {
-		a.info("not allowed – oc asks again when %s changes", file)
-	}
-	return writeState(state, raw)
+	return a.answerProjectRequest(root, key, miss, raw, isYes(strings.TrimSpace(line)))
 }
 
 func writeState(path string, raw []byte) error {

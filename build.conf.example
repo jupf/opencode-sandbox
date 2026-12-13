@@ -14,7 +14,7 @@
 #              OpenCode then uses prompt caching (cache_control) on its own
 #LLM_API=openai
 
-# Your LLM endpoint (also: oc allow <host>), e.g. https://api.anthropic.com/v1
+# Your LLM endpoint (also: oc allow -g <host>[:port]), e.g. https://api.anthropic.com/v1
 LLM_BASE_URL=https://llm.example.internal/v1
 
 # Name of that provider in OpenCode (model list, status line)

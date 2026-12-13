@@ -471,7 +471,10 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 		if ap != nil {
 			old = ap.Files
 		}
-		ok, err := a.confirmProjectImage(df, DescribeChanges(old, pc.Files))
+		// the hosts the project asks for (.sandbox/allowlist.txt) go into
+		// the same question: one answer at the start instead of two
+		hosts, raw := a.pendingProjectHosts(root, key)
+		ok, withHosts, err := a.confirmProjectImage(df, DescribeChanges(old, pc.Files), hosts)
 		if err != nil {
 			return "", err
 		}
@@ -480,6 +483,11 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 		}
 		if err := saveApproval(a.S.DataDir, key, root, pc, time.Now()); err != nil {
 			return "", err
+		}
+		if len(hosts) > 0 {
+			if err := a.answerProjectRequest(root, key, hosts, raw, withHosts); err != nil {
+				return "", err
+			}
 		}
 	}
 	a.info("building project image %s", tag)
@@ -509,15 +517,31 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 	return tag, nil
 }
 
-// confirmProjectImage shows the changes and asks in the terminal.
-func (a *App) confirmProjectImage(df, changes string) (bool, error) {
+// confirmProjectImage shows the changes and asks in the terminal. hosts are
+// the hosts the project asks for and does not have yet: they are part of
+// the same question ("i" builds the image without allowing them).
+func (a *App) confirmProjectImage(df, changes string, hosts []string) (ok, withHosts bool, err error) {
 	if !a.interactive() {
-		return false, fmt.Errorf("%s is new or changed and needs your approval – run 'oc build --project' in a terminal", df)
+		return false, false, fmt.Errorf("%s is new or changed and needs your approval – run 'oc build --project' in a terminal", df)
 	}
 	fmt.Fprintf(a.Stderr, "oc: %s is new or changed since you last approved it:\n\n%s\n", df, changes)
-	fmt.Fprintf(a.Stderr, "oc: the build runs on your Docker engine with full network access (not through the allowlist).\nBuild this image? [y/N] ")
+	fmt.Fprint(a.Stderr, "oc: the build runs on your Docker engine with full network access (not through the allowlist).\n")
+	if len(hosts) == 0 {
+		fmt.Fprint(a.Stderr, "Build this image? [y/N] ")
+		line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
+		return isYes(strings.TrimSpace(line)), false, nil
+	}
+	fmt.Fprintf(a.Stderr, "oc: %s also asks for network access to:\n\n", filepath.Join(filepath.Dir(df), projectRequestName))
+	for _, h := range hosts {
+		fmt.Fprintf(a.Stderr, "  %s\n", h)
+	}
+	fmt.Fprint(a.Stderr, "\nBuild this image and allow these hosts for this project? [y/N/i] (i = image only) ")
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
-	return isYes(strings.TrimSpace(line)), nil
+	answer := strings.ToLower(strings.TrimSpace(line))
+	if answer == "i" {
+		return true, false, nil
+	}
+	return isYes(answer), true, nil
 }
 
 func (a *App) stdin() io.Reader {

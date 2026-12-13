@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -289,6 +290,12 @@ func isYes(s string) bool {
 	}
 	return false
 }
+
+// dialogKeyboard: the approval dialog can be answered by keyboard, with
+// "Deny" as the default button (OC_DIALOG_KEYBOARD=1). Off by default: the
+// dialog takes the focus while the user types in the TUI, and an Enter meant
+// for the prompt would deny the request. Set from the settings (dialogState).
+var dialogKeyboard atomic.Bool
 
 // ZenityArgs builds the zenity command line for one request. The text uses
 // Pango markup; every value from the sandbox is escaped (see dialogText). No

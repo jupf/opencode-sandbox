@@ -93,6 +93,22 @@ func (a *App) removeHome(d *Docker, h HomeEntry) error {
 	return nil
 }
 
+// homeSizes asks docker for the sizes of the home volumes ("" where it does
+// not say).
+func (a *App) homeSizes(d *Docker, _ []HomeEntry) map[string]string {
+	sizes := map[string]string{}
+	out, err := d.Output(false, "system", "df", "-v", "--format", "{{range .Volumes}}{{.Name}}\t{{.Size}}\n{{end}}")
+	if err != nil {
+		return sizes
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if name, size, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok && strings.HasPrefix(name, "oc-home-") {
+			sizes[strings.TrimPrefix(name, "oc-home-")] = size
+		}
+	}
+	return sizes
+}
+
 // projectExists: a WSL project (\\wsl.localhost\...) is only checked when
 // its distribution runs; otherwise it counts as present.
 func projectExists(p string) bool {

@@ -1,0 +1,295 @@
+package oc
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNearCommand(t *testing.T) {
+	for word, want := range map[string]string{
+		"statsu": "status", "alow": "allow", "allwo": "allow", "docter": "doctor", "blocke": "blocked",
+		"pul": "", "run": "", "stats": "", "models": "", "serve": "", "-c": "", "./x": "", "status": "",
+		"sessions": "", "upgrade": "", "export": "", "shel": "shell", "aprovals": "approvals",
+	} {
+		if got := nearCommand(word); got != want {
+			t.Errorf("nearCommand(%q) = %q, want %q", word, got, want)
+		}
+	}
+	// every command of the completion tree is one oc handles itself
+	for _, c := range completionTree() {
+		found := false
+		for _, k := range ocCommands {
+			found = found || k == c.Name
+		}
+		if !found {
+			t.Errorf("%s is missing in ocCommands", c.Name)
+		}
+	}
+}
+
+func TestTypoDoesNotStartASession(t *testing.T) {
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	err := a.Main([]string{"statsu"})
+	if err == nil || !strings.Contains(err.Error(), "oc status") || !strings.Contains(err.Error(), "oc -- statsu") {
+		t.Errorf("err = %v", err)
+	}
+	if len(f.calls("")) != 0 {
+		t.Errorf("docker was called: %v", f.calls(""))
+	}
+}
+
+func TestAllowArg(t *testing.T) {
+	for in, want := range map[string]string{"a.example:443": "a.example", "a.example:80": "a.example",
+		"a.example:8443": "a.example:8443", "a.example": "a.example"} {
+		if got := allowArg(in); got != want {
+			t.Errorf("allowArg(%q) = %q", in, got)
+		}
+	}
+}
+
+func TestBlockedHints(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n")
+	a, out := f.app()
+	if err := a.Blocked("2h"); err != nil || !strings.Contains(out.String(), "nothing blocked in the last 2h") {
+		t.Errorf("empty: %v %q", err, out.String())
+	}
+	out.Reset()
+	f2 := newFakeDocker(t)
+	f2.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
+		on("logs", 0, "2026-12-09T20:17:20 172.19.0.4 TCP_DENIED/403 CONNECT docs.example.com:443 -\n"+
+			"2026-12-09T20:17:21 172.19.0.4 TCP_DENIED/403 CONNECT llm.example.internal:4000 -\n")
+	a, out = f2.app()
+	if err := a.Blocked("2h"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"  oc allow docs.example.com\n", "  oc allow llm.example.internal:4000\n", "no restart needed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %q", want, out.String())
+		}
+	}
+	f3 := newFakeDocker(t)
+	f3.on("inspect -f {{.State.Running}} oc-proxy", 0, "false\n")
+	a, _ = f3.app()
+	if err := a.Blocked("2h"); err == nil || !strings.Contains(err.Error(), "oc up") {
+		t.Errorf("proxy down: %v", err)
+	}
+}
+
+func TestLLMKeyHint(t *testing.T) {
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	if h := a.llmKeyHint(); !strings.Contains(h, "no OC_LLM_API_KEY") {
+		t.Errorf("no env file: %q", h)
+	}
+	env := filepath.Join(a.S.ConfigDir, "env")
+	writeFile(t, env, "OC_SEARCH_API_KEY=s\nOC_LLM_API_KEY=changeme\n")
+	if h := a.llmKeyHint(); !strings.Contains(h, "template value") {
+		t.Errorf("changeme: %q", h)
+	}
+	writeFile(t, env, "export OC_LLM_API_KEY = sk-1\n")
+	if h := a.llmKeyHint(); h != "" || a.llmKey() != "sk-1" {
+		t.Errorf("set: %q %q", h, a.llmKey())
+	}
+}
+
+func TestSetupNextSteps(t *testing.T) {
+	// a team install (registry built in, images pulled) needs no LLM host and no pull
+	f := newFakeDocker(t)
+	a, out := f.app()
+	a.S.Registry = "reg.example/x"
+	t.Setenv("OC_INSTALL_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	if err := a.Setup(nil); err != nil {
+		t.Skipf("setup not possible here: %v", err)
+	}
+	steps := out.String()[strings.Index(out.String(), "Next steps"):]
+	if strings.Contains(steps, "oc allow") || strings.Contains(steps, "oc pull") || !strings.Contains(steps, "3. start:") {
+		t.Errorf("steps = %q", steps)
+	}
+}
+
+func TestPullAllLocalVariants(t *testing.T) {
+	f := newFakeDocker(t)
+	// only node and java are present locally
+	for _, v := range []string{"base", "dotnet", "full", "browser"} {
+		f.on("image inspect reg.example/x/opencode-sandbox:"+v, 1, "")
+	}
+	a, out := f.app()
+	a.S.Registry = "reg.example/x"
+	if err := a.Pull(""); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range f.calls("pull") {
+		got = append(got, strings.TrimPrefix(c.Args[1], "reg.example/x/"))
+	}
+	if strings.Join(got, " ") != "opencode-sandbox-proxy:latest opencode-sandbox-fetch:latest opencode-sandbox:node opencode-sandbox:java" {
+		t.Errorf("pulled %v", got)
+	}
+	if !strings.Contains(out.String(), "node, java") {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+func TestRestartStaleInfra(t *testing.T) {
+	// the proxy runs an older image: restarted when no session runs
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
+		on("inspect -f {{.Image}} oc-proxy", 0, "sha256:old\n").
+		on("image inspect -f {{.Id}}", 0, "sha256:new\n")
+	a, out := f.app()
+	a.restartStaleInfra(f.d)
+	if len(f.calls("rm -f oc-proxy oc-fetch")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
+		t.Errorf("calls %v, out %q", f.calls("rm"), out.String())
+	}
+	// with a session running it only says so
+	f = newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}} oc-proxy", 0, "true\n").
+		on("inspect -f {{.Image}} oc-proxy", 0, "sha256:old\n").
+		on("image inspect -f {{.Id}}", 0, "sha256:new\n").
+		on("ps -q --filter label=oc-sandbox-session=1", 0, "abc123\n")
+	a, out = f.app()
+	a.restartStaleInfra(f.d)
+	if len(f.calls("rm -f")) != 0 || !strings.Contains(out.String(), "sessions are running") {
+		t.Errorf("calls %v, out %q", f.calls("rm"), out.String())
+	}
+}
+
+func updateFixture(t *testing.T, answer string) (*fakeDocker, *App, *strings.Builder) {
+	f := newFakeDocker(t)
+	f.on("image inspect -f {{json .RepoDigests}}", 0, `["reg.example/x/opencode-sandbox@sha256:aaa"]`+"\n").
+		on("buildx imagetools inspect reg.example/x/opencode-sandbox:full", 0, `{"mediaType":"x","digest":"sha256:bbb","size":1}`+"\n").
+		on("buildx imagetools inspect", 0, `{"mediaType":"x","digest":"sha256:aaa","size":1}`+"\n")
+	a, out := f.app()
+	a.S.Registry = "reg.example/x"
+	a.tty = true
+	a.Stdin = strings.NewReader(answer)
+	return f, a, out
+}
+
+func TestOfferUpdate(t *testing.T) {
+	f, a, out := updateFixture(t, "n\n")
+	a.offerUpdate(f.d, "full")
+	if !strings.Contains(out.String(), "reg.example/x/opencode-sandbox:full\n") || strings.Contains(out.String(), "proxy:latest\n") ||
+		len(f.calls("pull")) != 0 || !strings.Contains(out.String(), "asks again tomorrow") {
+		t.Errorf("declined: out %q, pulls %v", out.String(), f.calls("pull"))
+	}
+	// the answer holds for a day: no second question, no call to the registry
+	n := len(f.calls("buildx"))
+	out.Reset()
+	a.Stdin = strings.NewReader("y\n")
+	a.offerUpdate(f.d, "full")
+	if out.Len() != 0 || len(f.calls("buildx")) != n {
+		t.Errorf("asked again within a day: %q", out.String())
+	}
+	// the next day
+	next := time.Now().Add(-time.Minute).Format(time.RFC3339)
+	writeFile(t, a.updateStamp(), next+"\n")
+	a.offerUpdate(f.d, "full")
+	if len(f.calls("pull")) == 0 {
+		t.Errorf("yes did not pull: %q", out.String())
+	}
+}
+
+func TestOfferUpdateSilent(t *testing.T) {
+	// up to date, switched off, no terminal, registry not reachable: no question
+	for name, prep := range map[string]func(*fakeDocker, *App){
+		"off":         func(_ *fakeDocker, a *App) { a.S.UpdateCheck = false },
+		"no terminal": func(_ *fakeDocker, a *App) { a.tty = false },
+		"no registry": func(_ *fakeDocker, a *App) { a.S.Registry = "" },
+	} {
+		f, a, out := updateFixture(t, "y\n")
+		prep(f, a)
+		if name == "no terminal" && isTerminal(os.Stdin) {
+			continue
+		}
+		a.offerUpdate(f.d, "full")
+		if out.Len() != 0 || len(f.calls("pull")) != 0 {
+			t.Errorf("%s: %q", name, out.String())
+		}
+	}
+	f := newFakeDocker(t)
+	f.on("image inspect -f {{json .RepoDigests}}", 0, `["r@sha256:aaa"]`).on("buildx", 1, "")
+	a, out := f.app()
+	a.S.Registry, a.tty, a.Stdin = "reg.example/x", true, strings.NewReader("y\n")
+	a.offerUpdate(f.d, "full")
+	if out.Len() != 0 {
+		t.Errorf("registry down: %q", out.String())
+	}
+	// a failed check is repeated after an hour, not after a day
+	data, _ := os.ReadFile(a.updateStamp())
+	next, err := time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
+	if err != nil || time.Until(next) > 2*time.Hour {
+		t.Errorf("stamp %q %v", data, err)
+	}
+}
+
+func TestHomesSizeAndGone(t *testing.T) {
+	if pathsFoldCase {
+		t.Skip("Windows homes are docker volumes")
+	}
+	f := newFakeDocker(t)
+	a, out := f.app()
+	here, gone := t.TempDir(), filepath.Join(t.TempDir(), "gone")
+	for _, p := range []string{here, gone} {
+		home, err := dirHome(a.S.DataDir, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(home, ".cache", "blob"), strings.Repeat("x", 2048))
+	}
+	if err := a.Homes(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "2.0 KB") || !strings.Contains(out.String(), "oc homes rm --gone") {
+		t.Errorf("list = %q", out.String())
+	}
+	if err := a.Homes([]string{"rm", "--gone"}); err != nil {
+		t.Fatal(err)
+	}
+	homes, _ := a.listHomes(f.d)
+	if len(homes) != 1 || homes[0].Project != here {
+		t.Errorf("left: %v", homes)
+	}
+}
+
+func TestOneQuestionForImageAndHosts(t *testing.T) {
+	for answer, want := range map[string]struct {
+		built bool
+		hosts string
+	}{"y\n": {true, "repo.example.org"}, "i\n": {true, ""}, "n\n": {false, ""}} {
+		f := newFakeDocker(t)
+		f.on("image inspect -f {{.Id}}", 0, "sha256:base\n").on("image inspect opencode-sandbox-project", 1, "")
+		a, out := f.app()
+		a.tty, a.Stdin = true, strings.NewReader(answer)
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, ProjectDir, "Dockerfile"), "ARG OC_BASE\nFROM ${OC_BASE}\nRUN true\n")
+		writeFile(t, filepath.Join(root, ProjectDir, "allowlist.txt"), "repo.example.org\n")
+		key := HomeKey(root)
+		_, err := a.projectImage(f.d, root, "opencode-sandbox:full", false)
+		if (err == nil) != want.built {
+			t.Errorf("%q: err %v", answer, err)
+		}
+		if strings.Count(out.String(), "[y/N") != 1 || !strings.Contains(out.String(), "repo.example.org") {
+			t.Errorf("%q: one question with the hosts expected: %q", answer, out.String())
+		}
+		if got := strings.Join(ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)), " "); got != want.hosts {
+			t.Errorf("%q: allowlist %q", answer, got)
+		}
+		// no second question at the same start (after a "n" nothing starts anyway)
+		if want.built {
+			a.tty = false
+			out.Reset()
+			if err := a.askProjectRequest(root, key); err != nil || strings.Contains(out.String(), "asks for") {
+				t.Errorf("%q: asked again: %v %q", answer, err, out.String())
+			}
+		}
+	}
+}

@@ -7,6 +7,10 @@
 # Pin an OpenCode version (image tag prefix), empty = floating tags
 #OC_VERSION=2.5.0
 
+# At a session start oc asks the registry at most once a day whether it has
+# newer images and offers to pull them. 0 = never ask (then: oc pull).
+#OC_UPDATE_CHECK=1
+
 # LLM URL and models are part of the image, not of these settings: images
 # from your registry contain them, own builds read build.conf in the repo
 # checkout (see build.conf.example).
@@ -22,6 +26,11 @@ OC_MEMORY=8g
 # runs via X11; if it looks blurry with Windows scaling >= 200%, try
 # GDK_SCALE=2 in your shell environment). 0 = let the system place it.
 #OC_DIALOG_POSITION=1
+
+# The approval dialog is answered with the mouse only: it appears while you
+# type, and an Enter meant for OpenCode would deny the request. 1 = keyboard
+# works again, with "Deny" as the default button (Enter and Esc deny).
+#OC_DIALOG_KEYBOARD=0
 
 # Extra docker run args, e.g. environment variables. Publishing ports (-p)
 # does not work: the session network is internal.

@@ -293,7 +293,7 @@ func TestConfirmProjectImageNeedsTerminal(t *testing.T) {
 	if isTerminal(os.Stdin) {
 		t.Skip("stdin is a terminal")
 	}
-	if ok, err := a.confirmProjectImage("Dockerfile", "+ RUN x\n"); ok || err == nil {
+	if ok, _, err := a.confirmProjectImage("Dockerfile", "+ RUN x\n", nil); ok || err == nil {
 		t.Error("without a terminal there must be no approval")
 	}
 }

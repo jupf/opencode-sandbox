@@ -1,0 +1,203 @@
+package oc
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Image updates.
+//
+// The images are shared by all projects on the machine: one pull serves
+// every project that uses the same variant. `oc pull` without a variant
+// pulls proxy, fetcher and every variant that is present locally (the six
+// variants together are several GB, and most people use one or two).
+//
+// Nobody runs `oc pull` on a hunch, so a session start asks the registry at
+// most once a day whether it has something newer for the images this start
+// uses, and offers to pull. Only digests are compared, nothing is downloaded
+// without a yes.
+
+const (
+	updateCheckEvery = 24 * time.Hour
+	updateCheckRetry = time.Hour // after a check that failed (no network, no buildx)
+	updateCheckLimit = 6 * time.Second
+)
+
+// localVariants are the variants whose image is present on this machine.
+func (a *App) localVariants(d *Docker) []string {
+	var vs []string
+	for _, v := range Variants {
+		if d.Exists("image", a.S.ImageMain(v)) {
+			vs = append(vs, v)
+		}
+	}
+	return vs
+}
+
+// Pull pulls the images from the registry: proxy, fetcher and the given
+// variant, or without one every variant that is present locally (none yet:
+// the default variant). Proxy and fetcher restart with their new images when
+// no session is running.
+func (a *App) Pull(variant string) error {
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	if a.S.Registry == "" {
+		return errors.New("OC_REGISTRY not set (settings file)")
+	}
+	variants := []string{variant}
+	if variant == "" {
+		if variants = a.localVariants(d); len(variants) == 0 {
+			variants = []string{a.S.DefaultVariant}
+		}
+	}
+	images := []string{a.S.ImageProxy(), a.S.ImageFetch()}
+	for _, v := range variants {
+		if !validVariant(v) {
+			return fmt.Errorf("unknown variant %q", v)
+		}
+		images = append(images, a.S.ImageMain(v))
+	}
+	for _, img := range images {
+		if err := d.Run("pull", img); err != nil {
+			return err
+		}
+	}
+	a.info("pulled: proxy, fetcher and %s", strings.Join(variants, ", "))
+	a.restartStaleInfra(d)
+	return nil
+}
+
+// restartStaleInfra restarts proxy and fetcher when they run an older image
+// than the one their tag names now. With a session running it only says so:
+// a restart would cut that session's downloads and waiting web requests.
+func (a *App) restartStaleInfra(d *Docker) {
+	stale := false
+	for name, image := range map[string]string{ProxyName: a.S.ImageProxy(), FetchName: a.S.ImageFetch()} {
+		if !d.Running(name) {
+			continue
+		}
+		runs, err1 := d.Output(false, "inspect", "-f", "{{.Image}}", name)
+		has, err2 := d.Output(false, "image", "inspect", "-f", "{{.Id}}", image)
+		if err1 == nil && err2 == nil && strings.TrimSpace(runs) != strings.TrimSpace(has) {
+			stale = true
+		}
+	}
+	if !stale {
+		return
+	}
+	if out, _ := d.Output(false, "ps", "-q", "--filter", "label=oc-sandbox-session=1"); strings.TrimSpace(out) != "" {
+		a.info("proxy and fetcher still run the old images because sessions are running – restart them when those are done: oc down && oc up")
+		return
+	}
+	_ = d.Quiet("rm", "-f", ProxyName, FetchName)
+	if err := a.Up(); err != nil {
+		a.info("warning: restarting proxy and fetcher failed (%v) – try: oc up", err)
+		return
+	}
+	a.info("proxy and fetcher restarted with the new images")
+}
+
+// outputTimeout runs docker like Output, but gives up after the context ends.
+func (d *Docker) outputTimeout(ctx context.Context, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, d.Path, args...).Output()
+	return string(out), wrap(args, err)
+}
+
+// imageOutdated reports whether the registry has another image under the
+// tag than the local one. err: could not tell (no network, no buildx plugin,
+// image built locally).
+func imageOutdated(ctx context.Context, d *Docker, image string) (bool, error) {
+	local, err := d.outputTimeout(ctx, "image", "inspect", "-f", "{{json .RepoDigests}}", image)
+	if err != nil {
+		return false, err
+	}
+	var digests []string
+	if json.Unmarshal([]byte(local), &digests) != nil || len(digests) == 0 {
+		return false, errors.New("no registry digest (built locally?)")
+	}
+	remote, err := d.outputTimeout(ctx, "buildx", "imagetools", "inspect", image, "--format", "{{json .Manifest}}")
+	if err != nil {
+		return false, err
+	}
+	var m struct {
+		Digest string `json:"digest"`
+	}
+	if json.Unmarshal([]byte(remote), &m) != nil || !strings.HasPrefix(m.Digest, "sha256:") {
+		return false, errors.New("no digest in the registry's answer")
+	}
+	for _, dg := range digests {
+		if strings.HasSuffix(dg, "@"+m.Digest) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// outdatedImages checks proxy, fetcher and the image of variant against the
+// registry within updateCheckLimit.
+func (a *App) outdatedImages(d *Docker, variant string) (outdated []string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), updateCheckLimit)
+	defer cancel()
+	for _, img := range []string{a.S.ImageMain(variant), a.S.ImageProxy(), a.S.ImageFetch()} {
+		old, e := imageOutdated(ctx, d, img)
+		if e != nil {
+			return nil, e
+		}
+		if old {
+			outdated = append(outdated, img)
+		}
+	}
+	return outdated, nil
+}
+
+func (a *App) updateStamp() string { return filepath.Join(a.S.DataDir, "update-check") }
+
+// offerUpdate runs before a session: at most once a day it asks the registry
+// for newer images and offers to pull them. A "no" holds until the next
+// check. Silent when there is no registry, no terminal or no answer from
+// the registry.
+func (a *App) offerUpdate(d *Docker, variant string) {
+	if !a.S.UpdateCheck || a.S.Registry == "" || !a.interactive() {
+		return
+	}
+	now := time.Now()
+	if data, err := os.ReadFile(a.updateStamp()); err == nil {
+		if next, err := time.Parse(time.RFC3339, strings.TrimSpace(string(data))); err == nil && now.Before(next) {
+			return
+		}
+	}
+	outdated, err := a.outdatedImages(d, variant)
+	next := now.Add(updateCheckEvery)
+	if err != nil {
+		next = now.Add(updateCheckRetry)
+	}
+	if e := os.MkdirAll(a.S.DataDir, 0o700); e == nil {
+		_ = os.WriteFile(a.updateStamp(), []byte(next.Format(time.RFC3339)+"\n"), 0o600)
+	}
+	if len(outdated) == 0 {
+		return
+	}
+	fmt.Fprintf(a.Stderr, "oc: the registry has newer images:\n")
+	for _, img := range outdated {
+		fmt.Fprintf(a.Stderr, "  %s\n", img)
+	}
+	fmt.Fprint(a.Stderr, "Pull now (all variants you have, proxy and fetcher)? [y/N] ")
+	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
+	if !isYes(strings.TrimSpace(line)) {
+		a.info("not pulled – oc asks again tomorrow; any time: oc pull")
+		return
+	}
+	if err := a.Pull(""); err != nil {
+		a.info("warning: pull failed (%v) – starting with the images you have", err)
+	}
+}

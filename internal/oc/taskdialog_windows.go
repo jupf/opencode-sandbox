@@ -29,14 +29,37 @@ import (
 // and loads comctl32 inside it.
 
 var (
-	kernel32tc          = syscall.NewLazyDLL("kernel32.dll")
-	procCreateActCtxW   = kernel32tc.NewProc("CreateActCtxW")
-	procActivateActCtx  = kernel32tc.NewProc("ActivateActCtx")
-	procDeactivateActCt = kernel32tc.NewProc("DeactivateActCtx")
-	procSetForeground   = user32.NewProc("SetForegroundWindow")
-	procSendMessageW    = user32.NewProc("SendMessageW")
-	procIsWindowVisible = user32.NewProc("IsWindowVisible")
+	kernel32tc           = syscall.NewLazyDLL("kernel32.dll")
+	procCreateActCtxW    = kernel32tc.NewProc("CreateActCtxW")
+	procActivateActCtx   = kernel32tc.NewProc("ActivateActCtx")
+	procDeactivateActCt  = kernel32tc.NewProc("DeactivateActCtx")
+	procSetForeground    = user32.NewProc("SetForegroundWindow")
+	procSendMessageW     = user32.NewProc("SendMessageW")
+	procIsWindowVisible  = user32.NewProc("IsWindowVisible")
+	procGetAsyncKeyState = user32.NewProc("GetAsyncKeyState")
+	procGetCursorPos     = user32.NewProc("GetCursorPos")
+	procSetFocus         = user32.NewProc("SetFocus")
 )
+
+// keyboardClick reports whether a button click of the dialog hwnd came from
+// the keyboard: Enter, Esc, Space or F4 (Alt+F4) is down, or the mouse
+// pointer is not over the dialog. A click with the mouse has the pointer on
+// a button and none of these keys down.
+func keyboardClick(hwnd uintptr) bool {
+	for _, vk := range []uintptr{0x0D, 0x1B, 0x20, 0x73} { // VK_RETURN, VK_ESCAPE, VK_SPACE, VK_F4
+		if state, _, _ := procGetAsyncKeyState.Call(vk); state&0x8000 != 0 {
+			return true
+		}
+	}
+	var pt struct{ x, y int32 }
+	var r rect
+	ok1, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	ok2, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	if ok1 == 0 || ok2 == 0 {
+		return false // cannot tell: do not lock the user out of the dialog
+	}
+	return pt.x < r.left || pt.x >= r.right || pt.y < r.top || pt.y >= r.bottom
+}
 
 const comctl6Manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -99,15 +122,34 @@ var (
 			_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoSize|0x0002|swpNoActivate) // SWP_NOMOVE
 			placeBox(hwnd)
 			_, _, _ = procSetForeground.Call(hwnd)
+			if st, ok := tdDialogs.Load(data); ok && !st.(*tdState).keyboard {
+				// no button has the focus: Space has nothing to press
+				_, _, _ = procSetFocus.Call(0)
+			}
 		case tdnButtonClicked:
+			st, ok := tdDialogs.Load(data)
+			if ok && !st.(*tdState).keyboard && !st.(*tdState).withdrawn.Load() && keyboardClick(hwnd) {
+				// Enter or Esc typed for the terminal behind the dialog
+				// must not answer it: the dialog stays open
+				tdTrace("button %d from the keyboard ignored (OC_DIALOG_KEYBOARD=1 allows it)", wparam)
+				return 1 // S_FALSE
+			}
 			// the button, from the notification itself: the pnButton
 			// result of TaskDialogIndirect came back 0 on Windows 11
-			if st, ok := tdDialogs.Load(data); ok {
+			if ok {
 				st.(*tdState).clicked.Store(int32(wparam))
 			}
 		case tdnTimer:
-			if st, ok := tdDialogs.Load(data); ok && st.(*tdState).withdrawn.Load() {
-				_, _, _ = procSendMessageW.Call(hwnd, tdmClickButton, idDeny, 0)
+			if st, ok := tdDialogs.Load(data); ok {
+				if st.(*tdState).withdrawn.Load() {
+					_, _, _ = procSendMessageW.Call(hwnd, tdmClickButton, idDeny, 0)
+				} else if !st.(*tdState).keyboard && wparam < 1000 {
+					// the dialog manager sets the focus after TDN_CREATED;
+					// not while a mouse button is down (a click in progress)
+					if down, _, _ := procGetAsyncKeyState.Call(0x01); down&0x8000 == 0 { // VK_LBUTTON
+						_, _, _ = procSetFocus.Call(0)
+					}
+				}
 			}
 		case tdnDestroyed:
 			rememberBox(hwnd)
@@ -118,6 +160,7 @@ var (
 
 // tdState is what the callback knows about one dialog.
 type tdState struct {
+	keyboard  bool         // OC_DIALOG_KEYBOARD=1: Enter, Space and Esc answer
 	withdrawn atomic.Bool  // the fetcher withdrew the question: press Deny
 	clicked   atomic.Int32 // button from TDN_BUTTON_CLICKED
 }
@@ -229,7 +272,7 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) bool {
 		icon = tdShieldIcon
 	}
 	id := uintptr(tdNext.Add(1))
-	st := new(tdState)
+	st := &tdState{keyboard: dialogKeyboard.Load()}
 	tdDialogs.Store(id, st)
 	defer tdDialogs.Delete(id)
 
