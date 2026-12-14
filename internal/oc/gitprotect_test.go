@@ -229,3 +229,113 @@ func TestConcurrentGitCheck(t *testing.T) {
 		t.Error("check without the scan")
 	}
 }
+
+// A .git file (checkout of a submodule or a linked worktree) names the git
+// directory. It is mounted read-only, and the directories on the way to it
+// become mount points, so that neither the file nor a directory above it
+// can be replaced.
+func TestGitProtectMountsGitFiles(t *testing.T) {
+	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
+	wd, _ := filepath.EvalSymlinks(t.TempDir())
+	j := func(parts ...string) string { return filepath.Join(append([]string{wd}, parts...)...) }
+	bareRepo(t, j(".git"))
+	bareRepo(t, j(".git", "modules", "lib"))
+	os.MkdirAll(j("vendor", "lib"), 0o755)
+	os.WriteFile(j("vendor", "lib", ".git"), []byte("gitdir: ../../.git/modules/lib\n"), 0o644)
+	// a linked worktree of a repository outside the mount
+	os.MkdirAll(j("wt"), 0o755)
+	os.WriteFile(j("wt", ".git"), []byte("gitdir: "+filepath.Join(filepath.Dir(wd), "elsewhere", ".git", "worktrees", "wt")+"\n"), 0o644)
+
+	got := gitMounts(t, wd, noGit)
+	for _, w := range []string{
+		roMount(j("vendor", "lib", ".git")), rwMount(j("vendor", "lib")), rwMount(j("vendor")),
+		roMount(j("wt", ".git")), rwMount(j("wt")),
+		rwMount(j(".git", "modules")), // on the way to the submodule's git directory
+	} {
+		if !slices.Contains(got, w) {
+			t.Errorf("missing %q in %q", w, got)
+		}
+	}
+	if slices.Contains(got, rwMount(wd)) {
+		t.Errorf("the project directory itself is mounted a second time: %q", got)
+	}
+
+	// OCBOX_GIT_SCAN=0 leaves them alone
+	only, err := GitProtectMounts(wd, noGit, false)
+	if err != nil || slices.Contains(only, roMount(j("vendor", "lib", ".git"))) {
+		t.Errorf("without the scan: %q, %v", only, err)
+	}
+}
+
+// A .git file that names a directory inside the mount which ocbox does not
+// protect stops the start: the sandbox can write that directory's config.
+func TestGitProtectMountsRefusesGitFileToUnprotectedDir(t *testing.T) {
+	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
+	for name, pointer := range map[string]string{
+		"plain directory":   "gitdir: ../evil\n",
+		"missing directory": "gitdir: ../later\n",
+		"absolute":          "",
+		"the project":       "gitdir: ..\n",
+	} {
+		wd, _ := filepath.EvalSymlinks(t.TempDir())
+		bareRepo(t, filepath.Join(wd, ".git"))
+		os.MkdirAll(filepath.Join(wd, "evil"), 0o755)
+		os.WriteFile(filepath.Join(wd, "evil", "config"), []byte("[core]\n\tfsmonitor = x\n"), 0o644)
+		os.MkdirAll(filepath.Join(wd, "sub"), 0o755)
+		if pointer == "" {
+			pointer = "gitdir: " + filepath.Join(wd, "evil") + "\n"
+		}
+		os.WriteFile(filepath.Join(wd, "sub", ".git"), []byte(pointer), 0o644)
+		_, err := GitProtectMounts(wd, noGit, true)
+		if err == nil || !strings.Contains(err.Error(), filepath.Join("sub", ".git")) {
+			t.Errorf("%s: want a refusal that names sub/.git, got %v", name, err)
+		}
+	}
+	// not a pointer at all: git ignores the file, ocbox still fixes it
+	wd, _ := filepath.EvalSymlinks(t.TempDir())
+	bareRepo(t, filepath.Join(wd, ".git"))
+	os.MkdirAll(filepath.Join(wd, "sub"), 0o755)
+	os.WriteFile(filepath.Join(wd, "sub", ".git"), []byte("notes\n"), 0o644)
+	if got := gitMounts(t, wd, noGit); !slices.Contains(got, roMount(filepath.Join(wd, "sub", ".git"))) {
+		t.Errorf("a .git file without gitdir is not mounted read-only: %q", got)
+	}
+}
+
+// With real git: a submodule and a linked worktree inside the project start
+// without complaint, and git on the host works afterwards.
+func TestGitProtectMountsRealSubmoduleAndWorktree(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	lib, repo := filepath.Join(base, "lib"), filepath.Join(base, "repo")
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "protocol.file.allow=always"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	for _, d := range []string{lib, repo} {
+		os.MkdirAll(d, 0o755)
+		gitInit(t, d)
+		run(d, "commit", "-q", "--allow-empty", "-m", "first")
+	}
+	run(repo, "submodule", "add", "-q", lib, "vendor/lib")
+	run(repo, "commit", "-q", "-m", "submodule")
+	run(repo, "worktree", "add", "-q", "wt")
+
+	got := gitMounts(t, repo, ExecGit)
+	for _, w := range []string{
+		roMount(filepath.Join(repo, "vendor", "lib", ".git")),
+		roMount(filepath.Join(repo, "wt", ".git")),
+		rwMount(filepath.Join(repo, "vendor", "lib")),
+	} {
+		if !slices.Contains(got, w) {
+			t.Errorf("missing %q in %q", w, got)
+		}
+	}
+	run(repo, "status", "--porcelain")
+	run(filepath.Join(repo, "vendor", "lib"), "status", "--porcelain")
+	run(filepath.Join(repo, "wt"), "status", "--porcelain")
+}
