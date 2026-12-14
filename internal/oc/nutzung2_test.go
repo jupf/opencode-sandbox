@@ -483,3 +483,30 @@ func TestDoctorScriptGivesOpenCodeAWritableHome(t *testing.T) {
 		t.Error("opencode --version in the doctor script needs a home under /tmp")
 	}
 }
+
+// Setup checks the installation only when it has just pulled the images.
+// Images that are merely there may be older than this ocbox.
+func TestSetupRunsDoctorOnlyAfterAPull(t *testing.T) {
+	for _, pull := range []bool{true, false} {
+		f := newFakeDocker(t)
+		a, out := f.app()
+		a.S.Registry = "reg.example/x"
+		t.Setenv("OCBOX_INSTALL_DIR", t.TempDir())
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		var args []string
+		if !pull {
+			args = []string{"--no-pull"}
+		}
+		if err := a.Setup(args); err != nil {
+			t.Skipf("setup not possible here: %v", err)
+		}
+		if got := strings.Contains(out.String(), "Checking the installation"); got != pull {
+			t.Errorf("pull=%v: doctor ran = %v\n%s", pull, got, out.String())
+		}
+		if !pull && !strings.Contains(out.String(), "check:             ocbox doctor") {
+			t.Errorf("no doctor step:\n%s", out.String())
+		}
+	}
+}

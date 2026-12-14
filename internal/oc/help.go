@@ -153,9 +153,10 @@ test shows a sample dialog and prints the answer. Nothing is fetched.`,
 	"setup": `ocbox setup [--no-pull]
 
 Installs the running ocbox for this user (no admin rights), creates missing
-config files, asks for the LLM API key if none is set, pulls the images and
-runs 'ocbox doctor'. Running it again with a newer ocbox updates it; nothing
-is overwritten.
+config files and asks for the LLM API key if none is set. With a registry
+it pulls the images and then runs 'ocbox doctor'; from a repo checkout it
+names the steps that are left (ocbox build, ocbox doctor). Running it again
+with a newer ocbox updates it; nothing is overwritten.
 
   --no-pull   do not pull the images`,
 	"uninstall": `ocbox uninstall [--all]

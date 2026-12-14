@@ -44,7 +44,7 @@ curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 
 Das Skript lädt `ocbox` für die CPU-Architektur, prüft die SHA256-Checksumme und ruft dann [`ocbox setup`](#was-ocbox-setup-macht) auf, genau wie unter Windows. Aus einem Repo-Checkout baut es `ocbox` stattdessen selbst. `--no-pull` lässt das Ziehen der Images weg (`curl … | bash -s -- --no-pull`), `OCBOX_INSTALL_DIR` ändert den Zielordner.
 
-`ocbox setup` fragt im Terminal nach dem API-Key des LLM-Servers (die Eingabe bleibt unsichtbar, Enter überspringt die Frage) und prüft die Installation am Ende mit `ocbox doctor`. Steht dort `all good`, im Projekt `ocbox` starten. Was dann passiert, steht unter [Die erste Session](#die-erste-session). Wer die Frage überspringt, trägt den Key später in `~/.config/opencode-sandbox/env` ein (siehe [Konfiguration](#konfiguration)) und ruft `ocbox doctor` selbst auf.
+`ocbox setup` fragt im Terminal nach dem API-Key des LLM-Servers (die Eingabe bleibt unsichtbar, Enter überspringt die Frage). Hat es die Images aus der Registry geholt, prüft es die Installation am Ende mit `ocbox doctor`. Steht dort `all good`, im Projekt `ocbox` starten. Was dann passiert, steht unter [Die erste Session](#die-erste-session). Wer die Frage überspringt, trägt den Key später in `~/.config/opencode-sandbox/env` ein (siehe [Konfiguration](#konfiguration)) und ruft `ocbox doctor` selbst auf.
 
 **Updates:** Ein neues `ocbox` bekommt man, indem man denselben Befehl noch einmal ausführt. Um die Images kümmert sich `ocbox` selbst, siehe [Images aktualisieren](#images-aktualisieren).
 
@@ -73,7 +73,7 @@ Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Ver
 5. Ist eine Registry eingebaut und kommt `ocbox` nicht aus einem Checkout, zieht es die Images (`--no-pull` lässt das weg). Aus einem Checkout baut man sie mit `ocbox build`.
 6. Es prüft Docker und den Freigabe-Dialog (Linux: `zenity`, `xdotool`) und nennt, was fehlt, mit dem Installationsbefehl der Distribution.
 7. Steht in `env` noch kein API-Key für den LLM-Server, fragt es im Terminal danach und trägt ihn ein. Die Eingabe bleibt unsichtbar, Enter überspringt die Frage. Ohne Terminal fragt es nicht.
-8. Sind die Images da, läuft `ocbox doctor`. Zum Schluss nennt es die Schritte, die noch fehlen. Mit Images aus der Team-Registry ist das meist nur noch der Start, bei einem eigenen Build kommen `ocbox allow -g <LLM-Host>` und `ocbox build` dazu.
+8. Hat es die Images geholt, läuft `ocbox doctor`. Zum Schluss nennt es die Schritte, die noch fehlen. Mit Images aus der Team-Registry ist das meist nur noch der Start. Bei einem eigenen Build sind es `ocbox allow -g <LLM-Host>` (solange noch kein eigener Host freigegeben ist), `ocbox build` und danach `ocbox doctor`.
 
 ## Windows (Docker Desktop)
 
@@ -91,7 +91,7 @@ Installation:
 1. `install.cmd` von derselben Ablage herunterladen wie `install.sh` und doppelklicken (oder im Terminal ausführen). Es lädt mit dem eingebauten `curl.exe` die passende `ocbox-windows-<arch>.exe`, prüft die SHA256-Checksumme mit `certutil` und ruft [`ocbox setup`](#was-ocbox-setup-macht) auf, genau wie `install.sh` unter Linux. `install.cmd --no-pull` lässt das Ziehen der Images weg. Ohne Ablage selbst bauen, siehe unten.
 2. Alternativ geht auch die `ocbox-windows-amd64.exe` (bzw. `-arm64.exe`) direkt: doppelklicken oder `ocbox-windows-amd64.exe setup`. Beim ersten Start einer im Browser heruntergeladenen Datei warnt Windows SmartScreen („Unbekannter Herausgeber“), dann „Weitere Informationen“ → „Trotzdem ausführen“.
 3. `ocbox setup` kopiert sich nach `%LOCALAPPDATA%\Programs\opencode-sandbox\ocbox.exe`, trägt diesen Ordner in den **Benutzer-PATH** ein, legt den **Kontextmenü-Eintrag** an, erstellt die Config und zieht die Images. Alles nur für den eigenen Benutzer (HKCU), ohne Admin-Rechte und ohne PowerShell.
-4. `ocbox setup` fragt nach dem API-Key des LLM-Servers und prüft die Installation mit `ocbox doctor`. Danach ein **neues** Terminal öffnen und im Projektordner `ocbox` starten. Der Key steht in `%APPDATA%\opencode-sandbox\env`.
+4. `ocbox setup` fragt nach dem API-Key des LLM-Servers und prüft die Installation mit `ocbox doctor`, wenn es die Images aus der Registry geholt hat. Danach ein **neues** Terminal öffnen und im Projektordner `ocbox` starten. Der Key steht in `%APPDATA%\opencode-sandbox\env`.
 
 **Eigener Build aus dem Repo** (ohne Ablage und Registry), in dieser Reihenfolge:
 
