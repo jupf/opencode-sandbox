@@ -104,6 +104,31 @@ func TestParseBlockedHitsWithDockerTimestamps(t *testing.T) {
 	}
 }
 
+// The log lines of a proxy that checks the TLS name (proxy/squid.conf): a
+// refused CONNECT, a refused name in the handshake of an allowed CONNECT, and
+// what must not count.
+func TestParseBlockedHitsTLS(t *testing.T) {
+	hits := parseBlockedHits("2026-12-14T20:33:36 172.19.0.4 TCP_TUNNEL/403 CONNECT evil.example:443 - splice -\n" +
+		"2026-12-14T20:33:37 172.19.0.4 TCP_DENIED/403 GET http://plain.example/ - - -\n" +
+		"2026-12-14T20:33:38 172.19.0.4 NONE_NONE/200 CONNECT pypi.org:443 - terminate front.example\n" +
+		"2026-12-14T20:33:39 172.19.0.4 NONE_NONE/200 CONNECT repo.example:8443 - terminate Other.Example\n" +
+		// allowed, or nothing a host could be read from
+		"2026-12-14T20:33:40 172.19.0.4 NONE_NONE/200 CONNECT pypi.org:443 - splice pypi.org\n" +
+		"2026-12-14T20:33:40 172.19.0.4 TCP_TUNNEL/200 CONNECT pypi.org:443 151.101.0.223 splice pypi.org\n" +
+		"2026-12-14T20:33:41 172.19.0.4 NONE_NONE/200 CONNECT pypi.org:443 - peek -\n" +
+		"2026-12-14T20:33:42 172.19.0.4 NONE_NONE/200 CONNECT pypi.org:443 - terminate -\n" +
+		"2026-12-14T20:33:43 172.19.0.4 NONE_NONE/200 CONNECT pypi.org:443 - terminate a%20b%0Ac\n" +
+		"2026-12-14T20:33:44 172.19.0.4 TCP_TUNNEL/503 CONNECT down.example:443 - splice down.example\n")
+	var got []string
+	for _, h := range hits {
+		got = append(got, h.Host)
+	}
+	want := []string{"evil.example:443", "plain.example:80", "front.example:443", "other.example:8443"}
+	if !slices.Equal(got, want) {
+		t.Errorf("hosts = %q, want %q", got, want)
+	}
+}
+
 func TestRecordFor(t *testing.T) {
 	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	recs := []sessionRecord{

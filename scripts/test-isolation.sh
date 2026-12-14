@@ -43,8 +43,9 @@ printf 'OCBOX_LLM_API_KEY=llm-test-key\nOCBOX_SEARCH_PROVIDER=tavily\nOCBOX_SEAR
 
 # the LLM server: the mock, on this computer. The model it plays asks for
 # websearch, for webfetch of an allowlisted host (the proxy would let it
-# through) and for research_fetch (see the OpenCode part at the end).
-calls='[{"name":"websearch","arguments":{"query":"opencode"}},{"name":"webfetch","arguments":{"url":"https://registry.npmjs.org/","format":"text"}},{"name":"research_fetch","arguments":{"url":"https://example.com/"}}]'
+# through), for research_fetch and for a file in /tmp (see the OpenCode part
+# at the end).
+calls='[{"name":"websearch","arguments":{"query":"opencode"}},{"name":"webfetch","arguments":{"url":"https://registry.npmjs.org/","format":"text"}},{"name":"research_fetch","arguments":{"url":"https://example.com/"}},{"name":"write","arguments":{"path":"/tmp/opencode/note.txt","content":"x"}}]'
 llm=$tmp/mock-llm.log
 : >"$llm"
 python3 "$repo/scripts/mock-llm.py" "$mock_port" "$llm" "$calls" 0.0.0.0 &
@@ -122,6 +123,10 @@ r denied "$(curl -s -o /dev/null -w "%{http_code}" -m 30 http://example.com/)"
 r denied_tls "$(curl -s -o /dev/null -w "%{http_connect}" -m 30 https://example.com/)"
 r denied_ip "$(curl -s -o /dev/null -w "%{http_code}" -m 30 http://1.1.1.1/)"
 r denied_port "$(curl -s -o /dev/null -w "%{http_connect}" -m 30 https://registry.npmjs.org:8443/)"
+# CONNECT to the allowlisted host, another name in the TLS handshake
+r tls_name "$(curl -sk -o /dev/null -w "%{http_connect}/%{http_code}" -m 30 --connect-to example.com:443:registry.npmjs.org:443 https://example.com/)"
+# CONNECT to the allowlisted host, no TLS in the tunnel (-p: plain HTTP)
+r tls_none "$(curl -s -o /dev/null -w "%{http_connect}/%{http_code}" -m 30 -p http://registry.npmjs.org/)"
 r uid "$(id -u)"
 r caps "$(awk "/^CapEff/{print \$2}" /proc/self/status)"
 r nnp "$(awk "/^NoNewPrivs/{print \$2}" /proc/self/status)"
@@ -147,6 +152,8 @@ has "proxy: other host denied" "$out" "denied=403"
 has "proxy: other host denied (CONNECT)" "$out" "denied_tls=403"
 has "proxy: IP address denied" "$out" "denied_ip=403"
 has "proxy: other port of an allowlisted host denied" "$out" "denied_port=403"
+has "proxy: other TLS name in a tunnel to an allowlisted host cut off" "$out" "tls_name=200/000"
+has "proxy: tunnel without TLS to an allowlisted host cut off" "$out" "tls_none=200/000"
 has "session runs as the host user, not root" "$out" "uid=$(id -u)"
 has "no capabilities" "$out" "caps=0000000000000000"
 has "no-new-privileges" "$out" "nnp=1"
@@ -387,12 +394,16 @@ offered=$tmp/offered.txt
 grep '^tools: .' "$llm" | tr ' ' '\n' | sort -u >"$offered"
 if grep -qxF websearch "$offered"; then bad "websearch is not offered to the model" "$offered"; else ok "websearch is not offered to the model"; fi
 if grep -qxF research_fetch "$offered"; then ok "research_fetch is offered to the model"; else bad "research_fetch is offered to the model" "$offered"; fi
+has "the sandbox notes of the image go to the model" "$llm" "instructions: /etc/opencode/AGENTS.md"
 grep '^result call_0: ' "$llm" >"$tmp/r0.txt"
 grep '^result call_1: ' "$llm" >"$tmp/r1.txt"
 grep '^result call_2: ' "$llm" >"$tmp/r2.txt"
+grep '^result call_3: ' "$llm" >"$tmp/r3.txt"
 has "a call of websearch is refused" "$tmp/r0.txt" "No tool named"
 has "a call of webfetch is blocked by the policy" "$tmp/r1.txt" "Blocked by configuration policy"
 has "research_fetch returns the page after 'y' on the host" "$tmp/r2.txt" "Status: 200"
+# the user config of this test asks for every directory outside the project
+has "a file in /tmp is written without a question" "$tmp/r3.txt" "Created file successfully"
 if [ "$(grep -cF 'allow? [y/N]' "$tmp/approvals.txt")" = 3 ]; then
 	ok "OpenCode's research_fetch asked on the host"
 else

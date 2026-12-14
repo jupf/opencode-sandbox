@@ -435,9 +435,14 @@ func TestReloadAllowlistScript(t *testing.T) {
 	if got := read("allow-ips.txt"); got != "10.0.0.0/8\n" {
 		t.Errorf("ips: %q", got)
 	}
-	want := "acl allow_hp1 dstdomain -n .wild.org\nacl allow_hp1_port port 8443\nhttp_access allow allow_hp1_port allow_hp1\n" +
-		"acl allow_hp2 dst 192.168.1.5\nacl allow_hp2_port port 30000\nhttp_access allow allow_hp2_port ip_literal allow_hp2\n" +
-		"acl allow_hp3 dstdomain -n llm.example.internal\nacl allow_hp3_port port 4000\nhttp_access allow allow_hp3_port allow_hp3\n"
+	// every rule as a pair: http_access for the request, ssl_bump for the
+	// name in the TLS handshake of a CONNECT (squid.conf)
+	want := "acl allow_hp1_port port 8443\nacl allow_hp1 dstdomain -n .wild.org\nacl allow_hp1_name ssl::server_name --client-requested .wild.org\n" +
+		"http_access allow allow_hp1_port allow_hp1 mark_allowed\nssl_bump splice tls_step2 allow_hp1_port allow_hp1_name tls_named\n" +
+		"acl allow_hp2_port port 30000\nacl allow_hp2 dst 192.168.1.5\n" +
+		"http_access allow allow_hp2_port ip_literal allow_hp2 mark_allowed\nssl_bump splice tls_step2 allow_hp2_port ip_literal allow_hp2\n" +
+		"acl allow_hp3_port port 4000\nacl allow_hp3 dstdomain -n llm.example.internal\nacl allow_hp3_name ssl::server_name --client-requested llm.example.internal\n" +
+		"http_access allow allow_hp3_port allow_hp3 mark_allowed\nssl_bump splice tls_step2 allow_hp3_port allow_hp3_name tls_named\n"
 	if got := read("allow-ports.conf"); got != want {
 		t.Errorf("ports conf:\n%s\nwant:\n%s", got, want)
 	}

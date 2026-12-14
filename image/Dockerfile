@@ -107,6 +107,7 @@ ARG LLM_PROVIDER_NAME="Self-hosted LLM"
 ARG LLM_DEFAULT_MODEL=
 COPY opencode/managed.jsonc /etc/opencode/opencode.jsonc
 COPY opencode/skills/ /etc/opencode/skills/
+COPY opencode/AGENTS.md /etc/opencode/AGENTS.md
 COPY opencode/set-models.sh opencode/models*.jsonc /tmp/models/
 RUN case "$LLM_API" in openai|anthropic) ;; *) echo "LLM_API must be openai or anthropic"; exit 1 ;; esac; \
     case "$LLM_PROVIDER_NAME" in ""|*[\"\\\#\&]*) echo "LLM_PROVIDER_NAME: empty or contains \" \\ # &"; exit 1 ;; esac; \

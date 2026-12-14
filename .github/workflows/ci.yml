@@ -31,7 +31,7 @@ jobs:
         run: shellcheck -S warning install.sh scripts/git-hooks/pre-commit scripts/*.sh image/*.sh image/browser/*.sh image/java/*.sh image/opencode/*.sh proxy/*.sh
       - name: proxy allowlist with a real Squid
         run: |
-          sudo apt-get install -y --no-install-recommends squid dnsmasq-base
+          sudo apt-get install -y --no-install-recommends squid-openssl dnsmasq-base
           sudo scripts/test-proxy.sh
 
   isolation:

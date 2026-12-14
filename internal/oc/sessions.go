@@ -107,7 +107,8 @@ func recordFor(recs []sessionRecord, ip string, t time.Time) *sessionRecord {
 	return nil
 }
 
-// blockedHit is one request the proxy denied.
+// blockedHit is one request the proxy denied, or one TLS name it refused
+// inside an allowed CONNECT.
 type blockedHit struct {
 	Time time.Time // zero: the log line had no docker timestamp
 	When string    // for display, local time
@@ -132,14 +133,27 @@ func parseBlockedHits(logs string) []blockedHit {
 				f = f[1:]
 			}
 		}
-		if len(f) < 5 || !strings.Contains(f[2], "DENIED") {
+		if len(f) < 5 {
 			continue
+		}
+		// TCP_DENIED/403: a refused request. TCP_TUNNEL/403: a refused
+		// CONNECT (miss_access in squid.conf).
+		target := f[4]
+		if !strings.Contains(f[2], "DENIED") && f[2] != "TCP_TUNNEL/403" {
+			// "... CONNECT host:443 - terminate <name>": the CONNECT was
+			// allowed, the name in its TLS handshake was not. That name is
+			// what is missing on the list, on the port of the CONNECT.
+			_, port, ok := strings.Cut(f[4], ":")
+			if len(f) < 8 || f[3] != "CONNECT" || f[6] != "terminate" || !ok || !isHostName(f[7]) {
+				continue
+			}
+			target = strings.ToLower(f[7]) + ":" + port
 		}
 		if hit.When == "" {
 			hit.When = f[0]
 		}
 		hit.IP = f[1]
-		h, port := f[4], ""
+		h, port := target, ""
 		if i := strings.Index(h, "://"); i >= 0 {
 			port = map[string]string{"http": "80", "https": "443"}[h[:i]]
 			h = h[i+3:]
@@ -160,6 +174,20 @@ func parseBlockedHits(logs string) []blockedHit {
 		hits = append(hits, hit)
 	}
 	return hits
+}
+
+// isHostName reports whether s looks like a DNS name. The name of a TLS
+// handshake in the proxy log is whatever a program in the sandbox sent.
+func isHostName(s string) bool {
+	if s == "" || len(s) > 253 || s[0] == '.' || s[0] == '-' {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // countHits sums the hits per host, most frequent first.

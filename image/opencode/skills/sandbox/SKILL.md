@@ -1,6 +1,6 @@
 ---
 name: sandbox
-description: How this OpenCode sandbox works (network, proxy allowlist, web tools with approval on the host, per-project home, limits) and how the user operates it with the `ocbox` command line tool on the host. Load it when the user asks how to use the sandbox or `ocbox`, when a download or command fails because of the network (403, timeouts), when a web tool says DENIED, NO_ANSWER or BLOCKED, or before suggesting anything that needs Docker, ports or other network access.
+description: How this OpenCode sandbox works (network, proxy allowlist, web tools with approval on the host, per-project home, limits) and how the user operates it with the `ocbox` command line tool on the host. Load it when the user asks how to use the sandbox or `ocbox`, when a download or command fails because of the network (403, timeouts, a TLS handshake that breaks off), when a web tool says DENIED, NO_ANSWER or BLOCKED, or before suggesting anything that needs Docker, ports or other network access.
 ---
 
 # Die OpenCode-Sandbox und `ocbox`
@@ -19,9 +19,9 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 
 ## Netz
 
-- **Programme** (curl, pip, npm, mvn, dotnet, git) gehen über einen Proxy mit Allowlist. Auch Paket-Registries wie PyPI, npm, Maven Central, Gradle und NuGet sind nur erreichbar, wenn der Nutzer sie für das Projekt freigegeben hat (`.sandbox/allowlist.txt` oder `ocbox allow <host>`). Was nicht auf der Liste steht, bekommt **403** vom Proxy. Programme, die den Proxy ignorieren, kommen gar nicht raus, auch DNS nach außen gibt es nicht.
+- **Programme** (curl, pip, npm, mvn, dotnet, git) gehen über einen Proxy mit Allowlist. Auch Paket-Registries wie PyPI, npm, Maven Central, Gradle und NuGet sind nur erreichbar, wenn der Nutzer sie für das Projekt freigegeben hat (`.sandbox/allowlist.txt` oder `ocbox allow <host>`). Was nicht auf der Liste steht, bekommt **403** vom Proxy. Der Proxy prüft bei HTTPS auch den Namen im TLS-Handshake: Passt er nicht zur Liste, fehlt er oder ist der Tunnel kein TLS, bricht die Verbindung beim Handshake ab (TLS-Fehler statt 403). Programme, die den Proxy ignorieren, kommen gar nicht raus, auch DNS nach außen gibt es nicht.
 - Ein Eintrag ohne Port gilt nur für 80 und 443. Andere Ports müssen ausdrücklich freigegeben werden (`host:port`).
-- **Wenn etwas am Netz scheitert:** Bitte den Nutzer, `ocbox blocked` auszuführen. Das zeigt die abgewiesenen Hosts mit Port. Freigeben kann nur der Nutzer, mit `ocbox allow <host>` (nur dieses Projekt) oder `ocbox allow -g <host>` (alle Projekte). Braucht das Projekt dauerhaft bestimmte Hosts, kannst du sie als Entwurf in `.sandbox/draft/allowlist.txt` vorschlagen (Skill `sandbox-image`).
+- **Wenn etwas am Netz scheitert:** Bitte den Nutzer, `ocbox blocked` auszuführen. Das zeigt die abgewiesenen Hosts mit Port. Kennst du den Host schon (er steht in der Fehlermeldung), bitte direkt um `ocbox allow <host>`. Freigeben kann nur der Nutzer, mit `ocbox allow <host>` (nur dieses Projekt) oder `ocbox allow -g <host>` (alle Projekte). Braucht das Projekt dauerhaft bestimmte Hosts, kannst du sie als Entwurf in `.sandbox/draft/allowlist.txt` vorschlagen (Skill `sandbox-image`).
 - **Web lesen und suchen** geht nur mit den Web-Tools `research_fetch` (eine öffentliche Seite per GET) und `research_search` (Websuche, nur vorhanden, wenn der Nutzer einen Suchanbieter eingetragen hat). Die eingebauten Tools `webfetch` und `websearch` sind abgeschaltet. Jeder Aufruf wartet, bis der Nutzer ihn **auf dem Host** freigibt, im Dialog oder mit `ocbox approvals` in einem zweiten Terminal. Private IPs und interne Netze sind gesperrt. Die Antworten:
   - `DENIED`: Der Nutzer hat abgelehnt. Nicht noch einmal versuchen, sondern nachfragen.
   - `NO_ANSWER`: Es kam keine Antwort. Das ist keine Ablehnung, du kannst es später erneut versuchen oder nachfragen.

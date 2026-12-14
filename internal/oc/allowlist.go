@@ -127,5 +127,10 @@ type HostCount struct {
 // The port matters: the proxy also refuses allowlisted hosts on ports
 // outside Safe_ports (squid.conf). Line format (logformat "sandbox"):
 //
-//	2026-12-09T20:17:20 172.19.0.4 TCP_DENIED/403 CONNECT example.com:443 -
+//	2026-12-09T20:17:20 172.19.0.4 TCP_DENIED/403 GET http://example.com/ - - -
+//	2026-12-09T20:17:20 172.19.0.4 TCP_TUNNEL/403 CONNECT example.com:443 - splice -
+//	2026-12-09T20:17:20 172.19.0.4 NONE_NONE/200 CONNECT cdn.example:443 - terminate example.com
+//
+// The last line is a TLS handshake that asked for a name that is not on the
+// list, inside a CONNECT to a host that is: it counts for that name.
 func ParseBlocked(logs string) []HostCount { return countHits(parseBlockedHits(logs)) }
