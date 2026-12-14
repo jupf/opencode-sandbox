@@ -18,14 +18,14 @@ func (a *App) usage() {
 	fmt.Fprintf(a.Stdout, `ocbox %s – OpenCode in a Docker sandbox (only the current directory is mounted)
 
 Every day
-  ocbox [opencode options]     run OpenCode in the current directory; options go
-                               to OpenCode (ocbox -c), a word is an ocbox command
-  ocbox -- <args>              pass everything to OpenCode: ocbox -- run "prompt",
-                               ocbox -- --help is the help of OpenCode
-  ocbox --variant <variant>    use another image variant for this start, before
-                               any other argument: ocbox --variant node -c
+  ocbox                        run OpenCode in the current directory
+  ocbox -- <args>              the same, <args> go to OpenCode: ocbox -- -c,
+                               ocbox -- run "prompt", ocbox -- --help (its help).
+                               Nothing in front of -- is passed on
+  ocbox --variant <variant>    use another image variant for this start:
+                               ocbox --variant node -- -c
   ocbox shell                  bash in the same sandbox (debugging)
-  ocbox open <dir> [args]      run OpenCode in <dir> (Explorer context menu)
+  ocbox open <dir> [-- args]   run OpenCode in <dir> (Explorer context menu)
   ocbox status                 proxy, fetcher and the running sessions with their
                                project and waiting web requests
 
@@ -70,8 +70,9 @@ Setup and maintenance
                                Explorer menu); config and data stay. --all: also
                                containers, images, project homes, config and data
   ocbox version                version of this wrapper and of the images
-  ocbox completion bash|zsh|fish  shell completion script (ocbox setup installs bash
-                               and fish; zsh: source <(ocbox completion zsh) in .zshrc)
+  ocbox completion <shell>     tab completion script for bash, zsh, fish or powershell
+                               (ocbox setup installs bash and fish; the others:
+                               ocbox help completion)
 
 Variants: %s (default: %s; per project via .sandbox/config
 containing "variant=java", for one start: ocbox --variant java)
@@ -89,12 +90,13 @@ For trying a build or looking around.
 
   ocbox shell
   ocbox shell -c "npm test"`,
-	"open": `ocbox open <dir> [opencode args]
+	"open": `ocbox open <dir> [-- <opencode args>]
 
-Runs OpenCode in <dir> instead of the current directory.
+Runs OpenCode in <dir> instead of the current directory. What follows --
+goes to OpenCode.
 
   ocbox open ~/projects/shop
-  ocbox open ~/projects/shop -c`,
+  ocbox open ~/projects/shop -- -c`,
 	"allow": `ocbox allow [-g] <host>[:port]...
 ocbox allow [-g]
 
@@ -236,12 +238,14 @@ key, whether the registry has newer images and how web requests are
 approved. Lines marked (!) need attention; the last line sums it up.
 It fails only when the isolation does not hold.`,
 	"version": "ocbox version\n\nVersion of ocbox, and the OpenCode version and age of the image of your default variant.",
-	"completion": `ocbox completion bash|zsh|fish
+	"completion": `ocbox completion bash|zsh|fish|powershell
 
 Prints the tab completion script for a shell. 'ocbox setup' installs it for
-bash and fish.
+bash and fish. The others need one line in the file the shell reads at start:
 
-  source <(ocbox completion zsh)      in ~/.zshrc, after compinit`,
+  source <(ocbox completion zsh)      in ~/.zshrc, after compinit
+  ocbox completion powershell | Out-String | Invoke-Expression
+                                      in the PowerShell profile (notepad $PROFILE)`,
 	"help": "ocbox help [command]\n\nThe overview of all commands, or one command in detail.",
 }
 

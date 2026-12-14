@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// `ocbox completion bash|zsh|fish` prints a completion script for ocbox's own
-// commands. Options and everything after `--` go to OpenCode, so the
+// `ocbox completion bash|zsh|fish|powershell` prints a completion script for
+// ocbox's own commands. Everything after `--` goes to OpenCode, so the
 // scripts fall back to file names there.
 //
 // compCmd is one command (or subcommand) of ocbox for the completion scripts.
@@ -67,7 +67,7 @@ func helpTopics() []string {
 	return t
 }
 
-var completionShells = []string{"bash", "zsh", "fish"}
+var completionShells = []string{"bash", "zsh", "fish", "powershell"}
 
 // Completion prints the completion script for one shell.
 func (a *App) Completion(args []string) error {
@@ -82,7 +82,7 @@ func (a *App) Completion(args []string) error {
 	return err
 }
 
-// CompletionScript returns the completion script for bash, zsh or fish.
+// CompletionScript returns the completion script for one shell.
 func CompletionScript(shell string) (string, error) {
 	cmds := completionTree()
 	switch shell {
@@ -92,6 +92,8 @@ func CompletionScript(shell string) (string, error) {
 		return zshCompletion(cmds), nil
 	case "fish":
 		return fishCompletion(cmds), nil
+	case "powershell":
+		return powershellCompletion(cmds), nil
 	}
 	return "", fmt.Errorf("unknown shell %q (one of: %s)", shell, strings.Join(completionShells, " "))
 }
@@ -232,6 +234,94 @@ complete -c ocbox -e
 		}
 	}
 	return b.String()
+}
+
+// powershellCompletion is the script for Windows PowerShell 5.1 and
+// PowerShell 7. The user loads it in the profile ($PROFILE); ocbox never
+// starts PowerShell itself. Where it returns nothing (a directory, the
+// arguments behind --), PowerShell completes file names.
+func powershellCompletion(cmds []compCmd) string {
+	list := func(words []string) string {
+		q := make([]string, len(words))
+		for i, w := range words {
+			q[i] = psQuote(w)
+		}
+		return "@(" + strings.Join(q, ", ") + ")"
+	}
+	var b strings.Builder
+	b.WriteString(`# PowerShell completion for ocbox (opencode-sandbox), from: ocbox completion powershell
+Register-ArgumentCompleter -Native -CommandName ocbox, ocbox.exe -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $cmds = [ordered]@{
+`)
+	for _, c := range cmds {
+		fmt.Fprintf(&b, "        %s = %s\n", psQuote(c.Name), psQuote(c.Desc))
+	}
+	b.WriteString("    }\n    $subs = @{\n")
+	for _, c := range cmds {
+		if len(c.Subs) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "        %s = [ordered]@{", psQuote(c.Name))
+		for i, s := range c.Subs {
+			if i > 0 {
+				b.WriteString("; ")
+			}
+			fmt.Fprintf(&b, "%s = %s", psQuote(s.Name), psQuote(s.Desc))
+		}
+		b.WriteString("}\n")
+	}
+	// the words behind a command, or behind "command subcommand"
+	b.WriteString("    }\n    $words = @{\n")
+	var dirs []string
+	for _, c := range cmds {
+		if c.Dirs {
+			dirs = append(dirs, c.Name)
+		}
+		if len(c.Words) > 0 {
+			fmt.Fprintf(&b, "        %s = %s\n", psQuote(c.Name), list(c.Words))
+		}
+		for _, s := range c.Subs {
+			if len(s.Words) > 0 {
+				fmt.Fprintf(&b, "        %s = %s\n", psQuote(c.Name+" "+s.Name), list(s.Words))
+			}
+		}
+	}
+	fmt.Fprintf(&b, "    }\n    $dirs = %s\n    $variants = %s\n", list(dirs), list(Variants))
+	b.WriteString(`    # the words in front of the one being completed, without the command itself
+    $prev = @($commandAst.CommandElements | Select-Object -Skip 1 |
+        Where-Object { $_.Extent.EndOffset -lt $cursorPosition } | ForEach-Object { $_.ToString() })
+    if ($prev -contains '--') { return }
+    $found = [ordered]@{}
+    if ($prev.Count -gt 0 -and $prev[$prev.Count - 1] -eq '--variant') {
+        foreach ($v in $variants) { $found[$v] = $v }
+    } else {
+        if ($prev.Count -ge 2 -and $prev[0] -eq '--variant') { $prev = @($prev | Select-Object -Skip 2) }
+        if ($prev.Count -eq 0) {
+            $found = $cmds
+        } elseif ($dirs -contains $prev[0]) {
+            return
+        } elseif ($subs.Contains($prev[0]) -and $prev.Count -eq 1) {
+            $found = $subs[$prev[0]]
+        } else {
+            $key = $prev[0]
+            if ($subs.Contains($key)) { $key = $key + ' ' + $prev[1] }
+            foreach ($w in $words[$key]) { $found[$w] = $w }
+        }
+    }
+    foreach ($name in $found.Keys) {
+        if ($name -like "$wordToComplete*") {
+            [System.Management.Automation.CompletionResult]::new($name, $name, 'ParameterValue', $found[$name])
+        }
+    }
+}
+`)
+	return b.String()
+}
+
+// psQuote quotes s in single quotes for PowerShell.
+func psQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 // shQuote quotes s in single quotes for sh, zsh and fish.

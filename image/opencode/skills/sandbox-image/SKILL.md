@@ -21,7 +21,7 @@ Grundlagen zur Sandbox stehen im Skill `sandbox`.
 - Dann sagst du dem Nutzer, er soll **im Projektordner auf dem Host `ocbox project apply`** ausführen. `ocbox` zeigt alle Änderungen als Diff, fragt einmal und übernimmt dann alles. Die Hosts aus `allowlist.txt` werden für das Projekt freigegeben, und das Image wird sofort gebaut. Danach ist der Entwurf leer.
 - Die Ausgabe des Builds steht anschließend in **`.sandbox/draft/build.log`**. Die letzte Zeile beginnt mit `RESULT:` und sagt, ob der Build geklappt hat. Lies sie, wenn der Nutzer sich meldet.
 - **Build fehlgeschlagen:** Die Dateien sind trotzdem schon in `.sandbox/` übernommen. Kopiere die betroffene Datei aus `.sandbox/` nach `.sandbox/draft/`, korrigiere sie dort und bitte wieder um `ocbox project apply`.
-- **Das neue Image gilt erst ab dem nächsten Start.** Deine laufende Session hat noch das alte. Der Nutzer beendet OpenCode und startet `ocbox` neu (`ocbox -c` setzt die Sitzung fort).
+- **Das neue Image gilt erst ab dem nächsten Start.** Deine laufende Session hat noch das alte. Der Nutzer beendet OpenCode und startet `ocbox` neu (`ocbox -- -c` setzt die Sitzung fort).
 - Selbst bauen oder testen kannst du nicht, in der Sandbox gibt es kein Docker. Schreib deshalb vorsichtig und nimm Paketnamen, die du sicher kennst. Im Zweifel schlägst du sie mit `research_fetch` nach (der Nutzer muss jede URL freigeben).
 
 ## Die Dateien

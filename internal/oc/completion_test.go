@@ -28,7 +28,7 @@ func TestCompletionDoesNotStartASandbox(t *testing.T) {
 	if n := len(f.calls("")); n != 0 {
 		t.Errorf("docker called %d times", n)
 	}
-	if err := a.Main([]string{"completion", "powershell"}); err == nil {
+	if err := a.Main([]string{"completion", "tcsh"}); err == nil {
 		t.Error("unknown shell accepted")
 	}
 	if err := a.Main([]string{"completion"}); err == nil {
@@ -89,6 +89,9 @@ func needShell(t *testing.T, shell string) string {
 
 func TestCompletionSyntax(t *testing.T) {
 	for _, sh := range completionShells {
+		if sh == "powershell" {
+			continue // has no -n; TestPowerShellCompletion loads the script
+		}
 		t.Run(sh, func(t *testing.T) {
 			bin := needShell(t, sh)
 			if out, err := exec.Command(bin, "-n", completionScriptFile(t, sh)).CombinedOutput(); err != nil {
@@ -135,7 +138,7 @@ func TestFishCompletion(t *testing.T) {
 		"ocbox project ":       "apply init",
 		"ocbox project init j": "java",
 		"ocbox homes ":         "rm",
-		"ocbox completion ":    "bash fish zsh",
+		"ocbox completion ":    "bash fish powershell zsh",
 	}
 	for line, want := range cases {
 		out, err := exec.Command(fish, "--no-config", "-c", `source $argv[1]; complete -C $argv[2]`, script, line).CombinedOutput()
@@ -183,5 +186,54 @@ func TestInstallCompletions(t *testing.T) {
 	a.removeCompletions(files)
 	if fileExists(fresh) || fileExists(empty) || !fileExists(mine) {
 		t.Errorf("remove: %v %v %v", fileExists(fresh), fileExists(empty), fileExists(mine))
+	}
+}
+
+// The PowerShell script, asked through PowerShell's own completion
+// (TabExpansion2): in pwsh (PowerShell 7, also on the Linux runner) and in
+// Windows PowerShell 5.1 where they are installed.
+func TestPowerShellCompletion(t *testing.T) {
+	script := completionScriptFile(t, "powershell") + ".ps1"
+	if err := os.Rename(strings.TrimSuffix(script, ".ps1"), script); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"ocbox pro":                   "project",
+		"ocbox project ":              "apply init",
+		"ocbox project init j":        "java",
+		"ocbox homes ":                "rm",
+		"ocbox homes rm ":             "--gone",
+		"ocbox allow -":               "--global -g",
+		"ocbox completion ":           "bash fish powershell zsh",
+		"ocbox --variant n":           "node",
+		"ocbox --variant node sta":    "status",
+		"ocbox.exe blocked ":          "--all -a",
+		"ocbox approvals test ":       "",
+		"ocbox -- completion nothing": "",
+	}
+	ran := false
+	for _, shell := range []string{"pwsh", "powershell"} {
+		bin, err := exec.LookPath(shell)
+		if err != nil {
+			continue
+		}
+		ran = true
+		for line, want := range cases {
+			// a directory without files: where the script returns nothing,
+			// PowerShell's file names are nothing too
+			cmd := exec.Command(bin, "-NoProfile", "-NonInteractive", "-Command",
+				`$ErrorActionPreference = 'Stop'; . $env:OCBOX_TEST_SCRIPT; $l = $env:OCBOX_TEST_LINE; (TabExpansion2 -inputScript $l -cursorColumn $l.Length).CompletionMatches | ForEach-Object { $_.CompletionText }`)
+			cmd.Env = append(os.Environ(), "OCBOX_TEST_SCRIPT="+script, "OCBOX_TEST_LINE="+line)
+			cmd.Dir = t.TempDir()
+			out, err := cmd.CombinedOutput()
+			got := strings.Fields(string(out))
+			sort.Strings(got)
+			if err != nil || strings.Join(got, " ") != want {
+				t.Errorf("%s %q: got %q, want %q (%v)", shell, line, out, want, err)
+			}
+		}
+	}
+	if !ran {
+		t.Skip("no PowerShell installed")
 	}
 }

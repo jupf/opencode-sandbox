@@ -33,8 +33,8 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 
 | Kommando | Zweck |
 |---|---|
-| `ocbox` | OpenCode im aktuellen Ordner starten. Optionen gehen an OpenCode durch, z.B. `ocbox -c` (weitermachen), `ocbox -m selfhosted/<modell>` |
-| `ocbox -- <argumente>` | Alles dahinter geht an OpenCode: `ocbox -- run "…"`, `ocbox -- models`, `ocbox -- --help`. Ohne `--` ist ein erstes Wort immer ein Befehl von `ocbox`, ein unbekanntes Wort ist ein Fehler und startet keine Session |
+| `ocbox` | OpenCode im aktuellen Ordner starten |
+| `ocbox -- <argumente>` | Alles dahinter geht an OpenCode: `ocbox -- -c` (weitermachen), `ocbox -- -m selfhosted/<modell>`, `ocbox -- run "…"`, `ocbox -- --help`. Alles vor `--` gehört `ocbox`: ein unbekanntes Wort oder eine unbekannte Option (`ocbox -c`) ist ein Fehler und startet keine Session |
 | `ocbox --variant <variante>` | Eine andere Image-Variante für diesen einen Start, vor allen anderen Argumenten |
 | `ocbox help <befehl>` | Einen Befehl im Einzelnen erklären, auch als `ocbox <befehl> --help` |
 | `ocbox shell` | Bash in derselben Sandbox, z.B. zum Ausprobieren |
@@ -58,7 +58,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 | `ocbox up` / `ocbox down` / `ocbox restart` | Proxy und Fetcher starten, stoppen, neu starten. Nach geänderten Einstellungen oder Images macht `ocbox` das beim nächsten Start selbst, wenn keine Session läuft |
 | `ocbox setup` / `ocbox uninstall` | Installieren, fehlende Config anlegen und nach dem API-Key fragen bzw. die Installation entfernen (`--all`: auch Images, Homes, Config und Daten, nach Rückfrage) |
 | `ocbox version` / `ocbox help` | Version von `ocbox` und der Images bzw. Übersicht |
-| `ocbox completion bash\|zsh\|fish` | Tab-Vervollständigung für die Shell des Benutzers (auf dem Host) |
+| `ocbox completion bash\|zsh\|fish\|powershell` | Tab-Vervollständigung für die Shell des Benutzers (auf dem Host) |
 
 ## Einstellungen des Nutzers
 
@@ -78,4 +78,4 @@ Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-san
 - „Der Dialog reagiert nicht auf Enter“: Das ist Absicht, er wird mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. `OCBOX_DIALOG_KEYBOARD=1` in `settings` schaltet die Tastatur ein.
 - „OpenCode erreicht das Modell nicht“: `ocbox doctor`, die Zeile `LLM server:` nennt den Grund und den Handgriff (meist `ocbox allow -g <host>[:port]` oder der Key in `env`).
 - „Git geht hier nicht“: Wurde `ocbox` in einem Unterordner des Repos gestartet, ist `.git` nicht eingehängt. In der Git-Wurzel starten.
-- „Modell wechseln“: `/models` in OpenCode oder `ocbox -m selfhosted/<schlüssel>`.
+- „Modell wechseln“: `/models` in OpenCode oder `ocbox -- -m selfhosted/<schlüssel>`.

@@ -110,7 +110,7 @@ func TestSetupNextSteps(t *testing.T) {
 		t.Skipf("setup not possible here: %v", err)
 	}
 	steps := out.String()[strings.Index(out.String(), "Next steps"):]
-	if strings.Contains(steps, "ocbox allow") || strings.Contains(steps, "ocbox pull") || !strings.Contains(steps, "3. start:") {
+	if strings.Contains(steps, "ocbox allow") || strings.Contains(steps, "ocbox pull") || !strings.Contains(steps, "3. start:") || !strings.Contains(steps, "All commands: ocbox help") {
 		t.Errorf("steps = %q", steps)
 	}
 }

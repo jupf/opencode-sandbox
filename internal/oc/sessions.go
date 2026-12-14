@@ -275,7 +275,7 @@ func (a *App) sessionSummary(d *Docker, root, subnet string, start time.Time) bo
 		}
 	}
 	if draftWaiting(root) {
-		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply', then continue with 'ocbox -c'", DraftDir(root))
+		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply', then continue with 'ocbox -- -c'", DraftDir(root))
 		said = true
 	}
 	return said

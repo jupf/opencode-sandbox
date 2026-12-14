@@ -11,7 +11,7 @@ Die Doku ist deutsch, die Meldungen von `ocbox` und der Freigabe-Dialog sind eng
 | Begriff | Bedeutung |
 |---|---|
 | Projekt | Die Git-Wurzel des Ordners, in dem `ocbox` gestartet wird, ohne Git der Ordner selbst. Am Projekt hängen Sandbox-Home, Allowlist und Projekt-Image. Eingehängt wird trotzdem nur der Ordner, in dem man startet, siehe [Projekt und gestarteter Ordner](#projekt-und-gestarteter-ordner) |
-| Sandbox-Session | Ein Lauf von `ocbox` bzw. `ocbox shell`: ein Container mit eigenem Netz. Nicht zu verwechseln mit der Sitzung in OpenCode, die `ocbox -c` fortsetzt |
+| Sandbox-Session | Ein Lauf von `ocbox` bzw. `ocbox shell`: ein Container mit eigenem Netz. Nicht zu verwechseln mit der Sitzung in OpenCode, die `ocbox -- -c` fortsetzt |
 | Image-Variante | Welches Sandbox-Image läuft: `base`, `node`, `java`, `dotnet`, `full`, `browser` |
 | Projekt-Image | Ein eigenes Image des Projekts aus `.sandbox/Dockerfile`, das auf einer Image-Variante aufsetzt |
 | Sandbox-Home | `/home/dev` im Container, pro Projekt getrennt: OpenCode-Verläufe und Paket-Caches |
@@ -73,7 +73,7 @@ Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Ver
 5. Ist eine Registry eingebaut und kommt `ocbox` nicht aus einem Checkout, zieht es die Images (`--no-pull` lässt das weg). Aus einem Checkout baut man sie mit `ocbox build`.
 6. Es prüft Docker und den Freigabe-Dialog (Linux: `zenity`, `xdotool`) und nennt, was fehlt, mit dem Installationsbefehl der Distribution.
 7. Steht in `env` noch kein API-Key für den LLM-Server, fragt es im Terminal danach und trägt ihn ein. Die Eingabe bleibt unsichtbar, Enter überspringt die Frage. Ohne Terminal fragt es nicht.
-8. Hat es die Images geholt, läuft `ocbox doctor`. Zum Schluss nennt es die Schritte, die noch fehlen. Mit Images aus der Team-Registry ist das meist nur noch der Start. Bei einem eigenen Build liest es die LLM-URL aus `build.conf` und nennt `ocbox allow -g <Host>` mit genau diesem Host, wenn er weder in der eigenen globalen Allowlist noch in `proxy/allowlist.d/` steht. Ohne `build.conf` nennt es beide Schritte allgemein. Danach folgen `ocbox build` und `ocbox doctor`.
+8. Hat es die Images geholt, läuft `ocbox doctor`. Zum Schluss nennt es die Schritte, die noch fehlen. Mit Images aus der Team-Registry ist das meist nur noch der Start. Bei einem eigenen Build liest es die LLM-URL aus `build.conf` und nennt `ocbox allow -g <Host>` mit genau diesem Host, wenn er weder in der eigenen globalen Allowlist noch in `proxy/allowlist.d/` steht. Ohne `build.conf` nennt es beide Schritte allgemein. Danach folgen `ocbox build` und `ocbox doctor`. Die letzte Zeile verweist auf `ocbox help`.
 
 ## Windows (Docker Desktop)
 
@@ -153,7 +153,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 
 ### Modelle
 
-LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](entwicklung.md#build-konfiguration). Im laufenden OpenCode wechselt man das Modell mit `/models` oder `ocbox -m selfhosted/<schlüssel>`.
+LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](entwicklung.md#build-konfiguration). Im laufenden OpenCode wechselt man das Modell mit `/models` oder `ocbox -- -m selfhosted/<schlüssel>`.
 
 `ocbox doctor` zeigt, ob alles passt: Isolation, ob der LLM-Server über den Proxy erreichbar ist und den Key annimmt, ob `OCBOX_LLM_API_KEY` gesetzt ist, ob die Registry neuere Images hat und wie Web-Anfragen freigegeben werden. Mit einem Fehler endet es nur, wenn die Isolation nicht hält. Probleme mit dem LLM-Server markiert es mit `(!)` und nennt den Handgriff, z.B. `ocbox allow -g llm.example.internal:4000`.
 
@@ -233,12 +233,12 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 
 | Befehl | Zweck |
 |---|---|
-| `ocbox` / `ocbox -c` / `ocbox -m <modell>` | OpenCode im aktuellen Verzeichnis. Optionen gehen an OpenCode durch, siehe [Was an OpenCode geht](#was-an-opencode-geht) |
-| `ocbox -- <argumente>` | Alles dahinter geht an OpenCode: `ocbox -- run "…"`, `ocbox -- models`, `ocbox -- --help` (die Hilfe von OpenCode) |
-| `ocbox --variant <variante>` | Eine andere Image-Variante für diesen einen Start, vor allen anderen Argumenten: `ocbox --variant node -c` |
+| `ocbox` | OpenCode im aktuellen Verzeichnis |
+| `ocbox -- <argumente>` | Dasselbe, alles hinter `--` geht an OpenCode: `ocbox -- -c`, `ocbox -- -m <modell>`, `ocbox -- run "…"`, `ocbox -- --help` (die Hilfe von OpenCode). Siehe [Was an OpenCode geht](#was-an-opencode-geht) |
+| `ocbox --variant <variante>` | Eine andere Image-Variante für diesen einen Start, vor allen anderen Argumenten: `ocbox --variant node -- -c` |
 | `ocbox help <befehl>` / `ocbox <befehl> --help` | Ein Befehl im Einzelnen, mit Beispielen. `ocbox help` ist die Übersicht |
 | `ocbox shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
-| `ocbox open <ordner>` | OpenCode in einem anderen Ordner starten (nutzt das Kontextmenü unter Windows) |
+| `ocbox open <ordner> [-- <argumente>]` | OpenCode in einem anderen Ordner starten (nutzt das Kontextmenü unter Windows). Was hinter `--` steht, geht an OpenCode |
 | `ocbox allow` | Ohne Host: zeigt die Hosts, die der Proxy in den letzten 2 Stunden für das Projekt abgewiesen hat, als nummerierte Liste und fragt, welche freigegeben werden sollen. Enter gibt keinen frei |
 | `ocbox allow <host>[:port]` | Host für das aktuelle Projekt freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch). Ohne Port gelten nur 80 und 443, mit Port (`host:4000`) nur dieser Port. Eine URL geht auch, ihr Port wird übernommen. Mit `-g` für alle Projekte, siehe [Allowlist pro Projekt](#allowlist-pro-projekt) |
 | `ocbox disallow [-g] <host>` | Freigabe wieder entfernen (Projekt bzw. global) |
@@ -260,15 +260,14 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox up` / `ocbox down` / `ocbox restart` | Proxy und Fetcher starten, stoppen, neu starten. Nach `ocbox down` laufen offene Sessions weiter, haben aber kein Netz und keine Web-Tools, bis `ocbox up` (oder der nächste Start von `ocbox`) beide wieder startet. Von Hand braucht man das selten, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken) |
 | `ocbox setup [--no-pull]` | `ocbox` für den Benutzer installieren, Config anlegen, nach dem API-Key fragen, Images ziehen, prüfen, siehe [Was `ocbox setup` macht](#was-ocbox-setup-macht) |
 | `ocbox uninstall [--all]` | Installation rückgängig machen: Linux löscht `~/.local/bin/ocbox` und die Vervollständigung, Windows entfernt PATH-Eintrag und Kontextmenü. `--all` entfernt nach einer Rückfrage auch Container, Netze, Images, die Sandbox-Homes aller Projekte, Config und Daten |
-| `ocbox completion bash\|zsh\|fish` | Skript für die Tab-Vervollständigung ausgeben, siehe [Tab-Vervollständigung](#tab-vervollständigung) |
+| `ocbox completion bash\|zsh\|fish\|powershell` | Skript für die Tab-Vervollständigung ausgeben, siehe [Tab-Vervollständigung](#tab-vervollständigung) |
 
 ### Was an OpenCode geht
 
-Die Regel ist fest und hängt nicht davon ab, welche Wörter `ocbox` gerade kennt:
+Die Regel ist fest und hängt nicht davon ab, welche Wörter und Optionen `ocbox` gerade kennt:
 
-- **Ein erstes Wort ist immer ein Befehl von `ocbox`.** Kennt `ocbox` es nicht, ist das ein Fehler, und es startet keine Session. Das gilt für Tippfehler (`ocbox statsu`), für Befehle von OpenCode (`ocbox run`) und für Pfade.
-- **Optionen gehen an OpenCode:** `ocbox -c`, `ocbox -m selfhosted/<schlüssel>`. Ausgenommen sind `--variant` sowie `-h` und `--help`, die gehören `ocbox`.
-- **Alles nach `--` geht an OpenCode:** `ocbox -- run "…"`, `ocbox -- models`, `ocbox -- --help`.
+- **Alles vor `--` gehört `ocbox`.** Kennt `ocbox` ein Wort oder eine Option nicht, ist das ein Fehler, und es startet keine Session. Das gilt für Tippfehler (`ocbox statsu`), für Befehle und Optionen von OpenCode (`ocbox run`, `ocbox -c`) und für Pfade. Die Fehlermeldung nennt den Aufruf mit `--`.
+- **Alles nach `--` geht an OpenCode:** `ocbox -- -c`, `ocbox -- -m selfhosted/<schlüssel>`, `ocbox -- run "…"`, `ocbox -- models`, `ocbox -- --help`.
 
 Ein anderer Ordner als der aktuelle geht nur mit `ocbox open <ordner>`.
 
@@ -296,11 +295,12 @@ Die Images gelten für den ganzen Rechner, nicht pro Projekt: Ein Pull reicht f�
 
 ### Tab-Vervollständigung
 
-`ocbox` vervollständigt seine eigenen Befehle, Unterbefehle (`ocbox project init`, `ocbox homes rm`), Varianten und Optionen. Alles andere geht an OpenCode, dort bietet die Shell Dateinamen an.
+`ocbox` vervollständigt seine eigenen Befehle, Unterbefehle (`ocbox project init`, `ocbox homes rm`), Varianten und Optionen. Hinter `--` bietet die Shell Dateinamen an.
 
 - **fish:** `ocbox setup` legt `~/.config/fish/completions/ocbox.fish` an, die `ocbox completion fish` aufruft. Ohne `ocbox setup`: `ocbox completion fish | source` in `~/.config/fish/config.fish`.
 - **bash:** `ocbox setup` schreibt `~/.local/share/bash-completion/completions/ocbox`, das Paket `bash-completion` lädt sie beim ersten Tab. Ohne das Paket: `eval "$(ocbox completion bash)"` in `~/.bashrc`.
 - **zsh:** `source <(ocbox completion zsh)` in `~/.zshrc`, nach `compinit`.
+- **PowerShell** (Windows PowerShell 5.1 und PowerShell 7): die Zeile `ocbox completion powershell | Out-String | Invoke-Expression` ins Profil schreiben (`notepad $PROFILE`, die Datei bei Bedarf anlegen) und ein neues Terminal öffnen. `ocbox setup` ändert das Profil nicht. Meldet PowerShell beim Start, dass Skripte deaktiviert sind, erlaubt `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` das eigene Profil. Tab blättert durch die Vorschläge, `Strg+Leertaste` zeigt sie mit Beschreibung.
 
 Eine eigene Datei an diesen Stellen, die nicht von `ocbox` stammt, lässt `ocbox setup` stehen und sagt das.
 
@@ -371,7 +371,7 @@ In der Session ist `.sandbox/` read-only. Die KI kann es lesen, aber nicht ände
 2. Im Projektordner `ocbox project apply` ausführen. `ocbox` zeigt alle Änderungen auf einmal und fragt `Apply these changes (and allow …, build the image)? [y/N]`. Das `Dockerfile` steht immer vollständig da. Von anderen Dateien zeigt der Diff höchstens 200 Zeilen und von Binärdateien nichts, solche Dateien listet `ocbox` am Ende unter `!!! Not shown in full`. Die sollte man vor dem „y“ selbst ansehen.
 3. Nach einem „y“ kopiert `ocbox` die Dateien nach `.sandbox/`, gibt die Hosts aus `allowlist.txt` für das Projekt frei, merkt sich das Image als freigegeben und baut es sofort. Der nächste Start fragt deshalb nicht noch einmal. Der Entwurf ist danach leer.
 4. Die Ausgabe des Builds steht in `.sandbox/draft/build.log`, die letzte Zeile beginnt mit `RESULT:`. Die KI kann sie lesen und bei einem Fehler einen neuen Entwurf schreiben.
-5. `ocbox` neu starten (z.B. `ocbox -c`), erst dann läuft die Session mit dem neuen Image.
+5. `ocbox` neu starten (z.B. `ocbox -- -c`), erst dann läuft die Session mit dem neuen Image.
 
 Beim Start in der Projektwurzel legt `ocbox` `.sandbox/draft/` mit einer `.gitignore` (`*`) an, falls es fehlt. Git sieht davon nichts. Wartet ein Entwurf, weist `ocbox` beim Start darauf hin. Löschen kann ein Entwurf nichts, eine Datei in `.sandbox/` entfernt man selbst. Symlinks im Entwurf lehnt `ocbox` ab, und alles, was `ocbox` im Entwurf liest, schreibt oder löscht (auch `build.log`), bleibt in diesem Ordner, selbst wenn die KI während der Rückfrage einen Ordner darin gegen einen Symlink tauscht.
 

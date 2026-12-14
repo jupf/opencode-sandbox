@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-// Words are commands of ocbox, options go to OpenCode: an unknown word never
-// starts a session, whether it looks like a typo, an OpenCode command or a path.
+// Everything in front of -- belongs to ocbox: an unknown word or option never
+// starts a session, whether it looks like a typo, an OpenCode command, an
+// OpenCode option or a path.
 func TestUnknownWordIsAnError(t *testing.T) {
 	for word, want := range map[string]string{
 		"run":           `"run" is a command of OpenCode`,
@@ -20,6 +21,8 @@ func TestUnknownWordIsAnError(t *testing.T) {
 		"frobnicate":    "'ocbox help' lists the commands",
 		"../other/repo": "ocbox -- ../other/repo",
 		"statsu":        "did you mean 'ocbox status'",
+		"-c":            "options of OpenCode go behind --: ocbox -- -c x",
+		"--model":       `unknown option "--model"`,
 	} {
 		f := newFakeDocker(t)
 		a, _ := f.app()
@@ -543,5 +546,17 @@ func TestSetupChecksTheLLMHost(t *testing.T) {
 		if got := allowlistCovers(c.entry, c.host); got != c.want {
 			t.Errorf("allowlistCovers(%q, %q) = %v", c.entry, c.host, got)
 		}
+	}
+}
+
+// `ocbox open <dir>` passes on only what follows --, like ocbox itself.
+func TestOpenPassesOnOnlyBehindDashes(t *testing.T) {
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	if err := a.Open([]string{t.TempDir(), "-c"}); err == nil || !strings.Contains(err.Error(), "[-- <opencode args>]") {
+		t.Errorf("err = %v", err)
+	}
+	if len(f.calls("")) != 0 {
+		t.Errorf("docker was called: %v", f.calls(""))
 	}
 }
