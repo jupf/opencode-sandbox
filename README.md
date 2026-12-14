@@ -26,7 +26,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 ## Features
 
 **Isolation**
-- Gemountet wird nur das Projekt, `.git/hooks`, `.git/config` und `.git/commondir` read-only. Container mit eigener UID, `--cap-drop ALL`, read-only Root-Dateisystem ([Konzept](docs/konzept.md))
+- Gemountet wird nur das Projekt, `.git/hooks`, `.git/config` und `.git/commondir` read-only, auf Wunsch auch `.vscode/` und `.idea/`. Container mit eigener UID, `--cap-drop ALL`, read-only Root-Dateisystem ([Konzept](docs/konzept.md))
 - Eigenes internes Netz pro Session ohne Route nach außen und ohne IP auf dem Host: Sessions sehen sich nicht gegenseitig ([Netz pro Session](docs/konzept.md#netz-pro-session))
 - Eigenes Home pro Projekt, damit OpenCode-Verläufe, Configs und Caches nicht zwischen Projekten geteilt werden, verwaltet mit `ocbox homes` ([Home pro Projekt](docs/konzept.md#home-pro-projekt))
 - Managed Config mit festem LLM-Provider und Policies, die User- und Projekt-Config nicht aushebeln können ([Managed Config](docs/konzept.md#managed-config-und-policies))
@@ -48,7 +48,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 **Installation und Plattformen**
 - Linux, WSL und natives Windows mit Docker Desktop (`ocbox.exe`, ohne WSL-Distribution und ohne PowerShell, Kontextmenü im Explorer) ([Windows](docs/getting-started.md#windows-docker-desktop))
 - `install.sh` bzw. `install.cmd` laden `ocbox` mit Prüfsumme und rufen `ocbox setup` auf, `ocbox uninstall` macht es rückgängig ([Was `ocbox setup` macht](docs/getting-started.md#was-ocbox-setup-macht))
-- `ocbox doctor` prüft Isolation, LLM-Server und Key und endet mit einem klaren Urteil. `ocbox` fragt höchstens einmal am Tag, ob neuere Images gezogen werden sollen, und startet Proxy, Fetcher und LLM-Gateway selbst neu, wenn sich Einstellungen oder Images geändert haben ([Images aktualisieren](docs/getting-started.md#images-aktualisieren), [Wann Einstellungen wirken](docs/getting-started.md#wann-einstellungen-wirken))
+- `ocbox doctor` prüft Isolation, die TLS-Namensprüfung des Proxys, LLM-Server und Key und endet mit einem klaren Urteil. `ocbox` fragt höchstens einmal am Tag, ob neuere Images gezogen werden sollen, und startet Proxy, Fetcher und LLM-Gateway selbst neu, wenn sich Einstellungen oder Images geändert haben ([Images aktualisieren](docs/getting-started.md#images-aktualisieren), [Wann Einstellungen wirken](docs/getting-started.md#wann-einstellungen-wirken))
 - Feste Regel auf der Kommandozeile: Alles vor `--` gehört `ocbox`, nur was hinter `--` steht, geht an OpenCode (`ocbox -- -c`). `ocbox help <befehl>` erklärt jeden Befehl mit Beispielen ([Was an OpenCode geht](docs/getting-started.md#was-an-opencode-geht))
 - Vorlagen für die Veröffentlichung per CI (GitHub Actions, GitLab, Jenkins) ([Veröffentlichen per CI](docs/entwicklung.md#veröffentlichen-per-ci))
 

@@ -27,6 +27,9 @@ OCBOX_DEFAULT_VARIANT=full
 # Resource limits for the OpenCode container
 OCBOX_MEMORY=8g
 #OCBOX_CPUS=4
+# Size of /tmp and of /var/tmp in the sandbox (each; both are kept in memory
+# and count towards OCBOX_MEMORY)
+#OCBOX_TMP_SIZE=4g
 
 # Approval dialog reopens where you last put it and stays above other
 # windows (Linux: needs xdotool and runs via X11; if it looks blurry with Windows scaling >= 200%, try
@@ -55,6 +58,13 @@ OCBOX_MEMORY=8g
 # Protect and watch every git repository below the project directory, not
 # only its own .git (0 = off, e.g. for a very large tree on a slow disk).
 #OCBOX_GIT_SCAN=1
+
+# Mount the editor settings of the project (.vscode/ and .idea/ in the folder
+# ocbox starts in) read-only: your editor runs what it finds there (tasks,
+# launch and run configurations, tool paths). The agent can then no longer
+# create or change them. A folder that is missing is not created; ocbox warns
+# at the end of a session that created one.
+#OCBOX_EDITOR_READONLY=0
 
 # On Windows drives (C:\, /mnt/c in WSL) ocbox makes empty folders that hold protected
 # names case-sensitive at session start (see 'ocbox casedir'). 0: change no folders.
