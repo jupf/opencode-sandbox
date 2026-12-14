@@ -510,3 +510,7 @@ func readSecret(f *os.File) string {
 	line, _ := bufio.NewReader(f).ReadString('\n')
 	return strings.TrimSpace(line)
 }
+
+// completionHint: nothing is left to do, setup writes the completion files
+// for bash and fish (zsh: ocbox help completion).
+func completionHint() string { return "" }

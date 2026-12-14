@@ -205,6 +205,17 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[0]["client"], "172.18.0.7")
         w.close(); task.cancel()
 
+    async def answer_until_done(self, w, seen, tasks):
+        """Answer the questions as they come until every task has its answer.
+        A fixed number of rounds needs each next question within one round,
+        which a busy machine does not manage."""
+        done = asyncio.gather(*tasks)
+        deadline = asyncio.get_running_loop().time() + 20
+        while not done.done() and asyncio.get_running_loop().time() < deadline:
+            await self.answer_all(w, seen)
+            await asyncio.sleep(0.05)
+        await asyncio.wait_for(done, 2)
+
     async def answer_all(self, w, seen, allow=True):
         """Answer every question seen so far that has no answer yet."""
         for m in seen:
@@ -224,10 +235,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
             tasks = [asyncio.create_task(self.ap.ask(q(f"https://a{i}.example/", f"a{i}.example", "A"))) for i in range(4)]
             await asyncio.sleep(0.05)
             tasks += [asyncio.create_task(self.ap.ask(q(f"https://b{i}.example/", f"b{i}.example", "B"))) for i in range(2)]
-            for _ in range(6):
-                await asyncio.sleep(0.05)
-                await self.answer_all(w, seen)
-            await asyncio.wait_for(asyncio.gather(*tasks), 2)
+            await self.answer_until_done(w, seen, tasks)
             order = [m["host"][0].upper() for m in seen if "url" in m]
             self.assertEqual("".join(order), "AABBAA")
             asked = [m for m in seen if "url" in m]
@@ -251,10 +259,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
             other = asyncio.create_task(self.ap.ask(q("https://b.example/", "b.example", "B")))
             await asyncio.sleep(0.05)
             self.assertFalse(other.done(), "another session may still queue")
-            for _ in range(4):
-                await self.answer_all(w, seen)
-                await asyncio.sleep(0.05)
-            await asyncio.wait_for(asyncio.gather(*tasks, other), 2)
+            await self.answer_until_done(w, seen, tasks + [other])
         finally:
             server.APPROVE_MAX_WAITING = old
             w.close(); task.cancel()

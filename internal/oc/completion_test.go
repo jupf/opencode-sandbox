@@ -219,6 +219,11 @@ func TestPowerShellCompletion(t *testing.T) {
 		}
 		ran = true
 		for line, want := range cases {
+			if shell == "powershell" && strings.HasSuffix(line, " -") {
+				// Windows PowerShell 5.1 does not ask a native completer
+				// about a word that starts with "-"
+				continue
+			}
 			// a directory without files: where the script returns nothing,
 			// PowerShell's file names are nothing too
 			cmd := exec.Command(bin, "-NoProfile", "-NonInteractive", "-Command",

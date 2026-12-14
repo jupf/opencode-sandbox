@@ -85,3 +85,7 @@ func DialogInfo(string) string {
 func runDocker(string, []string) (int, error) { return 1, errUnsupported }
 
 func readSecret(*os.File) string { return "" }
+
+// completionHint: nothing is left to do, setup writes the completion files
+// for bash and fish (zsh: ocbox help completion).
+func completionHint() string { return "" }
