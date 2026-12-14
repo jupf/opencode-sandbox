@@ -57,19 +57,26 @@ func (a *App) Setup(args []string) error {
 			return err
 		}
 	}
+	pulled := false
 	if _, err := a.dockerCLI(); err != nil {
 		a.info("warning: %v", err)
 	} else if a.S.Registry != "" && repo == "" && !noPull {
 		a.info("pulling the sandbox images (first time: a few GB) …")
 		if err := a.Pull(""); err != nil {
 			a.info("warning: pulling the images failed (%v) – maybe 'docker login <registry>' is needed; retry with: ocbox pull", err)
+		} else {
+			pulled = true
 		}
 	}
 	for _, hint := range dialogHints() {
 		a.info("%s", hint)
 	}
 	a.askLLMKey()
-	checked := a.setupDoctor()
+	// The check belongs behind the last step. Only when setup itself has just
+	// pulled the images is nothing left: images that are merely there may be
+	// older than this ocbox, and the steps below would follow a verdict
+	// about them.
+	checked := pulled && a.setupDoctor()
 	env := filepath.Join(a.S.ConfigDir, "env")
 	var steps []string
 	keyMissing := a.llmKey() == "" || a.llmKey() == "changeme"
@@ -79,9 +86,10 @@ func (a *App) Setup(args []string) error {
 	switch {
 	case repo != "":
 		// own build: nothing is in the image yet
-		steps = append(steps,
-			"LLM host:          ocbox allow -g <your-llm-host>[:port]   (-g = for all projects)",
-			"images:            ocbox build   (build.conf in the repo, see build.conf.example)")
+		if len(ReadAllowlist(UserAllowlist(a.S.ConfigDir))) == 0 {
+			steps = append(steps, "LLM host:          ocbox allow -g <your-llm-host>[:port]   (-g = for all projects)")
+		}
+		steps = append(steps, "images:            ocbox build   (build.conf in the repo, see build.conf.example)")
 	case a.S.Registry == "":
 		steps = append(steps, "images:            set OCBOX_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then: ocbox pull")
 	case noPull:
@@ -141,8 +149,8 @@ func (a *App) askLLMKey() {
 	a.info("saved the key in %s", env)
 }
 
-// setupDoctor runs `ocbox doctor` at the end of setup when the images are
-// there, so that the installation ends with "all good" or with what is
+// setupDoctor runs `ocbox doctor` at the end of a setup that pulled the
+// images, so that the installation ends with "all good" or with what is
 // left to do. Reports whether it ran.
 func (a *App) setupDoctor() bool {
 	d, err := a.dockerCLI()
