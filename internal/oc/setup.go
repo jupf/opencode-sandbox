@@ -86,9 +86,7 @@ func (a *App) Setup(args []string) error {
 	switch {
 	case repo != "":
 		// own build: nothing is in the image yet
-		if len(ReadAllowlist(UserAllowlist(a.S.ConfigDir))) == 0 {
-			steps = append(steps, "LLM host:          ocbox allow -g <your-llm-host>[:port]   (-g = for all projects)")
-		}
+		steps = append(steps, a.llmHostSteps(repo)...)
 		steps = append(steps, "images:            ocbox build   (build.conf in the repo, see build.conf.example)")
 	case a.S.Registry == "":
 		steps = append(steps, "images:            set OCBOX_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then: ocbox pull")
@@ -104,6 +102,46 @@ func (a *App) Setup(args []string) error {
 		fmt.Fprintf(a.Stderr, "  %d. %s\n", i+1, st)
 	}
 	return nil
+}
+
+// llmHostSteps are the steps of an own build that concern the LLM server:
+// the host of LLM_BASE_URL in build.conf must be on the allowlist, in the
+// user's global list or in the one the proxy image is built from. Without
+// a URL in build.conf the host is not known yet, and both steps are left.
+func (a *App) llmHostSteps(repo string) []string {
+	conf, _, _ := LoadBuildConf(repo)
+	host, err := NormalizeHost(conf["LLM_BASE_URL"])
+	if conf["LLM_BASE_URL"] == "" || err != nil {
+		return []string{
+			"LLM server:        copy build.conf.example to build.conf in " + repo + " and set LLM_BASE_URL",
+			"LLM host:          ocbox allow -g <your-llm-host>[:port]   (-g = for all projects)",
+		}
+	}
+	entries := ReadAllowlist(UserAllowlist(a.S.ConfigDir))
+	lists, _ := filepath.Glob(filepath.Join(repo, "proxy", "allowlist.d", "*.txt"))
+	for _, l := range lists {
+		entries = append(entries, ReadAllowlist(l)...)
+	}
+	for _, e := range entries {
+		if allowlistCovers(e, host) {
+			return nil
+		}
+	}
+	return []string{"LLM host:          ocbox allow -g " + host + "   (the host of LLM_BASE_URL in build.conf is not on the allowlist)"}
+}
+
+// allowlistCovers reports whether the allowlist entry lets host through.
+// host is a NormalizeHost result: with a port only an entry with that port
+// counts, without one the name itself or a ".domain" entry above it.
+func allowlistCovers(entry, host string) bool {
+	entry = strings.ToLower(entry)
+	if entry == host {
+		return true
+	}
+	if strings.Contains(host, ":") || strings.Contains(entry, ":") || !strings.HasPrefix(entry, ".") {
+		return false
+	}
+	return host == entry[1:] || strings.HasSuffix(host, entry)
 }
 
 // askLLMKey asks for the API key of the LLM server when the env file still

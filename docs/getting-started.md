@@ -73,7 +73,7 @@ Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Ver
 5. Ist eine Registry eingebaut und kommt `ocbox` nicht aus einem Checkout, zieht es die Images (`--no-pull` lässt das weg). Aus einem Checkout baut man sie mit `ocbox build`.
 6. Es prüft Docker und den Freigabe-Dialog (Linux: `zenity`, `xdotool`) und nennt, was fehlt, mit dem Installationsbefehl der Distribution.
 7. Steht in `env` noch kein API-Key für den LLM-Server, fragt es im Terminal danach und trägt ihn ein. Die Eingabe bleibt unsichtbar, Enter überspringt die Frage. Ohne Terminal fragt es nicht.
-8. Hat es die Images geholt, läuft `ocbox doctor`. Zum Schluss nennt es die Schritte, die noch fehlen. Mit Images aus der Team-Registry ist das meist nur noch der Start. Bei einem eigenen Build sind es `ocbox allow -g <LLM-Host>` (solange noch kein eigener Host freigegeben ist), `ocbox build` und danach `ocbox doctor`.
+8. Hat es die Images geholt, läuft `ocbox doctor`. Zum Schluss nennt es die Schritte, die noch fehlen. Mit Images aus der Team-Registry ist das meist nur noch der Start. Bei einem eigenen Build liest es die LLM-URL aus `build.conf` und nennt `ocbox allow -g <Host>` mit genau diesem Host, wenn er weder in der eigenen globalen Allowlist noch in `proxy/allowlist.d/` steht. Ohne `build.conf` nennt es beide Schritte allgemein. Danach folgen `ocbox build` und `ocbox doctor`.
 
 ## Windows (Docker Desktop)
 
