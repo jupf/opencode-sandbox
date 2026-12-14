@@ -26,8 +26,8 @@ Every day
                                ocbox --variant node -- -c
   ocbox shell                  bash in the same sandbox (debugging)
   ocbox open <dir> [-- args]   run OpenCode in <dir> (Explorer context menu)
-  ocbox status                 proxy, fetcher and the running sessions with their
-                               project and waiting web requests
+  ocbox status                 proxy, fetcher, LLM gateway and the running sessions
+                               with their project and waiting web requests
 
 Network
   ocbox blocked [-a] [since]   hosts the proxy denied for this project (-a: all
@@ -60,12 +60,12 @@ Setup and maintenance
                                pull the images (Windows: also PATH entry and Explorer menu)
   ocbox doctor                 check isolation, LLM server and key, images and the
                                approval dialog; ends with what is left to do
-  ocbox pull [variant]         pull proxy, fetcher and the variants you have (or one
-                               variant) from OCBOX_REGISTRY; ocbox checks for newer ones
+  ocbox pull [variant]         pull proxy, fetcher, LLM gateway and the variants you have
+                               (or one variant) from OCBOX_REGISTRY; ocbox checks for newer ones
                                once a day at a session start and asks
   ocbox build [variant...]     build images locally from the repo checkout
-  ocbox up | down | restart    start, stop or restart proxy and fetcher (ocbox restarts
-                               them itself when settings or images changed)
+  ocbox up | down | restart    start, stop or restart proxy, fetcher and LLM gateway (ocbox
+                               restarts them itself when settings or images changed)
   ocbox uninstall [--all]      remove the installed ocbox (Windows: PATH entry and
                                Explorer menu); config and data stay. --all: also
                                containers, images, project homes, config and data
@@ -101,7 +101,7 @@ goes to OpenCode.
 ocbox allow [-g]
 
 Allows programs in the sandbox to reach a host through the proxy, for the
-current project (the git root). -g: for all projects, e.g. the LLM server.
+current project (the git root). -g: for all projects, e.g. a repository manager.
 It works at once, sessions need no restart.
 
   .example.com        the domain and its subdomains
@@ -113,7 +113,7 @@ Without a host, ocbox lists what the proxy denied for the project in the
 last 2 hours and asks which of them to allow.
 
   ocbox allow registry.example.com
-  ocbox allow -g llm.example.internal:4000`,
+  ocbox allow -g nexus.example.internal:8443`,
 	"disallow": `ocbox disallow [-g] <host>[:port]...
 
 Removes hosts from the allowlist of the current project (-g: from your
@@ -172,7 +172,7 @@ menu). Config, data, images and project homes stay.
 	"build": `ocbox build [variant...]
 ocbox build --project
 
-Builds proxy, fetcher and the given variants (default: your default
+Builds proxy, fetcher, LLM gateway and the given variants (default: your default
 variant) from the repo checkout, with build.conf and models.jsonc.
 
 --project rebuilds the image of the current project from
@@ -194,8 +194,8 @@ apply   takes over the agent's draft from .sandbox/draft/: shows all
   ocbox project init java`,
 	"pull": `ocbox pull [variant]
 
-Pulls proxy, fetcher and every image variant you already have from the
-registry, or one named variant. Proxy and fetcher restart with the new
+Pulls proxy, fetcher, LLM gateway and every image variant you already have from the
+registry, or one named variant. Proxy, fetcher and LLM gateway restart with the new
 images when no session is running.
 
   ocbox pull
@@ -218,22 +218,22 @@ project into it, so that .GIT/config is no way around the protection of
 .git/config.
 
   ocbox casedir C:\dev\shop-cs`,
-	"up":   "ocbox up\n\nStarts proxy and fetcher if they are not running. A session start does that itself.",
-	"down": "ocbox down\n\nStops proxy and fetcher. Open sessions keep running, but without network and web tools until 'ocbox up' or the next session start.",
+	"up":   "ocbox up\n\nStarts proxy, fetcher and LLM gateway if they are not running. A session start does that itself.",
+	"down": "ocbox down\n\nStops proxy, fetcher and LLM gateway. Open sessions keep running, but without network, model and web tools until 'ocbox up' or the next session start.",
 	"restart": `ocbox restart
 
-Stops and starts proxy and fetcher, e.g. after changing the env file. Open
+Stops and starts proxy, fetcher and LLM gateway, e.g. after changing the env file. Open
 sessions lose the network for a moment and waiting web requests.
 ocbox does this itself at the next start when settings or images changed
 and no session is running.`,
 	"status": `ocbox status
 
-Shows whether proxy and fetcher run, and every running session with its
+Shows whether proxy, fetcher and LLM gateway run, and every running session with its
 project folder, image and the web requests waiting for your answer.`,
 	"doctor": `ocbox doctor
 
 Checks that the sandbox cannot get out (direct access, DNS, the host), that
-proxy and fetcher work, that the LLM server is reachable and accepts the
+proxy, fetcher and LLM gateway work, that the LLM server is reachable and accepts the
 key, whether the registry has newer images and how web requests are
 approved. Lines marked (!) need attention; the last line sums it up.
 It fails only when the isolation does not hold.`,

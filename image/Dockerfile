@@ -96,8 +96,8 @@ COPY --from=uv-src /uv /uvx /usr/local/bin/
 
 # Managed (system) OpenCode config: highest precedence, cannot be overridden
 # by user or project config. Holds the sandbox-relevant rules only.
-# The provider (your own LLM server) is fixed here, the URL comes from the build.
-ARG LLM_BASE_URL=https://llm.example.internal/v1
+# The provider is fixed here: the LLM gateway (ocbox-llm), which forwards to
+# your LLM server and holds its key (llm/).
 # API of that server: openai (chat completions) or anthropic (Messages API,
 # with prompt caching)
 ARG LLM_API=openai
@@ -108,11 +108,9 @@ ARG LLM_DEFAULT_MODEL=
 COPY opencode/managed.jsonc /etc/opencode/opencode.jsonc
 COPY opencode/skills/ /etc/opencode/skills/
 COPY opencode/set-models.sh opencode/models*.jsonc /tmp/models/
-RUN case "$LLM_BASE_URL" in http://*|https://*) ;; *) echo "LLM_BASE_URL must be an http(s) URL"; exit 1 ;; esac; \
-    case "$LLM_API" in openai|anthropic) ;; *) echo "LLM_API must be openai or anthropic"; exit 1 ;; esac; \
-    case "$LLM_BASE_URL" in *[\"\\\#\&[:space:]]*) echo "LLM_BASE_URL: contains \" \\ # & or whitespace"; exit 1 ;; esac; \
+RUN case "$LLM_API" in openai|anthropic) ;; *) echo "LLM_API must be openai or anthropic"; exit 1 ;; esac; \
     case "$LLM_PROVIDER_NAME" in ""|*[\"\\\#\&]*) echo "LLM_PROVIDER_NAME: empty or contains \" \\ # &"; exit 1 ;; esac; \
-    sed -i "s#__LLM_BASE_URL__#${LLM_BASE_URL}#; s#__LLM_PROVIDER_NAME__#${LLM_PROVIDER_NAME}#; s#__LLM_PACKAGE__#@opencode/ai/providers/${LLM_API}-compatible#" /etc/opencode/opencode.jsonc; \
+    sed -i "s#__LLM_PROVIDER_NAME__#${LLM_PROVIDER_NAME}#; s#__LLM_PACKAGE__#@opencode/ai/providers/${LLM_API}-compatible#" /etc/opencode/opencode.jsonc; \
     sh /tmp/models/set-models.sh /etc/opencode/opencode.jsonc /tmp/models || exit 1; rm -r /tmp/models; \
     ! grep -q '__[A-Z_]*__' /etc/opencode/opencode.jsonc
 COPY entrypoint.sh /usr/local/bin/ocbox-entrypoint

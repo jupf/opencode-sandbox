@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -647,7 +648,7 @@ func ProjectForIP(d *Docker, ip string) string {
 		}
 	}
 	name := ContainerForIP(out.String(), ip)
-	if name == "" || name == ProxyName || name == FetchName {
+	if name == "" || slices.Contains(infraNames, name) {
 		return "unknown (" + ip + ")"
 	}
 	label, err := d.Output(false, "inspect", "-f", `{{index .Config.Labels "`+ProjectLabel+`"}}`, name)

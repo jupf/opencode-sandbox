@@ -12,11 +12,15 @@ import (
 
 // Network and container names of the shared sandbox infrastructure.
 const (
-	NetEgress = "ocbox-egress" // normal bridge network for proxy + fetcher
+	NetEgress = "ocbox-egress" // normal bridge network for proxy, fetcher and LLM gateway
 	ProxyName = "ocbox-proxy"
 	FetchName = "ocbox-fetch"
+	LLMName   = "ocbox-llm"
 	ProxyURL  = "http://" + ProxyName + ":3128"
-	NoProxy   = FetchName + ",localhost,127.0.0.1"
+	NoProxy   = FetchName + "," + LLMName + ",localhost,127.0.0.1"
+	// LLMURL is the base URL of the LLM gateway, as the managed config of
+	// the sandbox images names it (image/opencode/managed.jsonc).
+	LLMURL = "http://" + LLMName + ":8080/v1"
 	// ProjectLabel holds the host directory of a session container (shown in
 	// the research_fetch approval dialog).
 	ProjectLabel = "ocbox-sandbox-project"
@@ -566,6 +570,11 @@ func ContainerName(dir string, pid int) string {
 // search API key must not be in the sandbox, or the agent could use the
 // search API (most can also fetch arbitrary URLs) without any approval.
 var FetchEnvKeys = []string{"OCBOX_SEARCH_API_KEY", "OCBOX_SEARCH_PROVIDER"}
+
+// LLMEnvKeys are the env-file keys that only the LLM gateway gets: with the
+// key of the LLM server in the sandbox, the agent could take it along. The
+// sandbox gets a token instead that only the gateway accepts (llmToken).
+var LLMEnvKeys = []string{"OCBOX_LLM_API_KEY"}
 
 // SearchProviders are the values of OCBOX_SEARCH_PROVIDER the fetcher knows
 // (SEARCH_URLS in fetch/server.py). With another one it does not offer

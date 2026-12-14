@@ -289,6 +289,7 @@ func buildRepo(t *testing.T, buildConf string) string {
 	writeFile(t, filepath.Join(repo, "image", "Dockerfile"), "FROM scratch\n")
 	writeFile(t, filepath.Join(repo, "image", "certs", "corp.crt"), "CERT\n")
 	writeFile(t, filepath.Join(repo, "fetch", "certs", "README.md"), "")
+	writeFile(t, filepath.Join(repo, "llm", "certs", "README.md"), "")
 	os.MkdirAll(filepath.Join(repo, "proxy"), 0o755)
 	if buildConf != "" {
 		writeFile(t, filepath.Join(repo, "build.conf"), buildConf)
@@ -305,16 +306,21 @@ func TestBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := f.calls("build")
-	if len(b) != 4 {
+	if len(b) != 5 {
 		t.Fatalf("builds = %v", b)
 	}
+	// the URL of the LLM server goes into the image of the LLM gateway only
 	if b[0].String() != "build -t reg.example/x/opencode-sandbox-proxy:latest "+filepath.Join(a.S.Repo, "proxy") ||
-		b[1].String() != "build -t reg.example/x/opencode-sandbox-fetch:latest "+filepath.Join(a.S.Repo, "fetch") {
-		t.Errorf("infra builds: %v / %v", b[0], b[1])
+		b[1].String() != "build -t reg.example/x/opencode-sandbox-fetch:latest "+filepath.Join(a.S.Repo, "fetch") ||
+		b[2].String() != "build --build-arg LLM_BASE_URL=https://llm.example.internal/v1 -t reg.example/x/opencode-sandbox-llm:latest "+filepath.Join(a.S.Repo, "llm") {
+		t.Errorf("infra builds: %v / %v / %v", b[0], b[1], b[2])
 	}
 	for i, v := range []string{"node", "java"} {
-		args := b[2+i].Args
-		for _, want := range [][]string{{"--target", v}, {"--build-arg", "LLM_BASE_URL=https://llm.example.internal/v1"},
+		args := b[3+i].Args
+		if strings.Contains(strings.Join(args, " "), "LLM_BASE_URL") {
+			t.Errorf("%s build gets the URL of the LLM server: %v", v, args)
+		}
+		for _, want := range [][]string{{"--target", v},
 			{"--build-arg", "LLM_PROVIDER_NAME=Firma LLM"}, {"--build-arg", "LLM_API=anthropic"}, {"-t", "reg.example/x/opencode-sandbox:" + v}} {
 			if !hasArgs(args, want...) {
 				t.Errorf("%s build lacks %v: %v", v, want, args)
@@ -325,9 +331,11 @@ func TestBuild(t *testing.T) {
 			t.Errorf("%s build sets a default model: %v", v, args)
 		}
 	}
-	// the fetcher image gets the corporate CA too
-	if data, _ := os.ReadFile(filepath.Join(a.S.Repo, "fetch", "certs", "corp.crt")); string(data) != "CERT\n" {
-		t.Error("CA not copied to fetch/certs")
+	// the images of fetcher and LLM gateway get the corporate CA too
+	for _, dir := range []string{"fetch", "llm"} {
+		if data, _ := os.ReadFile(filepath.Join(a.S.Repo, dir, "certs", "corp.crt")); string(data) != "CERT\n" {
+			t.Errorf("CA not copied to %s/certs", dir)
+		}
 	}
 }
 
@@ -375,7 +383,7 @@ func TestPull(t *testing.T) {
 	for _, c := range f.calls("pull") {
 		got = append(got, c.Args[1])
 	}
-	if strings.Join(got, " ") != "reg.example/x/opencode-sandbox-proxy:latest reg.example/x/opencode-sandbox-fetch:latest reg.example/x/opencode-sandbox:2.5.0-java" {
+	if strings.Join(got, " ") != "reg.example/x/opencode-sandbox-proxy:latest reg.example/x/opencode-sandbox-fetch:latest reg.example/x/opencode-sandbox-llm:latest reg.example/x/opencode-sandbox:2.5.0-java" {
 		t.Errorf("pulled %v", got)
 	}
 	if err := a.Pull("python"); err == nil {

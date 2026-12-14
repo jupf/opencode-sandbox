@@ -24,10 +24,10 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 		t.Errorf("egress network: %v", c)
 	}
 	runs := f.calls("run -d")
-	if len(runs) != 2 {
-		t.Fatalf("want proxy and fetcher started, got %v", runs)
+	if len(runs) != 3 {
+		t.Fatalf("want proxy, LLM gateway and fetcher started, got %v", runs)
 	}
-	proxy, fetch := runs[0].Args, runs[1].Args
+	proxy, llm, fetch := runs[0].Args, runs[1].Args, runs[2].Args
 	allowDir := filepath.Join(a.S.ConfigDir, "allowlist.d")
 	for _, want := range [][]string{
 		{"--name", ProxyName}, {"--network", NetEgress}, {"--cap-drop", "ALL"},
@@ -47,12 +47,38 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 			t.Errorf("fetcher run lacks %v: %v", want, fetch)
 		}
 	}
-	// the search key only reaches the fetcher, the LLM key only the sandbox
+	llmEnv := filepath.Join(a.S.DataDir, "run", "llm.env")
+	for _, want := range [][]string{{"--name", LLMName}, {"--network", NetEgress}, {"--cap-drop", "ALL"}, {"--read-only"}, {"--env-file", llmEnv}} {
+		if !hasArgs(llm, want...) {
+			t.Errorf("LLM gateway run lacks %v: %v", want, llm)
+		}
+	}
+	if llm[len(llm)-1] != a.S.ImageLLM() {
+		t.Errorf("LLM gateway image: %v", llm)
+	}
+	// the search key only reaches the fetcher, the LLM key only the LLM
+	// gateway; the sandbox gets the token of the gateway in its place
 	if data, _ := os.ReadFile(fetchEnv); string(data) != "OCBOX_SEARCH_API_KEY=search\n" {
 		t.Errorf("fetch.env = %q", data)
 	}
-	if data, _ := os.ReadFile(filepath.Join(a.S.DataDir, "run", "sandbox.env")); string(data) != "OCBOX_LLM_API_KEY=llm\n" {
+	token, err := a.llmToken()
+	if err != nil || !strings.HasPrefix(token, "ocbox-") || len(token) != 70 {
+		t.Fatalf("token %q, %v", token, err)
+	}
+	if data, _ := os.ReadFile(llmEnv); string(data) != "OCBOX_LLM_API_KEY=llm\nOCBOX_LLM_TOKEN="+token+"\n" {
+		t.Errorf("llm.env = %q", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(a.S.DataDir, "run", "sandbox.env")); string(data) != "OCBOX_LLM_API_KEY="+token+"\n" {
 		t.Errorf("sandbox.env = %q", data)
+	}
+	for _, p := range []string{llmEnv, filepath.Join(a.S.DataDir, "run", "llm-token")} {
+		if fi, err := os.Stat(p); err != nil || (fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase) {
+			t.Errorf("%s: %v, %v", p, fi, err)
+		}
+	}
+	// the token stays: a restarted gateway still knows the sessions that run
+	if again, _ := a.llmToken(); again != token {
+		t.Errorf("token changed: %q", again)
 	}
 	if fi, err := os.Stat(fetchEnv); err == nil && fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase {
 		t.Errorf("fetch.env mode %v", fi.Mode())
@@ -102,7 +128,7 @@ func TestSessionNetwork(t *testing.T) {
 	}
 	f.reset()
 	removeSessionNet(f.d, net)
-	if c := f.calls(""); len(c) != 3 || c[2].String() != "network rm ocbox-app-1-net" {
+	if c := f.calls(""); len(c) != 4 || c[3].String() != "network rm ocbox-app-1-net" {
 		t.Errorf("remove: %v", c)
 	}
 }
@@ -200,7 +226,7 @@ func TestDown(t *testing.T) {
 	if err := a.Down(); err != nil {
 		t.Fatal(err)
 	}
-	if c := f.calls("rm -f"); len(c) != 1 || c[0].String() != "rm -f ocbox-proxy ocbox-fetch" {
+	if c := f.calls("rm -f"); len(c) != 1 || c[0].String() != "rm -f ocbox-proxy ocbox-fetch ocbox-llm" {
 		t.Errorf("calls %v", c)
 	}
 	if !strings.Contains(out.String(), "stopped") {

@@ -264,6 +264,7 @@ func (s *Settings) ImageMain(variant string) string {
 
 func (s *Settings) ImageProxy() string { return s.registryPrefix() + "opencode-sandbox-proxy:latest" }
 func (s *Settings) ImageFetch() string { return s.registryPrefix() + "opencode-sandbox-fetch:latest" }
+func (s *Settings) ImageLLM() string   { return s.registryPrefix() + "opencode-sandbox-llm:latest" }
 
 // PickVariant: OCBOX_VARIANT, else the project's .sandbox/config file
 // ("variant=java"), else the default. The project file can only pick one of

@@ -514,30 +514,18 @@ func TestSetupRunsDoctorOnlyAfterAPull(t *testing.T) {
 	}
 }
 
-// From a checkout, setup names the allow step for exactly the host of
-// LLM_BASE_URL, and only while the allowlist does not cover it.
+// From a checkout, setup names the build.conf step while it holds no URL of
+// the LLM server. The server needs no allowlist entry: only the LLM gateway
+// talks to it.
 func TestSetupChecksTheLLMHost(t *testing.T) {
 	a, _ := newFakeDocker(t).app()
 	repo := t.TempDir()
-	if s := a.llmHostSteps(repo); len(s) != 2 || !strings.Contains(s[0], "build.conf") {
+	if s := a.llmHostSteps(repo); len(s) != 1 || !strings.Contains(s[0], "build.conf") {
 		t.Errorf("no build.conf: %q", s)
 	}
 	writeFile(t, filepath.Join(repo, "build.conf"), "LLM_BASE_URL=http://llm.example.internal:4000/v1\n")
-	// another host on the list does not count
-	writeFile(t, UserAllowlist(a.S.ConfigDir), "other.example.com\nllm.example.internal\n")
-	if s := a.llmHostSteps(repo); len(s) != 1 || !strings.Contains(s[0], "ocbox allow -g llm.example.internal:4000 ") {
-		t.Errorf("wrong host on the list: %q", s)
-	}
-	writeFile(t, UserAllowlist(a.S.ConfigDir), "llm.example.internal:4000 # added\n")
 	if s := a.llmHostSteps(repo); s != nil {
-		t.Errorf("host is allowed: %q", s)
-	}
-	// the list the proxy image is built from counts too, also a domain entry
-	writeFile(t, UserAllowlist(a.S.ConfigDir), "")
-	writeFile(t, filepath.Join(repo, "build.conf"), "LLM_BASE_URL=https://api.example.com/v1\n")
-	writeFile(t, filepath.Join(repo, "proxy", "allowlist.d", "10-team.txt"), ".example.com\n")
-	if s := a.llmHostSteps(repo); s != nil {
-		t.Errorf("domain entry in the repo: %q", s)
+		t.Errorf("URL in build.conf: %q", s)
 	}
 	for _, c := range []struct {
 		entry, host string

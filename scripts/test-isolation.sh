@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What the sandbox promises, tested with real containers: builds the images
-# (proxy, fetcher, base), runs `ocbox doctor` and real sessions (`ocbox shell -c`),
+# (proxy, fetcher, LLM gateway, base), runs `ocbox doctor` and real sessions (`ocbox shell -c`),
 # and tries from inside what an agent must not be able to do. At the end
 # OpenCode itself runs in a session, with scripts/mock-llm.py as its model.
 #
@@ -11,10 +11,12 @@
 # proxy must reach registry.npmjs.org, which the test build puts on the
 # allowlist, the fetcher example.com). Uses a
 # config and data directory of its own and a sandbox image of its own
-# (opencode-sandbox:isolation-test-base, with the mock as LLM server; your
-# build.conf and models.jsonc are not used). The images of proxy and fetcher
-# are rebuilt from this checkout, and the containers ocbox-proxy and ocbox-fetch
-# are shared with a normal installation: stop that one first (ocbox down).
+# (opencode-sandbox:isolation-test-base; your build.conf and models.jsonc are
+# not used). The LLM server is the mock: it runs on this computer, port 8099
+# on all addresses, and the LLM gateway reaches it as host.docker.internal.
+# The images of proxy, fetcher and LLM gateway are rebuilt from this checkout,
+# and the containers ocbox-proxy, ocbox-fetch and ocbox-llm are shared with a
+# normal installation: stop that one first (ocbox down).
 # Runs in the CI job "isolation".
 set -u
 
@@ -24,7 +26,7 @@ build=1
 [ "${1:-}" = "--no-build" ] && build=0
 
 [ -x "$OC" ] || { echo "no $OC – run 'make build' first"; exit 2; }
-for c in ocbox-proxy ocbox-fetch; do
+for c in ocbox-proxy ocbox-fetch ocbox-llm; do
 	if docker inspect "$c" >/dev/null 2>&1; then
 		echo "container $c exists – stop your sandbox first (ocbox down)"; exit 2
 	fi
@@ -39,9 +41,19 @@ mkdir -p "$OCBOX_CONFIG_DIR" "$OCBOX_DATA_DIR"
 cp "$repo/config/opencode.example.jsonc" "$OCBOX_CONFIG_DIR/opencode.jsonc"
 printf 'OCBOX_LLM_API_KEY=llm-test-key\nOCBOX_SEARCH_PROVIDER=tavily\nOCBOX_SEARCH_API_KEY=search-test-key\n' >"$OCBOX_CONFIG_DIR/env"
 
+# the LLM server: the mock, on this computer. The model it plays asks for
+# websearch, for webfetch of an allowlisted host (the proxy would let it
+# through) and for research_fetch (see the OpenCode part at the end).
+calls='[{"name":"websearch","arguments":{"query":"opencode"}},{"name":"webfetch","arguments":{"url":"https://registry.npmjs.org/","format":"text"}},{"name":"research_fetch","arguments":{"url":"https://example.com/"}}]'
+llm=$tmp/mock-llm.log
+: >"$llm"
+python3 "$repo/scripts/mock-llm.py" "$mock_port" "$llm" "$calls" 0.0.0.0 &
+mock_pid=$!
+
 approvals_pid=
 cleanup() {
 	[ -n "$approvals_pid" ] && kill "$approvals_pid" 2>/dev/null
+	kill "$mock_pid" 2>/dev/null
 	exec 9>&- 2>/dev/null
 	"$OC" down >/dev/null 2>&1
 	# the session homes belong to us, but may hold read-only files
@@ -73,11 +85,11 @@ newrepo() {
 if [ "$build" = 1 ]; then
 	echo "--- building the images"
 	# a copy of the sources with a build.conf of its own: the LLM server of
-	# the test image is the mock, which runs in the session itself
+	# the test gateway is the mock on this computer
 	mkdir -p "$tmp/repo"
-	cp -r "$repo/image" "$repo/proxy" "$repo/fetch" "$tmp/repo/"
+	cp -r "$repo/image" "$repo/proxy" "$repo/fetch" "$repo/llm" "$tmp/repo/"
 	rm -f "$tmp/repo/image/opencode/models.jsonc"
-	echo "LLM_BASE_URL=http://127.0.0.1:$mock_port/v1" >"$tmp/repo/build.conf"
+	echo "LLM_BASE_URL=http://host.docker.internal:$mock_port/v1" >"$tmp/repo/build.conf"
 	# the proxy image allows no host of its own: one for the checks below,
 	# added the way a team build adds its hosts
 	echo "registry.npmjs.org" >"$tmp/repo/proxy/allowlist.d/10-test.txt"
@@ -91,7 +103,8 @@ has "doctor: no direct way out" "$out" "blocked (good)"
 has "doctor: no external DNS" "$out" "no external DNS (good)"
 has "doctor: host not reachable via the session network" "$out" "not reachable (good)"
 has "doctor: fetcher up" "$out" "up (HTTP"
-has "doctor: LLM server checked" "$out" "LLM server:"
+has "doctor: LLM server reached through the gateway" "$out" "http://host.docker.internal:$mock_port/v1 ok (HTTP 200, key accepted)"
+has "doctor: the gateway put in the key of the env file" "$llm" "key GET: Bearer llm-test-key"
 
 echo "--- network and container limits of a session"
 p1=$tmp/work/p1
@@ -117,6 +130,14 @@ touch /usr/local/bin/x 2>/dev/null && r rootfs writable || r rootfs readonly
 [ -e /var/run/docker.sock ] && r dockersock visible || r dockersock hidden
 r searchkey "${OCBOX_SEARCH_API_KEY:-none}"
 r llmkey "${OCBOX_LLM_API_KEY:-none}"
+env | grep -q llm-test-key && r llmkey_env present || r llmkey_env absent
+gw=http://ocbox-llm:8080/v1
+r gw_token "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" $gw/models)"
+r gw_notoken "$(curl -s -o /dev/null -w "%{http_code}" -m 15 $gw/models)"
+real=llm-test-key
+r gw_realkey "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $real" $gw/models)"
+r gw_path "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -X POST -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -d "{}" $gw/key/generate)"
+r llm_direct "$(curl -s -o /dev/null -w "%{http_code}" -m 15 http://host.docker.internal:'"$mock_port"'/v1/models)"
 '
 has "no direct connection (name)" "$out" "direct=blocked"
 has "no direct connection (IP)" "$out" "direct_ip=blocked"
@@ -133,7 +154,14 @@ has "root filesystem read-only" "$out" "rootfs=readonly"
 has "only the project directory is mounted" "$out" "outside=hidden"
 has "no docker socket" "$out" "dockersock=hidden"
 has "search key stays out of the sandbox" "$out" "searchkey=none"
-has "LLM key is in the sandbox" "$out" "llmkey=llm-test-key"
+has "the sandbox holds a token of ocbox as its LLM key" "$out" "llmkey=ocbox-"
+has "LLM key stays out of the sandbox" "$out" "llmkey_env=absent"
+has "LLM gateway: answers with the token" "$out" "gw_token=200"
+has "LLM gateway: refuses without the token" "$out" "gw_notoken=401"
+has "LLM gateway: does not take the real key either" "$out" "gw_realkey=401"
+has "LLM gateway: other endpoints of the server stay out of reach" "$out" "gw_path=403"
+has "the LLM server itself is not reachable from the sandbox" "$out" "llm_direct=403"
+hasnot "the LLM server never saw the token" "$llm" "ocbox-"
 
 echo "--- git on the host is protected"
 echo "# a hook file to link to" >"$p1/.git/hooks/sample"
@@ -341,24 +369,20 @@ fi
 rm -f "$p1/.mcp-fetch.sh"
 
 echo "--- OpenCode: built-in web tools are off, research_fetch asks on the host"
-# The mock model asks for websearch, for webfetch of an allowlisted host (the
-# proxy would let it through) and for research_fetch. No --auto: research_*
-# is allowed by the managed config, the question comes from the fetcher.
-cp "$repo/scripts/mock-llm.py" "$p1/.mock-llm.py"
-calls='[{"name":"websearch","arguments":{"query":"opencode"}},{"name":"webfetch","arguments":{"url":"https://registry.npmjs.org/","format":"text"}},{"name":"research_fetch","arguments":{"url":"https://example.com/"}}]'
+# The mock model (started at the top, reached through the LLM gateway) asks
+# for websearch, for webfetch of an allowlisted host and for research_fetch.
+# No --auto: research_* is allowed by the managed config, the question comes
+# from the fetcher.
 out=$tmp/opencode.txt
-llm=$p1/.mock-llm.log
 session "$p1" "$out" "
-python3 .mock-llm.py $mock_port .mock-llm.log '$calls' &
-for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null -m 2 http://127.0.0.1:$mock_port/v1/models && break; sleep 0.5; done
 timeout 180 opencode run --standalone 'use your tools'
 echo opencode_exit=\$?
 " &
 ocpid=$!
 answer 3 y || echo "(no approval question appeared)" >>"$out"
 wait "$ocpid"
-touch "$llm"
 has "OpenCode ran to the end" "$out" "opencode_exit=0"
+has "OpenCode's requests reached the LLM server with the key of the env file" "$llm" "key POST: Bearer llm-test-key"
 offered=$tmp/offered.txt
 grep '^tools: .' "$llm" | tr ' ' '\n' | sort -u >"$offered"
 if grep -qxF websearch "$offered"; then bad "websearch is not offered to the model" "$offered"; else ok "websearch is not offered to the model"; fi
@@ -374,7 +398,6 @@ if [ "$(grep -cF 'allow? [y/N]' "$tmp/approvals.txt")" = 3 ]; then
 else
 	bad "OpenCode's research_fetch asked on the host" "$tmp/approvals.txt"
 fi
-rm -f "$p1/.mock-llm.py" "$llm"
 
 echo
 if [ "$fails" -gt 0 ]; then

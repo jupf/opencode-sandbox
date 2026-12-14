@@ -14,7 +14,7 @@
 version: 2
 updates:
   - package-ecosystem: docker
-    directories: ["/image", "/fetch", "/proxy", "/tools"]
+    directories: ["/image", "/fetch", "/proxy", "/llm", "/tools"]
     schedule:
       interval: daily
     cooldown:

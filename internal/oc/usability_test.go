@@ -130,7 +130,7 @@ func TestPullAllLocalVariants(t *testing.T) {
 	for _, c := range f.calls("pull") {
 		got = append(got, strings.TrimPrefix(c.Args[1], "reg.example/x/"))
 	}
-	if strings.Join(got, " ") != "opencode-sandbox-proxy:latest opencode-sandbox-fetch:latest opencode-sandbox:node opencode-sandbox:java" {
+	if strings.Join(got, " ") != "opencode-sandbox-proxy:latest opencode-sandbox-fetch:latest opencode-sandbox-llm:latest opencode-sandbox:node opencode-sandbox:java" {
 		t.Errorf("pulled %v", got)
 	}
 	if !strings.Contains(out.String(), "node, java") {
@@ -146,7 +146,7 @@ func TestRestartStaleInfra(t *testing.T) {
 		on("image inspect -f {{.Id}}", 0, "sha256:new\n")
 	a, out := f.app()
 	a.restartStaleInfra(f.d)
-	if len(f.calls("rm -f ocbox-proxy ocbox-fetch")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
+	if len(f.calls("rm -f ocbox-proxy ocbox-fetch ocbox-llm")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
 		t.Errorf("calls %v, out %q", f.calls("rm"), out.String())
 	}
 	// with a session running it only says so

@@ -16,10 +16,6 @@ Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go od
 - `env` und `opencode.jsonc` wie in [Getting Started](getting-started.md#konfiguration)
 
 ```bash
-ocbox allow -g llm.example.internal     # bzw. llm.example.internal:4000 bei anderem Port
-```
-
-```bash
 ocbox build full
 ```
 
@@ -59,7 +55,7 @@ LLM_DEFAULT_MODEL=coder
   - Die OpenAI-kompatible Schnittstelle von Anthropic (`api.anthropic.com/v1` mit `LLM_API=openai`) funktioniert auch, cacht aber nicht: Prompt-Caching gibt es dort laut Anthropic nicht.
   - Caching lässt sich nicht abschalten, es läuft mit `anthropic` immer. Wer es nicht will, nimmt `openai`. Die Lebensdauer der Cache-Einträge (Standard 5 Minuten) stellt `settings.cache.ttl` pro Modell in `models.jsonc` ein, z.B. `"settings": { "cache": { "ttl": "1h" } }`. Längere Einträge kosten beim Schreiben mehr.
   - `models.jsonc` bleibt bei beiden gleich, `modelID` ist der Name beim Anbieter (bei Anthropic z.B. `claude-sonnet-4-5`). Weil das Image keine Modelldaten von models.dev lädt, gehören Fähigkeiten wie `reasoning` und die Limits in `models.jsonc`.
-- `LLM_BASE_URL`: Endpoint des Servers, `http://` oder `https://`, ohne `" \ # &` und Leerzeichen (`ocbox build` und der Image-Build prüfen das).
+- `LLM_BASE_URL`: Endpoint des Servers, `http://` oder `https://`, ohne `" \ # &` und Leerzeichen (`ocbox build` und der Image-Build prüfen das). Die URL steht nur im Image des LLM-Gateways (`llm/`), die Sandbox-Images nennen das Gateway, siehe [LLM-Gateway](konzept.md#llm-gateway). Ein Server auf dem eigenen Rechner (z.B. Ollama) ist für das Gateway `http://host.docker.internal:<port>/v1`, er muss dafür auf der Adresse der Docker-Bridge lauschen.
 - `LLM_PROVIDER_NAME`: Anzeigename des Providers in OpenCode (Modellauswahl, Statuszeile), Standard „Self-hosted LLM“. Ohne `" \ # &`. Die Provider-ID bleibt `selfhosted` (Modelle `selfhosted/<schlüssel>`, Policies).
 - `LLM_DEFAULT_MODEL`: ein Schlüssel aus `models.jsonc`. Fehlt er, nimmt `ocbox build` den ersten.
 - Ohne `build.conf` bleibt die Beispiel-URL, `ocbox build` warnt dann.
@@ -117,7 +113,7 @@ Die Datei-Ablage sollte ohne Login lesbar sein, sonst funktioniert der `curl`-Be
 
 Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Login-Seite statt des Skripts. Deshalb veröffentlichen die Beispiele den Installer als Datei. Ohne CI geht es auch von Hand: `make dist`, `dist/*` irgendwo ablegen und den Installer mit `OCBOX_DOWNLOAD_URL=<url> bash install.sh` bzw. `set OCBOX_DOWNLOAD_URL=<url>` und `install.cmd` starten.
 
-**Achtung bei öffentlichen Registries:** Die Images enthalten die LLM-URL und die Allowlist des Teams. Für interne Setups die Pakete privat halten oder eine eigene Registry nehmen.
+**Achtung bei öffentlichen Registries:** Die Images enthalten die LLM-URL (Gateway) und die Allowlist des Teams. Für interne Setups die Pakete privat halten oder eine eigene Registry nehmen.
 
 ## Abhängigkeiten und Dependabot
 
@@ -125,7 +121,7 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 
 | Was | Wo | Pin |
 |---|---|---|
-| Basis-Images (Debian, Node, Temurin, .NET, uv, Playwright, Python, Alpine) | `image/Dockerfile`, `fetch/Dockerfile`, `proxy/Dockerfile` | `tag@sha256:…` |
+| Basis-Images (Debian, Node, Temurin, .NET, uv, Playwright, Python, Alpine) | `image/Dockerfile`, `fetch/Dockerfile`, `proxy/Dockerfile`, `llm/Dockerfile` | `tag@sha256:…` |
 | Playwright MCP (Variante `browser`) | `image/browser/package.json`, `package-lock.json` | exakte Version, Lockfile mit Integrity-Hashes |
 | Tool-Images: `golang` (Build-Container für `ocbox`), gitleaks | `tools/Dockerfile` | `tag@sha256:…` |
 | GitHub Actions | `.github/workflows/ci.yml` | Commit-SHA, Version als Kommentar |
@@ -214,7 +210,7 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 - Git-Repos im Projekt (Unit-Tests, die Angriffe selbst mit Docker 29 und git 2.43 nachgestellt): Repos in Unterordnern und Submodule bekommen dieselben Mounts wie das eigene `.git`. Ein Repo, das während der Session entsteht, meldet `ocbox` am Ende und beim nächsten Start. `ProjectRoot` folgt einem `core.worktree` nicht aus dem gestarteten Ordner heraus.
 - Freigabe-Diff: Steuerzeichen und Unicode-Richtungszeichen aus Dateien und Pfaden erscheinen als `\x1b` bzw. `\u202e` (Unit-Test).
 - `ocbox doctor` (Unit-Test mit Fake-Docker, die Probe selbst mit Docker 29 von Hand): Der Container läuft mit der Härtung einer Session. Ohne `inhibit_ipv4` kommt die Verbindung der Sandbox beim Host an, mit der Option nicht.
-- Isolation mit echten Containern, `scripts/test-isolation.sh`, läuft in der CI (Job `isolation`): Das Skript baut Proxy, Fetcher und das Image `base`, führt `ocbox doctor` aus und startet echte Sessions mit `ocbox shell -c`. Aus der Session heraus gibt es keinen direkten Weg nach außen und kein externes DNS. Der Proxy lässt einen Allowlist-Host durch und weist andere Hosts, IP-Adressen und andere Ports ab. Die Session läuft ohne Capabilities, mit `no-new-privileges` und Read-only-Root, sieht nur den Projektordner und den LLM-Key, nicht den Such-Key. `.git`, `.git/hooks`, `.git/commondir` und ein `core.hooksPath`-Ordner lassen sich nicht umbenennen oder beschreiben, ein Commit aus der Sandbox kommt trotzdem an, und Git auf dem Host arbeitet mit der `commondir` von `ocbox` normal. Ein liegengelassener Rebase mit `exec`-Zeile wird am Ende der Session gemeldet. Bei einem `.git/hooks` als Symlink startet `ocbox` nicht. Ein Repo, das in der Session entsteht, wird am Ende und beim nächsten Start gemeldet. Eine zweite Session erreicht den Port der ersten nicht. Ein MCP-Aufruf des Fetchers liefert die Seite nur nach „y“ in `ocbox approvals`, nach „n“ nicht, und eine private Adresse wird ohne Rückfrage abgewiesen. Zum Schluss läuft OpenCode selbst in einer Session (`opencode run`, ohne `--auto`), mit `scripts/mock-llm.py` als Modell, das `websearch`, `webfetch` auf einen Allowlist-Host und `research_fetch` aufruft: `websearch` wird dem Modell nicht angeboten und ein Aufruf abgelehnt, `webfetch` scheitert an der Policy der Managed Config (ohne die Policy-Zeile lief der Abruf durch, von Hand geprüft), `research_fetch` fragt auf dem Host und liefert nach „y“ die Seite. Das Image dafür baut das Skript mit dem Mock als LLM-Server, unter eigenem Tag.
+- Isolation mit echten Containern, `scripts/test-isolation.sh`, läuft in der CI (Job `isolation`): Das Skript baut Proxy, Fetcher, LLM-Gateway und das Image `base`, führt `ocbox doctor` aus und startet echte Sessions mit `ocbox shell -c`. Aus der Session heraus gibt es keinen direkten Weg nach außen und kein externes DNS. Der Proxy lässt einen Allowlist-Host durch und weist andere Hosts, IP-Adressen und andere Ports ab. Die Session läuft ohne Capabilities, mit `no-new-privileges` und Read-only-Root, sieht nur den Projektordner, weder den Such-Key noch den LLM-Key: Als LLM-Key hat sie das Token des Gateways. Das Gateway antwortet nur mit diesem Token, nimmt den echten Key nicht an, reicht andere Pfade des Servers nicht durch, und der LLM-Server selbst ist aus der Session nicht erreichbar. Beim Server kommt der Key aus der `env`-Datei an, nie das Token. `.git`, `.git/hooks`, `.git/commondir` und ein `core.hooksPath`-Ordner lassen sich nicht umbenennen oder beschreiben, ein Commit aus der Sandbox kommt trotzdem an, und Git auf dem Host arbeitet mit der `commondir` von `ocbox` normal. Ein liegengelassener Rebase mit `exec`-Zeile wird am Ende der Session gemeldet. Bei einem `.git/hooks` als Symlink startet `ocbox` nicht. Ein Repo, das in der Session entsteht, wird am Ende und beim nächsten Start gemeldet. Eine zweite Session erreicht den Port der ersten nicht. Ein MCP-Aufruf des Fetchers liefert die Seite nur nach „y“ in `ocbox approvals`, nach „n“ nicht, und eine private Adresse wird ohne Rückfrage abgewiesen. Zum Schluss läuft OpenCode selbst in einer Session (`opencode run`, ohne `--auto`), mit `scripts/mock-llm.py` als Modell, das `websearch`, `webfetch` auf einen Allowlist-Host und `research_fetch` aufruft: `websearch` wird dem Modell nicht angeboten und ein Aufruf abgelehnt, `webfetch` scheitert an der Policy der Managed Config (ohne die Policy-Zeile lief der Abruf durch, von Hand geprüft), `research_fetch` fragt auf dem Host und liefert nach „y“ die Seite. Der Mock läuft dafür auf dem Rechner selbst, das Gateway-Image des Tests nennt ihn als LLM-Server (`host.docker.internal`).
 - Die Varianten `node`, `java`, `dotnet`, `full` und `browser` baut die CI bei jedem Pull Request (Job `images`). Ihre Dockerfile-Stufen rufen die Werkzeuge einmal auf.
 - Proxy mit echtem Squid (6.14) und lokalem DNS, `sudo scripts/test-proxy.sh`, läuft auch in der CI: Namen der globalen und der Projekt-Allowlist kommen durch, andere nicht. Eine URL mit IP-Adresse wird abgewiesen, auch wenn ihr Reverse-DNS-Eintrag einen Allowlist-Host nennt (ohne `dstdomain -n` kam sie durch). IP-, IP:Port- und Projekt-IP-Einträge kommen durch. Ein abgewiesener Name (HTTP, `CONNECT`, auf dem Port eines IP:Port-Eintrags) löst keine DNS-Abfrage aus, das prüft das Query-Log von dnsmasq (vorher stand jeder abgewiesene Name dort).
 - Windows 11 mit Docker Desktop (von Hand, mit OpenCode in der TUI): `ocbox setup` per Doppelklick und aus dem Repo-Build, Kontextmenü, Projekte unter `C:\` und in einer WSL-Distribution, Home-Volumes mit zwei gleichzeitigen Sessions im selben Ordner (keine kaputte Datenbank), Aufräumen beim Schließen des Terminals, Freigabe-Dialog als Aufgabendialog (Allow, Deny, Schließen, Abbruch durch den Agenten schließt ihn), seine Position und das Zurückholen von einem fehlenden Monitor.
@@ -244,6 +240,7 @@ image/                       Sandbox-Image (Varianten als Build-Targets)
   certs/                     Firmen-CA (*.crt, git-ignored)
 proxy/                       Squid + Allowlist
 fetch/                       Recherche-MCP-Server (Python) + Bridge für die Host-Freigabe, Unit-Tests
+llm/                         LLM-Gateway (Go, eigenes Modul): setzt den Key des LLM-Servers ein, Unit-Tests
 config/                      Vorlagen für ~/.config/opencode-sandbox/ und .sandbox/ (ocbox project init), ins Binary eingebettet
 ci/github-actions.example.yml  Tests, Images → ghcr.io, ocbox + Installer → GitHub Release
 ci/gitlab-ci.example.yml     Tests, Images → Registry, ocbox + Installer → Datei-Ablage (GitLab CI)

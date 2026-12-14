@@ -206,21 +206,17 @@ func TestCheckBaseURL(t *testing.T) {
 	}
 }
 
-// TestDockerfileConfigStep runs the RUN step of image/Dockerfile that fills
-// in the managed config (with the paths moved to a temp dir): what ocbox build
-// accepts must end up unchanged in valid JSON, what it refuses must also fail
-// in a CI build without ocbox.
-func TestDockerfileConfigStep(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("needs sh, awk, sed")
-	}
-	df, err := os.ReadFile(filepath.Join("..", "..", "image", "Dockerfile"))
+// dockerfileStep is the RUN step of a Dockerfile in the repo that starts
+// with prefix, as a shell script.
+func dockerfileStep(t *testing.T, dockerfile, prefix string) string {
+	t.Helper()
+	df, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(dockerfile)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var step []string
 	for _, l := range strings.Split(string(df), "\n") {
-		if len(step) == 0 && !strings.HasPrefix(l, `RUN case "$LLM_BASE_URL"`) {
+		if len(step) == 0 && !strings.HasPrefix(l, prefix) {
 			continue
 		}
 		step = append(step, strings.TrimSuffix(strings.TrimPrefix(l, "RUN "), "\\"))
@@ -229,10 +225,23 @@ func TestDockerfileConfigStep(t *testing.T) {
 		}
 	}
 	if len(step) == 0 {
-		t.Fatal("config step not found in image/Dockerfile")
+		t.Fatalf("step %q not found in %s", prefix, dockerfile)
 	}
+	return strings.Join(step, "\n")
+}
+
+// TestDockerfileConfigStep runs the RUN step of image/Dockerfile that fills
+// in the managed config (with the paths moved to a temp dir) and the one of
+// llm/Dockerfile that checks the URL of the LLM server: what ocbox build
+// accepts must end up unchanged in valid JSON, what it refuses must also fail
+// in a CI build without ocbox.
+func TestDockerfileConfigStep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh, awk, sed")
+	}
+	step := dockerfileStep(t, "image/Dockerfile", `RUN case "$LLM_API"`)
 	src := filepath.Join("..", "..", "image", "opencode")
-	run := func(url, name, api string) (map[string]any, error) {
+	run := func(name, api string) (map[string]any, error) {
 		dir := t.TempDir()
 		cfg, models := filepath.Join(dir, "opencode.jsonc"), filepath.Join(dir, "models")
 		os.MkdirAll(models, 0o755)
@@ -247,9 +256,9 @@ func TestDockerfileConfigStep(t *testing.T) {
 			}
 			os.WriteFile(f.to, data, 0o644)
 		}
-		script := strings.NewReplacer("/etc/opencode/opencode.jsonc", cfg, "/tmp/models", models).Replace(strings.Join(step, "\n"))
+		script := strings.NewReplacer("/etc/opencode/opencode.jsonc", cfg, "/tmp/models", models).Replace(step)
 		cmd := exec.Command("sh", "-c", script)
-		cmd.Env = append(os.Environ(), "LLM_BASE_URL="+url, "LLM_PROVIDER_NAME="+name, "LLM_DEFAULT_MODEL=", "LLM_API="+api)
+		cmd.Env = append(os.Environ(), "LLM_PROVIDER_NAME="+name, "LLM_DEFAULT_MODEL=", "LLM_API="+api)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("%v: %s", err, out)
 		}
@@ -260,29 +269,34 @@ func TestDockerfileConfigStep(t *testing.T) {
 		}
 		return m, nil
 	}
+	// the sandbox image names the LLM gateway, never the LLM server
+	m, err := run("Firma LLM", "openai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := m["providers"].(map[string]any)["selfhosted"].(map[string]any)
+	if got := p["settings"].(map[string]any)["baseURL"]; got != LLMURL {
+		t.Errorf("baseURL = %q, want %q", got, LLMURL)
+	}
+	if p["name"] != "Firma LLM" {
+		t.Errorf("name = %q", p["name"])
+	}
+	// the URL of the server: the gateway image checks it like ocbox build
+	urlStep := dockerfileStep(t, "llm/Dockerfile", `RUN case "$LLM_BASE_URL"`)
 	for _, url := range []string{"https://llm.example.internal/v1", "http://10.0.0.5:4000/v1", "https://h/v1?key=x",
 		"https://h/v1?a=1&b=2", "https://h/#x", `https://h/"x`, "https://h/ v1", "llm/v1"} {
-		m, err := run(url, "Firma LLM", "openai")
+		cmd := exec.Command("sh", "-c", urlStep)
+		cmd.Env = append(os.Environ(), "LLM_BASE_URL="+url)
+		err := cmd.Run()
 		if want := checkBaseURL(url); (want == nil) != (err == nil) {
 			t.Errorf("%q: ocbox build says %v, the Dockerfile step says %v", url, want, err)
-			continue
-		}
-		if err != nil {
-			continue
-		}
-		p, _ := m["providers"].(map[string]any)["selfhosted"].(map[string]any)
-		if got := p["settings"].(map[string]any)["baseURL"]; got != url {
-			t.Errorf("baseURL = %q, want %q", got, url)
-		}
-		if p["name"] != "Firma LLM" {
-			t.Errorf("name = %q", p["name"])
 		}
 	}
 	// LLM_API picks the provider package (OpenAI chat completions / Anthropic
 	// Messages API with prompt caching), anything else fails like in ocbox build
 	for api, pkg := range map[string]string{"openai": "@opencode/ai/providers/openai-compatible",
 		"anthropic": "@opencode/ai/providers/anthropic-compatible", "claude": "", "": "", "openai#x": ""} {
-		m, err := run("https://api.anthropic.com/v1", "Claude", api)
+		m, err := run("Claude", api)
 		if pkg == "" {
 			if err == nil {
 				t.Errorf("LLM_API=%q should fail", api)
@@ -301,7 +315,7 @@ func TestDockerfileConfigStep(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"Größe (v2) / x", `a"b`, "a&b", "a#b", ""} {
-		_, err := run("https://h/v1", name, "openai")
+		_, err := run(name, "openai")
 		want := checkProviderName(name)
 		if name == "" {
 			want = errors.New("the Dockerfile refuses an empty name") // ocbox build then passes no build arg
