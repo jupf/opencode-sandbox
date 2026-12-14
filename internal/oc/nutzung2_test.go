@@ -560,3 +560,36 @@ func TestOpenPassesOnOnlyBehindDashes(t *testing.T) {
 		t.Errorf("docker was called: %v", f.calls(""))
 	}
 }
+
+// `ocbox project init <variant>` asks for the registries of that variant in
+// allowlist.txt, the others stay as comments; the proxy image allows none.
+func TestProjectInitListsTheRegistriesOfTheVariant(t *testing.T) {
+	for variant, want := range map[string]string{
+		"java": "pypi.org files.pythonhosted.org repo.maven.apache.org repo1.maven.org plugins.gradle.org plugins-artifacts.gradle.org services.gradle.org downloads.gradle.org",
+		"":     "pypi.org files.pythonhosted.org", // the default variant of the test settings: base
+	} {
+		a, _ := newFakeDocker(t).app()
+		a.S.DefaultVariant = "base"
+		root := t.TempDir()
+		if err := a.projectInit(root, variant); err != nil {
+			t.Fatal(err)
+		}
+		hosts, invalid, raw := ProjectRequest(root)
+		if strings.Join(hosts, " ") != want || len(invalid) != 0 {
+			t.Errorf("%q: hosts %v, invalid %v", variant, hosts, invalid)
+		}
+		if strings.Contains(string(raw), "__") || !strings.Contains(string(raw), "# registry.npmjs.org") {
+			t.Errorf("%q: template:\n%s", variant, raw)
+		}
+	}
+	if got := strings.Join(RegistryHosts("full"), " "); !strings.Contains(got, "api.nuget.org") || !strings.Contains(got, "registry.npmjs.org") {
+		t.Errorf("full: %s", got)
+	}
+	base, err := os.ReadFile(filepath.Join("..", "..", "proxy", "allowlist.d", "00-base.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries := ReadAllowlist(filepath.Join("..", "..", "proxy", "allowlist.d", "00-base.txt")); len(entries) != 0 {
+		t.Errorf("the proxy image allows hosts of its own: %v\n%s", entries, base)
+	}
+}

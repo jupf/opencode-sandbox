@@ -33,7 +33,8 @@ var ProjectBrowserDockerfile []byte
 var ProjectConfig []byte
 
 // ProjectAllowlist is the .sandbox/allowlist.txt that `ocbox project init`
-// writes (comments only).
+// writes: comments, and at __REGISTRIES__ the package registries of the
+// variant (internal/oc RegistryBlock).
 //
 //go:embed project.allowlist.txt
 var ProjectAllowlist []byte

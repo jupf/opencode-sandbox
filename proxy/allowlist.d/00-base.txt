@@ -10,18 +10,10 @@
 # which has its own egress – the search key never enters the sandbox)
 
 # --- package registries --------------------------------------------------------
-# Better: route these through a repository manager (Nexus, Artifactory, …) with
+# None is allowed here: a registry is a way in and out without a question
+# (anyone can publish a package). Each project asks for the ones it uses in
+# its .sandbox/allowlist.txt (`ocbox project init <variant>` lists them), or
+# `ocbox allow registry.npmjs.org` in the project.
+# Better: route them through a repository manager (Nexus, Artifactory, …) with
 # proxy repositories – then only that host needs to be reachable and supply
-# chain policies can be enforced centrally.
-registry.npmjs.org
-registry.yarnpkg.com
-api.nuget.org
-globalcdn.nuget.org
-repo.maven.apache.org
-repo1.maven.org
-plugins.gradle.org
-plugins-artifacts.gradle.org
-services.gradle.org
-downloads.gradle.org
-pypi.org
-files.pythonhosted.org
+# chain policies can be enforced centrally. Add it in the CI build.
