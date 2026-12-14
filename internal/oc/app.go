@@ -499,7 +499,7 @@ func (a *App) sandboxGitConfig(home string, git GitRunner) (string, error) {
 		return "", nil
 	}
 	p := filepath.Join(dir, "gitconfig")
-	if err := os.WriteFile(p, []byte(conf), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(conf), 0o600); err != nil {
 		return "", err
 	}
 	return p, nil

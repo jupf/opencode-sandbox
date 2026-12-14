@@ -150,13 +150,20 @@ func dirHome(dataDir, project string) (string, error) {
 	key := HomeKey(project)
 	root := filepath.Join(dataDir, "homes")
 	home := filepath.Join(root, key)
-	if err := os.MkdirAll(home, 0o755); err != nil {
+	// only the user: the home holds the sessions and whatever the tools in
+	// the sandbox store (tokens, histories)
+	if err := os.MkdirAll(home, 0o700); err != nil {
 		return "", err
+	}
+	for _, d := range []string{root, home} {
+		if err := os.Chmod(d, 0o700); err != nil {
+			return "", err
+		}
 	}
 	// The sandbox writes this directory. Create the folders one level at a
 	// time and never through a symlink: with .config -> /some/host/path,
 	// MkdirAll would create directories there.
-	for _, sub := range []string{".config/opencode", ".local/share", ".cache"} {
+	for _, sub := range []string{".config/opencode", ".local/share", ".local/state", ".cache"} {
 		p := home
 		for _, part := range strings.Split(sub, "/") {
 			p = filepath.Join(p, part)

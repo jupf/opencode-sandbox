@@ -136,6 +136,7 @@ has "search key stays out of the sandbox" "$out" "searchkey=none"
 has "LLM key is in the sandbox" "$out" "llmkey=llm-test-key"
 
 echo "--- git on the host is protected"
+echo "# a hook file to link to" >"$p1/.git/hooks/sample"
 before=$(cksum <"$p1/.git/config"; ls -A "$p1/.git/hooks")
 out=$tmp/session2.txt
 # shellcheck disable=SC2016
@@ -147,6 +148,10 @@ echo "#!/bin/sh" 2>/dev/null >.git/hooks/pre-commit && r hooks written || r hook
 mv .git/hooks .git/hooks-old 2>/dev/null && r mvhooks moved || r mvhooks refused
 echo x 2>/dev/null >.git/commondir && r commondir written || r commondir readonly
 mv .git/commondir .git/commondir-old 2>/dev/null && r mvcommondir moved || r mvcommondir refused
+# a hard link would be a second, writable name for the protected file
+echo x >link-source && ln link-source link-target 2>/dev/null && r lnproject linked || r lnproject refused
+ln .git/config linked-config 2>/dev/null && r lnconfig linked || r lnconfig refused
+ln .git/hooks/sample linked-hook 2>/dev/null && r lnhook linked || r lnhook refused
 git -c user.name=agent -c user.email=agent@example.com commit -q --allow-empty -m "from the sandbox" && r commit ok || r commit failed
 '
 has "'.git' cannot be renamed" "$out" "mvgit=refused"
@@ -155,6 +160,9 @@ has "'.git/hooks' is read-only" "$out" "hooks=readonly"
 has "'.git/hooks' cannot be renamed" "$out" "mvhooks=refused"
 has "'.git/commondir' is read-only" "$out" "commondir=readonly"
 has "'.git/commondir' cannot be renamed" "$out" "mvcommondir=refused"
+has "hard links work inside the project (the next two fail at the mount border)" "$out" "lnproject=linked"
+has "'.git/config' cannot be hard-linked into the project" "$out" "lnconfig=refused"
+has "a file in '.git/hooks' cannot be hard-linked into the project" "$out" "lnhook=refused"
 has "the sandbox can still commit" "$out" "commit=ok"
 after=$(cksum <"$p1/.git/config"; ls -A "$p1/.git/hooks")
 if [ "$before" = "$after" ] && [ -d "$p1/.git" ] && [ ! -e "$p1/.git-old" ]; then

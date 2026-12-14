@@ -85,6 +85,7 @@ import logging
 import os
 import re
 import socket
+import ssl
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -97,6 +98,21 @@ MAX_BYTES = int(os.environ.get("FETCH_MAX_BYTES", 3 * 1024 * 1024))
 MAX_REDIRECTS = 5
 MAX_URL_LEN = 2048
 TIMEOUT = httpx.Timeout(20.0, connect=10.0)
+
+
+def tls_verify(environ=os.environ):
+    """What httpx checks server certificates against: the certificate store
+    of the image (SSL_CERT_FILE, it holds the root certificates from
+    fetch/certs). httpx reads that variable only with trust_env, which would
+    also bring in proxy variables and .netrc; without it httpx uses the
+    bundle of certifi, which knows no certificates of our own."""
+    cafile = environ.get("SSL_CERT_FILE", "")
+    if cafile and os.path.isfile(cafile):
+        return ssl.create_default_context(cafile=cafile)
+    return True
+
+
+TLS_VERIFY = tls_verify()
 USER_AGENT = "opencode-sandbox-research/0.2 (+docs lookup)"
 DEFAULT_MAX_CHARS = 20_000
 APPROVE_SOCKET = os.environ.get("APPROVE_SOCKET", "/tmp/ocbox-approve.sock")
@@ -605,7 +621,7 @@ async def _read_limited(resp: httpx.Response) -> None:
 
 
 async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
-    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
+    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False, verify=TLS_VERIFY,
                                  headers={"User-Agent": USER_AGENT,
                                           "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
         p = parse_url(url)
@@ -801,7 +817,8 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         t = await _target(p)
         req = SEARCH_REQUEST[provider](query, max(1, min(int(max_results), 10)), key)
         req["headers"] = {**req["headers"], "User-Agent": USER_AGENT}
-        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
+                                     verify=TLS_VERIFY) as client:
             resp = await client.send(pinned_request(client, t, **req), stream=True)
             try:
                 await _read_limited(resp)  # the same size limit as for pages

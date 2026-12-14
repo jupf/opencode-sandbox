@@ -387,6 +387,23 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await asyncio.wait_for(tasks[1], 2))
         writer.close()
 
+class Certificates(unittest.TestCase):
+    """Root certificates of our own reach httpx (it ignores SSL_CERT_FILE without trust_env)."""
+
+    def test_store_of_the_image_is_used(self):
+        import ssl
+        cafile = __import__("certifi").where()
+        ctx = server.tls_verify({"SSL_CERT_FILE": cafile})
+        self.assertIsInstance(ctx, ssl.SSLContext)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
+        self.assertGreater(len(ctx.get_ca_certs()), 0)
+
+    def test_without_a_store_httpx_keeps_its_default(self):
+        self.assertIs(server.tls_verify({}), True)
+        self.assertIs(server.tls_verify({"SSL_CERT_FILE": "/nonexistent/ca.crt"}), True)
+
+
 class Redirects(unittest.TestCase):
     def test_same_origin(self):
         a = server.origin(server.parse_url("https://docs.example.com/a"))

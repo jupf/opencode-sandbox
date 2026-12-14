@@ -271,6 +271,9 @@ func (s *Settings) ImageFetch() string { return s.registryPrefix() + "opencode-s
 func PickVariant(s *Settings, projectRoot string) (string, error) {
 	v := s.Variant
 	if v == "" && projectRoot != "" {
+		if err := checkProjectDir(projectRoot); err != nil {
+			return "", err
+		}
 		if data, err := os.ReadFile(ProjectConfigPath(projectRoot)); err == nil {
 			for _, line := range strings.Split(string(data), "\n") {
 				key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
