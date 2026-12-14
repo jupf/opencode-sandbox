@@ -43,8 +43,9 @@ printf 'OCBOX_LLM_API_KEY=llm-test-key\nOCBOX_SEARCH_PROVIDER=tavily\nOCBOX_SEAR
 
 # the LLM server: the mock, on this computer. The model it plays asks for
 # websearch, for webfetch of an allowlisted host (the proxy would let it
-# through) and for research_fetch (see the OpenCode part at the end).
-calls='[{"name":"websearch","arguments":{"query":"opencode"}},{"name":"webfetch","arguments":{"url":"https://registry.npmjs.org/","format":"text"}},{"name":"research_fetch","arguments":{"url":"https://example.com/"}}]'
+# through), for research_fetch and for a file in /tmp (see the OpenCode part
+# at the end).
+calls='[{"name":"websearch","arguments":{"query":"opencode"}},{"name":"webfetch","arguments":{"url":"https://registry.npmjs.org/","format":"text"}},{"name":"research_fetch","arguments":{"url":"https://example.com/"}},{"name":"write","arguments":{"path":"/tmp/opencode/note.txt","content":"x"}}]'
 llm=$tmp/mock-llm.log
 : >"$llm"
 python3 "$repo/scripts/mock-llm.py" "$mock_port" "$llm" "$calls" 0.0.0.0 &
@@ -397,9 +398,12 @@ has "the sandbox notes of the image go to the model" "$llm" "instructions: /etc/
 grep '^result call_0: ' "$llm" >"$tmp/r0.txt"
 grep '^result call_1: ' "$llm" >"$tmp/r1.txt"
 grep '^result call_2: ' "$llm" >"$tmp/r2.txt"
+grep '^result call_3: ' "$llm" >"$tmp/r3.txt"
 has "a call of websearch is refused" "$tmp/r0.txt" "No tool named"
 has "a call of webfetch is blocked by the policy" "$tmp/r1.txt" "Blocked by configuration policy"
 has "research_fetch returns the page after 'y' on the host" "$tmp/r2.txt" "Status: 200"
+# the user config of this test asks for every directory outside the project
+has "a file in /tmp is written without a question" "$tmp/r3.txt" "Created file successfully"
 if [ "$(grep -cF 'allow? [y/N]' "$tmp/approvals.txt")" = 3 ]; then
 	ok "OpenCode's research_fetch asked on the host"
 else

@@ -14,6 +14,7 @@
   // cannot be changed here; the built-in webfetch/websearch are off.
   "permissions": [
     { "action": "*",                  "resource": "*",          "effect": "allow" },
+    // outside the mounted directory: ask (the image allows /tmp without asking)
     { "action": "external_directory", "resource": "*",          "effect": "ask" },
     { "action": "shell",              "resource": "git push *", "effect": "deny" }
   ]

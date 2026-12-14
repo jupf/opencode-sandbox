@@ -65,10 +65,10 @@ func TestAgentNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(notes) > 1200 {
+	if len(notes) > 2000 {
 		t.Errorf("AGENTS.md has %d bytes: it is sent with every session, details belong in the skills", len(notes))
 	}
-	for _, want := range []string{"403", "`ocbox allow <host>`", "`ocbox blocked`", "TLS"} {
+	for _, want := range []string{"403", "`ocbox allow <host>`", "`ocbox blocked`", "TLS", "`research_fetch`", "`sudo`", "localhost", "`.git/config`"} {
 		if !strings.Contains(string(notes), want) {
 			t.Errorf("AGENTS.md does not mention %q", want)
 		}
