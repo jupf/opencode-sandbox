@@ -238,7 +238,9 @@ complete -c ocbox -e
 
 // powershellCompletion is the script for Windows PowerShell 5.1 and
 // PowerShell 7. The user loads it in the profile ($PROFILE); ocbox never
-// starts PowerShell itself. Where it returns nothing (a directory, the
+// starts PowerShell itself. Windows PowerShell 5.1 does not ask such a
+// script about a word that starts with "-", so options complete there only
+// from an empty word. Where it returns nothing (a directory, the
 // arguments behind --), PowerShell completes file names.
 func powershellCompletion(cmds []compCmd) string {
 	list := func(words []string) string {
