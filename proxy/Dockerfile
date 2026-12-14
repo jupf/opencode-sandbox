@@ -9,7 +9,8 @@ COPY squid.conf /etc/squid/squid.conf
 COPY allowlist.d/ /etc/squid/allowlist.d/
 COPY reload-allowlist.sh /usr/local/bin/reload-allowlist
 COPY entrypoint.sh /usr/local/bin/proxy-entrypoint
-RUN chmod +x /usr/local/bin/reload-allowlist /usr/local/bin/proxy-entrypoint \
+COPY tls-name.sh /usr/local/bin/tls-name
+RUN chmod +x /usr/local/bin/reload-allowlist /usr/local/bin/proxy-entrypoint /usr/local/bin/tls-name \
     && mkdir -p /run/squid /etc/squid/allowlist.user.d \
     && chown squid:squid /run/squid
 EXPOSE 3128

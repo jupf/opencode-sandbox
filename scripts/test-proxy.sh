@@ -111,7 +111,8 @@ done
 
 ALLOWLIST_DIRS="$tmp/allow" PROJECT_DIR="$tmp/projects" SESSION_DIR="$tmp/sessions" ALLOWLIST_OUT="$tmp/out" \
   sh "$repo/proxy/reload-allowlist.sh" >/dev/null
-sed -e "s#/run/squid#$tmp/out#g" -e "s#^http_port 3128 #http_port 127.0.0.1:$port #" \
+cp "$repo/proxy/tls-name.sh" "$tmp/tls-name"
+sed -e "s#/run/squid#$tmp/out#g" -e "s#/usr/local/bin/tls-name#$tmp/tls-name#" -e "s#^http_port 3128 #http_port 127.0.0.1:$port #" \
     -e "s#stdio:/dev/stdout#stdio:$tmp/squid.log#" "$repo/proxy/squid.conf" > "$tmp/squid.conf"
 echo "dns_nameservers $dns" >> "$tmp/squid.conf"
 chmod -R a+rwX "$tmp"
@@ -196,21 +197,30 @@ tls cut  "TLS name of a host:port entry on port 443" \
   "https://tlsport.test/" --connect-to "tlsport.test:443:allowed.test:443"
 # -p: curl tunnels plain HTTP through a CONNECT
 tls cut  "tunnel that does not start with a TLS handshake"  -p "http://allowed.test/"
-# a handshake without a name (old clients): the host of the CONNECT counts
-got=$(python3 - "$port" <<'EOF' 2>/dev/null || true
+# a handshake without a name: cut off for a name entry (the server could pick
+# the site by the Host header of the encrypted request), fine for an IP entry
+noname() { # noname <CONNECT target> : first line of the answer in the tunnel
+  python3 - "$port" "$1" <<'EOF' 2>/dev/null || true
 import socket, ssl, sys
 s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=15)
-s.sendall(b"CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\n\r\n")
+s.sendall(("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n" % (sys.argv[2], sys.argv[2])).encode())
 if b" 200 " in s.recv(4096):
     t = ssl._create_unverified_context().wrap_socket(s)  # no server_hostname: no SNI
     t.sendall(b"GET / HTTP/1.0\r\n\r\n")
     print(t.recv(4096).split(b"\r\n")[0].decode())
 EOF
-)
+}
+got=$(noname "$ipent:443")
 case "$got" in
-  *" 200 "*) echo "ok    200  TLS without a name to an allowlisted host" ;;
-  *) echo "FAIL  '$got'  TLS without a name to an allowlisted host"; fail=1 ;;
+  *" 200 "*) echo "ok    200  TLS without a name to an IP entry" ;;
+  *) echo "FAIL  '$got'  TLS without a name to an IP entry"; fail=1 ;;
 esac
+cp "$tmp/sni.log" "$tmp/sni.log.before"
+for target in allowed.test:443 project.test:443 tlsport.test:8443; do
+  got=$(noname "$target")
+  if [ -z "$got" ]; then echo "ok    cut  TLS without a name to $target"; else echo "FAIL  '$got'  TLS without a name to $target"; fail=1; fi
+done
+cmp -s "$tmp/sni.log" "$tmp/sni.log.before" || { echo "FAIL  a handshake without a name reached the web server"; fail=1; }
 
 # the web server was never asked for a refused name, but for the others (so
 # the log works and the handshakes above really carried their names)

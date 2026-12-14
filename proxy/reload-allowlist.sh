@@ -71,9 +71,9 @@ port_acls() {
         printf "http_access allow %s ip_literal %s mark_allowed\n", when, a
         printf "ssl_bump splice tls_step2 %s ip_literal %s\n", when, a
       } else {
-        printf "acl %s dstdomain -n %s\nacl %s_name ssl::server_name %s\n", a, $1, a, $1
+        printf "acl %s dstdomain -n %s\nacl %s_name ssl::server_name --client-requested %s\n", a, $1, a, $1
         printf "http_access allow %s %s mark_allowed\n", when, a
-        printf "ssl_bump splice tls_step2 %s %s_name\n", when, a
+        printf "ssl_bump splice tls_step2 %s %s_name tls_named\n", when, a
       }
     }
   ' "$1"
@@ -110,9 +110,9 @@ for s in "$sessions"/*.txt; do
   if [ -s "$p-domains.txt" ]; then
     {
       printf 'acl p%d_dom dstdomain -n "%s"\n' "$n" "$p-domains.txt"
-      printf 'acl p%d_name ssl::server_name "%s"\n' "$n" "$p-domains.txt"
+      printf 'acl p%d_name ssl::server_name --client-requested "%s"\n' "$n" "$p-domains.txt"
       printf 'http_access allow p%d_src Safe_ports p%d_dom mark_allowed\n' "$n" "$n"
-      printf 'ssl_bump splice tls_step2 p%d_src Safe_ports p%d_name\n' "$n" "$n"
+      printf 'ssl_bump splice tls_step2 p%d_src Safe_ports p%d_name tls_named\n' "$n" "$n"
     } >> "$out/projects.conf"
   fi
   if [ -s "$p-ips.txt" ]; then
