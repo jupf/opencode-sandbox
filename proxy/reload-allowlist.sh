@@ -51,14 +51,31 @@ split_list() {
 # see squid.conf). Every dst ACL only after the port and ip_literal: for a
 # URL with a host name a dst ACL makes Squid resolve that name, also when the
 # request is then denied (DNS exfiltration, see squid.conf).
-# port_acls <ports file> <acl prefix> [src acl]: one ACL pair per host:port
-# entry; entries that are no valid host/IP or port are skipped
+# Every http_access rule marks the transaction (mark_allowed) and has an
+# ssl_bump twin with the same ACLs for the name in the TLS handshake of a
+# CONNECT, see "TLS name" in squid.conf.
+# port_acls <ports file> <acl prefix> [src acl]: the ACLs and the rule pair
+# per host:port entry; entries that are no valid host/IP or port are skipped
 port_acls() {
   awk -F: -v p="$2" -v src="${3:-}" '
     $2 + 0 < 1 || $2 + 0 > 65535 { next }
-    $1 ~ /^[0-9.]+(\/[0-9]+)?$/ { t = "dst"; lit = "ip_literal " }
-    $1 !~ /^[0-9.]+(\/[0-9]+)?$/ { if ($1 !~ /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/) next; t = "dstdomain -n"; lit = "" }
-    { n++; printf "acl %s%d %s %s\nacl %s%d_port port %d\nhttp_access allow %s%s%d_port %s%s%d\n", p, n, t, $1, p, n, $2 + 0, (src == "" ? "" : src " "), p, n, lit, p, n }
+    $1 ~ /^[0-9.]+(\/[0-9]+)?$/ { ip = 1 }
+    $1 !~ /^[0-9.]+(\/[0-9]+)?$/ { if ($1 !~ /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/) next; ip = 0 }
+    {
+      n++
+      a = p n
+      when = (src == "" ? "" : src " ") a "_port"
+      printf "acl %s_port port %d\n", a, $2 + 0
+      if (ip) {
+        printf "acl %s dst %s\n", a, $1
+        printf "http_access allow %s ip_literal %s mark_allowed\n", when, a
+        printf "ssl_bump splice tls_step2 %s ip_literal %s\n", when, a
+      } else {
+        printf "acl %s dstdomain -n %s\nacl %s_name ssl::server_name %s\n", a, $1, a, $1
+        printf "http_access allow %s %s mark_allowed\n", when, a
+        printf "ssl_bump splice tls_step2 %s %s_name\n", when, a
+      }
+    }
   ' "$1"
 }
 
@@ -71,8 +88,8 @@ port_acls "$out/allow-ports.txt" allow_hp > "$out/allow-ports.conf"
 [ -s "$out/allow-ips.txt" ] || echo "192.0.2.255/32" > "$out/allow-ips.txt"
 
 # --- per project ------------------------------------------------------------------
-# project-ports.conf is included before the Safe_ports rule (src ACLs and
-# host:port rules), projects.conf after it (hosts on 80/443)
+# project-ports.conf holds the src ACLs and the host:port rules, projects.conf
+# the hosts on 80/443 (after the global ones)
 rm -f "$out"/p[0-9]*-*.txt
 : > "$out/project-ports.conf"
 : > "$out/projects.conf"
@@ -91,10 +108,19 @@ for s in "$sessions"/*.txt; do
   echo "acl p${n}_src src $subnet" >> "$out/project-ports.conf"
   port_acls "$p-ports.txt" "p${n}_hp" "p${n}_src" >> "$out/project-ports.conf"
   if [ -s "$p-domains.txt" ]; then
-    printf 'acl p%d_dom dstdomain -n "%s"\nhttp_access allow p%d_src p%d_dom\n' "$n" "$p-domains.txt" "$n" "$n" >> "$out/projects.conf"
+    {
+      printf 'acl p%d_dom dstdomain -n "%s"\n' "$n" "$p-domains.txt"
+      printf 'acl p%d_name ssl::server_name "%s"\n' "$n" "$p-domains.txt"
+      printf 'http_access allow p%d_src Safe_ports p%d_dom mark_allowed\n' "$n" "$n"
+      printf 'ssl_bump splice tls_step2 p%d_src Safe_ports p%d_name\n' "$n" "$n"
+    } >> "$out/projects.conf"
   fi
   if [ -s "$p-ips.txt" ]; then
-    printf 'acl p%d_ip dst "%s"\nhttp_access allow p%d_src ip_literal p%d_ip\n' "$n" "$p-ips.txt" "$n" "$n" >> "$out/projects.conf"
+    {
+      printf 'acl p%d_ip dst "%s"\n' "$n" "$p-ips.txt"
+      printf 'http_access allow p%d_src Safe_ports ip_literal p%d_ip mark_allowed\n' "$n" "$n"
+      printf 'ssl_bump splice tls_step2 p%d_src Safe_ports ip_literal p%d_ip\n' "$n" "$n"
+    } >> "$out/projects.conf"
   fi
 done
 rm -f "$tmp"

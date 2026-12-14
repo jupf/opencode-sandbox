@@ -85,13 +85,6 @@ Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, F
 - **Image:** Chromium bringt etwa 400 MB mit. Der Renderer bekommt deshalb ein eigenes, optionales Image.
 - **Aufwand:** Renderer-Container mit Playwright, Filter-Proxy, Tool und Freigabe im Fetcher, `ocbox`-Anbindung (Start, `ocbox doctor`), Tests.
 
-## TLS-Namen im Proxy prüfen
-
-- **Problem:** Der Proxy prüft bei HTTPS nur den Namen im `CONNECT`. Im Tunnel kann der Client beim TLS-Handshake einen anderen Namen nennen (SNI). Liegt ein Allowlist-Host bei einem CDN, das unter denselben Adressen auch fremde Kunden bedient (npm, PyPI), erreicht die Sandbox darüber auch deren Dienste, siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
-- **Idee:** Squid liest den Namen aus dem TLS-Handshake ohne Entschlüsselung (`ssl_bump peek` im ersten Schritt, danach `splice`) und gleicht ihn mit derselben Allowlist ab (`ssl::server_name`). Weicht er vom `CONNECT`-Namen ab oder steht nicht auf der Liste, wird die Verbindung beendet.
-- **Aufwand:** Squid im Proxy-Image mit OpenSSL bauen bzw. das passende Alpine-Paket nehmen, ein Zertifikat für `ssl_bump` erzeugen (wird nie ausgeliefert, nur für die Konfiguration nötig), Test in `scripts/test-proxy.sh` mit einem TLS-Server, der auf zwei Namen antwortet.
-- **Bis dahin:** Ein Repository-Manager im eigenen Netz statt der öffentlichen Registries schließt das ebenfalls.
-
 ## Eigener Klon für den Agenten
 
 - **Problem:** Der Schutz von Git auf dem Host ist eine Liste einzelner Dateien (`config`, `hooks`, `commondir`, `config.worktree`, Hooks-Pfad, siehe [Konzept](konzept.md#bekannte-grenzen-und-offene-punkte)). Findet sich ein weiterer Weg, über den Git etwas aus dem Git-Verzeichnis ausführt, ist er offen, bis `ocbox` ihn kennt.

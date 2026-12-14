@@ -3,8 +3,9 @@
 # proxy/squid.conf and proxy/reload-allowlist.sh against a local DNS server
 # and checks what gets through.
 #
-# Needs root (ports 53 and 80 on loopback addresses), squid, dnsmasq, curl
-# and python3:  sudo scripts/test-proxy.sh
+# Needs root (ports 53, 80 and 443 on loopback addresses), a squid built with
+# OpenSSL (Debian/Ubuntu: package squid-openssl), dnsmasq, curl, openssl and
+# python3:  sudo scripts/test-proxy.sh
 #
 # What it checks:
 #   - an allowlisted name is allowed, another name is denied
@@ -17,12 +18,19 @@
 #     server (else "curl http://<secret>.attacker.example/" leaks the secret
 #     to the attacker's DNS server although the request gets a 403), while
 #     IP, IP:port and project IP entries keep working
+#   - a refused CONNECT is answered with a 403, not with a certificate
+#   - the name in the TLS handshake (SNI) of a CONNECT has to be allowed too:
+#     the web server here answers for every name, like a CDN that hosts an
+#     allowlisted host and others behind one address. Another name is cut off
+#     before it reaches the server, and it is never resolved. So is a tunnel
+#     that does not start with a TLS handshake.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
-for tool in squid dnsmasq curl python3; do
+for tool in squid dnsmasq curl openssl python3; do
   command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 2; }
 done
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo $0)" >&2; exit 2; }
+squid -v | grep -q -e '--with-openssl' || { echo "this squid is built without OpenSSL (Debian/Ubuntu: apt install squid-openssl)" >&2; exit 2; }
 
 dns=127.0.0.2      # test DNS server
 web=127.0.0.3      # "allowed.test"; its PTR says allowed.test too
@@ -45,13 +53,14 @@ trap cleanup EXIT
 
 mkdir "$tmp/www" "$tmp/allow" "$tmp/projects" "$tmp/sessions" "$tmp/out"
 echo ok > "$tmp/www/index.html"
-printf 'allowed.test\nhostport.test:80\n%s\n%s:80\n' $ipent $iphp > "$tmp/allow/test.txt"
+printf 'allowed.test\nhostport.test:80\ntlsport.test:8443\n%s\n%s:80\n' $ipent $iphp > "$tmp/allow/test.txt"
 printf 'project.test\n%s\n' $ipproj > "$tmp/projects/proj-1.txt"
 echo "127.0.0.0/8 proj-1" > "$tmp/sessions/s1.txt"
 
 dnsmasq --keep-in-foreground --no-resolv --no-hosts --listen-address=$dns --bind-interfaces \
   --log-queries --log-facility="$tmp/dns.log" \
   --address=/allowed.test/$web --address=/hostport.test/$web --address=/project.test/$web \
+  --address=/tlsport.test/$web \
   --ptr-record=3.0.0.127.in-addr.arpa,allowed.test \
   --ptr-record=4.0.0.127.in-addr.arpa,allowed.test \
   --ptr-record=5.0.0.127.in-addr.arpa,hostport.test \
@@ -62,9 +71,47 @@ for ip in $web $ptr $ptrhp $ptrproj $ipent $iphp $ipproj; do
   pids="$pids $!"
 done
 
+# TLS server that answers for every name and writes down the names it was
+# asked for (one certificate for all: the checks below run curl with -k)
+cat > "$tmp/tls.py" <<'EOF'
+import http.server, ssl, sys
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "3")
+        self.end_headers()
+        self.wfile.write(b"ok\n")
+
+    def log_message(self, *args):
+        pass
+
+def seen(sock, name, ctx):
+    with open(sys.argv[4], "a") as f:
+        f.write("sni=%s\n" % name)
+
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(sys.argv[3])
+ctx.sni_callback = seen
+srv = http.server.ThreadingHTTPServer((sys.argv[1], int(sys.argv[2])), Handler)
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+srv.serve_forever()
+EOF
+# the certificate of the web servers, and the one of the proxy's ssl-bump
+# port as proxy/entrypoint.sh creates it
+for f in "$tmp/web.pem" "$tmp/out/tls.pem"; do
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=test" -keyout "$f" -out "$f" 2>/dev/null
+done
+: > "$tmp/sni.log"
+for addr in "$web 443" "$web 8443" "$ipent 443"; do
+  # shellcheck disable=SC2086
+  python3 "$tmp/tls.py" $addr "$tmp/web.pem" "$tmp/sni.log" >/dev/null 2>&1 &
+  pids="$pids $!"
+done
+
 ALLOWLIST_DIRS="$tmp/allow" PROJECT_DIR="$tmp/projects" SESSION_DIR="$tmp/sessions" ALLOWLIST_OUT="$tmp/out" \
   sh "$repo/proxy/reload-allowlist.sh" >/dev/null
-sed -e "s#/run/squid#$tmp/out#g" -e "s#^http_port .*#http_port 127.0.0.1:$port#" \
+sed -e "s#/run/squid#$tmp/out#g" -e "s#^http_port 3128 #http_port 127.0.0.1:$port #" \
     -e "s#stdio:/dev/stdout#stdio:$tmp/squid.log#" "$repo/proxy/squid.conf" > "$tmp/squid.conf"
 echo "dns_nameservers $dns" >> "$tmp/squid.conf"
 chmod -R a+rwX "$tmp"
@@ -101,9 +148,81 @@ check 200 "http://$iphp/"          "IP:port entry"
 check 200 "http://$ipproj/"        "IP entry of the project allowlist"
 check 403 "http://leak-http.denied.test/"      "denied name (HTTP)"
 check 403 "http://leak-port.denied.test:80/"   "denied name on the port of an IP:port entry"
-# CONNECT: the proxy's answer is in http_connect, curl itself fails
-got=$(curl -s -o /dev/null -m 15 --noproxy '' -x "http://127.0.0.1:$port" -w '%{http_connect}' "https://leak-connect.denied.test/" || true)
-if [ "$got" = 403 ]; then echo "ok    $got  denied name (CONNECT)"; else echo "FAIL  $got (want 403)  denied name (CONNECT)"; fail=1; fi
+
+# CONNECT: the proxy's answer is in http_connect. A refused one is a 403, the
+# proxy must not answer 200 and serve an error with its own certificate.
+connect() { # connect <want http_connect code> <url> <what>
+  got=$(curl -sk -o /dev/null -m 15 --noproxy '' -x "http://127.0.0.1:$port" -w '%{http_connect}' "$2" || true)
+  if [ "$got" = "$1" ]; then
+    echo "ok    $got  $3"
+  else
+    echo "FAIL  $got (want $1)  $3  [$2]"
+    fail=1
+  fi
+}
+connect 403 "https://leak-connect.denied.test/" "denied name (CONNECT)"
+connect 403 "https://allowed.test:8443/"        "allowlisted name on another port (CONNECT)"
+connect 403 "https://tlsport.test/"             "host:port entry on port 443 (CONNECT)"
+connect 403 "https://$web/"                     "IP address of an allowlisted host (CONNECT)"
+
+# TLS through the proxy. "--connect-to" makes curl ask the proxy for one host
+# (CONNECT) and the server in the tunnel for another (SNI).
+tls() { # tls <pass|cut> <what> <curl arguments>
+  want=$1 what=$2
+  shift 2
+  got=$(curl -sk -o /dev/null -m 15 --noproxy '' -x "http://127.0.0.1:$port" -w '%{http_code}' "$@" || true)
+  if { [ "$want" = pass ] && [ "$got" = 200 ]; } || { [ "$want" = cut ] && [ "$got" = 000 ]; }; then
+    echo "ok    $got  $what"
+  else
+    echo "FAIL  $got (want $want)  $what  [$*]"
+    fail=1
+  fi
+}
+tls pass "TLS to an allowlisted name"                   "https://allowed.test/"
+tls pass "TLS to a host of the project allowlist"       "https://project.test/"
+tls pass "TLS to a host:port entry"                     "https://tlsport.test:8443/"
+tls pass "TLS to an IP entry"                           "https://$ipent/"
+tls pass "TLS to an IP entry, any name (the entry names the address)" \
+  "https://sni-ip.other.test/" --connect-to "sni-ip.other.test:443:$ipent:443"
+tls pass "TLS name of another allowlisted host" \
+  "https://project.test/" --connect-to "project.test:443:allowed.test:443"
+tls cut  "TLS name that is not on the list (CONNECT to an allowlisted host)" \
+  "https://sni-front.denied.test/" --connect-to "sni-front.denied.test:443:allowed.test:443"
+tls cut  "TLS name that is not on the list (CONNECT to a host:port entry)" \
+  "https://sni-port.denied.test:8443/" --connect-to "sni-port.denied.test:8443:tlsport.test:8443"
+tls cut  "TLS name that is only allowed on 80/443, on the port of a host:port entry" \
+  "https://allowed.test:8443/" --connect-to "allowed.test:8443:tlsport.test:8443"
+tls cut  "TLS name of a host:port entry on port 443" \
+  "https://tlsport.test/" --connect-to "tlsport.test:443:allowed.test:443"
+# -p: curl tunnels plain HTTP through a CONNECT
+tls cut  "tunnel that does not start with a TLS handshake"  -p "http://allowed.test/"
+# a handshake without a name (old clients): the host of the CONNECT counts
+got=$(python3 - "$port" <<'EOF' 2>/dev/null || true
+import socket, ssl, sys
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=15)
+s.sendall(b"CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\n\r\n")
+if b" 200 " in s.recv(4096):
+    t = ssl._create_unverified_context().wrap_socket(s)  # no server_hostname: no SNI
+    t.sendall(b"GET / HTTP/1.0\r\n\r\n")
+    print(t.recv(4096).split(b"\r\n")[0].decode())
+EOF
+)
+case "$got" in
+  *" 200 "*) echo "ok    200  TLS without a name to an allowlisted host" ;;
+  *) echo "FAIL  '$got'  TLS without a name to an allowlisted host"; fail=1 ;;
+esac
+
+# the web server was never asked for a refused name, but for the others (so
+# the log works and the handshakes above really carried their names)
+if grep 'denied\.test' "$tmp/sni.log"; then
+  echo "FAIL  a refused TLS name reached the web server, see above"
+  fail=1
+else
+  echo "ok    no refused TLS name reached the web server"
+fi
+for name in allowed.test project.test tlsport.test sni-ip.other.test None; do
+  grep -qx "sni=$name" "$tmp/sni.log" || { echo "FAIL  the web server did not see the TLS name $name"; fail=1; }
+done
 
 # no DNS query for any denied name (the start loop above asked for one too)
 sleep 1
