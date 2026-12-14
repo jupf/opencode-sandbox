@@ -66,8 +66,9 @@ func (a *App) setupPlatform(dir, exe string) error {
 // completionHint is what the user has to do for tab completion: ocbox does
 // not touch the PowerShell profile.
 func completionHint() string {
-	return "Tab completion in PowerShell: put this line into your profile (notepad $PROFILE), then open a new terminal:\n" +
-		"  ocbox completion powershell | Out-String | Invoke-Expression\n"
+	return "Tab completion in PowerShell: put this line into your profile (notepad $PROFILE):\n" +
+		"  ocbox completion powershell | Out-String | Invoke-Expression\n" +
+		"Then open a new terminal.\n"
 }
 
 // uninstallPlatform removes the context menu and the PATH entry. ocbox.exe
