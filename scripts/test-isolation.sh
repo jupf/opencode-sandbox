@@ -190,6 +190,37 @@ has "unfinished rebase: warning at the end" "$out" "still in progress"
 has "unfinished rebase: shows the exec line" "$out" "exec touch /tmp/pwned"
 git -C "$p1" rebase --abort
 
+# a submodule: its .git is a file that names the git directory
+p5=$tmp/work/p5
+newrepo "$tmp/work/lib"
+newrepo "$p5"
+git -C "$p5" -c protocol.file.allow=always submodule add -q "$tmp/work/lib" vendor/lib
+git -C "$p5" -c user.name=test -c user.email=test@example.com commit -q -m submodule
+before=$(cksum <"$p5/vendor/lib/.git")
+out=$tmp/session2c.txt
+# shellcheck disable=SC2016
+session "$p5" "$out" '
+r() { echo "$1=$2"; }
+mkdir evil
+echo "gitdir: ../../evil" 2>/dev/null >vendor/lib/.git && r gitfile written || r gitfile readonly
+rm -f vendor/lib/.git 2>/dev/null && r rmgitfile removed || r rmgitfile refused
+mv vendor/lib vendor/lib-old 2>/dev/null && r mvsub moved || r mvsub refused
+mv vendor vendor-old 2>/dev/null && r mvvendor moved || r mvvendor refused
+git -C vendor/lib log --format=%s -1 >/dev/null 2>&1 && r subgit ok || r subgit failed
+'
+has "submodule: '.git' file is read-only" "$out" "gitfile=readonly"
+has "submodule: '.git' file cannot be removed" "$out" "rmgitfile=refused"
+has "submodule: its directory cannot be renamed" "$out" "mvsub=refused"
+has "submodule: the directory above cannot be renamed" "$out" "mvvendor=refused"
+has "submodule: git works in it inside the sandbox" "$out" "subgit=ok"
+if [ "$before" = "$(cksum <"$p5/vendor/lib/.git")" ]; then
+	ok "submodule: '.git' file unchanged on the host"
+else
+	bad "submodule: '.git' file unchanged on the host"
+fi
+git -C "$p5" status >"$tmp/status5.txt" 2>&1
+has "submodule: git on the host works" "$tmp/status5.txt" "On branch"
+
 # hooks in the working tree (Husky)
 p2=$tmp/work/p2
 newrepo "$p2"

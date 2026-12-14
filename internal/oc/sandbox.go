@@ -127,10 +127,11 @@ func ProjectRoot(dir string, git GitRunner) string {
 // Symlinks are refused: docker follows a symlink in the source of a mount,
 // so a .git/hooks that points to ~/.ssh would bring that directory into the
 // session.
-// Worktrees and submodules (where .git is a file) are skipped for now.
 //
 // nested: also protect the repositories below wd (FindGitDirs): those in
-// subdirectories and the submodules in .git/modules.
+// subdirectories, the submodules in .git/modules and the .git files of
+// submodule and worktree checkouts. The directories on the way to them
+// become mount points too.
 func GitProtectMounts(wd string, git GitRunner, nested bool) ([]string, error) {
 	return GitProtectMountsChecked(wd, git, nested, nil)
 }
@@ -181,18 +182,58 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 		}
 		return protectGitDirFiles(gd, rw, ro)
 	}
+	// pin makes the directories between wd and p mount points: the sandbox
+	// could otherwise rename one of them (a mount moves along with its
+	// directory) and put a directory with its own p in its place
+	pin := func(p string) {
+		for q := filepath.Dir(p); !samePath(q, wd) && hasPathPrefix(q, wd); q = filepath.Dir(q) {
+			rw(q)
+		}
+	}
+	isMounted := func(p string) bool {
+		for m := range mounted {
+			if samePath(m, p) {
+				return true
+			}
+		}
+		return false
+	}
+	// gitFile protects a .git file (the checkout of a submodule or a linked
+	// worktree): it names the git directory, so whoever writes it chooses
+	// the config and hooks git on the host uses there. It is mounted
+	// read-only. One that names a directory inside the mount which is not
+	// protected stops the start: the sandbox may have written it, and could
+	// write that directory.
+	gitFile := func(f string) error {
+		if err := noSymlink(f, false); err != nil {
+			return err
+		}
+		if target, ok := gitFileTarget(f); ok && (samePath(target, wd) || hasPathPrefix(target, wd)) && !isMounted(target) {
+			return fmt.Errorf("refusing to start: %s points git at %q, which is no git directory that ocbox protects – the sandbox may have written it (git would take config and hooks from there); look at it, then repair it ('git submodule update --init') or remove it", f, target)
+		}
+		ro(f)
+		pin(f)
+		return nil
+	}
 	// the other repositories below wd; called on every way out
 	others := func() ([]string, error) {
 		if !nested {
 			return args, nil
 		}
-		dirs, _ := FindGitDirs(wd)
-		if len(dirs) > maxGitDirs {
+		dirs, files := FindGitDirs(wd)
+		if len(dirs)+len(files) > maxGitDirs {
 			return nil, fmt.Errorf("%d git repositories below %s – too many to protect; start ocbox in one of the projects (or set OCBOX_GIT_SCAN=0 to protect only %s)",
-				len(dirs), wd, filepath.Join(wd, ".git"))
+				len(dirs)+len(files), wd, filepath.Join(wd, ".git"))
 		}
 		for _, d := range dirs {
 			if err := gitDir(d); err != nil {
+				return nil, err
+			}
+			pin(d)
+		}
+		// after the directories: a .git file may only point at one of them
+		for _, f := range files {
+			if err := gitFile(f); err != nil {
 				return nil, err
 			}
 		}
@@ -363,6 +404,29 @@ func protectGitDirFiles(gd string, rw, ro func(string)) error {
 		}
 	}
 	return nil
+}
+
+// gitFileTarget returns the git directory a .git file names ("gitdir:
+// <path>", relative to the file's directory), as an absolute, cleaned path.
+// ok is false when the file does not have that form (git ignores it then).
+func gitFileTarget(f string) (target string, ok bool) {
+	data, err := os.ReadFile(f)
+	if err != nil {
+		return "", false
+	}
+	rest, ok := strings.CutPrefix(string(data), "gitdir:")
+	if !ok {
+		return "", false
+	}
+	target = strings.TrimSpace(rest)
+	if target == "" {
+		return "", false
+	}
+	target = filepath.FromSlash(target)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(f), target)
+	}
+	return filepath.Clean(target), true
 }
 
 // noSymlink checks that p itself is a directory (or a regular file) and no
