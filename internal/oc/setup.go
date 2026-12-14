@@ -102,6 +102,9 @@ func (a *App) Setup(args []string) error {
 		fmt.Fprintf(a.Stderr, "  %d. %s\n", i+1, st)
 	}
 	fmt.Fprint(a.Stderr, "\nAll commands: ocbox help   (one command: ocbox help <command>)\n")
+	if hint := completionHint(); hint != "" {
+		fmt.Fprint(a.Stderr, "\n"+hint)
+	}
 	return nil
 }
 
