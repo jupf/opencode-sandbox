@@ -8,13 +8,13 @@
 #   Windows: download install.cmd from the release and double-click it
 #
 # Repository settings:
-#   Variables:  LLM_BASE_URL   e.g. https://llm.example.internal/v1 (required)
+#   Variables:  LLM_BASE_URL   e.g. https://llm.example.internal/v1 (required; image of the LLM gateway)
 #               LLM_PROVIDER_NAME  optional, provider name shown in OpenCode
 #               LLM_API        optional, openai (default) or anthropic (prompt caching)
 #               MODELS_JSONC   optional, content of image/opencode/models.jsonc
 #                              (multi-line; template models.example.jsonc)
 #               LLM_DEFAULT_MODEL  default model, a key of MODELS_JSONC (required with it)
-#               LLM_HOST       LLM server host[:port] (proxy allowlist; port unless 80/443)
+#               REPO_HOST      optional, repository manager host for package mirrors (proxy allowlist)
 #   Secrets:    CORP_CA_PEM    corporate root CA, PEM (optional)
 #
 # Note: images built here contain your LLM URL and allowlist. For a private
@@ -66,14 +66,15 @@ jobs:
       - name: team-specific files
         env:
           CORP_CA_PEM: ${{ secrets.CORP_CA_PEM }}
-          LLM_HOST: ${{ vars.LLM_HOST }}
+          REPO_HOST: ${{ vars.REPO_HOST }}
           MODELS_JSONC: ${{ vars.MODELS_JSONC }}
         run: |
           if [ -n "$CORP_CA_PEM" ]; then
             printf '%s\n' "$CORP_CA_PEM" > image/certs/corp-root.crt
             cp image/certs/corp-root.crt fetch/certs/corp-root.crt
+            cp image/certs/corp-root.crt llm/certs/corp-root.crt
           fi
-          if [ -n "$LLM_HOST" ]; then printf '%s\n' "$LLM_HOST" > proxy/allowlist.d/10-team.txt; fi
+          if [ -n "$REPO_HOST" ]; then printf '%s\n' "$REPO_HOST" > proxy/allowlist.d/10-team.txt; fi
           if [ -n "$MODELS_JSONC" ]; then printf '%s\n' "$MODELS_JSONC" > image/opencode/models.jsonc; fi
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -93,15 +94,18 @@ jobs:
           build-args: |
             OPENCODE_VERSION=${{ env.OPENCODE_VERSION }}
             LLM_API=${{ vars.LLM_API || 'openai' }}
-            LLM_BASE_URL=${{ vars.LLM_BASE_URL }}
             LLM_PROVIDER_NAME=${{ vars.LLM_PROVIDER_NAME || 'Self-hosted LLM' }}
             LLM_DEFAULT_MODEL=${{ vars.LLM_DEFAULT_MODEL }}
           tags: |
             ${{ steps.tags.outputs.prefix }}/opencode-sandbox:${{ matrix.variant }}
             ${{ steps.tags.outputs.prefix }}/opencode-sandbox:${{ env.OPENCODE_VERSION }}-${{ matrix.variant }}
-      - name: proxy + fetcher
+      - name: proxy + fetcher + LLM gateway
         if: matrix.variant == 'base'
+        env:
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
         run: |
           p="${{ steps.tags.outputs.prefix }}"
           docker build -t "$p/opencode-sandbox-proxy:latest" proxy && docker push "$p/opencode-sandbox-proxy:latest"
           docker build -t "$p/opencode-sandbox-fetch:latest" fetch && docker push "$p/opencode-sandbox-fetch:latest"
+          # the gateway is the only image that knows the URL of the LLM server
+          docker build --build-arg LLM_BASE_URL="$LLM_BASE_URL" -t "$p/opencode-sandbox-llm:latest" llm && docker push "$p/opencode-sandbox-llm:latest"

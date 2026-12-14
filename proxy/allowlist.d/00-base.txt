@@ -1,11 +1,12 @@
 # Base allowlist – maintained in this repo, baked into the proxy image.
-# Team-specific hosts (LLM server, registry): add a file in the CI build
+# Team-specific hosts (repository manager, registry): add a file in the CI build
 # (see ci/), personal additions: ~/.config/opencode-sandbox/allowlist.d/*.txt
 # via `ocbox allow -g <host>` (all projects) or per project via `ocbox allow <host>`.
 
-# --- LLM / tools -------------------------------------------------------------
-# llm.example.internal          your self-hosted LLM server
+# --- tools -------------------------------------------------------------------
 # repo.example.internal         your repository manager / registry
+# (the LLM server is not listed here: only the LLM gateway container talks to
+# it, the sandbox talks to the gateway)
 # (no web search API here: research_search runs in the fetcher container,
 # which has its own egress – the search key never enters the sandbox)
 

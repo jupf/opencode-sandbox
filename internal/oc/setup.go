@@ -132,29 +132,15 @@ func certSteps(repo string) []string {
 }
 
 // llmHostSteps are the steps of an own build that concern the LLM server:
-// the host of LLM_BASE_URL in build.conf must be on the allowlist, in the
-// user's global list or in the one the proxy image is built from. Without
-// a URL in build.conf the host is not known yet, and both steps are left.
+// its URL goes into build.conf, from there into the image of the LLM
+// gateway. The server needs no entry on the allowlist: the sandbox does not
+// talk to it, the gateway does.
 func (a *App) llmHostSteps(repo string) []string {
 	conf, _, _ := LoadBuildConf(repo)
-	host, err := NormalizeHost(conf["LLM_BASE_URL"])
-	if conf["LLM_BASE_URL"] == "" || err != nil {
-		return []string{
-			"LLM server:        copy build.conf.example to build.conf in " + repo + " and set LLM_BASE_URL",
-			"LLM host:          ocbox allow -g <your-llm-host>[:port]   (-g = for all projects)",
-		}
+	if _, err := NormalizeHost(conf["LLM_BASE_URL"]); conf["LLM_BASE_URL"] == "" || err != nil {
+		return []string{"LLM server:        copy build.conf.example to build.conf in " + repo + " and set LLM_BASE_URL"}
 	}
-	entries := ReadAllowlist(UserAllowlist(a.S.ConfigDir))
-	lists, _ := filepath.Glob(filepath.Join(repo, "proxy", "allowlist.d", "*.txt"))
-	for _, l := range lists {
-		entries = append(entries, ReadAllowlist(l)...)
-	}
-	for _, e := range entries {
-		if allowlistCovers(e, host) {
-			return nil
-		}
-	}
-	return []string{"LLM host:          ocbox allow -g " + host + "   (the host of LLM_BASE_URL in build.conf is not on the allowlist)"}
+	return nil
 }
 
 // allowlistCovers reports whether the allowlist entry lets host through.
@@ -222,7 +208,7 @@ func (a *App) setupDoctor() bool {
 	if err != nil {
 		return false
 	}
-	images := []string{a.S.ImageProxy(), a.S.ImageMain(a.S.DefaultVariant)}
+	images := []string{a.S.ImageProxy(), a.S.ImageLLM(), a.S.ImageMain(a.S.DefaultVariant)}
 	if a.S.Fetch {
 		images = append(images, a.S.ImageFetch())
 	}
@@ -277,7 +263,7 @@ func (a *App) removeEverything() (ok bool, err error) {
 	homes, _ := a.listHomes(d)
 	sizes := a.homeSizes(d, homes)
 	fmt.Fprint(a.Stderr, "ocbox: this removes everything the sandbox keeps on this computer:\n\n")
-	fmt.Fprintf(a.Stderr, "  %d container(s) and %d network(s) (proxy, fetcher, leftovers)\n", len(containers), len(networks))
+	fmt.Fprintf(a.Stderr, "  %d container(s) and %d network(s) (proxy, fetcher, LLM gateway, leftovers)\n", len(containers), len(networks))
 	fmt.Fprintf(a.Stderr, "  %d image(s)\n", len(images))
 	for _, l := range imageLines {
 		fmt.Fprintf(a.Stderr, "      %s\n", l)

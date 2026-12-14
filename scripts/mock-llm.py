@@ -4,13 +4,14 @@
 It plays a model that asks for tool calls and writes down what OpenCode
 sends: which tools it offers to the model and what comes back from a call.
 
-    mock-llm.py <port> <log file> <tool calls as JSON>
+    mock-llm.py <port> <log file> <tool calls as JSON> [<address to listen on>]
 
 <tool calls> is a list like [{"name": "webfetch", "arguments": {"url": "..."}}].
 The first request that offers tools is answered with these calls (also with
 tools that were not offered), every later one with the text "done". The log
 file gets one line per request with the offered tools ("tools: a b c") and
-one per tool result in it ("result call_0: ...", call_<n> = n-th call).
+one per tool result in it ("result call_0: ...", call_<n> = n-th call), and
+one with the key every request came with ("key GET: Bearer ...").
 """
 import json
 import sys
@@ -18,6 +19,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT, LOG, CALLS = int(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])
+ADDR = sys.argv[4] if len(sys.argv) > 4 else "127.0.0.1"
 
 
 def answer(body: dict) -> dict:
@@ -44,11 +46,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _key(self) -> None:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(f"key {self.command}: {self.headers.get('Authorization') or self.headers.get('x-api-key')}\n")
+
     def do_GET(self) -> None:
+        self._key()
         self._send(200, "application/json", json.dumps(
             {"object": "list", "data": [{"id": "mock", "object": "model"}]}).encode())
 
     def do_POST(self) -> None:
+        self._key()
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         try:
             body = json.loads(raw)
@@ -85,4 +93,4 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    ThreadingHTTPServer((ADDR, PORT), Handler).serve_forever()

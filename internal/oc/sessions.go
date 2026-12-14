@@ -329,13 +329,13 @@ func ago(d time.Duration) string {
 	return "today"
 }
 
-// Status shows proxy, fetcher and the running sessions with their project.
+// Status shows proxy, fetcher, LLM gateway and the running sessions with their project.
 func (a *App) Status() error {
 	d, err := a.dockerCLI()
 	if err != nil {
 		return err
 	}
-	for _, c := range []struct{ label, name string }{{"proxy", ProxyName}, {"fetcher", FetchName}} {
+	for _, c := range []struct{ label, name string }{{"proxy", ProxyName}, {"fetcher", FetchName}, {"llm", LLMName}} {
 		state := "not running – it starts with the next session, or: ocbox up"
 		if c.name == FetchName && !a.S.Fetch {
 			state = "off (OCBOX_FETCH=0)"

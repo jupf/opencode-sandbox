@@ -73,7 +73,7 @@ Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Ver
 5. Ist eine Registry eingebaut und kommt `ocbox` nicht aus einem Checkout, zieht es die Images (`--no-pull` lässt das weg). Aus einem Checkout baut man sie mit `ocbox build`.
 6. Es prüft Docker und den Freigabe-Dialog (Linux: `zenity`, `xdotool`) und nennt, was fehlt, mit dem Installationsbefehl der Distribution.
 7. Steht in `env` noch kein API-Key für den LLM-Server, fragt es im Terminal danach und trägt ihn ein. Die Eingabe bleibt unsichtbar, Enter überspringt die Frage. Ohne Terminal fragt es nicht.
-8. Hat es die Images geholt, läuft `ocbox doctor`. Zum Schluss nennt es die Schritte, die noch fehlen. Mit Images aus der Team-Registry ist das meist nur noch der Start. Bei einem eigenen Build liest es die LLM-URL aus `build.conf` und nennt `ocbox allow -g <Host>` mit genau diesem Host, wenn er weder in der eigenen globalen Allowlist noch in `proxy/allowlist.d/` steht. Ohne `build.conf` nennt es beide Schritte allgemein. Fehlt `image/opencode/models.jsonc`, nennt es auch diesen Schritt. Liegt in `image/certs/` kein Zertifikat, erinnert es daran, dass eigene Root-Zertifikate (Firmen-CA) dorthin gehören. Danach folgen `ocbox build` und `ocbox doctor`. Am Ende verweist es auf `ocbox help`, unter Windows außerdem auf die Zeile für die Tab-Vervollständigung in PowerShell.
+8. Hat es die Images geholt, läuft `ocbox doctor`. Zum Schluss nennt es die Schritte, die noch fehlen. Mit Images aus der Team-Registry ist das meist nur noch der Start. Steht bei einem eigenen Build noch keine LLM-URL in `build.conf`, nennt es diesen Schritt. Fehlt `image/opencode/models.jsonc`, nennt es auch diesen Schritt. Liegt in `image/certs/` kein Zertifikat, erinnert es daran, dass eigene Root-Zertifikate (Firmen-CA) dorthin gehören. Danach folgen `ocbox build` und `ocbox doctor`. Am Ende verweist es auf `ocbox help`, unter Windows außerdem auf die Zeile für die Tab-Vervollständigung in PowerShell.
 
 ## Windows (Docker Desktop)
 
@@ -100,11 +100,10 @@ Installation:
 3. Im Repo-Ordner `install.cmd` ausführen (Doppelklick oder im Terminal). Es baut `bin\ocbox.exe`, mit Go für Windows oder sonst in einem `golang`-Container von Docker Desktop, und ruft danach `bin\ocbox.exe setup` auf.
 4. Davor muss nichts angepasst werden: Setup legt die Config nur an, wenn sie fehlt, und überschreibt nichts. Aus dem Checkout zieht es keine Images, merkt sich aber den Checkout für `ocbox build`.
 5. Im Repo `build.conf.example` nach `build.conf` kopieren und die LLM-URL eintragen (bei der Anthropic-API oder LiteLLMs `/v1/messages` auch `LLM_API=anthropic`, damit Prompt-Caching greift), außerdem `image\opencode\models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen (siehe [Build-Konfiguration](entwicklung.md#build-konfiguration)). Dann ein neues Terminal öffnen und in `%APPDATA%\opencode-sandbox\env` den `OCBOX_LLM_API_KEY` eintragen.
-6. LLM-Host für alle Projekte freigeben: `ocbox allow -g llm.example.internal`, läuft der Server nicht auf 80 oder 443, mit Port, z.B. `ocbox allow -g llm.example.internal:4000`.
-7. Im Repo-Ordner die Images bauen: `ocbox build` (Standard-Variante) bzw. `ocbox build java node`.
-8. `ocbox doctor`, dann im Projektordner `ocbox` oder per Rechtsklick „Open OpenCode sandbox here“.
+6. Im Repo-Ordner die Images bauen: `ocbox build` (Standard-Variante) bzw. `ocbox build java node`.
+7. `ocbox doctor`, dann im Projektordner `ocbox` oder per Rechtsklick „Open OpenCode sandbox here“.
 
-Ändern sich später die CA, `build.conf` oder `models.jsonc`, `ocbox build` erneut ausführen, Proxy und Fetcher startet `ocbox` beim nächsten Start selbst mit den neuen Images neu. Nach einem `git pull` außerdem `install.cmd`, denn `ocbox build` baut nur die Images, nicht `ocbox.exe`. Laufende Sessions und `ocbox approvals` danach neu starten: Den Freigabe-Dialog zeigt das `ocbox.exe`, das die Session gestartet hat.
+Ändern sich später die CA, `build.conf` oder `models.jsonc`, `ocbox build` erneut ausführen, Proxy, Fetcher und LLM-Gateway startet `ocbox` beim nächsten Start selbst mit den neuen Images neu. Nach einem `git pull` außerdem `install.cmd`, denn `ocbox build` baut nur die Images, nicht `ocbox.exe`. Laufende Sessions und `ocbox approvals` danach neu starten: Den Freigabe-Dialog zeigt das `ocbox.exe`, das die Session gestartet hat.
 
 **Kontextmenü:** Rechtsklick auf einen Ordner oder in einen Ordner hinein → „Open OpenCode sandbox here“. Unter Windows 11 steht der Eintrag unter „Weitere Optionen anzeigen“ (oder Shift+F10). Es öffnet sich ein Terminal mit der Session. Bei einem Fehler bleibt das Fenster offen, bis man Enter drückt.
 
@@ -133,7 +132,7 @@ Die Einzelheiten und die übrigen Unterschiede zu Linux/WSL:
 
 Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). `ocbox setup` (ruft auch der Installer auf) legt fehlende Dateien aus Vorlagen an und überschreibt nichts. Für eine frische Datei die alte umbenennen und `ocbox setup` erneut ausführen.
 
-- `env`: `OCBOX_LLM_API_KEY` und optional die Websuche für `research_search`: `OCBOX_SEARCH_PROVIDER` (`tavily`, `brave`, `exa` oder `kagi`, Standard `tavily`) und `OCBOX_SEARCH_API_KEY`, der API-Key dieses Anbieters. Beide landen nur im Fetcher-Container, nicht in der Sandbox. Ohne Key (oder mit unbekanntem Anbieter) bietet der Fetcher `research_search` gar nicht an, das Tool steht dann nicht im Kontext des Agenten. `ocbox doctor` zeigt, ob die Suche an ist. Eine Änderung wirkt beim nächsten Start von `ocbox`, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken).
+- `env`: `OCBOX_LLM_API_KEY`, der API-Key des LLM-Servers. Er landet nur im LLM-Gateway, nicht in der Sandbox, siehe [LLM-Gateway](konzept.md#llm-gateway). Dazu optional die Websuche für `research_search`: `OCBOX_SEARCH_PROVIDER` (`tavily`, `brave`, `exa` oder `kagi`, Standard `tavily`) und `OCBOX_SEARCH_API_KEY`, der API-Key dieses Anbieters. Beide landen nur im Fetcher-Container, nicht in der Sandbox. Ohne Key (oder mit unbekanntem Anbieter) bietet der Fetcher `research_search` gar nicht an, das Tool steht dann nicht im Kontext des Agenten. `ocbox doctor` zeigt, ob die Suche an ist. Eine Änderung wirkt beim nächsten Start von `ocbox`, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken).
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OCBOX_*` haben Vorrang). Die wichtigsten Schlüssel:
   - `OCBOX_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
   - `OCBOX_MEMORY`, `OCBOX_CPUS`: Ressourcen der Sandbox
@@ -155,7 +154,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 
 LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](entwicklung.md#build-konfiguration). Im laufenden OpenCode wechselt man das Modell mit `/models` oder `ocbox -- -m selfhosted/<schlüssel>`.
 
-`ocbox doctor` zeigt, ob alles passt: Isolation, ob der LLM-Server über den Proxy erreichbar ist und den Key annimmt, ob `OCBOX_LLM_API_KEY` gesetzt ist, ob die Registry neuere Images hat und wie Web-Anfragen freigegeben werden. Mit einem Fehler endet es nur, wenn die Isolation nicht hält. Probleme mit dem LLM-Server markiert es mit `(!)` und nennt den Handgriff, z.B. `ocbox allow -g llm.example.internal:4000`.
+`ocbox doctor` zeigt, ob alles passt: Isolation, ob der LLM-Server über das LLM-Gateway erreichbar ist und den Key annimmt, ob `OCBOX_LLM_API_KEY` gesetzt ist, ob die Registry neuere Images hat und wie Web-Anfragen freigegeben werden. Mit einem Fehler endet es nur, wenn die Isolation nicht hält. Probleme mit dem LLM-Server markiert es mit `(!)` und nennt den Handgriff, z.B. den Key in `env` prüfen.
 
 ## Die erste Session
 
@@ -206,7 +205,7 @@ Die Einzelheiten (Suchtreffer, Warteschlange, Weiterleitungen, Logs) stehen im K
 | `warning: no OCBOX_LLM_API_KEY in …` | Der Key fehlt in der `env`-Datei | Key eintragen, `ocbox doctor` prüft den Server |
 | `unknown command "statsu" – did you mean 'ocbox status'?` | Das erste Wort ist kein Befehl von `ocbox` | Befehl korrigieren (`ocbox help` zeigt alle), oder `ocbox -- statsu`, wenn das Wort an OpenCode gehen soll |
 | `"run" is a command of OpenCode, not of ocbox` | Befehle von OpenCode gehen nur nach `--` durch | `ocbox -- run "…"` |
-| `the image or settings of proxy and fetcher changed, but sessions are running` | Proxy und Fetcher laufen noch mit dem alten Stand, weil ein Neustart laufende Sessions stören würde | Nach den Sessions `ocbox restart`, oder nichts tun: Der nächste Start ohne laufende Session erledigt es |
+| `the image or settings of proxy, fetcher or LLM gateway changed, but sessions are running` | Proxy, Fetcher oder LLM-Gateway laufen noch mit dem alten Stand, weil ein Neustart laufende Sessions stören würde | Nach den Sessions `ocbox restart`, oder nichts tun: Der nächste Start ohne laufende Session erledigt es |
 
 Sicherheitswarnungen vor dem Start warten auf Enter, wenn ein Ordner sie zum ersten Mal zeigt oder sie sich geändert haben. Dieselbe Warnung erscheint danach weiter, hält den Start aber nicht mehr an. Die Warnung zu neuen Git-Repos wartet immer.
 
@@ -216,7 +215,7 @@ Die KI bekommt von den Web-Tools `DENIED` (abgelehnt, nicht erneut versuchen), `
 
 | Symptom | Ursache finden | Abhilfe |
 |---|---|---|
-| OpenCode meldet einen Fehler beim ersten Prompt, es kommt keine Antwort | `ocbox doctor`, Zeile `LLM server:` | `BLOCKED by the proxy`: `ocbox allow -g <host>[:port]`. Key abgelehnt: `OCBOX_LLM_API_KEY` in `env` prüfen. Nicht erreichbar: URL und Port in `build.conf` bzw. beim Team erfragen |
+| OpenCode meldet einen Fehler beim ersten Prompt, es kommt keine Antwort | `ocbox doctor`, Zeile `LLM server:` | Key abgelehnt: `OCBOX_LLM_API_KEY` in `env` prüfen. Server vom Gateway aus nicht erreichbar: URL und Port in `build.conf` bzw. beim Team erfragen, Einzelheiten zeigt `docker logs ocbox-llm`. Gateway nicht erreichbar oder Token abgelehnt: `ocbox restart`. Image ohne Gateway: `ocbox build` bzw. `ocbox pull` |
 | `npm install`, `pip`, `mvn` hängen oder melden 403 | `ocbox blocked` | Paket-Registries sind nicht von Haus aus freigegeben. Die gezeigte Zeile `ocbox allow <host>` ausführen (oder `ocbox allow` ohne Host und auswählen), den Befehl in der Sandbox wiederholen |
 | Die KI sagt, eine Seite sei `DENIED` oder es komme keine Antwort | Dialog übersehen oder weggeklickt? `ocbox fetchlog` zeigt jede Entscheidung | Die KI bitten, es erneut zu versuchen. Ohne Dialog: `ocbox approvals` |
 | Es erscheint kein Dialog | `ocbox approvals test`, `ocbox doctor` Zeile `fetch approval dialog:` | Linux: `zenity` installieren, unter WSL `wsl --update` für WSLg. Sonst `ocbox approvals` in einem zweiten Terminal |
@@ -251,13 +250,13 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile`, `config` und `allowlist.txt` (mit den Paket-Registries der Variante) anlegen, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt) |
 | `ocbox project apply` | Den Entwurf der KI aus `.sandbox/draft/` übernehmen: zeigt die Änderungen, fragt einmal, gibt Hosts frei und baut das Image, siehe [Mit der KI erstellen](#mit-der-ki-erstellen) |
 | `ocbox build --project` | Image des Projekts neu bauen, ohne Docker-Cache (z.B. für frische Paketversionen) |
-| `ocbox pull [variante]` | Proxy, Fetcher und alle lokal vorhandenen Image-Varianten (oder eine bestimmte) aus der Registry holen, siehe [Images aktualisieren](#images-aktualisieren) |
+| `ocbox pull [variante]` | Proxy, Fetcher, LLM-Gateway und alle lokal vorhandenen Image-Varianten (oder eine bestimmte) aus der Registry holen, siehe [Images aktualisieren](#images-aktualisieren) |
 | `ocbox homes` / `ocbox homes rm <name\|ordner>` | Die Sandbox-Homes der Projekte mit ihrer Größe auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen. `ocbox homes rm --gone` löscht alle, deren Projekt nicht mehr existiert |
 | `ocbox casedir <ordner>` | Windows-Laufwerke: einen leeren case-sensitiven Ordner für ein Projekt anlegen, siehe [Projekte unter `C:\`](#projekte-unter-c) |
-| `ocbox doctor` | Prüft Isolation (direkter Zugriff, DNS, Host über das Session-Netz), Proxy, Fetcher, LLM-Server und Key, Images und Dialog. Die letzte Zeile fasst zusammen: `all good` oder die Zahl der Zeilen mit `(!)`. Mit einem Fehler endet es nur, wenn die Sandbox etwas erreicht, das sie nicht erreichen darf |
+| `ocbox doctor` | Prüft Isolation (direkter Zugriff, DNS, Host über das Session-Netz), Proxy, Fetcher, LLM-Gateway, LLM-Server und Key, Images und Dialog. Die letzte Zeile fasst zusammen: `all good` oder die Zahl der Zeilen mit `(!)`. Mit einem Fehler endet es nur, wenn die Sandbox etwas erreicht, das sie nicht erreichen darf |
 | `ocbox version` | Version von `ocbox`, dazu OpenCode-Version und Alter des Images der Standard-Variante. Es startet keine Sandbox |
-| `ocbox status` | Laufen Proxy und Fetcher? Darunter jede laufende Session mit Projektordner, Image und der Zahl der Web-Anfragen, die auf eine Antwort warten |
-| `ocbox up` / `ocbox down` / `ocbox restart` | Proxy und Fetcher starten, stoppen, neu starten. Nach `ocbox down` laufen offene Sessions weiter, haben aber kein Netz und keine Web-Tools, bis `ocbox up` (oder der nächste Start von `ocbox`) beide wieder startet. Von Hand braucht man das selten, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken) |
+| `ocbox status` | Laufen Proxy, Fetcher und LLM-Gateway? Darunter jede laufende Session mit Projektordner, Image und der Zahl der Web-Anfragen, die auf eine Antwort warten |
+| `ocbox up` / `ocbox down` / `ocbox restart` | Proxy, Fetcher und LLM-Gateway starten, stoppen, neu starten. Nach `ocbox down` laufen offene Sessions weiter, haben aber kein Netz, kein Modell und keine Web-Tools, bis `ocbox up` (oder der nächste Start von `ocbox`) sie wieder startet. Von Hand braucht man das selten, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken) |
 | `ocbox setup [--no-pull]` | `ocbox` für den Benutzer installieren, Config anlegen, nach dem API-Key fragen, Images ziehen, prüfen, siehe [Was `ocbox setup` macht](#was-ocbox-setup-macht) |
 | `ocbox uninstall [--all]` | Installation rückgängig machen: Linux löscht `~/.local/bin/ocbox` und die Vervollständigung, Windows entfernt PATH-Eintrag und Kontextmenü. `--all` entfernt nach einer Rückfrage auch Container, Netze, Images, die Sandbox-Homes aller Projekte, Config und Daten |
 | `ocbox completion bash\|zsh\|fish\|powershell` | Skript für die Tab-Vervollständigung ausgeben, siehe [Tab-Vervollständigung](#tab-vervollständigung) |
@@ -274,22 +273,22 @@ Ein anderer Ordner als der aktuelle geht nur mit `ocbox open <ordner>`.
 ### Wann Einstellungen wirken
 
 - `settings` und `opencode.jsonc` liest `ocbox` bei jedem Start einer Session.
-- Die Websuche in `env`, `OCBOX_FETCH_SEARCH_RESULTS` und neue Images betreffen Proxy und Fetcher, die über Sessions hinweg laufen. `ocbox` merkt beim Start, dass sie mit einem älteren Stand laufen, und startet sie selbst neu, wenn gerade keine Session läuft.
+- Die Keys in `env` (LLM-Server, Websuche), `OCBOX_FETCH_SEARCH_RESULTS` und neue Images betreffen Proxy, Fetcher und LLM-Gateway, die über Sessions hinweg laufen. `ocbox` merkt beim Start, dass sie mit einem älteren Stand laufen, und startet sie selbst neu, wenn gerade keine Session läuft.
 - Läuft eine Session, bleiben sie, weil ein Neustart deren Downloads und wartende Web-Anfragen abbricht. `ocbox` sagt das in einer Zeile. Dann nach den Sessions `ocbox restart`, oder einfach warten: Der nächste Start ohne laufende Session erledigt es.
 
 ### Projekt und gestarteter Ordner
 
 `ocbox` hängt nur den Ordner ein, in dem es gestartet wird. Sandbox-Home, Allowlist und Projekt-Image gehören dagegen zum Projekt, also zur Git-Wurzel. Startet man in einem Unterordner eines Repos (`repo/src`), sieht die Sandbox nur diesen Unterordner: Es gibt dort kein `.git`, Git funktioniert in der Sandbox nicht, und die KI kann keine Entwürfe nach `.sandbox/draft/` schreiben. `ocbox` sagt das beim Start. Für die Arbeit mit Git startet man in der Git-Wurzel.
 
-`ocbox allow <host>` in einem Ordner ohne Git gilt nur für Sessions, die genau dort starten. `ocbox` weist darauf hin. Für alle Projekte, z.B. den LLM-Server, nimmt man `ocbox allow -g`.
+`ocbox allow <host>` in einem Ordner ohne Git gilt nur für Sessions, die genau dort starten. `ocbox` weist darauf hin. Für alle Projekte nimmt man `ocbox allow -g`.
 
 ### Images aktualisieren
 
 Die Images gelten für den ganzen Rechner, nicht pro Projekt: Ein Pull reicht für alle Projekte mit derselben Image-Variante.
 
 - **Automatische Prüfung:** Beim Start einer Session fragt `ocbox` höchstens einmal am Tag die Registry, ob es für Proxy, Fetcher oder die gestartete Image-Variante etwas Neueres gibt. Verglichen werden nur Prüfsummen, geladen wird nichts. Gibt es etwas, fragt `ocbox` einmal `Pull now? [y/N]`. Ein „n“ gilt bis zur nächsten Prüfung am folgenden Tag. Ohne Terminal, ohne Registry (lokal gebaute Images) oder ohne Antwort der Registry fragt `ocbox` nicht. `OCBOX_UPDATE_CHECK=0` schaltet die Prüfung ab. Sie braucht das Docker-Plugin `buildx` (bei Docker Desktop und den Docker-Paketen dabei).
-- **Von Hand:** `ocbox pull` holt Proxy, Fetcher und alle Image-Varianten, die lokal schon vorhanden sind. `ocbox pull java` holt eine bestimmte. Eine Variante, die noch fehlt, zieht `ocbox` beim ersten Start eines Projekts, das sie braucht.
-- **Proxy und Fetcher** startet `ocbox` nach einem Pull selbst mit den neuen Images neu, wenn gerade keine Session läuft. Sonst sagt es, dass `ocbox restart` noch aussteht.
+- **Von Hand:** `ocbox pull` holt Proxy, Fetcher, LLM-Gateway und alle Image-Varianten, die lokal schon vorhanden sind. `ocbox pull java` holt eine bestimmte. Eine Variante, die noch fehlt, zieht `ocbox` beim ersten Start eines Projekts, das sie braucht.
+- **Proxy, Fetcher und LLM-Gateway** startet `ocbox` nach einem Pull selbst mit den neuen Images neu, wenn gerade keine Session läuft. Sonst sagt es, dass `ocbox restart` noch aussteht.
 - **Projekt-Images** baut `ocbox` beim nächsten Start neu, weil sich ihr Basis-Image geändert hat.
 - `ocbox doctor` zeigt in der Zeile `images:`, ob die Registry etwas Neueres hat.
 
@@ -333,7 +332,7 @@ Mit `browser` testet die KI Web-Apps selbst in einem headless Chromium, auch Dev
 
 ### Allowlist pro Projekt
 
-`ocbox allow <host>` im Projektordner (oder einem Unterordner) gibt den Host nur für Sessions dieses Projekts frei. Projekt ist die Git-Wurzel, sonst der Ordner. `ocbox allow -g <host>` gilt für alle Projekte, z.B. für den LLM-Server. `ocbox allowlist` zeigt beide Listen, `ocbox project` die des Projekts.
+`ocbox allow <host>` im Projektordner (oder einem Unterordner) gibt den Host nur für Sessions dieses Projekts frei. Projekt ist die Git-Wurzel, sonst der Ordner. `ocbox allow -g <host>` gilt für alle Projekte, z.B. für einen Repository-Manager. `ocbox allowlist` zeigt beide Listen, `ocbox project` die des Projekts.
 
 Ein Eintrag wirkt sofort: Den abgewiesenen Befehl in der Sandbox einfach wiederholen, ein Neustart ist nicht nötig. `ocbox blocked` zeigt, was gefehlt hat, samt den passenden `ocbox allow`-Zeilen. Die Namen dort stammen aus der Sandbox. Freigeben sollte man nur Hosts, die man kennt und die das Projekt braucht.
 

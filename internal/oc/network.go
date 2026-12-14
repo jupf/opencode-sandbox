@@ -8,10 +8,10 @@ import (
 
 // Session networks.
 //
-// Every session gets an internal network of its own; proxy and fetcher are
-// connected to each of them. Sessions therefore cannot reach each other (a
-// dev server, debugger or database in one project is invisible to all
-// others), only proxy and fetcher.
+// Every session gets an internal network of its own; proxy, fetcher and LLM
+// gateway are connected to each of them. Sessions therefore cannot reach
+// each other (a dev server, debugger or database in one project is invisible
+// to all others), only those three.
 //
 // inhibit_ipv4: the bridge gets no IPv4 address on the host. Otherwise the
 // gateway address (e.g. 172.18.0.1) is the host itself, and every service
@@ -34,10 +34,10 @@ func SessionNetworkArgs(container string) []string {
 }
 
 // infraNames are the containers that every session network gets.
-var infraNames = []string{ProxyName, FetchName}
+var infraNames = []string{ProxyName, FetchName, LLMName}
 
-// createSessionNet creates the session network and connects proxy and
-// fetcher (those that run) under their names.
+// createSessionNet creates the session network and connects proxy, fetcher
+// and LLM gateway (those that run) under their names.
 func createSessionNet(d *Docker, container string) (string, error) {
 	net := SessionNetwork(container)
 	if out, err := d.Output(true, SessionNetworkArgs(container)...); err != nil {
@@ -55,7 +55,7 @@ func createSessionNet(d *Docker, container string) (string, error) {
 	return net, nil
 }
 
-// removeSessionNet disconnects proxy and fetcher and removes the network.
+// removeSessionNet disconnects the infra containers and removes the network.
 func removeSessionNet(d *Docker, net string) {
 	for _, infra := range infraNames {
 		_ = d.Quiet("network", "disconnect", "-f", net, infra)
@@ -79,7 +79,7 @@ func sessionNets(d *Docker) map[string]string {
 	return nets
 }
 
-// connectInfra connects a (re)started proxy or fetcher to every session
+// connectInfra connects a (re)started infra container to every session
 // network, so running sessions keep working after `ocbox restart`.
 func connectInfra(d *Docker, infra string) {
 	for net := range sessionNets(d) {

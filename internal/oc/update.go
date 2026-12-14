@@ -60,7 +60,7 @@ func (a *App) Pull(variant string) error {
 			variants = []string{a.S.DefaultVariant}
 		}
 	}
-	images := []string{a.S.ImageProxy(), a.S.ImageFetch()}
+	images := []string{a.S.ImageProxy(), a.S.ImageFetch(), a.S.ImageLLM()}
 	for _, v := range variants {
 		if !validVariant(v) {
 			return fmt.Errorf("unknown variant %q", v)
@@ -72,7 +72,7 @@ func (a *App) Pull(variant string) error {
 			return err
 		}
 	}
-	a.info("pulled: proxy, fetcher and %s", strings.Join(variants, ", "))
+	a.info("pulled: proxy, fetcher, LLM gateway and %s", strings.Join(variants, ", "))
 	a.restartStaleInfra(d)
 	return nil
 }
@@ -82,7 +82,7 @@ func (a *App) Pull(variant string) error {
 // a restart would cut that session's downloads and waiting web requests.
 func (a *App) restartStaleInfra(d *Docker) {
 	stale := false
-	for name, image := range map[string]string{ProxyName: a.S.ImageProxy(), FetchName: a.S.ImageFetch()} {
+	for name, image := range map[string]string{ProxyName: a.S.ImageProxy(), FetchName: a.S.ImageFetch(), LLMName: a.S.ImageLLM()} {
 		if !d.Running(name) {
 			continue
 		}
@@ -96,15 +96,15 @@ func (a *App) restartStaleInfra(d *Docker) {
 		return
 	}
 	if out, _ := d.Output(false, "ps", "-q", "--filter", "label=ocbox-sandbox-session=1"); strings.TrimSpace(out) != "" {
-		a.info("proxy and fetcher still run the old images because sessions are running – restart them when those are done: ocbox restart")
+		a.info("proxy, fetcher or LLM gateway still run the old images because sessions are running – restart them when those are done: ocbox restart")
 		return
 	}
-	_ = d.Quiet("rm", "-f", ProxyName, FetchName)
+	_ = d.Quiet(append([]string{"rm", "-f"}, infraNames...)...)
 	if err := a.Up(); err != nil {
-		a.info("warning: restarting proxy and fetcher failed (%v) – try: ocbox up", err)
+		a.info("warning: restarting proxy, fetcher and LLM gateway failed (%v) – try: ocbox up", err)
 		return
 	}
-	a.info("proxy and fetcher restarted with the new images")
+	a.info("proxy, fetcher and LLM gateway restarted with the new images")
 }
 
 // outputTimeout runs docker like Output, but gives up after the context ends.
@@ -148,7 +148,7 @@ func imageOutdated(ctx context.Context, d *Docker, image string) (bool, error) {
 func (a *App) outdatedImages(d *Docker, variant string) (outdated []string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), updateCheckLimit)
 	defer cancel()
-	for _, img := range []string{a.S.ImageMain(variant), a.S.ImageProxy(), a.S.ImageFetch()} {
+	for _, img := range []string{a.S.ImageMain(variant), a.S.ImageProxy(), a.S.ImageFetch(), a.S.ImageLLM()} {
 		old, e := imageOutdated(ctx, d, img)
 		if e != nil {
 			return nil, e
@@ -191,7 +191,7 @@ func (a *App) offerUpdate(d *Docker, variant string) {
 	for _, img := range outdated {
 		fmt.Fprintf(a.Stderr, "  %s\n", img)
 	}
-	fmt.Fprint(a.Stderr, "Pull now (all variants you have, proxy and fetcher)? [y/N] ")
+	fmt.Fprint(a.Stderr, "Pull now (all variants you have, proxy, fetcher and LLM gateway)? [y/N] ")
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 	if !isYes(strings.TrimSpace(line)) {
 		a.info("not pulled – ocbox asks again tomorrow; any time: ocbox pull")

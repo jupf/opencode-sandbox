@@ -7,7 +7,6 @@
 // No {env:...} / {file:~/...} substitution in this file (OpenCode recommends
 // against it for managed config). Values that differ per team are filled in
 // at image build time:
-//   __LLM_BASE_URL__   build arg LLM_BASE_URL
 //   __LLM_PACKAGE__    build arg LLM_API (openai | anthropic)
 //   __LLM_PROVIDER_NAME__  build arg LLM_PROVIDER_NAME (shown in OpenCode)
 //   models             image/opencode/models.jsonc (set-models.sh)
@@ -23,24 +22,26 @@
   "share": "disabled",
 
   // --- LLM: only your own server / endpoint -----------------------------------
+  // OpenCode talks to the LLM gateway (container ocbox-llm), which forwards to
+  // your server (build arg LLM_BASE_URL of the gateway image, llm/) and puts in
+  // the API key. The key is not in the sandbox: OCBOX_LLM_API_KEY is here a
+  // token of ocbox that only the gateway accepts.
   // LLM_API=openai (default): the OpenAI chat completions API – vLLM, SGLang,
   // Ollama, llama.cpp server, LM Studio, LiteLLM, TGI, …
   // LLM_API=anthropic: the Anthropic Messages API (<baseURL>/messages) – the
   // Anthropic API itself or LiteLLM's /v1/messages. OpenCode then sets
   // cache_control breakpoints (prompt caching) on its own.
-  // The API key comes from the env var OCBOX_LLM_API_KEY (~/.config/opencode-sandbox/env).
-  // The server's host must also be on the proxy allowlist.
   "providers": {
     "selfhosted": {
       "name": "__LLM_PROVIDER_NAME__",
       "package": "__LLM_PACKAGE__",
       "env": ["OCBOX_LLM_API_KEY"],
       "settings": {
-        "baseURL": "__LLM_BASE_URL__"
+        "baseURL": "http://ocbox-llm:8080/v1"
       },
       // NOTE: user/project configs CAN add further entries to this models map
       // (there is no model-level policy in OpenCode). They can only point at
-      // this server though – the baseURL here wins – so the effective model
+      // this gateway though – the baseURL here wins – so the effective model
       // allowlist is whatever the server serves.
       // The models come from image/opencode/models.jsonc (git-ignored; template
       // models.example.jsonc) and replace everything between the markers at

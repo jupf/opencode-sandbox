@@ -15,11 +15,10 @@
 // Job/folder configuration (environment below or folder properties):
 //   REGISTRY       e.g. registry.example.internal (Harbor, Nexus, Artifactory, ...)
 //   REGISTRY_PATH  e.g. ai-tools
-//   LLM_BASE_URL   e.g. https://llm.example.internal/v1 (managed OpenCode config)
+//   LLM_BASE_URL   e.g. https://llm.example.internal/v1 (image of the LLM gateway)
 //   LLM_PROVIDER_NAME  optional, provider name shown in OpenCode
 //   LLM_API        optional, openai (default) or anthropic (prompt caching)
 //   LLM_DEFAULT_MODEL  default model, a key of models.jsonc
-//   LLM_HOST       LLM server host[:port] (proxy allowlist; port unless 80/443)
 //   REPO_HOST      repository manager host for package mirrors (proxy allowlist)
 //   FILES_URL      static file hosting that accepts HTTP PUT uploads, e.g. a
 //                  Nexus raw / Artifactory generic repository
@@ -43,7 +42,6 @@ pipeline {
     REGISTRY = 'registry.example.internal'
     REGISTRY_PATH     = 'ai-tools'
     LLM_BASE_URL  = 'https://llm.example.internal/v1'
-    LLM_HOST      = 'llm.example.internal'
     REPO_HOST     = 'repo.example.internal'
     FILES_URL  = 'https://repo.example.internal/repository/raw-tools'
     GO_IMAGE       = 'golang:1.27'
@@ -60,8 +58,9 @@ pipeline {
             set -eu
             cp "$CORP_CA" image/certs/corp-root.crt
             cp "$CORP_CA" fetch/certs/corp-root.crt
+            cp "$CORP_CA" llm/certs/corp-root.crt
             cp "$LLM_MODELS_FILE" image/opencode/models.jsonc
-            printf '%s\\n%s\\n' "$LLM_HOST" "$REPO_HOST" > proxy/allowlist.d/10-team.txt
+            printf '%s\\n' "$REPO_HOST" > proxy/allowlist.d/10-team.txt
           '''
         }
       }
@@ -96,6 +95,8 @@ pipeline {
               set -eu
               docker build --pull -t "$IMAGE_PREFIX/opencode-sandbox-proxy:latest" proxy
               docker build --pull -t "$IMAGE_PREFIX/opencode-sandbox-fetch:latest" fetch
+              # the gateway is the only image that knows the URL of the LLM server
+              docker build --pull --build-arg LLM_BASE_URL="$LLM_BASE_URL" -t "$IMAGE_PREFIX/opencode-sandbox-llm:latest" llm
             '''
           }
         }
@@ -110,7 +111,6 @@ pipeline {
                     docker build --pull --target "$VARIANT" \
                       --build-arg OPENCODE_VERSION="$OPENCODE_VERSION" \
                       --build-arg LLM_API="${LLM_API:-openai}" \
-                      --build-arg LLM_BASE_URL="$LLM_BASE_URL" \
                       --build-arg LLM_PROVIDER_NAME="${LLM_PROVIDER_NAME:-Self-hosted LLM}" \
                       --build-arg LLM_DEFAULT_MODEL="${LLM_DEFAULT_MODEL:-}" \
                       -t "$IMAGE_PREFIX/opencode-sandbox:$VARIANT" \
@@ -154,6 +154,7 @@ pipeline {
             echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
             docker push "$IMAGE_PREFIX/opencode-sandbox-proxy:latest"
             docker push "$IMAGE_PREFIX/opencode-sandbox-fetch:latest"
+            docker push "$IMAGE_PREFIX/opencode-sandbox-llm:latest"
             for v in base node java dotnet full browser; do
               docker push "$IMAGE_PREFIX/opencode-sandbox:$v"
               docker push "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$v"
@@ -180,7 +181,7 @@ pipeline {
     always {
       // never leave the CA or the docker login on the agent
       sh '''
-        rm -f image/certs/corp-root.crt fetch/certs/corp-root.crt proxy/allowlist.d/10-team.txt image/opencode/models.jsonc
+        rm -f image/certs/corp-root.crt fetch/certs/corp-root.crt llm/certs/corp-root.crt proxy/allowlist.d/10-team.txt image/opencode/models.jsonc
         docker logout "$REGISTRY" >/dev/null 2>&1 || true
       '''
     }

@@ -11,3 +11,5 @@ __pycache__/
 /build.conf
 /image/opencode/models.jsonc
 *.whl
+llm/certs/*
+!llm/certs/README.md
