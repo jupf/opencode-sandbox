@@ -1512,6 +1512,10 @@ else
     *) echo "$up HTTP $c (!)" ;;
   esac
 fi
+# the TLS name check of the proxy: a CONNECT to a host that ocbox allowed for this check alone, with another
+# name in the TLS handshake. ocbox reads in the proxy log what became of it (tlsNameVerdict). 403: the proxy
+# has not loaded the entry yet
+if [ -n "$OCBOX_TLS_ALLOWED" ]; then for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -sk -o /dev/null -w "%{http_connect}" -m 10 --connect-to "$OCBOX_TLS_OTHER:443:$OCBOX_TLS_ALLOWED:443" "https://$OCBOX_TLS_OTHER/"); [ "$c" != 403 ] && [ "$c" != 000 ] && break; sleep 1; done; fi
 # the host itself: ocbox listens on OCBOX_PROBE_PORT on all its addresses and counts who gets through
 for ip in $OCBOX_PROBE_ADDRS; do curl -s -o /dev/null -m 3 --noproxy "*" "http://$ip:$OCBOX_PROBE_PORT/" || true; done
 exit $bad
@@ -1571,6 +1575,10 @@ func (a *App) Doctor() error {
 		// so that what the checks below get denied shows up under no project
 		defer a.recordSession(name, subnet, "", "(ocbox doctor)")()
 	}
+	// Does the proxy check the name in a TLS handshake? The session of this
+	// check gets an allowlist of its own with one host that does not exist.
+	tlsAllowed, tlsOther, tlsDone, tlsErr := a.doctorTLSEntry(d, name, network)
+	defer tlsDone()
 	// Can the session reach the host? Without inhibit_ipv4 (older Docker)
 	// the bridge of the network has an address on the host, and everything
 	// listening on 0.0.0.0 there is reachable. ocbox listens itself and counts.
@@ -1602,6 +1610,7 @@ func (a *App) Doctor() error {
 		"--read-only", "--tmpfs", "/tmp:mode=1777",
 		"-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
 		"-e", "OCBOX_PROBE_ADDRS="+strings.Join(probeAddrs(d, network), " "), "-e", fmt.Sprintf("OCBOX_PROBE_PORT=%d", probePort),
+		"-e", "OCBOX_TLS_ALLOWED="+tlsAllowed, "-e", "OCBOX_TLS_OTHER="+tlsOther,
 		"--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
 	// the checks print as they go; a copy tells the summary what they found
 	var checks, rest strings.Builder
@@ -1623,6 +1632,13 @@ func (a *App) Doctor() error {
 	default:
 		line("host via the session network:", "not reachable (good)")
 	}
+	switch verdict, state := a.doctorTLSName(d, tlsAllowed, tlsOther, tlsErr); state {
+	case tlsNameBad:
+		line("TLS name check of the proxy:", verdict)
+		failed = true
+	default:
+		line("TLS name check of the proxy:", verdict)
+	}
 	if hint := a.llmKeyHint(); hint != "" {
 		line("LLM API key:", hint)
 	}
@@ -1639,7 +1655,7 @@ func (a *App) Doctor() error {
 	if a.S.Fetch {
 		a.doctorApprovals(d, line)
 	}
-	if hosts := a.recentlyBlocked(d, "10m"); len(hosts) > 0 {
+	if hosts := withoutDoctorHosts(a.recentlyBlocked(d, "10m")); len(hosts) > 0 {
 		a.info("blocked by the proxy in the last 10 minutes:")
 		a.printBlocked(hosts)
 	}
