@@ -393,6 +393,7 @@ offered=$tmp/offered.txt
 grep '^tools: .' "$llm" | tr ' ' '\n' | sort -u >"$offered"
 if grep -qxF websearch "$offered"; then bad "websearch is not offered to the model" "$offered"; else ok "websearch is not offered to the model"; fi
 if grep -qxF research_fetch "$offered"; then ok "research_fetch is offered to the model"; else bad "research_fetch is offered to the model" "$offered"; fi
+has "the sandbox notes of the image go to the model" "$llm" "instructions: /etc/opencode/AGENTS.md"
 grep '^result call_0: ' "$llm" >"$tmp/r0.txt"
 grep '^result call_1: ' "$llm" >"$tmp/r1.txt"
 grep '^result call_2: ' "$llm" >"$tmp/r2.txt"

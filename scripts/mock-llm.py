@@ -9,11 +9,13 @@ sends: which tools it offers to the model and what comes back from a call.
 <tool calls> is a list like [{"name": "webfetch", "arguments": {"url": "..."}}].
 The first request that offers tools is answered with these calls (also with
 tools that were not offered), every later one with the text "done". The log
-file gets one line per request with the offered tools ("tools: a b c") and
-one per tool result in it ("result call_0: ...", call_<n> = n-th call), and
+file gets one line per request with the offered tools ("tools: a b c"), one
+per instruction file OpenCode put into the system prompt ("instructions:
+<path>"), one per tool result in it ("result call_0: ...", call_<n> = n-th call), and
 one with the key every request came with ("key GET: Bearer ...").
 """
 import json
+import re
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -67,6 +69,12 @@ class Handler(BaseHTTPRequestHandler):
             names = [t.get("function", {}).get("name", "?") for t in body.get("tools") or []]
             f.write("tools: " + " ".join(names) + "\n")
             for m in body.get("messages", []):
+                if m.get("role") == "system":
+                    text = m.get("content")
+                    if not isinstance(text, str):
+                        text = json.dumps(text)
+                    for path in re.findall(r"Instructions from: (\S+)", text):
+                        f.write(f"instructions: {path}\n")
                 if m.get("role") == "tool":
                     text = m.get("content")
                     if not isinstance(text, str):

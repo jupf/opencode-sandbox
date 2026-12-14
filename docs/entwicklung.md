@@ -205,7 +205,7 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 - Der Fetcher blockiert `10.0.0.1`, `169.254.169.254` und `localhost`. Öffentliche Seiten kommen als Markdown zurück.
 - Unter `full` laufen Node 24, npm, JDK 21, Maven (Download über den Proxy), .NET 10 (`dotnet new` und `build`), `psql` und `sqlcmd`.
 - Browser (Playwright MCP 0.0.87 mit Chromium 160 aus dem Playwright-Image 1.66.0, ohne Netz, `--cap-drop ALL`, UID 1000, mit den Argumenten aus der Managed Config, gesteuert von einem MCP-Client über stdio): Ein Dev-Server auf `127.0.0.1` lädt, Snapshot, Klick und Auswertung funktionieren, ein externer Request scheitert am Proxy (Chromium nimmt den Proxy aus `HTTPS_PROXY`, localhost geht direkt). Ein Video mit Kapitelkarte und eingeblendetem Klick entsteht als WebM in 1280×720, Screenshots landen im Projekt. Ein Projekt-Image nach der Vorlage von `ocbox project init browser` mit `PLAYWRIGHT_VERSION=1.60.0` legt Chromium 148 neben 160, die Projekt-Tests mit `@playwright/test` 1.60.0 laufen damit. `link-browsers.sh` verlinkt bei fehlender Revision und warnt.
-- OpenCode 2.5.0 mit der Managed Config und einem Mock-LLM: Die Skills `sandbox` und `sandbox-image` aus `/etc/opencode/skills` stehen mit ihrer Beschreibung in der Skill-Liste, die an das Modell geht.
+- OpenCode 2.5.0 mit der Managed Config und einem Mock-LLM: Die Skills `sandbox` und `sandbox-image` aus `/etc/opencode/skills` stehen mit ihrer Beschreibung in der Skill-Liste, die an das Modell geht. Der Text aus `/etc/opencode/AGENTS.md` steht im System-Prompt (`"instructions"` der Managed Config), das prüft auch `scripts/test-isolation.sh`.
 - Schreibzugriffe auf `.git/hooks` und `.git/config` schlagen fehl, `git commit` funktioniert weiterhin. `.git` und ein Husky-Ordner lassen sich in der Sandbox nicht umbenennen („Device or resource busy“, Docker 29, UID 1000, `--cap-drop ALL`), Schreiben in `.git` (Index, Objekte) geht weiter. Ein `.git/hooks` als Symlink lässt `ocbox` nicht starten.
 - Git-Repos im Projekt (Unit-Tests, die Angriffe selbst mit Docker 29 und git 2.43 nachgestellt): Repos in Unterordnern und Submodule bekommen dieselben Mounts wie das eigene `.git`. Ein Repo, das während der Session entsteht, meldet `ocbox` am Ende und beim nächsten Start. `ProjectRoot` folgt einem `core.worktree` nicht aus dem gestarteten Ordner heraus.
 - Freigabe-Diff: Steuerzeichen und Unicode-Richtungszeichen aus Dateien und Pfaden erscheinen als `\x1b` bzw. `\u202e` (Unit-Test).
@@ -234,6 +234,7 @@ install.sh                   Installer (curl | bash von der Datei-Ablage, oder B
 install.cmd                  Installer für Windows (Download von der Datei-Ablage, oder Build aus dem Checkout)
 image/                       Sandbox-Image (Varianten als Build-Targets)
   opencode/managed.jsonc     Managed Config → /etc/opencode/opencode.jsonc
+  opencode/AGENTS.md         Hinweise für die KI in jeder Session (Netzfehler) → /etc/opencode/AGENTS.md
   opencode/skills/           Skills für die KI (sandbox, sandbox-image, sandbox-browser) → /etc/opencode/skills
   browser/                   Playwright MCP (package.json + Lockfile) und link-browsers.sh für die Variante browser
   java/                      JDK-Truststore + Proxy, Maven settings.xml

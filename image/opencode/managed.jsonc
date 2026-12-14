@@ -95,6 +95,12 @@
   // demand; a project image cannot change them (ocbox restores /etc/opencode).
   "skills": ["/etc/opencode/skills"],
 
+  // A few lines that go to the model in every session (image/opencode/AGENTS.md):
+  // what a 403 of the proxy and a broken TLS handshake mean here, so that the
+  // agent asks for `ocbox allow` instead of looking for a certificate problem.
+  // Kept very short, everything else is in the skills.
+  "instructions": ["/etc/opencode/AGENTS.md"],
+
   // --- Policies: hard limits (allow/deny), last matching statement wins --------
   "policies": [
     // only our own provider; everything else (OpenAI, Anthropic, OpenCode Zen,

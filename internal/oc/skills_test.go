@@ -56,3 +56,30 @@ func TestSkillsKnowAllVariants(t *testing.T) {
 		}
 	}
 }
+
+// image/opencode/AGENTS.md goes to the model in every session: it has to stay
+// short, and the managed config and the image have to load it.
+func TestAgentNotes(t *testing.T) {
+	dir := filepath.Join("..", "..", "image")
+	notes, err := os.ReadFile(filepath.Join(dir, "opencode", "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) > 1200 {
+		t.Errorf("AGENTS.md has %d bytes: it is sent with every session, details belong in the skills", len(notes))
+	}
+	for _, want := range []string{"403", "`ocbox allow <host>`", "`ocbox blocked`", "TLS"} {
+		if !strings.Contains(string(notes), want) {
+			t.Errorf("AGENTS.md does not mention %q", want)
+		}
+	}
+	for file, want := range map[string]string{
+		filepath.Join("opencode", "managed.jsonc"): `"instructions": ["/etc/opencode/AGENTS.md"]`,
+		"Dockerfile": "COPY opencode/AGENTS.md /etc/opencode/AGENTS.md",
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil || !strings.Contains(string(data), want) {
+			t.Errorf("%s lacks %q: %v", file, want, err)
+		}
+	}
+}
