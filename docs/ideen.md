@@ -97,3 +97,15 @@ Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, F
 - **Problem:** Der Schutz von Git auf dem Host ist eine Liste einzelner Dateien (`config`, `hooks`, `commondir`, `config.worktree`, Hooks-Pfad, siehe [Konzept](konzept.md#bekannte-grenzen-und-offene-punkte)). Findet sich ein weiterer Weg, über den Git etwas aus dem Git-Verzeichnis ausführt, ist er offen, bis `ocbox` ihn kennt.
 - **Idee:** Der Agent arbeitet auf einem eigenen Klon im Sandbox-Home. Der Host benutzt dieses Git-Verzeichnis nie als Repo, sondern holt die Commits mit `git fetch` ab (z.B. `ocbox fetch`). Aus der Sperrliste wird so eine Positivliste: Vom Agenten kommen nur Objekte und Refs, keine Konfiguration.
 - **Preis:** Der Arbeitsordner auf dem Host zeigt die Änderungen des Agenten erst nach dem Abholen, Editor und Sandbox sehen nicht mehr dieselben Dateien.
+
+## Windows: eigene WSL-Distro mit gVisor
+
+- **Ausgangslage:** Unter Windows laufen die Container in der Linux-VM von Docker Desktop (WSL2, Hyper-V). Zwischen Container und Windows-Kernel liegt damit schon eine VM-Grenze. Innerhalb der VM teilen sich aber alle Container und alle WSL-Distros einen Linux-Kernel. Wer dorthin ausbricht, erreicht die anderen Distros und über `/mnt/c` die Dateien des Windows-Benutzers.
+- **Idee:** `ocbox setup` legt eine eigene WSL-Distro an (`wsl --import`, ohne Admin-Rechte), in der eine Docker Engine mit gVisor (`runsc`) als Runtime läuft. Der Sandbox-Container startet mit `--runtime runsc` und spricht dann mit dem gVisor-Kernel im Userspace statt direkt mit dem gemeinsamen Linux-Kernel. Proxy, Fetcher und LLM-Gateway laufen mit der normalen Runtime. `ocbox.exe` ruft Docker wie bei Projekten in WSL-Ordnern über `wsl.exe -d <distro> --exec docker` auf.
+- **Preis:**
+  - eine zweite Docker Engine mit eigenen Images, die samt Distro und gVisor aktuell gehalten werden muss,
+  - Projekte unter `C:\` nur über `/mnt/c`, dazu die langsameren Dateizugriffe von gVisor,
+  - Projekte in anderen WSL-Distros sind aus der eigenen Distro nicht direkt erreichbar,
+  - Firmenrichtlinien können eigene Distros verbieten.
+- **Zu klären:** ob OpenCode, Playwright und die Dateizugriffe unter gVisor in WSL2 laufen. Vor jedem Umbau ein Handversuch.
+- **Bewertung:** Zurückgestellt. Der Gewinn ist gering, solange die VM-Grenze von Docker Desktop als zweite Schicht genügt.
