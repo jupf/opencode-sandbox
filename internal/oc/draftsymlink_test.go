@@ -1,6 +1,7 @@
 package oc
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -152,5 +153,59 @@ func TestDirHomeRefusesSymlinkedUserConfig(t *testing.T) {
 	symlinkOrSkip(t, "/etc/opencode/opencode.jsonc", filepath.Join(home, ".config", "opencode", "opencode.jsonc"))
 	if _, err := dirHome(data, "/work/app"); err == nil || !strings.Contains(err.Error(), "opencode.jsonc") {
 		t.Errorf("want an error, got %v", err)
+	}
+}
+
+// A symlinked .sandbox is refused before anything in it is read: the
+// variant, the build context and the draft would come from its target.
+func TestSymlinkedProjectDirRefusedBeforeReading(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	root, elsewhere := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(elsewhere, "config"), []byte("variant=java\n"), 0o644)
+	os.WriteFile(filepath.Join(elsewhere, "Dockerfile"), []byte("ARG OCBOX_BASE\nFROM ${OCBOX_BASE}\nRUN true\n"), 0o644)
+	if err := os.Symlink(elsewhere, filepath.Join(root, ProjectDir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PickVariant(&Settings{DefaultVariant: "base"}, root); err == nil {
+		t.Error("PickVariant read the variant through a symlinked .sandbox")
+	}
+	if pc, err := LoadProjectContext(root); err == nil {
+		t.Errorf("LoadProjectContext read through a symlinked .sandbox: %v", pc)
+	}
+	if err := (&App{S: &Settings{}, Stderr: io.Discard}).ProjectApply(root); err == nil {
+		t.Error("ProjectApply went through a symlinked .sandbox")
+	}
+}
+
+func TestVisibleShowsInvisibleCharacters(t *testing.T) {
+	for _, r := range []rune{0x2028, 0x2029, 0x2060, 0x200c, 0x200d, 0xfe0f, 0xe0041, 0xe0100, 0x202e} {
+		if got := visible("a" + string(r) + "b"); strings.ContainsRune(got, r) || !strings.Contains(got, `\`) {
+			t.Errorf("visible left U+%04X as it is: %q", r, got)
+		}
+	}
+	if got := visible("Grüße\t日本"); got != "Grüße\t日本" {
+		t.Errorf("visible changed ordinary text: %q", got)
+	}
+}
+
+func TestDirHomeIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no mode bits on Windows")
+	}
+	data := t.TempDir()
+	os.MkdirAll(filepath.Join(data, "homes"), 0o755)
+	home, err := dirHome(data, "/work/proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{home, filepath.Dir(home)} {
+		if fi, err := os.Stat(d); err != nil || fi.Mode().Perm() != 0o700 {
+			t.Errorf("%s: mode %v, want 0700", d, fi.Mode().Perm())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local", "state")); err != nil {
+		t.Error(".local/state is not created (and so not checked for symlinks)")
 	}
 }

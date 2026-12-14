@@ -171,6 +171,17 @@ func mergeDraft(cur, draft []ContextFile) []ContextFile {
 	return out
 }
 
+// checkProjectDir refuses a .sandbox that is no directory, before anything
+// in it is read: through a symlink ocbox would read the variant, build an
+// image from and show a diff of whatever it points at.
+func checkProjectDir(root string) error {
+	d := filepath.Join(root, ProjectDir)
+	if fi, err := os.Lstat(d); err == nil && !fi.IsDir() {
+		return fmt.Errorf("%s must be a directory (no symlink)", d)
+	}
+	return nil
+}
+
 // ensureDraftDir creates .sandbox/draft with its .gitignore. A symlinked
 // .sandbox or draft is refused: ocbox would write wherever it points.
 func ensureDraftDir(root string) error {
@@ -270,6 +281,9 @@ func (a *App) interactive() bool {
 
 // ProjectApply runs `ocbox project apply`.
 func (a *App) ProjectApply(root string) error {
+	if err := checkProjectDir(root); err != nil {
+		return err
+	}
 	draft, err := LoadDraft(root)
 	if err != nil {
 		return err

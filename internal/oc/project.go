@@ -77,6 +77,9 @@ func ProjectConfigPath(root string) string {
 // project has no .sandbox/Dockerfile. Symlinks and special files are
 // refused: they could pull files from outside the folder into the build.
 func LoadProjectContext(root string) (*ProjectContext, error) {
+	if err := checkProjectDir(root); err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(root, ProjectDir)
 	if fi, err := os.Lstat(filepath.Join(dir, "Dockerfile")); err != nil {
 		if os.IsNotExist(err) {
@@ -330,9 +333,12 @@ func visible(s string) string {
 			b.WriteRune(r)
 		case r < 0x20 || r == 0x7f:
 			fmt.Fprintf(&b, `\x%02x`, r)
-		case (r >= 0x80 && r < 0xa0) || r == 0x061c || r == 0x200b || r == 0x200e || r == 0x200f || r == 0xfeff ||
-			(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0xfffd:
+		case (r >= 0x80 && r < 0xa0) || r == 0x061c || (r >= 0x200b && r <= 0x200f) || r == 0xfeff ||
+			r == 0x2028 || r == 0x2029 || (r >= 0x202a && r <= 0x202e) || (r >= 0x2060 && r <= 0x2069) ||
+			(r >= 0xfe00 && r <= 0xfe0f) || r == 0xfffd:
 			fmt.Fprintf(&b, `\u%04x`, r)
+		case (r >= 0xe0000 && r <= 0xe007f) || (r >= 0xe0100 && r <= 0xe01ef):
+			fmt.Fprintf(&b, `\U%08x`, r)
 		default:
 			b.WriteRune(r)
 		}
