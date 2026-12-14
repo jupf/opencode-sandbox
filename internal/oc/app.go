@@ -93,9 +93,9 @@ func (a *App) dockerCLI() (*Docker, error) {
 	return a.docker, nil
 }
 
-// Main dispatches a command line (without the program name). A first word
-// is a command of ocbox; options (`ocbox -c`) and everything after `--`
-// (`ocbox -- run "..."`) go to OpenCode.
+// Main dispatches a command line (without the program name). Words and
+// options are those of ocbox; only what follows `--` goes to OpenCode
+// (`ocbox -- -c`, `ocbox -- run "..."`).
 func (a *App) Main(args []string) error {
 	// --variant <v> before everything else: the image variant of this start
 	for len(args) > 0 {
@@ -198,13 +198,17 @@ func (a *App) Main(args []string) error {
 	case "doctor":
 		return a.Doctor()
 	default:
-		// Words are commands of ocbox, options belong to OpenCode: `ocbox -c`
-		// starts a session, `ocbox statsu` and `ocbox run` do not. What
-		// happens never depends on whether ocbox happens to know a word.
-		if cmd == "" || strings.HasPrefix(cmd, "-") {
-			return a.Run(false, args)
+		// Everything in front of `--` belongs to ocbox, everything behind it
+		// to OpenCode. Nothing is passed on because ocbox does not know it:
+		// neither a word (`ocbox statsu`, `ocbox run`) nor an option
+		// (`ocbox -c`), so an option ocbox gains later changes nothing.
+		if cmd == "" {
+			return a.Run(false, nil)
 		}
 		pass := "ocbox -- " + strings.Join(args, " ")
+		if strings.HasPrefix(cmd, "-") {
+			return fmt.Errorf("unknown option %q – options of OpenCode go behind --: %s", cmd, pass)
+		}
 		if slices.Contains(openCodeCommands, cmd) {
 			return fmt.Errorf("%q is a command of OpenCode, not of ocbox – pass it on with: %s", cmd, pass)
 		}
@@ -703,13 +707,17 @@ func (a *App) baseImage(d *Docker, variant string) (string, error) {
 // `ocbox open "<folder>"`). Errors stay on screen until Enter, because the
 // terminal window closes when ocbox exits.
 func (a *App) Open(args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: ocbox open <directory> [opencode args]")
+	if len(args) == 0 || (len(args) > 1 && args[1] != "--") {
+		return errors.New("usage: ocbox open <directory> [-- <opencode args>]")
 	}
 	if err := os.Chdir(args[0]); err != nil {
 		return a.pauseOnError(err)
 	}
-	return a.pauseOnError(a.Run(false, args[1:]))
+	var pass []string
+	if len(args) > 2 {
+		pass = args[2:]
+	}
+	return a.pauseOnError(a.Run(false, pass))
 }
 
 // pauseOnError shows err and waits for Enter where ocbox runs in its own

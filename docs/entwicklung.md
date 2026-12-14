@@ -90,7 +90,7 @@ LLM_DEFAULT_MODEL=coder
 }
 ```
 
-- Der Schlüssel ist der Name in OpenCode: `selfhosted/coder`, Varianten mit `#`, z.B. `selfhosted/thinker#fast`. Wechseln geht mit `/models` oder `ocbox -m selfhosted/thinker`.
+- Der Schlüssel ist der Name in OpenCode: `selfhosted/coder`, Varianten mit `#`, z.B. `selfhosted/thinker#fast`. Wechseln geht mit `/models` oder `ocbox -- -m selfhosted/thinker`.
 - Kommentare sind erlaubt, Kommas nach dem letzten Eintrag nicht.
 - `ocbox build` prüft die Datei vor dem Build (gültiges JSON, jeder Eintrag ein Objekt mit `modelID`, Standardmodell vorhanden) und meldet Fehler mit Zeilennummer. `image/opencode/set-models.sh` setzt sie im Image in die Managed Config ein. Ohne `models.jsonc` kommt das Beispiel ins Image.
 - Nach einer Änderung `ocbox build`. Neue Sessions nutzen das neue Image.

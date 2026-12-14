@@ -101,6 +101,7 @@ func (a *App) Setup(args []string) error {
 	for i, st := range steps {
 		fmt.Fprintf(a.Stderr, "  %d. %s\n", i+1, st)
 	}
+	fmt.Fprint(a.Stderr, "\nAll commands: ocbox help   (one command: ocbox help <command>)\n")
 	return nil
 }
 
