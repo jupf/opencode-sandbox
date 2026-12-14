@@ -87,7 +87,9 @@ func (a *App) Setup(args []string) error {
 	case repo != "":
 		// own build: nothing is in the image yet
 		steps = append(steps, a.llmHostSteps(repo)...)
-		steps = append(steps, "images:            ocbox build   (build.conf in the repo, see build.conf.example)")
+		steps = append(steps, modelsSteps(repo)...)
+		steps = append(steps, certSteps(repo)...)
+		steps = append(steps, "images:            ocbox build")
 	case a.S.Registry == "":
 		steps = append(steps, "images:            set OCBOX_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then: ocbox pull")
 	case noPull:
@@ -106,6 +108,27 @@ func (a *App) Setup(args []string) error {
 		fmt.Fprint(a.Stderr, "\n"+hint)
 	}
 	return nil
+}
+
+// modelsSteps: an own build needs the models of the LLM server in
+// models.jsonc; without the file the image only knows the example models.
+func modelsSteps(repo string) []string {
+	if fileExists(filepath.Join(repo, filepath.FromSlash(ModelsFile))) {
+		return nil
+	}
+	return []string{"models:            copy " + filepath.Base(ModelsExample) + " to " + filepath.Base(ModelsFile) + " in " +
+		filepath.Join(repo, filepath.FromSlash(filepath.Dir(ModelsFile))) + " and enter the models of your server"}
+}
+
+// certSteps: behind TLS inspection, or with servers whose certificates come
+// from an internal CA, the images need those root certificates. ocbox cannot tell
+// whether that is the case, so the step says when it applies.
+func certSteps(repo string) []string {
+	dir := filepath.Join(repo, "image", "certs")
+	if certs, _ := filepath.Glob(filepath.Join(dir, "*.crt")); len(certs) > 0 {
+		return nil
+	}
+	return []string{"certificates:      root certificates of your own (company CA: TLS inspection, internal servers such as the LLM server) go as *.crt (PEM) into " + dir}
 }
 
 // llmHostSteps are the steps of an own build that concern the LLM server:

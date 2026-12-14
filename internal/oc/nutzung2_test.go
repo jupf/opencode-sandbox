@@ -593,3 +593,27 @@ func TestProjectInitListsTheRegistriesOfTheVariant(t *testing.T) {
 		t.Errorf("the proxy image allows hosts of its own: %v\n%s", entries, base)
 	}
 }
+
+// From a checkout, setup names models.jsonc as a step while it is missing.
+func TestSetupNamesTheModelsFile(t *testing.T) {
+	repo := t.TempDir()
+	if s := modelsSteps(repo); len(s) != 1 || !strings.Contains(s[0], "copy models.example.jsonc to models.jsonc in "+filepath.Join(repo, "image", "opencode")) {
+		t.Errorf("missing file: %q", s)
+	}
+	writeFile(t, filepath.Join(repo, "image", "opencode", "models.jsonc"), "{}")
+	if s := modelsSteps(repo); s != nil {
+		t.Errorf("file is there: %q", s)
+	}
+}
+
+// From a checkout, setup names the folder for a company CA while it holds none.
+func TestSetupNamesTheCertsFolder(t *testing.T) {
+	repo := t.TempDir()
+	if s := certSteps(repo); len(s) != 1 || !strings.Contains(s[0], filepath.Join(repo, "image", "certs")) {
+		t.Errorf("no certificate: %q", s)
+	}
+	writeFile(t, filepath.Join(repo, "image", "certs", "company-ca.crt"), "x")
+	if s := certSteps(repo); s != nil {
+		t.Errorf("a certificate is there: %q", s)
+	}
+}
