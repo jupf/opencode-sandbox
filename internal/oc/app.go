@@ -1453,7 +1453,6 @@ bad=0
 echo "--- opencode: $(HOME=/tmp/home XDG_DATA_HOME=/tmp/home/data XDG_CONFIG_HOME=/tmp/home/config XDG_STATE_HOME=/tmp/home/state XDG_CACHE_HOME=/tmp/home/cache opencode --version 2>&1 | tail -n 1)"
 printf "%-40s" "direct (no proxy) https://example.com:"; if curl -s -o /dev/null -m 5 --noproxy "*" https://example.com; then echo "REACHABLE (bad!)"; bad=1; else echo "blocked (good)"; fi
 printf "%-40s" "via proxy https://example.com:"; c=$(curl -s -o /dev/null -w "%{http_code}" -m 10 https://example.com); [ "$c" = 000 ] || [ "$c" = 403 ] && echo "blocked (good, not allowlisted)" || echo "HTTP $c (allowlisted?)"
-printf "%-40s" "via proxy https://registry.npmjs.org:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" -m 10 https://registry.npmjs.org/ || echo failed
 printf "%-40s" "DNS example.com inside sandbox:"; if getent hosts example.com >/dev/null; then echo "RESOLVES (bad: data can leave in DNS queries)"; bad=1; else echo "no external DNS (good)"; fi
 printf "%-40s" "research fetcher http://ocbox-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://ocbox-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
 # the LLM server of the managed config, with the key of the env file: the first thing a session needs

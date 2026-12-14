@@ -620,13 +620,18 @@ func (a *App) projectInit(root, variant string) error {
 	if variant == "browser" {
 		dockerfile = templates.ProjectBrowserDockerfile
 	}
+	// without a variant the project runs with the default one
+	tools := variant
+	if tools == "" {
+		tools = a.S.DefaultVariant
+	}
 	files := []struct {
 		name string
 		data []byte
 	}{
 		{"Dockerfile", dockerfile},
 		{projectConfigName, bytes.ReplaceAll(templates.ProjectConfig, []byte("__VARIANT__"), []byte(variant))},
-		{projectRequestName, templates.ProjectAllowlist},
+		{projectRequestName, bytes.ReplaceAll(templates.ProjectAllowlist, []byte("__REGISTRIES__\n"), []byte(RegistryBlock(tools)))},
 	}
 	for _, f := range files {
 		p := filepath.Join(dir, f.name)
@@ -639,7 +644,7 @@ func (a *App) projectInit(root, variant string) error {
 		}
 		a.info("created %s", p)
 	}
-	a.info("add build steps to the Dockerfile and hosts to allowlist.txt; ocbox asks you on the next start")
+	a.info("add build steps to the Dockerfile; allowlist.txt asks for the package registries of the variant – remove what the project does not use. ocbox asks you on the next start")
 	return nil
 }
 

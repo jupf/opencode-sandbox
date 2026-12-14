@@ -8,7 +8,8 @@
 #   scripts/test-isolation.sh --no-build               # the images of the last run
 #
 # Needs docker, git, a built bin/ocbox (or OC=<path>) and internet access (the
-# proxy must reach registry.npmjs.org, the fetcher example.com). Uses a
+# proxy must reach registry.npmjs.org, which the test build puts on the
+# allowlist, the fetcher example.com). Uses a
 # config and data directory of its own and a sandbox image of its own
 # (opencode-sandbox:isolation-test-base, with the mock as LLM server; your
 # build.conf and models.jsonc are not used). The images of proxy and fetcher
@@ -77,6 +78,9 @@ if [ "$build" = 1 ]; then
 	cp -r "$repo/image" "$repo/proxy" "$repo/fetch" "$tmp/repo/"
 	rm -f "$tmp/repo/image/opencode/models.jsonc"
 	echo "LLM_BASE_URL=http://127.0.0.1:$mock_port/v1" >"$tmp/repo/build.conf"
+	# the proxy image allows no host of its own: one for the checks below,
+	# added the way a team build adds its hosts
+	echo "registry.npmjs.org" >"$tmp/repo/proxy/allowlist.d/10-test.txt"
 	(cd "$tmp" && "$OC" build base) || { echo "FAIL  ocbox build"; exit 1; }
 fi
 
@@ -87,7 +91,6 @@ has "doctor: no direct way out" "$out" "blocked (good)"
 has "doctor: no external DNS" "$out" "no external DNS (good)"
 has "doctor: host not reachable via the session network" "$out" "not reachable (good)"
 has "doctor: fetcher up" "$out" "up (HTTP"
-has "doctor: allowlisted registry reachable" "$out" "HTTP 200"
 has "doctor: LLM server checked" "$out" "LLM server:"
 
 echo "--- network and container limits of a session"

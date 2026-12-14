@@ -217,7 +217,7 @@ Die KI bekommt von den Web-Tools `DENIED` (abgelehnt, nicht erneut versuchen), `
 | Symptom | Ursache finden | Abhilfe |
 |---|---|---|
 | OpenCode meldet einen Fehler beim ersten Prompt, es kommt keine Antwort | `ocbox doctor`, Zeile `LLM server:` | `BLOCKED by the proxy`: `ocbox allow -g <host>[:port]`. Key abgelehnt: `OCBOX_LLM_API_KEY` in `env` prüfen. Nicht erreichbar: URL und Port in `build.conf` bzw. beim Team erfragen |
-| `npm install`, `pip`, `mvn` hängen oder melden 403 | `ocbox blocked` | Die gezeigte Zeile `ocbox allow <host>` ausführen, den Befehl in der Sandbox wiederholen |
+| `npm install`, `pip`, `mvn` hängen oder melden 403 | `ocbox blocked` | Paket-Registries sind nicht von Haus aus freigegeben. Die gezeigte Zeile `ocbox allow <host>` ausführen (oder `ocbox allow` ohne Host und auswählen), den Befehl in der Sandbox wiederholen |
 | Die KI sagt, eine Seite sei `DENIED` oder es komme keine Antwort | Dialog übersehen oder weggeklickt? `ocbox fetchlog` zeigt jede Entscheidung | Die KI bitten, es erneut zu versuchen. Ohne Dialog: `ocbox approvals` |
 | Es erscheint kein Dialog | `ocbox approvals test`, `ocbox doctor` Zeile `fetch approval dialog:` | Linux: `zenity` installieren, unter WSL `wsl --update` für WSLg. Sonst `ocbox approvals` in einem zweiten Terminal |
 | Die KI hat kein `research_search` | `ocbox doctor`, Zeile `research_search:` | `OCBOX_SEARCH_API_KEY` in `env` eintragen. Der nächste Start von `ocbox` startet den Fetcher damit neu, bei laufenden Sessions `ocbox restart` |
@@ -248,7 +248,7 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
 | `ocbox approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
 | `ocbox project` | Variante, Allowlist und Image des aktuellen Projekts anzeigen (eigenes Image gebaut? freigegeben? wartet ein Entwurf?) |
-| `ocbox project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile`, `config` und `allowlist.txt` anlegen, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt) |
+| `ocbox project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile`, `config` und `allowlist.txt` (mit den Paket-Registries der Variante) anlegen, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt) |
 | `ocbox project apply` | Den Entwurf der KI aus `.sandbox/draft/` übernehmen: zeigt die Änderungen, fragt einmal, gibt Hosts frei und baut das Image, siehe [Mit der KI erstellen](#mit-der-ki-erstellen) |
 | `ocbox build --project` | Image des Projekts neu bauen, ohne Docker-Cache (z.B. für frische Paketversionen) |
 | `ocbox pull [variante]` | Proxy, Fetcher und alle lokal vorhandenen Image-Varianten (oder eine bestimmte) aus der Registry holen, siehe [Images aktualisieren](#images-aktualisieren) |
@@ -337,6 +337,8 @@ Mit `browser` testet die KI Web-Apps selbst in einem headless Chromium, auch Dev
 
 Ein Eintrag wirkt sofort: Den abgewiesenen Befehl in der Sandbox einfach wiederholen, ein Neustart ist nicht nötig. `ocbox blocked` zeigt, was gefehlt hat, samt den passenden `ocbox allow`-Zeilen. Die Namen dort stammen aus der Sandbox. Freigeben sollte man nur Hosts, die man kennt und die das Projekt braucht.
 
+**Paket-Registries** (npm, PyPI, Maven Central, Gradle, NuGet) sind von Haus aus nicht freigegeben. `ocbox project init <variante>` trägt die Registries der Variante in `.sandbox/allowlist.txt` ein, die der anderen Varianten stehen auskommentiert daneben. Was das Projekt nicht nutzt, löscht man vor dem ersten Start. Ohne `.sandbox/` gibt man sie einzeln frei, z.B. `ocbox allow registry.npmjs.org`.
+
 Braucht ein Projekt immer bestimmte Hosts, kann es sie in `.sandbox/allowlist.txt` vorschlagen (eine Zeile pro Host, Format wie bei `ocbox allow`). Das ist nur eine Anfrage: Beim nächsten Start zeigt `ocbox` die Hosts, die noch fehlen, und fragt `Allow these hosts for this project? [y/N]`. Erst dann landen sie in der Liste auf dem eigenen Rechner. Gefragt wird einmal pro Fassung der Datei. Steht beim selben Start auch die Freigabe eines Projekt-Images an, kommen beide in einer Frage: `Build this image and allow these hosts for this project? [y/N/i]`, mit `i` baut `ocbox` nur das Image. Warum das so ist, steht unter [Allowlist pro Projekt](konzept.md#allowlist-pro-projekt).
 
 ### Eigenes Image pro Projekt
@@ -344,7 +346,7 @@ Braucht ein Projekt immer bestimmte Hosts, kann es sie in `.sandbox/allowlist.tx
 Reicht keine Variante, bringt das Projekt ein eigenes Dockerfile mit, das auf der Variante aufsetzt:
 
 ```bash
-ocbox project init java      # legt .sandbox/Dockerfile, .sandbox/config (variant=java) und .sandbox/allowlist.txt an
+ocbox project init java      # legt .sandbox/Dockerfile, .sandbox/config (variant=java) und .sandbox/allowlist.txt (Registries für Java und Python) an
 ```
 
 ```dockerfile

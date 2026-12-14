@@ -70,7 +70,7 @@ COPY --from=playwright /ms-playwright/ /ms-playwright/
 variant=java
 ```
 
-**`allowlist.txt`** ist die Liste der Hosts, die das Projekt für Programme in der Sandbox braucht, eine Zeile pro Host. `#` leitet einen Kommentar ein. `.example.com` schließt Subdomains ein, `host:4000` gibt nur diesen Port frei, ohne Port gelten 80 und 443. Für den Build selbst ist das nicht nötig, nur für die Session.
+**`allowlist.txt`** ist die Liste der Hosts, die das Projekt für Programme in der Sandbox braucht, eine Zeile pro Host. Dazu gehören auch die Paket-Registries (`registry.npmjs.org`, `pypi.org` und `files.pythonhosted.org`, `repo.maven.apache.org`, `api.nuget.org`, …): Von Haus aus ist keine freigegeben. Trag nur die ein, die das Projekt wirklich nutzt. `#` leitet einen Kommentar ein. `.example.com` schließt Subdomains ein, `host:4000` gibt nur diesen Port frei, ohne Port gelten 80 und 443. Für den Build selbst ist das nicht nötig, nur für die Session.
 
 ## Was du dem Nutzer sagst
 

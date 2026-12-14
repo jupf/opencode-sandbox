@@ -4,3 +4,10 @@
 #   api.example.com:8443  that host on that port only
 # This file is only a request: ocbox shows new entries on the next start and
 # adds them to the project's allowlist on your machine after you agree.
+#
+# Package registries: none is allowed by default. The ones of this project's
+# image variant are listed below; delete or comment out what the project does
+# not use. A registry is a way in and out without a question: anyone can
+# publish a package there. With a repository manager of your own (Nexus,
+# Artifactory, …), list that host instead.
+__REGISTRIES__
