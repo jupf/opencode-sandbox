@@ -1440,7 +1440,9 @@ func (a *App) createConfig() error {
 
 const doctorScript = `
 bad=0
-echo "--- opencode: $(opencode --version)"
+# the root file system is read-only and OpenCode creates its data directory
+# even for --version: it gets a home under /tmp
+echo "--- opencode: $(HOME=/tmp/home XDG_DATA_HOME=/tmp/home/data XDG_CONFIG_HOME=/tmp/home/config XDG_STATE_HOME=/tmp/home/state XDG_CACHE_HOME=/tmp/home/cache opencode --version 2>&1 | tail -n 1)"
 printf "%-40s" "direct (no proxy) https://example.com:"; if curl -s -o /dev/null -m 5 --noproxy "*" https://example.com; then echo "REACHABLE (bad!)"; bad=1; else echo "blocked (good)"; fi
 printf "%-40s" "via proxy https://example.com:"; c=$(curl -s -o /dev/null -w "%{http_code}" -m 10 https://example.com); [ "$c" = 000 ] || [ "$c" = 403 ] && echo "blocked (good, not allowlisted)" || echo "HTTP $c (allowlisted?)"
 printf "%-40s" "via proxy https://registry.npmjs.org:"; curl -s -o /dev/null -w "HTTP %{http_code}\n" -m 10 https://registry.npmjs.org/ || echo failed

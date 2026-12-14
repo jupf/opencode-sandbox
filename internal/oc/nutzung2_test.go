@@ -475,3 +475,11 @@ func TestBell(t *testing.T) {
 		t.Errorf("fast answer rang: %q", w2.String())
 	}
 }
+
+// The doctor container has a read-only root file system, and OpenCode
+// creates its data directory even for --version: it needs a writable home.
+func TestDoctorScriptGivesOpenCodeAWritableHome(t *testing.T) {
+	if !strings.Contains(doctorScript, "HOME=/tmp/home") || !strings.Contains(doctorScript, "XDG_DATA_HOME=/tmp/home/data") {
+		t.Error("opencode --version in the doctor script needs a home under /tmp")
+	}
+}
