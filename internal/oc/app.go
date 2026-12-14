@@ -344,8 +344,15 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
+	var editorMounts, editorMissing []string
+	if a.S.EditorReadOnly {
+		if editorMounts, editorMissing, err = EditorMounts(cwd); err != nil {
+			return err
+		}
+	}
+	protect := append(append(append([]string{}, gitMounts...), projectMounts...), editorMounts...)
 	// other spellings of the protected names (.GIT, GIT~1), see caseguard.go
-	aliasMounts, caseDirs := a.guardCase(cwd, mountSources(append(append([]string{}, gitMounts...), projectMounts...)))
+	aliasMounts, caseDirs := a.guardCase(cwd, mountSources(protect))
 	var scan *gitScan
 	warnedGit := false
 	if a.S.GitScan {
@@ -389,7 +396,7 @@ func (a *App) Run(shell bool, args []string) error {
 		Term:       envDefault("TERM", "xterm-256color"),
 		ColorTerm:  envDefault("COLORTERM", "truecolor"),
 		TTY:        isTerminal(os.Stdin) && isTerminal(os.Stdout),
-		Protect:    append(append(gitMounts, projectMounts...), aliasMounts...),
+		Protect:    append(protect, aliasMounts...),
 		Extra:      a.S.DockerArgs,
 		Command:    ContainerCommand(shell, args),
 	}
@@ -448,7 +455,8 @@ func (a *App) Run(shell bool, args []string) error {
 	warnedNew := scan.end(a)
 	warnedRebase := a.warnUnfinishedGit(sessionGitDirs(cwd, a.S.GitScan))
 	warnedCase := a.warnCaseLost(caseDirs)
-	if (summed || warnedNew || warnedRebase || warnedCase) && ownConsoleWindow() {
+	warnedEditor := a.warnEditorDirs(editorMissing)
+	if (summed || warnedNew || warnedRebase || warnedCase || warnedEditor) && ownConsoleWindow() {
 		// started from Explorer: the window closes when ocbox exits
 		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
