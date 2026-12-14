@@ -60,6 +60,7 @@ func (a *App) setupPlatform(dir, exe string) error {
 		}
 	}
 	a.info("Explorer: right-click a folder → %q (Windows 11: under \"Show more options\")", menuLabel)
+	a.info("tab completion in PowerShell: one line in your profile, see 'ocbox help completion'")
 	return nil
 }
 

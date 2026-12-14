@@ -58,7 +58,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 | `ocbox up` / `ocbox down` / `ocbox restart` | Proxy und Fetcher starten, stoppen, neu starten. Nach geänderten Einstellungen oder Images macht `ocbox` das beim nächsten Start selbst, wenn keine Session läuft |
 | `ocbox setup` / `ocbox uninstall` | Installieren, fehlende Config anlegen und nach dem API-Key fragen bzw. die Installation entfernen (`--all`: auch Images, Homes, Config und Daten, nach Rückfrage) |
 | `ocbox version` / `ocbox help` | Version von `ocbox` und der Images bzw. Übersicht |
-| `ocbox completion bash\|zsh\|fish` | Tab-Vervollständigung für die Shell des Benutzers (auf dem Host) |
+| `ocbox completion bash\|zsh\|fish\|powershell` | Tab-Vervollständigung für die Shell des Benutzers (auf dem Host) |
 
 ## Einstellungen des Nutzers
 

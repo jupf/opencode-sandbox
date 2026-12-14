@@ -260,7 +260,7 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox up` / `ocbox down` / `ocbox restart` | Proxy und Fetcher starten, stoppen, neu starten. Nach `ocbox down` laufen offene Sessions weiter, haben aber kein Netz und keine Web-Tools, bis `ocbox up` (oder der nächste Start von `ocbox`) beide wieder startet. Von Hand braucht man das selten, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken) |
 | `ocbox setup [--no-pull]` | `ocbox` für den Benutzer installieren, Config anlegen, nach dem API-Key fragen, Images ziehen, prüfen, siehe [Was `ocbox setup` macht](#was-ocbox-setup-macht) |
 | `ocbox uninstall [--all]` | Installation rückgängig machen: Linux löscht `~/.local/bin/ocbox` und die Vervollständigung, Windows entfernt PATH-Eintrag und Kontextmenü. `--all` entfernt nach einer Rückfrage auch Container, Netze, Images, die Sandbox-Homes aller Projekte, Config und Daten |
-| `ocbox completion bash\|zsh\|fish` | Skript für die Tab-Vervollständigung ausgeben, siehe [Tab-Vervollständigung](#tab-vervollständigung) |
+| `ocbox completion bash\|zsh\|fish\|powershell` | Skript für die Tab-Vervollständigung ausgeben, siehe [Tab-Vervollständigung](#tab-vervollständigung) |
 
 ### Was an OpenCode geht
 
@@ -295,11 +295,12 @@ Die Images gelten für den ganzen Rechner, nicht pro Projekt: Ein Pull reicht f�
 
 ### Tab-Vervollständigung
 
-`ocbox` vervollständigt seine eigenen Befehle, Unterbefehle (`ocbox project init`, `ocbox homes rm`), Varianten und Optionen. Alles andere geht an OpenCode, dort bietet die Shell Dateinamen an.
+`ocbox` vervollständigt seine eigenen Befehle, Unterbefehle (`ocbox project init`, `ocbox homes rm`), Varianten und Optionen. Hinter `--` bietet die Shell Dateinamen an.
 
 - **fish:** `ocbox setup` legt `~/.config/fish/completions/ocbox.fish` an, die `ocbox completion fish` aufruft. Ohne `ocbox setup`: `ocbox completion fish | source` in `~/.config/fish/config.fish`.
 - **bash:** `ocbox setup` schreibt `~/.local/share/bash-completion/completions/ocbox`, das Paket `bash-completion` lädt sie beim ersten Tab. Ohne das Paket: `eval "$(ocbox completion bash)"` in `~/.bashrc`.
 - **zsh:** `source <(ocbox completion zsh)` in `~/.zshrc`, nach `compinit`.
+- **PowerShell** (Windows PowerShell 5.1 und PowerShell 7): die Zeile `ocbox completion powershell | Out-String | Invoke-Expression` ins Profil schreiben (`notepad $PROFILE`, die Datei bei Bedarf anlegen) und ein neues Terminal öffnen. `ocbox setup` ändert das Profil nicht. Meldet PowerShell beim Start, dass Skripte deaktiviert sind, erlaubt `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` das eigene Profil. Tab blättert durch die Vorschläge, `Strg+Leertaste` zeigt sie mit Beschreibung.
 
 Eine eigene Datei an diesen Stellen, die nicht von `ocbox` stammt, lässt `ocbox setup` stehen und sagt das.
 

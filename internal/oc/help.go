@@ -70,8 +70,9 @@ Setup and maintenance
                                Explorer menu); config and data stay. --all: also
                                containers, images, project homes, config and data
   ocbox version                version of this wrapper and of the images
-  ocbox completion bash|zsh|fish  shell completion script (ocbox setup installs bash
-                               and fish; zsh: source <(ocbox completion zsh) in .zshrc)
+  ocbox completion <shell>     tab completion script for bash, zsh, fish or powershell
+                               (ocbox setup installs bash and fish; the others:
+                               ocbox help completion)
 
 Variants: %s (default: %s; per project via .sandbox/config
 containing "variant=java", for one start: ocbox --variant java)
@@ -237,12 +238,14 @@ key, whether the registry has newer images and how web requests are
 approved. Lines marked (!) need attention; the last line sums it up.
 It fails only when the isolation does not hold.`,
 	"version": "ocbox version\n\nVersion of ocbox, and the OpenCode version and age of the image of your default variant.",
-	"completion": `ocbox completion bash|zsh|fish
+	"completion": `ocbox completion bash|zsh|fish|powershell
 
 Prints the tab completion script for a shell. 'ocbox setup' installs it for
-bash and fish.
+bash and fish. The others need one line in the file the shell reads at start:
 
-  source <(ocbox completion zsh)      in ~/.zshrc, after compinit`,
+  source <(ocbox completion zsh)      in ~/.zshrc, after compinit
+  ocbox completion powershell | Out-String | Invoke-Expression
+                                      in the PowerShell profile (notepad $PROFILE)`,
 	"help": "ocbox help [command]\n\nThe overview of all commands, or one command in detail.",
 }
 
