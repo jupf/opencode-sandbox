@@ -36,6 +36,19 @@ func SessionNetworkArgs(container string) []string {
 // infraNames are the containers that every session network gets.
 var infraNames = []string{ProxyName, FetchName, LLMName}
 
+// allInfra are all containers ocbox keeps running: those of the session
+// networks and the fetcher's egress, which no session reaches.
+var allInfra = append(append([]string{}, infraNames...), FetchEgressName)
+
+// FetchNetworkArgs are the `docker network create` arguments for the
+// network between the fetcher and its egress: internal and without an
+// address on the host, like a session network.
+func FetchNetworkArgs() []string {
+	return []string{"network", "create", "--internal", "--ipv6=false",
+		"-o", "com.docker.network.bridge.inhibit_ipv4=true",
+		"--label", "ocbox-sandbox=1", NetFetch}
+}
+
 // createSessionNet creates the session network and connects proxy, fetcher
 // and LLM gateway (those that run) under their names.
 func createSessionNet(d *Docker, container string) (string, error) {

@@ -83,6 +83,7 @@ import asyncio
 import collections
 import ctypes
 import hashlib
+import http.client
 import ipaddress
 import json
 import logging
@@ -92,8 +93,9 @@ import socket
 import ssl
 import sys
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 
+import httpcore
 import httpx
 import uvicorn
 from mcp.server.fastmcp import Context, FastMCP
@@ -470,9 +472,100 @@ def parse_url(url: str) -> Parsed:
     return Parsed(url=url, host=host, port=port)
 
 
+# The way out. In the container the fetcher has no route to the outside and
+# no DNS: its networks are internal. OCBOX_FETCH_EGRESS ("host:port") names
+# the egress container (egress.py), which resolves names for it and tunnels
+# to public addresses only. The checks in this file stay as they are; the
+# egress repeats the one for the address, outside this process. Without the
+# variable (unit tests, a run by hand) the fetcher resolves and connects
+# itself.
+EGRESS = os.environ.get("OCBOX_FETCH_EGRESS", "").strip()
+
+
+def _egress_addr(egress: str) -> tuple[str, int]:
+    host, _, port = egress.rpartition(":")
+    return host, int(port)
+
+
 def _resolve(host: str, port: int) -> list[str]:
+    if EGRESS:
+        return _resolve_egress(EGRESS, host, port)
     infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     return [info[4][0] for info in infos]
+
+
+def _resolve_egress(egress: str, host: str, port: int) -> list[str]:
+    """The addresses of a name, asked from the egress container."""
+    conn = http.client.HTTPConnection(*_egress_addr(egress), timeout=15)
+    try:
+        conn.request("GET", "/resolve?" + urlencode({"host": host, "port": port}))
+        resp = conn.getresponse()
+        answer = json.loads(resp.read(65536))
+        ips = [ip for ip in answer.get("addresses", []) if isinstance(ip, str)]
+    except (OSError, http.client.HTTPException, ValueError, AttributeError) as e:
+        raise socket.gaierror(f"the fetcher egress did not answer ({e})") from e
+    finally:
+        conn.close()
+    if not ips:
+        raise socket.gaierror(str(answer.get("error") or "no address"))
+    return ips
+
+
+class EgressBackend(httpcore.AsyncNetworkBackend):
+    """Connections of httpx through the egress container: instead of a TCP
+    connection to an address, a tunnel to it (CONNECT). For http and https
+    alike, so the egress only ever sees an address and a port."""
+
+    def __init__(self, egress: str, inner: httpcore.AsyncNetworkBackend | None = None):
+        self.egress = _egress_addr(egress)
+        self.inner = inner or httpcore.AnyIOBackend()
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        stream = await self.inner.connect_tcp(*self.egress, timeout=timeout, socket_options=socket_options)
+        try:
+            target = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            await stream.write(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode(), timeout=timeout)
+            answer = b""
+            while b"\r\n\r\n" not in answer:
+                chunk = await stream.read(4096, timeout=timeout)
+                if not chunk or len(answer) > 8192:
+                    raise httpcore.ConnectError("the fetcher egress closed the connection")
+                answer += chunk
+            head, _, rest = answer.partition(b"\r\n\r\n")
+            status = head.split(b"\r\n", 1)[0].split(b" ")
+            if len(status) > 1 and status[1] == b"200" and not rest:
+                return stream
+            while len(rest) < 4096 and (chunk := await stream.read(4096, timeout=timeout)):
+                rest += chunk
+            try:
+                reason = str(json.loads(rest)["error"])
+            except (ValueError, KeyError, TypeError):
+                reason = head.split(b"\r\n", 1)[0].decode("latin-1")
+            if len(status) > 1 and status[1] == b"403":
+                raise Blocked(reason)
+            raise httpcore.ConnectError(f"fetcher egress: {reason}")
+        except BaseException:
+            await stream.aclose()
+            raise
+
+    async def sleep(self, seconds: float) -> None:
+        await self.inner.sleep(seconds)
+
+
+def http_client(egress: str | None = None, **kwargs) -> httpx.AsyncClient:
+    """The client for pages and the search API: no redirects on its own, no
+    proxy or .netrc from the environment, the certificate store of the image
+    and, in the container, every connection through the egress."""
+    transport = httpx.AsyncHTTPTransport(verify=TLS_VERIFY, trust_env=False)
+    egress = EGRESS if egress is None else egress
+    if egress:
+        # httpx has no parameter for the network backend: replace its pool by
+        # one that has ours (test_server.Egress fails if httpx changes here)
+        transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001
+            ssl_context=transport._pool._ssl_context,  # noqa: SLF001
+            max_connections=10, max_keepalive_connections=0,
+            http1=True, http2=False, network_backend=EgressBackend(egress))
+    return httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False, transport=transport, **kwargs)
 
 
 def resolve_target(p: Parsed, resolve=_resolve) -> Target:
@@ -631,9 +724,8 @@ async def _read_limited(resp: httpx.Response) -> None:
 
 
 async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
-    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False, verify=TLS_VERIFY,
-                                 headers={"User-Agent": USER_AGENT,
-                                          "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
+    async with http_client(headers={"User-Agent": USER_AGENT,
+                                    "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
         p = parse_url(url)
         await _approve_fetch(p, caller, first=True)  # before any DNS lookup
         approved = origin(p)
@@ -905,8 +997,7 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         t = await _target(p)
         req = SEARCH_REQUEST[provider](query, max(1, min(int(max_results), 10)), key)
         req["headers"] = {**req["headers"], "User-Agent": USER_AGENT}
-        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, trust_env=False,
-                                     verify=TLS_VERIFY) as client:
+        async with http_client() as client:
             resp = await client.send(pinned_request(client, t, **req), stream=True)
             try:
                 await _read_limited(resp)  # the same size limit as for pages

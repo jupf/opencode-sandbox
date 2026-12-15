@@ -146,7 +146,7 @@ func TestRestartStaleInfra(t *testing.T) {
 		on("image inspect -f {{.Id}}", 0, "sha256:new\n")
 	a, out := f.app()
 	a.restartStaleInfra(f.d)
-	if len(f.calls("rm -f ocbox-proxy ocbox-fetch ocbox-llm")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
+	if len(f.calls("rm -f ocbox-proxy ocbox-fetch ocbox-llm ocbox-fetch-egress")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
 		t.Errorf("calls %v, out %q", f.calls("rm"), out.String())
 	}
 	// with a session running it only says so

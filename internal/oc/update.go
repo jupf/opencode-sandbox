@@ -82,7 +82,7 @@ func (a *App) Pull(variant string) error {
 // a restart would cut that session's downloads and waiting web requests.
 func (a *App) restartStaleInfra(d *Docker) {
 	stale := false
-	for name, image := range map[string]string{ProxyName: a.S.ImageProxy(), FetchName: a.S.ImageFetch(), LLMName: a.S.ImageLLM()} {
+	for name, image := range map[string]string{ProxyName: a.S.ImageProxy(), FetchName: a.S.ImageFetch(), FetchEgressName: a.S.ImageFetch(), LLMName: a.S.ImageLLM()} {
 		if !d.Running(name) {
 			continue
 		}
@@ -99,7 +99,7 @@ func (a *App) restartStaleInfra(d *Docker) {
 		a.info("proxy, fetcher or LLM gateway still run the old images because sessions are running – restart them when those are done: ocbox restart")
 		return
 	}
-	_ = d.Quiet(append([]string{"rm", "-f"}, infraNames...)...)
+	_ = d.Quiet(append([]string{"rm", "-f"}, allInfra...)...)
 	if err := a.Up(); err != nil {
 		a.info("warning: restarting proxy, fetcher and LLM gateway failed (%v) – try: ocbox up", err)
 		return

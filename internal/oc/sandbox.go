@@ -16,8 +16,15 @@ const (
 	ProxyName = "ocbox-proxy"
 	FetchName = "ocbox-fetch"
 	LLMName   = "ocbox-llm"
-	ProxyURL  = "http://" + ProxyName + ":3128"
-	NoProxy   = FetchName + "," + LLMName + ",localhost,127.0.0.1"
+	// The fetcher has no route out: its only network besides the session
+	// networks is the internal NetFetch, where the egress container
+	// (fetch/egress.py) resolves names for it and tunnels to public
+	// addresses only.
+	FetchEgressName = "ocbox-fetch-egress"
+	FetchEgressAddr = FetchEgressName + ":8001"
+	NetFetch        = "ocbox-fetch-net"
+	ProxyURL        = "http://" + ProxyName + ":3128"
+	NoProxy         = FetchName + "," + LLMName + ",localhost,127.0.0.1"
 	// LLMURL is the base URL of the LLM gateway, as the managed config of
 	// the sandbox images names it (image/opencode/managed.jsonc).
 	LLMURL = "http://" + LLMName + ":8080/v1"

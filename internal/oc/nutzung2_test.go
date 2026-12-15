@@ -399,7 +399,10 @@ func TestDoctorEndsWithAVerdict(t *testing.T) {
 	if !strings.Contains(out.String(), " problem(s) – see the lines marked (!)") || strings.Contains(out.String(), "all good") {
 		t.Errorf("doctor:\n%s", out)
 	}
-	f = newFakeDocker(t).on("exec "+FetchName+" sh", 0, "")
+	const fetchNets = "inspect -f {{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}} " + FetchName
+	f = newFakeDocker(t).on("exec "+FetchName+" sh", 0, "").
+		on("inspect -f {{.State.Running}} "+FetchEgressName, 0, "true\n").
+		on(fetchNets, 0, NetFetch+"\nocbox-app-1-net\n").on("network inspect -f {{.Internal}}", 0, "true\n")
 	doctorTLSGood(f)
 	a, out = f.app()
 	a.S.DialogPosition = false
@@ -407,7 +410,24 @@ func TestDoctorEndsWithAVerdict(t *testing.T) {
 	if err := a.Doctor(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(out.String(), "ocbox: all good – start with: cd <project> && ocbox\n") {
+	if !strings.HasSuffix(out.String(), "ocbox: all good – start with: cd <project> && ocbox\n") ||
+		!strings.Contains(out.String(), "the fetcher has no route out") {
+		t.Errorf("doctor:\n%s", out)
+	}
+	// a fetcher in a network with a route out reaches private addresses
+	// without its egress: that is a problem, not a note
+	f = newFakeDocker(t).on("exec "+FetchName+" sh", 0, "").
+		on(fetchNets, 0, NetEgress+"\n"+NetFetch+"\n").
+		on("network inspect -f {{.Internal}} "+NetEgress, 0, "false\n").on("network inspect -f {{.Internal}}", 0, "true\n")
+	doctorTLSGood(f)
+	a, out = f.app()
+	a.S.DialogPosition = false
+	writeFile(t, filepath.Join(a.S.ConfigDir, "env"), "OCBOX_LLM_API_KEY=sk-1\nOCBOX_SEARCH_API_KEY=k\n")
+	if err := a.Doctor(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "the fetcher is in the network "+NetEgress+", which has a route out (!)") ||
+		strings.Contains(out.String(), "all good") {
 		t.Errorf("doctor:\n%s", out)
 	}
 }
