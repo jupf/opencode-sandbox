@@ -765,6 +765,11 @@ func (a *App) ensureNetworks(d *Docker) error {
 			return err
 		}
 	}
+	if a.S.Fetch && !d.Exists("network", NetFetch) {
+		if out, err := d.Output(true, FetchNetworkArgs()...); err != nil {
+			return wrapOut(err, out)
+		}
+	}
 	return nil
 }
 
@@ -779,8 +784,15 @@ const infraConfigLabel = "ocbox-config"
 // session running it stays, because a restart cuts that session's
 // downloads and waiting web requests; Up says so once.
 func (a *App) startInfra(d *Docker, name, image, config string, extra ...string) error {
+	return a.startInfraOn(d, NetEgress, nil, name, image, config, extra...)
+}
+
+// startInfraOn is startInfra with the first network of the container and
+// the command to run instead of the image's own (nil: that one).
+func (a *App) startInfraOn(d *Docker, network string, command []string, name, image, config string, extra ...string) error {
 	id, _ := d.Output(false, "image", "inspect", "-f", "{{.Id}}", image)
-	want := hashOf([]byte(strings.TrimSpace(id) + "\x00" + strings.Join(extra, "\x00") + "\x00" + config))
+	want := hashOf([]byte(strings.TrimSpace(id) + "\x00" + strings.Join(extra, "\x00") + "\x00" + config +
+		"\x00" + network + "\x00" + strings.Join(command, "\x00")))
 	if d.Running(name) {
 		have, err := d.Output(false, "inspect", "-f", `{{index .Config.Labels "`+infraConfigLabel+`"}}`, name)
 		if err != nil || strings.TrimSpace(id) == "" || strings.TrimSpace(have) == want {
@@ -795,16 +807,38 @@ func (a *App) startInfra(d *Docker, name, image, config string, extra ...string)
 	_ = d.Quiet("rm", "-f", name)
 	args := []string{"run", "-d", "--name", name, "--label", "ocbox-sandbox=1", "--label", infraConfigLabel + "=" + want,
 		"--restart", "unless-stopped",
-		"--network", NetEgress, "--security-opt", "no-new-privileges",
+		"--network", network, "--security-opt", "no-new-privileges",
 		"--memory", "512m", "--pids-limit", "256",
 		// bounded logs (docker's default json-file grows forever)
 		"--log-driver", "local", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"}
 	args = append(args, extra...)
 	args = append(args, image)
+	args = append(args, command...)
 	if out, err := d.Output(true, args...); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 	}
-	connectInfra(d, name) // sessions that kept running across ocbox down / ocbox up
+	if slices.Contains(infraNames, name) {
+		connectInfra(d, name) // sessions that kept running across ocbox down / ocbox up
+	}
+	return nil
+}
+
+// startFetchEgress starts the fetcher's way out: a container from the
+// fetcher image that runs egress.py instead of the fetcher, without its
+// env file (no search key) and in no session network. It is the only one
+// in both NetEgress and NetFetch.
+func (a *App) startFetchEgress(d *Docker) error {
+	if err := a.startInfraOn(d, NetEgress, []string{"python", "-I", "/app/egress.py"}, FetchEgressName, a.S.ImageFetch(), "",
+		"--cap-drop", "ALL", "--read-only"); err != nil {
+		return err
+	}
+	nets, _ := d.Output(false, "inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}", FetchEgressName)
+	if slices.Contains(strings.Fields(nets), NetFetch) {
+		return nil
+	}
+	if out, err := d.Output(true, "network", "connect", "--alias", FetchEgressName, NetFetch, FetchEgressName); err != nil {
+		return wrapOut(err, out)
+	}
 	return nil
 }
 
@@ -854,12 +888,19 @@ func (a *App) Up() error {
 		return err
 	}
 	if a.S.Fetch {
-		args := []string{"--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp", "--env-file", fetchEnv}
+		if err := a.startFetchEgress(d); err != nil {
+			return err
+		}
+		// OCBOX_FETCH_EGRESS after the env file: a line there cannot point
+		// the fetcher somewhere else
+		args := []string{"--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp", "--env-file", fetchEnv,
+			"-e", "OCBOX_FETCH_EGRESS=" + FetchEgressAddr}
 		if !a.S.FetchSearchResults {
 			args = append(args, "-e", "APPROVE_SEARCH_RESULTS=0")
 		}
 		env, _ := os.ReadFile(fetchEnv)
-		return a.startInfra(d, FetchName, a.S.ImageFetch(), string(env), args...)
+		// no NetEgress: the fetcher's networks are all internal
+		return a.startInfraOn(d, NetFetch, nil, FetchName, a.S.ImageFetch(), string(env), args...)
 	}
 	return nil
 }
@@ -871,7 +912,7 @@ func (a *App) Restart() error {
 	if err != nil {
 		return err
 	}
-	_ = d.Quiet(append([]string{"rm", "-f"}, infraNames...)...)
+	_ = d.Quiet(append([]string{"rm", "-f"}, allInfra...)...)
 	if err := a.Up(); err != nil {
 		return err
 	}
@@ -912,7 +953,7 @@ func (a *App) Down() error {
 	if err != nil {
 		return err
 	}
-	_ = d.Quiet(append([]string{"rm", "-f"}, infraNames...)...)
+	_ = d.Quiet(append([]string{"rm", "-f"}, allInfra...)...)
 	a.info("proxy, fetcher and LLM gateway stopped")
 	return nil
 }
@@ -1783,6 +1824,26 @@ func (a *App) dialogState() string {
 	return filepath.Join(a.S.DataDir, "run")
 }
 
+// fetchEgressState says whether the fetcher's only way out is its egress
+// container: every network of the fetcher must be internal (no route out,
+// no external DNS), and the egress must run.
+func fetchEgressState(d *Docker) string {
+	nets, err := d.Output(false, "inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}", FetchName)
+	if err != nil || len(strings.Fields(nets)) == 0 {
+		return "not checked (!) (docker inspect " + FetchName + " failed)"
+	}
+	for _, net := range strings.Fields(nets) {
+		internal, err := d.Output(false, "network", "inspect", "-f", "{{.Internal}}", net)
+		if err != nil || strings.TrimSpace(internal) != "true" {
+			return "the fetcher is in the network " + net + ", which has a route out (!) – it would reach private addresses on its own: ocbox restart"
+		}
+	}
+	if !slices.Contains(strings.Fields(nets), NetFetch) || !d.Running(FetchEgressName) {
+		return FetchEgressName + " not running or not connected (!) – research_fetch cannot connect: ocbox restart"
+	}
+	return "ok (the fetcher has no route out, it connects through " + FetchEgressName + ", public addresses only)"
+}
+
 // doctorApprovals reports how research_fetch requests get approved.
 func (a *App) doctorApprovals(d *Docker, line func(k, v string)) {
 	if line == nil {
@@ -1793,6 +1854,7 @@ func (a *App) doctorApprovals(d *Docker, line func(k, v string)) {
 		return
 	}
 	line("fetch approval bridge:", "ok")
+	line("fetcher egress:", fetchEgressState(d))
 	_, fetchEnv, _ := a.splitEnvFiles()
 	data, _ := os.ReadFile(fetchEnv)
 	hostKey, provider := false, "tavily"

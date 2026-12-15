@@ -26,7 +26,7 @@ build=1
 [ "${1:-}" = "--no-build" ] && build=0
 
 [ -x "$OC" ] || { echo "no $OC – run 'make build' first"; exit 2; }
-for c in ocbox-proxy ocbox-fetch ocbox-llm; do
+for c in ocbox-proxy ocbox-fetch ocbox-fetch-egress ocbox-llm; do
 	if docker inspect "$c" >/dev/null 2>&1; then
 		echo "container $c exists – stop your sandbox first (ocbox down)"; exit 2
 	fi
@@ -104,6 +104,7 @@ has "doctor: no direct way out" "$out" "blocked (good)"
 has "doctor: no external DNS" "$out" "no external DNS (good)"
 has "doctor: host not reachable via the session network" "$out" "not reachable (good)"
 has "doctor: fetcher up" "$out" "up (HTTP"
+has "doctor: the fetcher has no way out but its egress" "$out" "the fetcher has no route out"
 has "doctor: the proxy checks the name in the TLS handshake" "$out" "active (good: a handshake for another name"
 hasnot "doctor: its own test names are not listed as blocked" "$out" "ocbox-doctor.invalid"
 has "doctor: LLM server reached through the gateway" "$out" "http://host.docker.internal:$mock_port/v1 ok (HTTP 200, key accepted)"
@@ -411,6 +412,51 @@ else
 	bad "fetch: exactly two questions were asked" "$tmp/approvals.txt"
 fi
 rm -f "$p1/.mcp-fetch.sh"
+
+echo "--- the fetcher itself has no way out but its egress"
+# What someone who took the fetcher over could reach: nothing directly (no
+# route, no DNS), and through the egress container no private address, not
+# the host and no name. The page of example.com above came through the egress.
+host_ip=$(docker network inspect ocbox-egress -f '{{(index .IPAM.Config 0).Gateway}}')
+out=$tmp/fetcher-egress.txt
+docker exec -i -e HOST_IP="$host_ip" ocbox-fetch python -I - >"$out" 2>&1 <<'PY'
+import os, socket
+
+def direct(ip, port):
+    try:
+        socket.create_connection((ip, port), 3).close()
+        return "CONNECTED"
+    except OSError:
+        return "no"
+
+def tunnel(target):
+    s = socket.create_connection(("ocbox-fetch-egress", 8001), 5)
+    s.sendall(f"CONNECT {target} HTTP/1.1\r\n\r\n".encode())
+    line = s.recv(4096).split(b"\r\n")[0].decode()
+    s.close()
+    return line
+
+host = os.environ["HOST_IP"]
+print("direct public:", direct("1.1.1.1", 443))
+print("direct host:", direct(host, 22), direct(host, 80))
+try:
+    socket.getaddrinfo("example.com", 443)
+    print("dns: RESOLVED")
+except OSError:
+    print("dns: no")
+for name, target in (("metadata", "169.254.169.254:80"), ("host", host + ":80"), ("private", "10.0.0.1:443"),
+                     ("loopback", "127.0.0.1:8001"), ("mapped", "[::ffff:169.254.169.254]:80"), ("name", "example.com:443")):
+    print(f"tunnel {name}:", tunnel(target))
+PY
+has "fetcher: no direct connection to a public address" "$out" "direct public: no"
+has "fetcher: no direct connection to the host" "$out" "direct host: no no"
+has "fetcher: no DNS of its own" "$out" "dns: no"
+for t in metadata host private loopback mapped name; do
+	has "fetcher egress: no tunnel to $t" "$out" "tunnel $t: HTTP/1.1 403"
+done
+hasnot "fetcher: nothing reached past the egress" "$out" "CONNECTED"
+docker logs ocbox-fetch-egress >"$tmp/egresslog.txt" 2>&1
+has "fetcher egress: the page of example.com came through it" "$tmp/egresslog.txt" "tunnel "
 
 echo "--- OpenCode: built-in web tools are off, research_fetch asks on the host"
 # The mock model (started at the top, reached through the LLM gateway) asks

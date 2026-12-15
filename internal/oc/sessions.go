@@ -372,6 +372,9 @@ func (a *App) Status() error {
 			if age := imageAge(d, c.name); age != "" {
 				state += " (" + age + ")"
 			}
+			if c.name == FetchName && !d.Running(FetchEgressName) {
+				state += ", but its way out (" + FetchEgressName + ") is not – web requests fail: ocbox restart"
+			}
 		}
 		fmt.Fprintf(a.Stdout, "%-9s%s\n", c.label, state)
 	}

@@ -959,5 +959,115 @@ class ParserIsolation(unittest.IsolatedAsyncioTestCase):
             proc.stdout.close()
 
 
+class Egress(unittest.IsolatedAsyncioTestCase):
+    """The fetcher's way out (egress.py) and the fetcher's side of it: names
+    are resolved there, tunnels go to public addresses only."""
+
+    async def asyncSetUp(self):
+        import http.server
+        import threading
+
+        import egress
+        self.egress = egress
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = f"origin saw {self.headers.get('Host')} {self.path}".encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.origin = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.server = await egress.serve("127.0.0.1", 0)
+        self.addr = "127.0.0.1:%d" % self.server.sockets[0].getsockname()[1]
+        self.public = egress.public
+
+    async def asyncTearDown(self):
+        self.egress.public = self.public
+        self.server.close()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    async def raw(self, request: bytes) -> bytes:
+        host, port = self.addr.split(":")
+        reader, writer = await asyncio.open_connection(host, int(port))
+        writer.write(request)
+        data = await asyncio.wait_for(reader.read(65536), 5)
+        writer.close()
+        return data
+
+    def test_public_addresses(self):
+        for ip in ("93.184.216.34", "1.1.1.1", "2606:4700:4700::1111"):
+            self.assertTrue(self.public(ip), ip)
+        for ip in ("127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
+                   "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1",
+                   "64:ff9b::a00:1", "2002:a00:1::1", "docs.example.com", ""):
+            self.assertFalse(self.public(ip), ip)
+
+    def test_only_addresses_as_targets(self):
+        self.assertEqual(self.egress.parse_target("93.184.216.34:443"), ("93.184.216.34", 443))
+        self.assertEqual(self.egress.parse_target("[2606:4700::1]:8443"), ("2606:4700::1", 8443))
+        for target in ("docs.example.com:443", "93.184.216.34", "93.184.216.34:0", "93.184.216.34:70000",
+                       "93.184.216.34:x", "localhost:80", ":80"):
+            with self.assertRaises(ValueError, msg=target):
+                self.egress.parse_target(target)
+
+    async def test_tunnel_to_a_private_address_is_refused(self):
+        for target in (f"127.0.0.1:{self.origin}", "169.254.169.254:80", "10.0.0.1:443", "[::1]:80",
+                       "[::ffff:127.0.0.1]:80"):
+            answer = await self.raw(f"CONNECT {target} HTTP/1.1\r\n\r\n".encode())
+            self.assertTrue(answer.startswith(b"HTTP/1.1 403"), (target, answer))
+            self.assertIn(b"non-public address", answer)
+
+    async def test_tunnel_to_a_name_is_refused(self):
+        answer = await self.raw(b"CONNECT localhost:80 HTTP/1.1\r\n\r\n")
+        self.assertTrue(answer.startswith(b"HTTP/1.1 403"), answer)
+
+    async def test_nothing_but_connect_and_resolve(self):
+        self.assertTrue((await self.raw(b"POST /resolve HTTP/1.1\r\n\r\n")).startswith(b"HTTP/1.1 405"))
+        self.assertTrue((await self.raw(b"GET http://127.0.0.1/ HTTP/1.1\r\n\r\n")).startswith(b"HTTP/1.1 400"))
+        self.assertTrue((await self.raw(b"GET /resolve?host=x&port=0 HTTP/1.1\r\n\r\n")).startswith(b"HTTP/1.1 400"))
+        self.assertTrue((await self.raw(b"\xff\xfe nonsense\r\n\r\n")).startswith(b"HTTP/1.1 400"))
+
+    async def test_fetcher_resolves_through_the_egress(self):
+        ips = await asyncio.to_thread(server._resolve_egress, self.addr, "localhost", 80)
+        self.assertIn("127.0.0.1", ips)
+        with self.assertRaises(OSError):
+            await asyncio.to_thread(server._resolve_egress, self.addr, "no-such-host.invalid", 80)
+
+    async def test_fetcher_is_blocked_by_the_egress(self):
+        # the fetcher's own check is skipped here (a pinned request straight
+        # to 127.0.0.1): the egress refuses on its own
+        async with server.http_client(egress=self.addr) as client:
+            t = server.Target(url=f"http://docs.test:{self.origin}/x", host="docs.test", port=self.origin, ip="127.0.0.1")
+            with self.assertRaises(server.Blocked) as cm:
+                await client.send(server.pinned_request(client, t))
+            self.assertIn("non-public address 127.0.0.1", str(cm.exception))
+
+    async def test_fetcher_connects_through_the_egress(self):
+        self.egress.public = lambda ip: True  # the origin of this test is local
+        async with server.http_client(egress=self.addr) as client:
+            t = server.Target(url=f"http://docs.test:{self.origin}/x", host="docs.test", port=self.origin, ip="127.0.0.1")
+            resp = await client.send(server.pinned_request(client, t))
+            self.assertEqual(resp.text, f"origin saw docs.test:{self.origin} /x")
+
+    async def test_origin_that_does_not_answer(self):
+        self.egress.public = lambda ip: True
+        sock = __import__("socket").socket()
+        sock.bind(("127.0.0.1", 0))
+        closed = sock.getsockname()[1]
+        sock.close()
+        async with server.http_client(egress=self.addr) as client:
+            t = server.Target(url=f"http://docs.test:{closed}/", host="docs.test", port=closed, ip="127.0.0.1")
+            with self.assertRaises(httpx.ConnectError):
+                await client.send(server.pinned_request(client, t))
+
+
 if __name__ == "__main__":
     unittest.main()

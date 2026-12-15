@@ -14,20 +14,47 @@ import (
 
 func TestUpStartsProxyAndFetcher(t *testing.T) {
 	f := newFakeDocker(t)
-	f.on("network inspect ocbox-egress", 1, "") // the egress network is missing
+	f.on("network inspect ocbox-egress", 1, "")    // the egress network is missing
+	f.on("network inspect ocbox-fetch-net", 1, "") // and the one between fetcher and its egress
 	a, _ := f.app()
 	os.WriteFile(filepath.Join(a.S.ConfigDir, "env"), []byte("OCBOX_LLM_API_KEY=llm\nOCBOX_SEARCH_API_KEY=search\n"), 0o600)
 	if err := a.Up(); err != nil {
 		t.Fatal(err)
 	}
-	if c := f.calls("network create"); len(c) != 1 || !hasArgs(c[0].Args, "--label", "ocbox-sandbox=1", NetEgress) {
-		t.Errorf("egress network: %v", c)
+	c := f.calls("network create")
+	if len(c) != 2 || !hasArgs(c[0].Args, "--label", "ocbox-sandbox=1", NetEgress) || hasArgs(c[0].Args, "--internal") {
+		t.Fatalf("egress network: %v", c)
+	}
+	// the fetcher's network has no route out and no address on the host
+	if !hasArgs(c[1].Args, "--internal") || !hasArgs(c[1].Args, "-o", "com.docker.network.bridge.inhibit_ipv4=true") ||
+		!hasArgs(c[1].Args, "--ipv6=false") || c[1].Args[len(c[1].Args)-1] != NetFetch {
+		t.Errorf("fetcher network: %v", c[1])
 	}
 	runs := f.calls("run -d")
-	if len(runs) != 3 {
-		t.Fatalf("want proxy, LLM gateway and fetcher started, got %v", runs)
+	if len(runs) != 4 {
+		t.Fatalf("want proxy, LLM gateway, fetcher egress and fetcher started, got %v", runs)
 	}
-	proxy, llm, fetch := runs[0].Args, runs[1].Args, runs[2].Args
+	proxy, llm, egress, fetch := runs[0].Args, runs[1].Args, runs[2].Args, runs[3].Args
+	// the fetcher: only the internal network, told where its egress is
+	if !hasArgs(fetch, "--network", NetFetch) || hasArgs(fetch, "--network", NetEgress) ||
+		!hasArgs(fetch, "-e", "OCBOX_FETCH_EGRESS="+FetchEgressAddr) {
+		t.Errorf("fetcher must start on %s only: %v", NetFetch, fetch)
+	}
+	// the egress: the fetcher image with another program, no env file (no
+	// search key), in the egress network and connected to the fetcher's
+	if !hasArgs(egress, "--name", FetchEgressName) || !hasArgs(egress, "--network", NetEgress) ||
+		!hasArgs(egress, "--cap-drop", "ALL") || !hasArgs(egress, "--read-only") || hasArgs(egress, "--env-file") ||
+		!hasArgs(egress, a.S.ImageFetch(), "python", "-I", "/app/egress.py") {
+		t.Errorf("fetcher egress run: %v", egress)
+	}
+	if c := f.calls("network connect --alias " + FetchEgressName + " " + NetFetch + " " + FetchEgressName); len(c) != 1 {
+		t.Errorf("fetcher egress must be connected to %s: %v", NetFetch, f.calls("network connect"))
+	}
+	for _, call := range f.calls("network connect") {
+		if call.Args[len(call.Args)-1] == FetchEgressName && !hasArgs(call.Args, NetFetch) {
+			t.Errorf("the fetcher egress belongs in no session network: %v", call)
+		}
+	}
 	allowDir := filepath.Join(a.S.ConfigDir, "allowlist.d")
 	for _, want := range [][]string{
 		{"--name", ProxyName}, {"--network", NetEgress}, {"--cap-drop", "ALL"},
@@ -226,7 +253,7 @@ func TestDown(t *testing.T) {
 	if err := a.Down(); err != nil {
 		t.Fatal(err)
 	}
-	if c := f.calls("rm -f"); len(c) != 1 || c[0].String() != "rm -f ocbox-proxy ocbox-fetch ocbox-llm" {
+	if c := f.calls("rm -f"); len(c) != 1 || c[0].String() != "rm -f ocbox-proxy ocbox-fetch ocbox-llm ocbox-fetch-egress" {
 		t.Errorf("calls %v", c)
 	}
 	if !strings.Contains(out.String(), "stopped") {

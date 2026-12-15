@@ -20,7 +20,8 @@ WSL2 / Linux / Windows (Docker Desktop)
 
  ocbox-proxy  (Squid)   Session-Netze + ocbox-egress   Allowlist: Hosts des Teams, pro Projekt mehr
  ocbox-llm    (Gateway) Session-Netze + ocbox-egress   reicht LLM-Anfragen an den LLM-Server weiter und setzt den API-Key ein
- ocbox-fetch  (MCP)     Session-Netze + ocbox-egress   Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
+ ocbox-fetch  (MCP)     Session-Netze + ocbox-fetch-net  Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
+ ocbox-fetch-egress     ocbox-fetch-net + ocbox-egress   einziger Weg des Fetchers nach außen, nur zu öffentlichen Adressen
 ```
 
 ## Features
