@@ -60,6 +60,22 @@ Der Fetcher ist aus der Sandbox über `http://ocbox-fetch:8000/mcp` erreichbar, 
 
 Java ignoriert `HTTPS_PROXY`. Deshalb sind Proxy und CA direkt in `net.properties`, die Maven-`settings.xml` und den JDK-Truststore eingebaut.
 
+### Bedrohungsmodell des Fetchers
+
+Der Fetcher ist der einzige Container, der zugleich Anfragen aus der Sandbox annimmt, Inhalte aus dem ganzen Web verarbeitet und frei ins Netz darf. Er ist damit nicht nur ein Weg nach außen, sondern selbst ein Ziel.
+
+- **Was er hält:** den Key des Suchanbieters, den Socket, über den der Host Anfragen freigibt, eine Verbindung ins ganze Netz und je eine in das Netz jeder laufenden Session. Er sieht die URLs, Suchbegriffe und Seiteninhalte aller Projekte. Den Key des LLM-Servers, den Docker-Socket und Dateien des Hosts oder eines Projekts hat er nicht, gemountet ist nichts.
+- **Wer ihn angreift:**
+  - Der Agent. Der MCP-Endpoint ist ohne Anmeldung aus jeder Sandbox erreichbar, für jeden Prozess dort. Was von dort kommt (URLs, Suchbegriffe, MCP-Nachrichten), ist Eingabe eines Angreifers.
+  - Jede Seite, die er holt, und jeder Server auf dem Weg dorthin (Weiterleitungen, Header, komprimierte Antworten, TLS).
+  - Die Antwort des Suchanbieters: Titel, Auszüge und URLs stammen aus dem Web.
+- **Gegen den Agenten:** Die Freigabe sitzt im Fetcher und wird auf dem Host beantwortet, siehe [Freigabe auf dem Host](#freigabe-auf-dem-host). Der Agent bestimmt nur URL oder Suchbegriff, nie Methode, Header oder Body. Welche Session fragt, liest der Fetcher aus der Absenderadresse, nicht aus der Anfrage. Länge von URL und Suchbegriff, wartende Anfragen pro Session und offene MCP-Sitzungen sind begrenzt.
+- **Gegen Seiten und Server:** Private Adressen sind gesperrt, geprüft wird für die erste URL und jede Weiterleitung, verbunden wird mit genau der geprüften Adresse. Größe, Zeit und Zahl der Weiterleitungen sind begrenzt. Das HTML liest ein eigener Prozess ohne Netz, ohne Key und ohne Zugriff auf den Freigabe-Socket, siehe [Parser im Fetcher](#parser-im-fetcher).
+- **Härtung des Containers:** Er läuft als `nobody`, ohne Capabilities, mit `no-new-privileges`, Read-only-Root, einem `/tmp` im Speicher sowie Speicher- und Prozesslimit.
+- **Wenn er doch übernommen wird:** Der Angreifer hat dann, was der Fetcher hält. Er erreicht das Netz ohne Freigabe, auch private Adressen, denn deren Sperre ist Code im Fetcher und keine Regel im Netz. Er kann den Such-Key benutzen, die Anfragen aller Projekte mitlesen und in den Session-Netzen die Ports der Sandboxen ansprechen (Dev-Server, Debugger). Er kann Seiteninhalte fälschen und so den Agenten steuern. Dateien eines Projekts bekommt er nur, wenn ein Agent sie ihm schickt. Auf den Host kommt er nur über eine Lücke in Docker oder im Kernel.
+- **Was der Fetcher nicht prüft:** den Inhalt einer Seite. Text von dort kann Anweisungen an den Agenten enthalten (Prompt-Injection). Die Grenze dafür ist die Sandbox um den Agenten, nicht der Fetcher.
+- **Ohne Fetcher:** `OCBOX_FETCH=0` in `settings` startet ihn nicht. Die Sandbox hat dann keine Web-Tools, und alles hier Genannte entfällt.
+
 ### LLM-Gateway
 
 OpenCode muss den LLM-Server nutzen können, der Agent soll dessen API-Key aber nicht in die Hand bekommen: Einen Key, den er lesen kann, kann er über eine freigegebene URL oder einen Allowlist-Host mitgeben, und der Key gilt dann überall. Deshalb spricht die Sandbox nicht mit dem LLM-Server, sondern mit dem Container `ocbox-llm`:
