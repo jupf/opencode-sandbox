@@ -17,6 +17,9 @@ Restrictions (the point of this container):
     for the initial URL and every redirect -> no access to internal/private
     networks; the checked IP is the one we connect to (no DNS rebinding)
   * size, time and redirect limits
+  * the HTML of a page is never parsed in this process: each page goes to a
+    process of its own without network, environment or a way to the approval
+    socket (extract_worker.py, see extract_markdown)
   * every request and every decision is logged to stdout (docker logs ocbox-fetch),
     URLs without query values and fragment (log_url) – they may hold tokens
 
@@ -78,6 +81,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import ctypes
 import hashlib
 import ipaddress
 import json
@@ -86,11 +90,11 @@ import os
 import re
 import socket
 import ssl
+import sys
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 import httpx
-import trafilatura
 import uvicorn
 from mcp.server.fastmcp import Context, FastMCP
 
@@ -134,6 +138,12 @@ SEARCH_URLS = {  # OCBOX_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, 
     "kagi": "https://kagi.com/api/v1/search",
 }
 MAX_QUERY_LEN = 400
+EXIT_NO_ISOLATION = 3  # exit code of extract_worker.py: no seccomp filter, nothing parsed
+# the HTML parser runs in a process of its own, see extract_markdown
+EXTRACT_WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "extract_worker.py")
+EXTRACT_TIMEOUT = float(os.environ.get("EXTRACT_TIMEOUT", 30))  # seconds per page
+EXTRACT_MAX_OUT = 2 * MAX_BYTES  # bytes of text read from a worker
+EXTRACT_PARALLEL = 4  # workers at a time; more pages wait
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("ocbox-fetch")
@@ -647,6 +657,86 @@ async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
         raise Blocked("too many redirects")
 
 
+_extract_slots: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+
+def _extract_slot() -> asyncio.Semaphore:
+    global _extract_slots
+    loop = asyncio.get_running_loop()
+    if _extract_slots is None or _extract_slots[0] is not loop:
+        _extract_slots = (loop, asyncio.Semaphore(EXTRACT_PARALLEL))
+    return _extract_slots[1]
+
+
+async def _run_worker(proc: asyncio.subprocess.Process, payload: bytes) -> tuple[bytes, int]:
+    """Write the page to the worker and read its text (at most
+    EXTRACT_MAX_OUT bytes: the worker is not trusted to stop)."""
+    async def feed() -> None:
+        try:
+            proc.stdin.write(payload)
+            await proc.stdin.drain()
+        except OSError:
+            pass  # the worker died early; its exit code says so
+        finally:
+            proc.stdin.close()
+
+    feeder = asyncio.create_task(feed())
+    try:
+        out = bytearray()
+        while chunk := await proc.stdout.read(65536):
+            out.extend(chunk)
+            if len(out) > EXTRACT_MAX_OUT:
+                raise ValueError(f"more than {EXTRACT_MAX_OUT} bytes of text")
+        await feeder
+        return bytes(out), await proc.wait()
+    finally:
+        feeder.cancel()
+
+
+async def extract_markdown(html: str, url: str) -> str | None:
+    """The readable text of an HTML page as markdown, or None if there is
+    none or the parser failed.
+
+    The parser (trafilatura, lxml) never runs in this process, which holds
+    the search API key and the approval socket: each page goes to a new
+    process that has given up network, other processes and writing to files
+    before it reads the page (extract_worker.py). A page that breaks its
+    parser therefore breaks that one process; the caller then returns the
+    page unparsed. The worker gets an empty environment and no stderr (it
+    could write lines into our log, which ocbox reads)."""
+    payload = (" ".join(url.split()) + "\n").encode("utf-8", "replace") + html.encode("utf-8", "replace")
+    async with _extract_slot():
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, "-I", "-B", EXTRACT_WORKER, env={},
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        except OSError as e:
+            log.warning("parser not started (%s): page returned unparsed: %s", e, log_url(url))
+            return None
+        try:
+            out, code = await asyncio.wait_for(_run_worker(proc, payload), EXTRACT_TIMEOUT)
+        except asyncio.TimeoutError:
+            log.warning("parser took longer than %s: page returned unparsed: %s", _duration(EXTRACT_TIMEOUT), log_url(url))
+            return None
+        except ValueError as e:
+            log.warning("parser stopped (%s): page returned unparsed: %s", e, log_url(url))
+            return None
+        finally:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
+    if code == EXIT_NO_ISOLATION:
+        log.warning("parser isolation not available on this system: page returned unparsed: %s", log_url(url))
+        return None
+    if code != 0:
+        log.warning("parser failed (exit %s): page returned unparsed: %s", code, log_url(url))
+        return None
+    return out.decode("utf-8", "replace") or None
+
+
 def _client_ip(ctx: Context) -> str:
     """IP of the sandbox that called us (shown to the user as its project)."""
     try:
@@ -684,9 +774,7 @@ async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> s
     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
     text = resp.text
     if ctype in ("text/html", "application/xhtml+xml"):
-        extracted = trafilatura.extract(text, output_format="markdown", include_links=True,
-                                        include_tables=True, url=final_url)
-        text = extracted or text
+        text = await extract_markdown(text, final_url) or text
     elif not (ctype.startswith("text/") or ctype in ("application/json", "application/xml", "application/yaml")):
         return f"Unsupported content type {ctype!r} ({len(resp.content)} bytes) from {final_url}"
 
@@ -873,7 +961,20 @@ def build_server() -> FastMCP:
     return server
 
 
+def hide_process() -> None:
+    """Make this process unreadable for other processes of its user: the
+    parser workers run as the same user, and /proc/<pid>/environ (the search
+    API key) and /proc/<pid>/mem of a normal process are open to them."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE
+            raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE)")
+    except (OSError, AttributeError) as e:
+        log.warning("could not hide the fetcher process from its parser workers: %s", e)
+
+
 async def main() -> None:
+    hide_process()
     if os.path.exists(APPROVE_SOCKET):
         os.unlink(APPROVE_SOCKET)
     old = os.umask(0o077)  # socket only for our own uid (the bridge runs as the same user)

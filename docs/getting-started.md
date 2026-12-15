@@ -136,9 +136,11 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OCBOX_*` haben Vorrang). Die wichtigsten Schlüssel:
   - `OCBOX_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
   - `OCBOX_MEMORY`, `OCBOX_CPUS`: Ressourcen der Sandbox
+  - `OCBOX_TMP_SIZE`: Größe von `/tmp` und von `/var/tmp` in der Sandbox (Standard `4g` je Ordner). Beide liegen im Arbeitsspeicher und zählen zu `OCBOX_MEMORY`
   - `OCBOX_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Umgebungsvariablen (`-e FOO=bar`). Werte mit Leerzeichen in Anführungszeichen: `OCBOX_DOCKER_ARGS='-e "FOO=a b"'`
   - `OCBOX_GITCONFIG`: Was die Sandbox von der Git-Konfiguration des Hosts bekommt. `safe` (Standard) Name, E-Mail, Zeilenenden (`core.autocrlf`) und weitere harmlose Einstellungen, `full` die ganze System- und Benutzerkonfiguration, `none` nichts. Warum, steht unter [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte)
   - `OCBOX_GIT_SCAN=0`: nur das eigene `.git` des Projekts schützen und nicht nach weiteren und neuen Repos im Ordner suchen (z.B. bei sehr großen Ordnern auf langsamen Laufwerken)
+  - `OCBOX_EDITOR_READONLY=1`: `.vscode/` und `.idea/` im Projektordner sind in der Sandbox read-only, siehe [Einstellungen des Editors](konzept.md#einstellungen-des-editors)
   - `OCBOX_CASE_SENSITIVE=0`: auf Windows-Laufwerken beim Start keine (leeren) Ordner case-sensitiv stellen, siehe [Projekte unter `C:\`](#projekte-unter-c)
   - `OCBOX_DIALOG_POSITION=0`: Dialog nicht an der letzten Position öffnen (Linux: nicht über X11)
   - `OCBOX_DIALOG_BELL=0`: keine Terminal-Glocke, wenn eine Web-Anfrage 30 Sekunden auf eine Antwort wartet
@@ -154,7 +156,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 
 LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](entwicklung.md#build-konfiguration). Im laufenden OpenCode wechselt man das Modell mit `/models` oder `ocbox -- -m selfhosted/<schlüssel>`.
 
-`ocbox doctor` zeigt, ob alles passt: Isolation, ob der LLM-Server über das LLM-Gateway erreichbar ist und den Key annimmt, ob `OCBOX_LLM_API_KEY` gesetzt ist, ob die Registry neuere Images hat und wie Web-Anfragen freigegeben werden. Mit einem Fehler endet es nur, wenn die Isolation nicht hält. Probleme mit dem LLM-Server markiert es mit `(!)` und nennt den Handgriff, z.B. den Key in `env` prüfen.
+`ocbox doctor` zeigt, ob alles passt: Isolation, ob der Proxy den Namen im TLS-Handshake prüft, ob der LLM-Server über das LLM-Gateway erreichbar ist und den Key annimmt, ob `OCBOX_LLM_API_KEY` gesetzt ist, ob die Registry neuere Images hat und wie Web-Anfragen freigegeben werden. Mit einem Fehler endet es nur, wenn die Isolation nicht hält. Probleme mit dem LLM-Server markiert es mit `(!)` und nennt den Handgriff, z.B. den Key in `env` prüfen.
 
 ## Die erste Session
 
@@ -253,7 +255,7 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox pull [variante]` | Proxy, Fetcher, LLM-Gateway und alle lokal vorhandenen Image-Varianten (oder eine bestimmte) aus der Registry holen, siehe [Images aktualisieren](#images-aktualisieren) |
 | `ocbox homes` / `ocbox homes rm <name\|ordner>` | Die Sandbox-Homes der Projekte mit ihrer Größe auflisten (mit Hinweis, wenn das Projekt nicht mehr existiert) bzw. eins löschen. `ocbox homes rm --gone` löscht alle, deren Projekt nicht mehr existiert |
 | `ocbox casedir <ordner>` | Windows-Laufwerke: einen leeren case-sensitiven Ordner für ein Projekt anlegen, siehe [Projekte unter `C:\`](#projekte-unter-c) |
-| `ocbox doctor` | Prüft Isolation (direkter Zugriff, DNS, Host über das Session-Netz), Proxy, Fetcher, LLM-Gateway, LLM-Server und Key, Images und Dialog. Die letzte Zeile fasst zusammen: `all good` oder die Zahl der Zeilen mit `(!)`. Mit einem Fehler endet es nur, wenn die Sandbox etwas erreicht, das sie nicht erreichen darf |
+| `ocbox doctor` | Prüft Isolation (direkter Zugriff, DNS, Host über das Session-Netz, Name im TLS-Handshake), Proxy, Fetcher, LLM-Gateway, LLM-Server und Key, Images und Dialog. Die letzte Zeile fasst zusammen: `all good` oder die Zahl der Zeilen mit `(!)`. Mit einem Fehler endet es nur, wenn die Sandbox etwas erreicht, das sie nicht erreichen darf |
 | `ocbox version` | Version von `ocbox`, dazu OpenCode-Version und Alter des Images der Standard-Variante. Es startet keine Sandbox |
 | `ocbox status` | Laufen Proxy, Fetcher und LLM-Gateway? Darunter jede laufende Session mit Projektordner, Image und der Zahl der Web-Anfragen, die auf eine Antwort warten |
 | `ocbox up` / `ocbox down` / `ocbox restart` | Proxy, Fetcher und LLM-Gateway starten, stoppen, neu starten. Nach `ocbox down` laufen offene Sessions weiter, haben aber kein Netz, kein Modell und keine Web-Tools, bis `ocbox up` (oder der nächste Start von `ocbox`) sie wieder startet. Von Hand braucht man das selten, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken) |
@@ -294,7 +296,7 @@ Die Images gelten für den ganzen Rechner, nicht pro Projekt: Ein Pull reicht f�
 
 ### Tab-Vervollständigung
 
-`ocbox` vervollständigt seine eigenen Befehle, Unterbefehle (`ocbox project init`, `ocbox homes rm`), Varianten und Optionen. Hinter `--` bietet die Shell Dateinamen an.
+`ocbox` vervollständigt seine eigenen Befehle, Unterbefehle (`ocbox project init`, `ocbox homes rm`), Varianten und Optionen, auch `--variant` und die Variante dahinter (`ocbox --variant node shell`). Hinter `--` bietet die Shell Dateinamen an.
 
 - **fish:** `ocbox setup` legt `~/.config/fish/completions/ocbox.fish` an, die `ocbox completion fish` aufruft. Ohne `ocbox setup`: `ocbox completion fish | source` in `~/.config/fish/config.fish`.
 - **bash:** `ocbox setup` schreibt `~/.local/share/bash-completion/completions/ocbox`, das Paket `bash-completion` lädt sie beim ersten Tab. Ohne das Paket: `eval "$(ocbox completion bash)"` in `~/.bashrc`.

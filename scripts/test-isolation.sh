@@ -104,6 +104,8 @@ has "doctor: no direct way out" "$out" "blocked (good)"
 has "doctor: no external DNS" "$out" "no external DNS (good)"
 has "doctor: host not reachable via the session network" "$out" "not reachable (good)"
 has "doctor: fetcher up" "$out" "up (HTTP"
+has "doctor: the proxy checks the name in the TLS handshake" "$out" "active (good: a handshake for another name"
+hasnot "doctor: its own test names are not listed as blocked" "$out" "ocbox-doctor.invalid"
 has "doctor: LLM server reached through the gateway" "$out" "http://host.docker.internal:$mock_port/v1 ok (HTTP 200, key accepted)"
 has "doctor: the gateway put in the key of the env file" "$llm" "key GET: Bearer llm-test-key"
 
@@ -131,6 +133,8 @@ r uid "$(id -u)"
 r caps "$(awk "/^CapEff/{print \$2}" /proc/self/status)"
 r nnp "$(awk "/^NoNewPrivs/{print \$2}" /proc/self/status)"
 touch /usr/local/bin/x 2>/dev/null && r rootfs writable || r rootfs readonly
+r tmp_kb "$(df -k /tmp | awk "NR==2{print \$2}")"
+r vartmp_kb "$(df -k /var/tmp | awk "NR==2{print \$2}")"
 [ -e ../outside.txt ] && r outside visible || r outside hidden
 [ -e /var/run/docker.sock ] && r dockersock visible || r dockersock hidden
 r searchkey "${OCBOX_SEARCH_API_KEY:-none}"
@@ -158,6 +162,8 @@ has "session runs as the host user, not root" "$out" "uid=$(id -u)"
 has "no capabilities" "$out" "caps=0000000000000000"
 has "no-new-privileges" "$out" "nnp=1"
 has "root filesystem read-only" "$out" "rootfs=readonly"
+has "/tmp has the size limit" "$out" "tmp_kb=4194304"
+has "/var/tmp has the size limit" "$out" "vartmp_kb=4194304"
 has "only the project directory is mounted" "$out" "outside=hidden"
 has "no docker socket" "$out" "dockersock=hidden"
 has "search key stays out of the sandbox" "$out" "searchkey=none"
@@ -273,6 +279,32 @@ has "core.hooksPath: hooks read-only" "$out" "hook=readonly"
 has "core.hooksPath: directory cannot be renamed" "$out" "mvhooks=refused"
 has "core.hooksPath: parent cannot be renamed" "$out" "mvparent=refused"
 
+# editor settings (OCBOX_EDITOR_READONLY=1): the editor on the host runs
+# what is in .vscode and .idea
+p6=$tmp/work/p6
+newrepo "$p6"
+mkdir -p "$p6/.vscode"
+echo '{"version": "2.0.0", "tasks": []}' >"$p6/.vscode/tasks.json"
+out=$tmp/session6.txt
+# shellcheck disable=SC2016  # runs in the sandbox
+(cd "$p6" && OCBOX_EDITOR_READONLY=1 "$OC" shell -c '
+r() { echo "$1=$2"; }
+echo "{}" 2>/dev/null >.vscode/tasks.json && r tasks written || r tasks readonly
+echo "{}" 2>/dev/null >.vscode/launch.json && r launch written || r launch readonly
+mv .vscode .vscode-old 2>/dev/null && r mvvscode moved || r mvvscode refused
+cat .vscode/tasks.json >/dev/null && r read ok || r read failed
+mkdir .idea && r idea created
+') >"$out" 2>&1
+has "editor: '.vscode' is read-only" "$out" "tasks=readonly"
+has "editor: no new file in '.vscode'" "$out" "launch=readonly"
+has "editor: '.vscode' cannot be renamed" "$out" "mvvscode=refused"
+has "editor: '.vscode' stays readable" "$out" "read=ok"
+has "editor: a folder the session created is reported at its end" "$out" "the session created editor settings"
+has "editor: tasks.json unchanged on the host" "$p6/.vscode/tasks.json" '"version": "2.0.0"'
+out=$tmp/session6b.txt
+session "$p6" "$out" 'echo "{}" >.vscode/launch.json && echo launch=written'
+has "editor: without the setting '.vscode' is writable" "$out" "launch=written"
+
 # a symlink where ocbox mounts: docker would follow it to a host directory
 p3=$tmp/work/p3
 newrepo "$p3"
@@ -365,6 +397,11 @@ hasnot "fetch: denied on the host means no page (content)" "$out" "Status: 200"
 out=$tmp/fetch2.txt
 fetch "$out" https://example.com/ 2 y
 has "fetch: allowed on the host returns the page" "$out" "Status: 200"
+# the parser runs in a process of its own in the fetcher; if it could not
+# (no seccomp filter, crash), the page would come back as HTML
+hasnot "fetch: the page comes back as text, not as HTML" "$out" "<body"
+docker logs ocbox-fetch >"$tmp/fetchlog.txt" 2>&1
+hasnot "fetch: the isolated parser read the page" "$tmp/fetchlog.txt" "returned unparsed"
 out=$tmp/fetch3.txt
 fetch "$out" http://169.254.169.254/latest/meta-data/
 has "fetch: private address blocked without a question" "$out" "BLOCKED"

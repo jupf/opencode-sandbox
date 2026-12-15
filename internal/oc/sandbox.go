@@ -516,7 +516,7 @@ func BuildRunArgs(o RunOptions) []string {
 	args = append(args,
 		"--read-only",
 		"--tmpfs", "/tmp:exec,mode=1777,size="+o.TmpSize,
-		"--tmpfs", "/var/tmp:mode=1777",
+		"--tmpfs", "/var/tmp:mode=1777,size="+o.TmpSize,
 		"-v", o.HomeDir+":/home/dev",
 		"-v", o.UserConfig+":/home/dev/.config/opencode/opencode.jsonc:ro",
 		"-v", o.HostDir+":"+cdir, "-w", cdir,

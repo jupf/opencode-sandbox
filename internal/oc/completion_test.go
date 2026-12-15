@@ -105,13 +105,21 @@ func TestBashCompletion(t *testing.T) {
 	bash := needShell(t, "bash")
 	script := completionScriptFile(t, "bash")
 	cases := map[string]string{
-		"ocbox pro":            "project",
-		"ocbox project ":       "init apply",
-		"ocbox project init j": "java",
-		"ocbox build --p":      "--project",
-		"ocbox completion f":   "fish",
-		"ocbox approvals ":     "test",
-		"ocbox run x":          "", // OpenCode arguments: bash's file names
+		"ocbox pro":                           "project",
+		"ocbox project ":                      "init apply",
+		"ocbox project init j":                "java",
+		"ocbox build --p":                     "--project",
+		"ocbox completion f":                  "fish",
+		"ocbox approvals ":                    "test",
+		"ocbox run x":                         "", // OpenCode arguments: bash's file names
+		"ocbox --v":                           "--variant",
+		"ocbox --variant ":                    strings.Join(Variants, " "),
+		"ocbox --variant n":                   "node",
+		"ocbox --variant node sta":            "status",
+		"ocbox --variant node project init j": "java",
+		"ocbox --variant node --variant b":    "base browser",
+		"ocbox --variant node build --p":      "--project",
+		"ocbox --variant node -- --variant ":  "",
 	}
 	for line, want := range cases {
 		words := strings.Fields(line)
@@ -134,11 +142,18 @@ func TestFishCompletion(t *testing.T) {
 	fish := needShell(t, "fish")
 	script := completionScriptFile(t, "fish")
 	cases := map[string]string{
-		"ocbox pro":            "project",
-		"ocbox project ":       "apply init",
-		"ocbox project init j": "java",
-		"ocbox homes ":         "rm",
-		"ocbox completion ":    "bash fish powershell zsh",
+		"ocbox pro":                           "project",
+		"ocbox project ":                      "apply init",
+		"ocbox project init j":                "java",
+		"ocbox homes ":                        "rm",
+		"ocbox completion ":                   "bash fish powershell zsh",
+		"ocbox --v":                           "--variant",
+		"ocbox --variant ":                    "base browser dotnet full java node",
+		"ocbox --variant n":                   "node",
+		"ocbox --variant node sta":            "status",
+		"ocbox --variant node project ":       "apply init",
+		"ocbox --variant node project init j": "java",
+		"ocbox --variant node homes ":         "rm",
 	}
 	for line, want := range cases {
 		out, err := exec.Command(fish, "--no-config", "-c", `source $argv[1]; complete -C $argv[2]`, script, line).CombinedOutput()
@@ -151,6 +166,43 @@ func TestFishCompletion(t *testing.T) {
 		sort.Strings(got)
 		if err != nil || strings.Join(got, " ") != want {
 			t.Errorf("%q: got %q, want %q (%v)", line, out, want, err)
+		}
+	}
+}
+
+// zsh's completion system is not loaded here: compadd and _describe are
+// stand-ins that print the candidates the script offers (zsh itself then
+// keeps those that fit the word).
+func TestZshCompletion(t *testing.T) {
+	zsh := needShell(t, "zsh")
+	script := completionScriptFile(t, "zsh")
+	all := strings.Join(append(names(completionTree()), "--variant"), " ")
+	cases := map[string]string{
+		"ocbox ":                             all,
+		"ocbox project ":                     "init apply",
+		"ocbox project init ":                strings.Join(Variants, " "),
+		"ocbox --variant ":                   strings.Join(Variants, " "),
+		"ocbox --variant node ":              all,
+		"ocbox --variant node project ":      "init apply",
+		"ocbox --variant node project init ": strings.Join(Variants, " "),
+		"ocbox --variant node --variant ":    strings.Join(Variants, " "),
+		"ocbox --variant node pull ":         strings.Join(Variants, " "),
+	}
+	stubs := `compdef() { }
+compadd() { shift; print -r -- "$@" }
+_describe() { local name=${@[-1]}; local -a n; n=(${${(P)name}%%:*}); print -r -- $n }
+_files() { }
+_directories() { }
+source "$1"
+words=("${@:2}")
+CURRENT=$#words
+_ocbox
+`
+	for line, want := range cases {
+		words := append(strings.Fields(line), "")
+		out, err := exec.Command(zsh, append([]string{"-f", "-c", stubs, "zsh", script}, words...)...).CombinedOutput()
+		if got := strings.Join(strings.Fields(string(out)), " "); err != nil || got != want {
+			t.Errorf("%q: got %q, want %q (%v)", line, got, want, err)
 		}
 	}
 }

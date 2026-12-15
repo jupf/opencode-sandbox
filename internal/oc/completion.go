@@ -11,7 +11,7 @@ import (
 )
 
 // `ocbox completion bash|zsh|fish|powershell` prints a completion script for
-// ocbox's own commands. Everything after `--` goes to OpenCode, so the
+// ocbox's own commands, and for `--variant <variant>` in front of them. Everything after `--` goes to OpenCode, so the
 // scripts fall back to file names there.
 //
 // compCmd is one command (or subcommand) of ocbox for the completion scripts.
@@ -67,6 +67,9 @@ func helpTopics() []string {
 	return t
 }
 
+// variantDesc describes the option --variant in the completion lists.
+const variantDesc = "use another image variant for this start"
+
 var completionShells = []string{"bash", "zsh", "fish", "powershell"}
 
 // Completion prints the completion script for one shell.
@@ -111,21 +114,31 @@ func bashCompletion(cmds []compCmd) string {
 	b.WriteString(`# bash completion for ocbox (opencode-sandbox), from: ocbox completion bash
 _ocbox() {
   local cur=${COMP_WORDS[COMP_CWORD]}
-  local cmd=${COMP_WORDS[1]} sub=${COMP_WORDS[2]}
-  local words=""
+  local words="" first=1
   COMPREPLY=()
-  if (( COMP_CWORD == 1 )); then
+  # "--variant <variant>" in front of the command
+  while [[ ${COMP_WORDS[first]} == --variant ]] && (( first < COMP_CWORD )); do
+    if (( COMP_CWORD == first + 1 )); then
 `)
-	fmt.Fprintf(&b, "    words=%q\n", strings.Join(names(cmds), " "))
+	fmt.Fprintf(&b, "      COMPREPLY=($(compgen -W %q -- \"$cur\"))\n", strings.Join(Variants, " "))
+	b.WriteString(`      return
+    fi
+    (( first += 2 ))
+  done
+  local cmd=${COMP_WORDS[first]} sub=${COMP_WORDS[first+1]}
+  local pos=$(( COMP_CWORD - first + 1 ))
+  if (( pos == 1 )); then
+`)
+	fmt.Fprintf(&b, "    words=%q\n", strings.Join(append(names(cmds), "--variant"), " "))
 	b.WriteString(`  else
     case $cmd in
 `)
 	for _, c := range cmds {
 		switch {
 		case c.Dirs:
-			fmt.Fprintf(&b, "      %s) if (( COMP_CWORD == 2 )); then compopt -o filenames 2>/dev/null; COMPREPLY=($(compgen -d -- \"$cur\")); return; fi ;;\n", c.Name)
+			fmt.Fprintf(&b, "      %s) if (( pos == 2 )); then compopt -o filenames 2>/dev/null; COMPREPLY=($(compgen -d -- \"$cur\")); return; fi ;;\n", c.Name)
 		case len(c.Subs) > 0:
-			fmt.Fprintf(&b, "      %s)\n        if (( COMP_CWORD == 2 )); then words=%q\n        else case $sub in\n", c.Name, strings.Join(names(c.Subs), " "))
+			fmt.Fprintf(&b, "      %s)\n        if (( pos == 2 )); then words=%q\n        else case $sub in\n", c.Name, strings.Join(names(c.Subs), " "))
 			for _, s := range c.Subs {
 				fmt.Fprintf(&b, "          %s) words=%q ;;\n", s.Name, strings.Join(s.Words, " "))
 			}
@@ -167,9 +180,21 @@ func zshCompletion(cmds []compCmd) string {
 # zsh completion for ocbox (opencode-sandbox), from: ocbox completion zsh
 _ocbox() {
   local -a items
+  # "--variant <variant>" in front of the command
+  while [[ $words[2] == --variant ]] && (( CURRENT > 2 )); do
+    if (( CURRENT == 3 )); then
+`)
+	fmt.Fprintf(&b, "      compadd -- %s\n", zshWords(Variants))
+	b.WriteString(`      return
+    fi
+    words=("$words[1]" "${(@)words[4,-1]}")
+    (( CURRENT -= 2 ))
+  done
   if (( CURRENT == 2 )); then
 `)
-	fmt.Fprintf(&b, "    items=(%s)\n    _describe -t commands 'ocbox command' items\n    return\n  fi\n  case $words[2] in\n", zshDescribe(cmds))
+	fmt.Fprintf(&b, "    items=(%s)\n    _describe -t commands 'ocbox command' items\n", zshDescribe(cmds))
+	fmt.Fprintf(&b, "    items=(%s)\n    _describe -t options 'option' items\n    return\n  fi\n  case $words[2] in\n",
+		shQuote("--variant:"+variantDesc))
 	for _, c := range cmds {
 		switch {
 		case c.Dirs:
@@ -204,12 +229,32 @@ func fishCompletion(cmds []compCmd) string {
 	var b strings.Builder
 	b.WriteString(`# fish completion for ocbox (opencode-sandbox), from: ocbox completion fish
 complete -c ocbox -e
+# the words after ocbox, without "--variant <variant>" in front of the command
+function __ocbox_words
+    set -l w (commandline -opc)
+    set -e w[1]
+    while test (count $w) -ge 2; and test "$w[1]" = --variant
+        set -e w[1..2]
+    end
+    test (count $w) -gt 0; and printf '%s\n' $w
+end
+# the word to complete is the variant of --variant
+function __ocbox_wants_variant
+    set -l w (__ocbox_words)
+    test (count $w) -eq 1; and test "$w[1]" = --variant
+end
+# the word to complete is the command
+function __ocbox_wants_command
+    test (count (__ocbox_words)) -eq 0
+end
 `)
+	fmt.Fprintf(&b, "complete -c ocbox -f -n __ocbox_wants_variant -a %s\n", shQuote(strings.Join(Variants, " ")))
+	fmt.Fprintf(&b, "complete -c ocbox -f -n __ocbox_wants_command -a --variant -d %s\n", shQuote(variantDesc))
 	for _, c := range cmds {
-		fmt.Fprintf(&b, "complete -c ocbox -f -n __fish_use_subcommand -a %s -d %s\n", shQuote(c.Name), shQuote(c.Desc))
+		fmt.Fprintf(&b, "complete -c ocbox -f -n __ocbox_wants_command -a %s -d %s\n", shQuote(c.Name), shQuote(c.Desc))
 	}
 	for _, c := range cmds {
-		seen := "__fish_seen_subcommand_from " + c.Name
+		seen := "not __ocbox_wants_variant; and __fish_seen_subcommand_from " + c.Name
 		switch {
 		case c.Dirs:
 			fmt.Fprintf(&b, "complete -c ocbox -f -n %s -a '(__fish_complete_directories (commandline -ct))'\n", shQuote(seen))

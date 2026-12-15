@@ -24,6 +24,10 @@
 #     allowlisted host and others behind one address. Another name is cut off
 #     before it reaches the server, and it is never resolved. So is a tunnel
 #     that does not start with a TLS handshake.
+#   - the check `ocbox doctor` makes: a CONNECT to an allowlisted name that
+#     does not exist, with another name in the handshake, is cut off before
+#     the proxy looks for the host, and the proxy log says "terminate" and
+#     the name (doctor reads that line)
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 for tool in squid dnsmasq curl openssl python3; do
@@ -53,7 +57,7 @@ trap cleanup EXIT
 
 mkdir "$tmp/www" "$tmp/allow" "$tmp/projects" "$tmp/sessions" "$tmp/out"
 echo ok > "$tmp/www/index.html"
-printf 'allowed.test\nhostport.test:80\ntlsport.test:8443\n%s\n%s:80\n' $ipent $iphp > "$tmp/allow/test.txt"
+printf 'allowed.test\nhostport.test:80\ntlsport.test:8443\nallowed-1.ocbox-doctor.invalid\n%s\n%s:80\n' $ipent $iphp > "$tmp/allow/test.txt"
 printf 'project.test\n%s\n' $ipproj > "$tmp/projects/proj-1.txt"
 echo "127.0.0.0/8 proj-1" > "$tmp/sessions/s1.txt"
 
@@ -195,6 +199,18 @@ tls cut  "TLS name that is only allowed on 80/443, on the port of a host:port en
   "https://allowed.test:8443/" --connect-to "allowed.test:8443:tlsport.test:8443"
 tls cut  "TLS name of a host:port entry on port 443" \
   "https://tlsport.test/" --connect-to "tlsport.test:443:allowed.test:443"
+# what `ocbox doctor` does (doctorScript, tlsNameVerdict in internal/oc): the
+# allowlisted host does not exist, the proxy answers the CONNECT and cuts the
+# handshake off without looking for it
+got=$(curl -sk -o /dev/null -m 15 --noproxy '' -x "http://127.0.0.1:$port" -w '%{http_connect}/%{http_code}' \
+  --connect-to "other-1.ocbox-doctor.invalid:443:allowed-1.ocbox-doctor.invalid:443" "https://other-1.ocbox-doctor.invalid/" || true)
+if [ "$got" = 200/000 ] && grep -q ' CONNECT allowed-1\.ocbox-doctor\.invalid:443 [^ ]* terminate other-1\.ocbox-doctor\.invalid$' "$tmp/squid.log"; then
+  echo "ok    cut  the check of ocbox doctor: other TLS name, and the log line doctor reads"
+else
+  echo "FAIL  '$got'  the check of ocbox doctor: other TLS name, and the log line doctor reads"
+  grep 'ocbox-doctor' "$tmp/squid.log" || true
+  fail=1
+fi
 # -p: curl tunnels plain HTTP through a CONNECT
 tls cut  "tunnel that does not start with a TLS handshake"  -p "http://allowed.test/"
 # a handshake without a name: cut off for a name entry (the server could pick
@@ -236,7 +252,7 @@ done
 
 # no DNS query for any denied name (the start loop above asked for one too)
 sleep 1
-if grep -i 'query\[.*denied\.test' "$tmp/dns.log"; then
+if grep -i -e 'query\[.*denied\.test' -e 'query\[.*ocbox-doctor' "$tmp/dns.log"; then
   echo "FAIL  the proxy resolved denied names (DNS exfiltration), see above"
   fail=1
 else

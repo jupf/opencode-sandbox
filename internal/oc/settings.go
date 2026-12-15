@@ -44,6 +44,9 @@ type Settings struct {
 	// OCBOX_GIT_SCAN (default 1): protect and watch all git repositories below
 	// the project directory, not only its own .git (see gitscan.go)
 	GitScan bool
+	// OCBOX_EDITOR_READONLY (default 0): mount the editor folders of the
+	// project (.vscode, .idea) read-only, see editor.go
+	EditorReadOnly bool
 	// OCBOX_CASE_SENSITIVE (default 1): on a drive that ignores letter case
 	// (NTFS), make the folders with protected names case-sensitive, so that
 	// .GIT/config is not a way past the mounts (see caseguard.go)
@@ -78,6 +81,7 @@ var settingKeys = map[string]func(*Settings, string){
 	"OCBOX_DIALOG_KEYBOARD":      func(s *Settings, v string) { s.DialogKeyboard = v == "1" || v == "true" },
 	"OCBOX_DIALOG_BELL":          func(s *Settings, v string) { s.DialogBell = v != "0" && v != "false" },
 	"OCBOX_GIT_SCAN":             func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
+	"OCBOX_EDITOR_READONLY":      func(s *Settings, v string) { s.EditorReadOnly = v == "1" || v == "true" },
 	"OCBOX_CASE_SENSITIVE":       func(s *Settings, v string) { s.CaseSensitive = v != "0" && v != "false" },
 	"OCBOX_UPDATE_CHECK":         func(s *Settings, v string) { s.UpdateCheck = v != "0" && v != "false" },
 	"OCBOX_FETCH_SEARCH_RESULTS": func(s *Settings, v string) { s.FetchSearchResults = v != "0" && v != "false" },

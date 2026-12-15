@@ -400,6 +400,7 @@ func TestDoctorEndsWithAVerdict(t *testing.T) {
 		t.Errorf("doctor:\n%s", out)
 	}
 	f = newFakeDocker(t).on("exec "+FetchName+" sh", 0, "")
+	doctorTLSGood(f)
 	a, out = f.app()
 	a.S.DialogPosition = false
 	writeFile(t, filepath.Join(a.S.ConfigDir, "env"), "OCBOX_LLM_API_KEY=sk-1\nOCBOX_SEARCH_API_KEY=k\n")

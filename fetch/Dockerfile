@@ -11,7 +11,7 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
-COPY server.py approve_bridge.py /app/
+COPY server.py approve_bridge.py extract_worker.py /app/
 USER 65534:65534
 EXPOSE 8000
 CMD ["python", "-I", "/app/server.py"]

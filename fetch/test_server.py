@@ -6,6 +6,9 @@
 import asyncio
 import json
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -796,6 +799,164 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(self.questions), 1)
         finally:
             server.APPROVE_SEARCH_RESULTS = saved
+
+
+PAGE = ("<html><head><title>T</title></head><body><article><h1>Install guide</h1>"
+        + "<p>Run the installer with care and patience.</p>" * 20 + "</article></body></html>")
+
+
+class ParserIsolation(unittest.IsolatedAsyncioTestCase):
+    """The HTML parser runs in a process of its own (extract_worker.py) that
+    has given up network, other processes and files before it reads a page."""
+
+    def setUp(self):
+        self.saved = (server.EXTRACT_WORKER, server.EXTRACT_TIMEOUT, server.EXTRACT_MAX_OUT)
+
+    def tearDown(self):
+        server.EXTRACT_WORKER, server.EXTRACT_TIMEOUT, server.EXTRACT_MAX_OUT = self.saved
+
+    def worker(self, code):
+        """A stand-in worker: a script with this code."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "worker.py")
+        with open(path, "w") as f:
+            f.write(code)
+        server.EXTRACT_WORKER = path
+
+    def probe(self, code):
+        """Run code in a process that called isolate() first; its output."""
+        script = ("import sys\nsys.path.insert(0, sys.argv[1])\nimport extract_worker\n"
+                  "extract_worker.isolate()\n" + code)
+        res = subprocess.run([sys.executable, "-I", "-c", script, os.path.dirname(os.path.abspath(server.__file__))],
+                             capture_output=True, text=True, timeout=60)
+        return res.stdout + res.stderr
+
+    async def test_page_is_extracted_by_the_worker(self):
+        out = await server.extract_markdown(PAGE, "https://docs.test/guide")
+        self.assertIn("Install guide", out)
+        self.assertNotIn("<article>", out)
+
+    async def test_nothing_readable_is_none(self):
+        self.assertIsNone(await server.extract_markdown("", "https://docs.test/"))
+
+    async def test_worker_sees_no_environment(self):
+        os.environ["OCBOX_SEARCH_API_KEY"] = "search-test-key"
+        self.addCleanup(os.environ.pop, "OCBOX_SEARCH_API_KEY")
+        self.worker("import os, sys\nsys.stdin.buffer.read()\nprint(sorted(os.environ))\n")
+        out = await server.extract_markdown(PAGE, "https://docs.test/")
+        self.assertNotIn("OCBOX_SEARCH_API_KEY", out)
+        self.assertNotIn("PATH", out)
+
+    def test_no_sockets_after_isolate(self):
+        out = self.probe(
+            "import socket\n"
+            "for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):\n"
+            "    try:\n"
+            "        socket.socket(family)\n"
+            "        print('OPEN', family)\n"
+            "    except PermissionError:\n"
+            "        print('refused')\n")
+        self.assertEqual(out.split(), ["refused"] * 3, out)
+
+    def test_no_programs_signals_or_file_changes_after_isolate(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        victim = os.path.join(d, "socket")
+        open(victim, "w").close()
+        out = self.probe(
+            "import os, subprocess\n"
+            f"victim = {victim!r}\n"
+            "def attempt(name, f):\n"
+            "    try:\n"
+            "        f()\n"
+            "        print(name, 'DONE')\n"
+            "    except OSError as e:\n"
+            "        print(name, 'refused')\n"
+            "attempt('exec', lambda: subprocess.run(['/bin/true']))\n"
+            "attempt('kill', lambda: os.kill(os.getppid(), 0))\n"
+            "attempt('unlink', lambda: os.unlink(victim))\n"
+            "attempt('rename', lambda: os.rename(victim, victim + '2'))\n"
+            "def write():\n"
+            "    with open(victim + '.new', 'w') as f:\n"
+            "        f.write('x')\n"
+            "attempt('write', write)\n")
+        self.assertEqual(out.splitlines(), ["exec refused", "kill refused", "unlink refused", "rename refused",
+                                            "write refused"], out)
+        self.assertTrue(os.path.exists(victim))
+
+    def test_filter_for_both_image_architectures(self):
+        import extract_worker
+        for machine in ("x86_64", "aarch64"):
+            prog = extract_worker.seccomp_program(machine)
+            self.assertEqual(len(prog) % 8, 0)
+            calls = extract_worker.SYSCALLS[machine][1]
+            for name in ("socket", "connect", "execve", "ptrace", "kill", "unlinkat", "io_uring_setup"):
+                self.assertIn(name, calls, machine)
+        with self.assertRaises(KeyError):
+            extract_worker.seccomp_program("riscv64")
+
+    async def test_without_isolation_nothing_is_parsed(self):
+        self.worker("import sys\nsys.exit(3)\n")
+        with self.assertLogs(server.log, "WARNING") as logs:
+            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/guide?token=abc"))
+        self.assertIn("isolation not available", logs.output[0])
+        self.assertNotIn("abc", logs.output[0])
+
+    async def test_crashed_worker_is_none(self):
+        self.worker("import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n")
+        with self.assertLogs(server.log, "WARNING"):
+            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/"))
+
+    async def test_worker_that_does_not_read_its_input(self):
+        self.worker("import sys\nsys.exit(1)\n")
+        with self.assertLogs(server.log, "WARNING"):
+            self.assertIsNone(await server.extract_markdown("x" * 2_000_000, "https://docs.test/"))
+
+    async def test_hanging_worker_is_stopped(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        pidfile = os.path.join(d, "pid")
+        self.worker(f"import os, time\nopen({pidfile!r}, 'w').write(str(os.getpid()))\ntime.sleep(600)\n")
+        server.EXTRACT_TIMEOUT = 1.0
+        with self.assertLogs(server.log, "WARNING") as logs:
+            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/"))
+        self.assertIn("took longer", logs.output[0])
+        with open(pidfile) as f:
+            pid = int(f.read())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    async def test_endless_output_is_stopped(self):
+        self.worker("import sys\nwhile True:\n    sys.stdout.write('x' * 65536)\n")
+        server.EXTRACT_MAX_OUT = 200_000
+        with self.assertLogs(server.log, "WARNING") as logs:
+            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/"))
+        self.assertIn("parser stopped", logs.output[0])
+
+    async def test_the_fetcher_itself_has_no_parser(self):
+        self.assertFalse(hasattr(server, "trafilatura"))  # the fetcher itself has no parser
+        self.worker("import sys\nsys.exit(1)\n")
+        with self.assertLogs(server.log, "WARNING"):
+            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/"))
+
+    def test_fetcher_process_is_closed_to_its_workers(self):
+        # a process of the same user cannot read the environment of one that
+        # called hide_process (root can read everything: nothing to see then)
+        if os.geteuid() == 0:
+            self.skipTest("root reads every process")
+        code = ("import os, sys, time\nsys.path.insert(0, sys.argv[1])\nimport server\n"
+                "os.environ['X'] = '1'\nserver.hide_process()\nprint('ready', flush=True)\ntime.sleep(60)\n")
+        proc = subprocess.Popen([sys.executable, "-c", code, os.path.dirname(os.path.abspath(server.__file__))],
+                                stdout=subprocess.PIPE, env={**os.environ, "OCBOX_SEARCH_API_KEY": "search-test-key"})
+        try:
+            self.assertEqual(proc.stdout.readline().strip(), b"ready")
+            with self.assertRaises(PermissionError):
+                open(f"/proc/{proc.pid}/environ", "rb").read()
+        finally:
+            proc.kill()
+            proc.wait()
+            proc.stdout.close()
 
 
 if __name__ == "__main__":

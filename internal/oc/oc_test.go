@@ -205,6 +205,7 @@ func TestBuildRunArgs(t *testing.T) {
 		"--user 1000:1000",
 		"--cap-drop ALL --security-opt no-new-privileges",
 		"--read-only",
+		"--tmpfs /tmp:exec,mode=1777,size=4g --tmpfs /var/tmp:mode=1777,size=4g",
 		"-v /home/u/app:/home/u/app -w /home/u/app",
 		"-e HTTPS_PROXY=http://ocbox-proxy:3128",
 		"--env-file /c/env",

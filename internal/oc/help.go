@@ -232,7 +232,8 @@ Shows whether proxy, fetcher and LLM gateway run, and every running session with
 project folder, image and the web requests waiting for your answer.`,
 	"doctor": `ocbox doctor
 
-Checks that the sandbox cannot get out (direct access, DNS, the host), that
+Checks that the sandbox cannot get out (direct access, DNS, the host, another
+name in the TLS handshake of a tunnel to an allowlisted host), that
 proxy, fetcher and LLM gateway work, that the LLM server is reachable and accepts the
 key, whether the registry has newer images and how web requests are
 approved. Lines marked (!) need attention; the last line sums it up.
