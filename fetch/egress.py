@@ -13,7 +13,9 @@ Two things it does, nothing else:
 
   GET /resolve?host=<name>&port=<port>
       the addresses of a name, as JSON {"addresses": [...]}. The fetcher has
-      no DNS of its own.
+      no DNS of its own. A name with an address that is not public gets no
+      addresses, only an error: what a name of the local network resolves to
+      is nothing the fetcher has to know.
 
   CONNECT <ip>:<port>
       a TCP tunnel to an address, never to a name. The address is the one the
@@ -47,6 +49,16 @@ log = logging.getLogger("egress")
 _tunnels = 0
 
 
+# Public IPv6 addresses are all in here. What Python calls "global" outside
+# of it is an old way to write an IPv4 address (::10.0.0.1, ::ffff:0:10.0.0.1)
+# or a retired range (site-local fec0::/10).
+_V6_UNICAST = ipaddress.ip_network("2000::/3")
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# "Global" for Python, but no web server lives there: protocol assignments
+# (192.0.0.9, 192.0.0.10) and the retired 6to4 relays.
+_V4_SPECIAL = (ipaddress.ip_network("192.0.0.0/24"), ipaddress.ip_network("192.88.99.0/24"))
+
+
 def public(ip: str) -> bool:
     """Whether an address is one of the public internet. An IPv4 address
     wrapped in IPv6 (::ffff:10.0.0.1, 64:ff9b::/96, 6to4, Teredo) counts as
@@ -57,10 +69,14 @@ def public(ip: str) -> bool:
         return False
     if isinstance(addr, ipaddress.IPv6Address):
         inner = addr.ipv4_mapped or addr.sixtofour or (addr.teredo[1] if addr.teredo else None)
-        if inner is None and addr in ipaddress.ip_network("64:ff9b::/96"):
+        if inner is None and addr in _NAT64:
             inner = ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
+        if inner is None and addr not in _V6_UNICAST:
+            return False
         if inner is not None:
             addr = inner
+    if isinstance(addr, ipaddress.IPv4Address) and any(addr in net for net in _V4_SPECIAL):
+        return False
     # multicast counts as "global" for Python; there is nothing to fetch there
     return addr.is_global and not addr.is_multicast
 
@@ -151,6 +167,9 @@ async def _lookup(target: str, writer: asyncio.StreamWriter) -> None:
         ips = await asyncio.wait_for(asyncio.to_thread(_resolve, host, int(port)), CONNECT_TIMEOUT)
     except (OSError, UnicodeError, asyncio.TimeoutError) as e:
         return _answer(writer, "200 OK", {"addresses": [], "error": str(e) or type(e).__name__})
+    if not all(public(ip.split("%")[0]) for ip in ips):
+        log.info("resolve %s: non-public address", host[:80])
+        return _answer(writer, "200 OK", {"addresses": [], "error": "the name has a non-public address"})
     _answer(writer, "200 OK", {"addresses": ips})
 
 
