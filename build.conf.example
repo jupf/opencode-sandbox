@@ -18,6 +18,13 @@
 # talks to it; a server on this computer: http://host.docker.internal:<port>/v1
 LLM_BASE_URL=https://llm.example.internal/v1
 
+# The LLM gateway forwards prompts with tools the client runs itself. A
+# request that makes the server act on its own is refused: tools of the
+# server (web search, fetching a URL, code execution), MCP servers it should
+# call, images or files given as an address. Such a request would be a way to
+# the web without the approval on the host. 1 forwards them as well.
+#LLM_SERVER_TOOLS=0
+
 # Name of that provider in OpenCode (model list, status line)
 #LLM_PROVIDER_NAME=Self-hosted LLM
 

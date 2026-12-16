@@ -33,7 +33,7 @@ func setup(t *testing.T, basePath, key string, h http.HandlerFunc) (gateway *htt
 		io.WriteString(w, `{"ok":true}`)
 	}))
 	t.Cleanup(up.Close)
-	gw, err := newGateway(up.URL+basePath, key, "session-token")
+	gw, err := newGateway(up.URL+basePath, key, "session-token", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestTokenBecomesKey(t *testing.T) {
 	if resp.StatusCode != 200 || resp.Header.Get(reasonHeader) != "" {
 		t.Fatalf("status %d, reason %q", resp.StatusCode, resp.Header.Get(reasonHeader))
 	}
-	if *got != (seen{"POST", "/api/v2/chat/completions", "x=1", "Bearer real-key", "", ""}) {
+	if *got != (seen{"POST", "/api/v2/chat/completions", "", "Bearer real-key", "", ""}) {
 		t.Errorf("upstream saw %+v", *got)
 	}
 	// Anthropic API: x-api-key
@@ -137,7 +137,7 @@ func TestServerAnswersPass(t *testing.T) {
 }
 
 func TestServerDown(t *testing.T) {
-	gw, err := newGateway("http://127.0.0.1:1/v1", "k", "session-token")
+	gw, err := newGateway("http://127.0.0.1:1/v1", "k", "session-token", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,11 +183,11 @@ func TestStreaming(t *testing.T) {
 
 func TestConfig(t *testing.T) {
 	for _, u := range []string{"", "llm.example.internal/v1", "ftp://h/v1", "https://user:pw@h/v1", "https://h/v1?a=1", "https://h/v1#x", "https:///v1"} {
-		if _, err := newGateway(u, "k", "t"); err == nil {
+		if _, err := newGateway(u, "k", "t", false); err == nil {
 			t.Errorf("upstream %q accepted", u)
 		}
 	}
-	if _, err := newGateway("https://h/v1", "k", ""); err == nil {
+	if _, err := newGateway("https://h/v1", "k", "", false); err == nil {
 		t.Error("empty token accepted")
 	}
 }
@@ -316,7 +316,7 @@ func (b *lockedBuffer) String() string {
 // The message for a bad upstream URL does not repeat it: it may hold a
 // password.
 func TestConfigErrorHidesURL(t *testing.T) {
-	_, err := newGateway("https://user:secret@h/v1", "k", "t")
+	_, err := newGateway("https://user:secret@h/v1", "k", "t", false)
 	if err == nil || strings.Contains(err.Error(), "secret") {
 		t.Errorf("error: %v", err)
 	}
