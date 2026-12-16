@@ -433,6 +433,7 @@ func TestRunSession(t *testing.T) {
 	}
 	f := newFakeDocker(t)
 	f.on("network inspect -f {{range .IPAM.Config}}", 0, "172.30.0.0/16 \n").
+		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.30.0.2/16\nocbox-fetch 172.30.0.3/16\nocbox-llm 172.30.0.4/16\nocbox-app-1 172.30.0.5/16\n").
 		on("inspect -f {{.State.Running}}", 0, "true\n").
 		on("run --rm", 3, "")
 	a, _ := f.app()
@@ -460,6 +461,7 @@ func TestRunSession(t *testing.T) {
 		{"-v", home + ":/home/dev"},
 		{"-v", filepath.Join(a.S.ConfigDir, "opencode.jsonc") + ":/home/dev/.config/opencode/opencode.jsonc:ro"},
 		{"--env-file", filepath.Join(a.S.DataDir, "run", "sandbox.env")},
+		{"--env-file", filepath.Join(llmTokenDir(a.S.DataDir), name+".env")},
 		{"-v", filepath.Join(proj, ProjectDir) + ":" + filepath.Join(proj, ProjectDir) + ":ro"},
 		{"-v", DraftDir(proj) + ":" + DraftDir(proj)},
 		{a.S.ImageMain("full"), "/usr/local/bin/opencode", "run", "hello"},
@@ -477,6 +479,12 @@ func TestRunSession(t *testing.T) {
 	}
 	if files, _ := filepath.Glob(filepath.Join(sessionDir(a.S.DataDir), "*.txt")); len(files) != 0 {
 		t.Errorf("session files left: %v", files)
+	}
+	// and the session's token for the LLM gateway
+	for _, dir := range []string{llmSessionDir(a.S.DataDir), llmTokenDir(a.S.DataDir)} {
+		if files, _ := filepath.Glob(filepath.Join(dir, "*")); len(files) != 0 {
+			t.Errorf("token files left: %v", files)
+		}
 	}
 }
 

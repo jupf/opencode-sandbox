@@ -73,7 +73,17 @@ func addProjectHosts(configDir, key, project string, hosts []string, now time.Ti
 }
 
 // SessionEntry is the line of a session file: "<subnet> <key>".
-func SessionEntry(subnet, key string) string { return subnet + " " + key + "\n" }
+//
+// infra are the addresses that proxy, fetcher and LLM gateway have in that
+// network: the proxy serves the sandbox of a session, not the containers
+// next to it. A fetcher that was taken over would otherwise use the
+// allowlist of every running session.
+func SessionEntry(subnet, key string, infra []string) string {
+	if len(infra) == 0 {
+		return subnet + " " + key + "\n"
+	}
+	return subnet + " " + key + " " + strings.Join(infra, ",") + "\n"
+}
 
 var subnetRe = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$`)
 
@@ -102,12 +112,16 @@ func (a *App) registerSession(d *Docker, container, net, key string) (func(), er
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
+	infra, err := infraAddrs(d, net)
+	if err != nil {
+		return nil, err
+	}
 	p := filepath.Join(dir, container+".txt")
-	if err := os.WriteFile(p, []byte(SessionEntry(subnet, key)), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(SessionEntry(subnet, key, infra)), 0o644); err != nil {
 		return nil, err
 	}
 	hasList := len(ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))) > 0
-	if hasList {
+	if hasList || len(infra) > 0 {
 		a.reloadProxyQuiet()
 	}
 	return func() {

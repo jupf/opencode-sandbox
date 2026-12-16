@@ -7,9 +7,11 @@
 #
 # Global: every *.txt in ALLOWLIST_DIRS (not their subdirectories).
 # Per project: PROJECT_DIR/<key>.txt applies to the sessions in SESSION_DIR,
-# one file per session with the line "<subnet> <key>" (written by ocbox on the
-# host; the proxy is connected to every session network, so the client
-# address names the session).
+# one file per session with the line "<subnet> <key> [<ip>,<ip>,...]" (written
+# by ocbox on the host; the proxy is connected to every session network, so
+# the client address names the session). The addresses are those of proxy,
+# fetcher and LLM gateway in that network: they are not the sandbox, and the
+# proxy serves them nothing (infra-ips.txt, "acl infra" in squid.conf).
 set -eu
 in=${ALLOWLIST_DIRS:-/etc/squid/allowlist.d /etc/squid/allowlist.user.d}
 projects=${PROJECT_DIR:-/etc/squid/allowlist.user.d/projects}
@@ -93,11 +95,16 @@ port_acls "$out/allow-ports.txt" allow_hp > "$out/allow-ports.conf"
 rm -f "$out"/p[0-9]*-*.txt
 : > "$out/project-ports.conf"
 : > "$out/projects.conf"
+: > "$out/infra-ips.new"
 n=0
 for s in "$sessions"/*.txt; do
   [ -f "$s" ] || continue
-  read -r subnet key _ < "$s" || [ -n "${subnet:-}" ] || continue
+  subnet="" key="" infra=""
+  read -r subnet key infra _ < "$s" || [ -n "${subnet:-}" ] || continue
   echo "$subnet" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$' || continue
+  # before anything that skips this session: the addresses count for a
+  # session without a project list too
+  echo "${infra:-}" | tr ',' '\n' | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' >> "$out/infra-ips.new" || true
   echo "$key" | grep -qE '^[A-Za-z0-9_.-]+$' || continue
   [ -f "$projects/$key.txt" ] || continue
   normalize < "$projects/$key.txt" > "$tmp"
@@ -124,6 +131,10 @@ for s in "$sessions"/*.txt; do
   fi
 done
 rm -f "$tmp"
+# squid refuses empty IP ACL files on some versions: keep a harmless entry
+[ -s "$out/infra-ips.new" ] || echo "192.0.2.255/32" > "$out/infra-ips.new"
+sort -u "$out/infra-ips.new" > "$out/infra-ips.txt"
+rm -f "$out/infra-ips.new"
 
 echo "allowlist: $(wc -l < "$out/allow-domains.txt") domains, $(grep -vc '^192.0.2.255/32$' "$out/allow-ips.txt" || true) ip rules, $(grep -c '^acl allow_hp[0-9]* ' "$out/allow-ports.conf" || true) host:port rules, $n project session(s)"
 if [ -f "$out/squid.pid" ] && kill -0 "$(cat "$out/squid.pid")" 2>/dev/null; then

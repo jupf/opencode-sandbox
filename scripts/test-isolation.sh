@@ -346,6 +346,7 @@ outa=$tmp/session7a.txt
 python3 -m http.server 8123 >/dev/null 2>&1 &
 for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null -m 2 --noproxy "*" http://127.0.0.1:8123/ && break; sleep 1; done
 curl -s -o /dev/null -m 2 --noproxy "*" http://127.0.0.1:8123/ && echo "self=ok"
+echo "token=$OCBOX_LLM_API_KEY"
 echo "ip=$(hostname -i)"
 for i in $(seq 120); do [ -e .other-session-done ] && break; sleep 0.5; done
 ') >"$outa" 2>&1 &
@@ -362,6 +363,33 @@ out=$tmp/session7b.txt
 if [ -n "$ip" ]; then
 	session "$p2" "$out" "curl -s -o /dev/null -m 5 --noproxy '*' http://$ip:8123/ && echo other=open || echo other=blocked"
 	has "session B cannot reach session A ($ip)" "$out" "other=blocked"
+	# every session has a token of its own for the LLM gateway, and it counts
+	# only in the network of that session
+	tokena=$(sed -n 's/^token=//p' "$outa" | head -1)
+	out=$tmp/session7c.txt
+	# shellcheck disable=SC2016
+	session "$p2" "$out" '
+	echo "own=$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" http://ocbox-llm:8080/v1/models)"
+	echo "other=$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer '"$tokena"'" http://ocbox-llm:8080/v1/models)"
+	[ "$OCBOX_LLM_API_KEY" != "'"$tokena"'" ] && echo tokens=differ
+	'
+	has "LLM gateway: session B has a token of its own" "$out" "tokens=differ"
+	has "LLM gateway: answers session B with its token" "$out" "own=200"
+	has "LLM gateway: the token of session A is worth nothing in session B" "$out" "other=401"
+	# the fetcher is in the network of session A too; the proxy serves it
+	# nothing, not even what every session may reach
+	out=$tmp/session7d.txt
+	docker exec -i ocbox-fetch python -I - >"$out" 2>&1 <<'PY'
+import socket
+try:
+    s = socket.create_connection(("ocbox-proxy", 3128), 5)
+    s.sendall(b"GET http://registry.npmjs.org/ HTTP/1.1\r\nHost: registry.npmjs.org\r\n\r\n")
+    print("proxy from the fetcher:", s.recv(4096).split(b"\r\n")[0].decode())
+    s.close()
+except OSError as e:
+    print("proxy from the fetcher: error", e)
+PY
+	has "proxy: nothing for the fetcher in a session network" "$out" "proxy from the fetcher: HTTP/1.1 403"
 else
 	bad "session A reports its address" "$outa"
 fi

@@ -24,6 +24,9 @@
 #     allowlisted host and others behind one address. Another name is cut off
 #     before it reaches the server, and it is never resolved. So is a tunnel
 #     that does not start with a TLS handshake.
+#   - a request from the address that proxy, fetcher or LLM gateway have in
+#     a session network gets nothing, not even what every session may reach:
+#     the proxy serves the sandbox, not the containers next to it
 #   - the check `ocbox doctor` makes: a CONNECT to an allowlisted name that
 #     does not exist, with another name in the handshake, is cut off before
 #     the proxy looks for the host, and the proxy log says "terminate" and
@@ -44,6 +47,7 @@ ptrproj=127.0.0.6  # PTR project.test (project allowlist)
 ipent=127.0.0.7    # IP entry of the global allowlist
 iphp=127.0.0.8     # IP:port entry (port 80)
 ipproj=127.0.0.9   # IP entry of the project allowlist
+infra=127.0.0.20   # address of the fetcher in the session network
 port=3199          # the proxy under test
 
 tmp=$(mktemp -d)
@@ -59,7 +63,9 @@ mkdir "$tmp/www" "$tmp/allow" "$tmp/projects" "$tmp/sessions" "$tmp/out"
 echo ok > "$tmp/www/index.html"
 printf 'allowed.test\nhostport.test:80\ntlsport.test:8443\nallowed-1.ocbox-doctor.invalid\n%s\n%s:80\n' $ipent $iphp > "$tmp/allow/test.txt"
 printf 'project.test\n%s\n' $ipproj > "$tmp/projects/proj-1.txt"
-echo "127.0.0.0/8 proj-1" > "$tmp/sessions/s1.txt"
+echo "127.0.0.0/8 proj-1 $infra,not-an-address" > "$tmp/sessions/s1.txt"
+# a session without a project list: its addresses count as well
+echo "127.0.0.0/8 no-list 127.0.0.21" > "$tmp/sessions/s2.txt"
 
 dnsmasq --keep-in-foreground --no-resolv --no-hosts --listen-address=$dns --bind-interfaces \
   --log-queries --log-facility="$tmp/dns.log" \
@@ -153,6 +159,30 @@ check 200 "http://$iphp/"          "IP:port entry"
 check 200 "http://$ipproj/"        "IP entry of the project allowlist"
 check 403 "http://leak-http.denied.test/"      "denied name (HTTP)"
 check 403 "http://leak-port.denied.test:80/"   "denied name on the port of an IP:port entry"
+
+# From the address of the fetcher in a session network: nothing, whatever
+# the lists of that session and the global one allow.
+from() { # from <address> <want http code> <url> <what>
+  got=$(curl -s -o /dev/null -m 15 --interface "$1" --noproxy '' -x "http://127.0.0.1:$port" -w '%{http_code}' "$3" || true)
+  if [ "$got" = "$2" ]; then
+    echo "ok    $got  $4"
+  else
+    echo "FAIL  $got (want $2)  $4  [$3 from $1]"
+    fail=1
+  fi
+}
+from $infra 403 "http://allowed.test/"  "allowlisted name, asked from the fetcher's address in a session network"
+from $infra 403 "http://project.test/"  "project host, asked from the fetcher's address"
+from $infra 403 "http://$ipent/"        "IP entry, asked from the fetcher's address"
+from 127.0.0.21 403 "http://allowed.test/" "allowlisted name, from such an address of a session without a project list"
+from 127.0.0.22 200 "http://allowed.test/" "allowlisted name, from another address of the session (the sandbox)"
+got=$(curl -sk -o /dev/null -m 15 --interface $infra --noproxy '' -x "http://127.0.0.1:$port" -w '%{http_code}' "https://allowed.test/" || true)
+if [ "$got" = 200 ]; then
+  echo "FAIL  an allowlisted name over TLS came through from the fetcher's address"
+  fail=1
+else
+  echo "ok    $got  allowlisted name over TLS, asked from the fetcher's address"
+fi
 
 # CONNECT: the proxy's answer is in http_connect. A refused one is a 403, the
 # proxy must not answer 200 and serve an error with its own certificate.

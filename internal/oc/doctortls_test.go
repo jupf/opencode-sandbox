@@ -18,6 +18,7 @@ func doctorTLSGood(f *fakeDocker) *fakeDocker {
 	allowed := fmt.Sprintf("allowed-%d%s", os.Getpid(), doctorTLSDomain)
 	other := fmt.Sprintf("other-%d%s", os.Getpid(), doctorTLSDomain)
 	return f.on("network inspect -f {{range .IPAM.Config}}{{.Subnet}} {{end}}", 0, "172.30.0.0/16 \n").
+		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.30.0.2/16\nocbox-fetch 172.30.0.3/16\nocbox-llm 172.30.0.4/16\nocbox-app-1 172.30.0.5/16\n").
 		on("logs --since 10m "+ProxyName, 0,
 			"2026-12-14T22:38:51 172.30.0.2 NONE_NONE/200 CONNECT "+allowed+":443 - terminate "+other+"\n")
 }
@@ -74,6 +75,7 @@ func TestDoctorChecksTheTLSName(t *testing.T) {
 	name := fmt.Sprintf("ocbox-doctor-%d", pid)
 	run := func(logs string) (*fakeDocker, *App, string, error) {
 		f := newFakeDocker(t).on("inspect -f {{.State.Running}}", 0, "true\n").
+			on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.30.0.2/16\nocbox-fetch 172.30.0.3/16\nocbox-llm 172.30.0.4/16\n").
 			on("network inspect -f {{range .IPAM.Config}}{{.Subnet}} {{end}}", 0, "172.30.0.0/16 \n").
 			on("logs --since 10m "+ProxyName, 0, logs).
 			on("logs --timestamps --since 10m "+ProxyName, 0,
