@@ -60,22 +60,28 @@ func (a *App) llmSession(container, subnet string) (tokenFile string, done func(
 	return tokenFile, done, nil
 }
 
-// writePrivate writes a file only its owner reads, in a directory only its
-// owner opens. Never over a file that is there: nobody else placed it.
+// writePrivate writes a file only its owner reads (0600), in one step:
+// whoever reads the path gets the old content or the new one, never a
+// part, and never a file that is open to others for a moment.
 func writePrivate(path, content string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	_ = os.Remove(path)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // 0600
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(content); err != nil {
-		f.Close()
-		return err
+	_, err = f.WriteString(content)
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
-	return f.Close()
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
 }
 
 // pruneLLMSessions removes the tokens of sessions that are gone (ocbox

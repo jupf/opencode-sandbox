@@ -21,7 +21,8 @@ Two things it does, nothing else:
       a TCP tunnel to an address, never to a name. The address is the one the
       fetcher checked and pinned; it is checked here again, at the moment of
       connecting, and refused unless it is public. A name is refused: between
-      a check and the connect it could resolve to something else.
+      a check and the connect it could resolve to something else. Ports of
+      services that are not the web (mail, SSH, DNS, ...) are refused too.
 
 Standard library only. Environment:
   EGRESS_PORT          8001
@@ -44,6 +45,16 @@ IDLE = float(os.environ.get("EGRESS_IDLE", 120))
 HEAD_MAX = 4096  # request line and headers
 HEAD_TIMEOUT = 10.0
 CONNECT_TIMEOUT = 10.0
+
+# Ports of services that are not the web. The fetcher asks for http and https
+# on whatever port a URL names; a fetcher that was taken over would use the
+# tunnel for anything. Mail, remote shells, name service, file sharing and
+# databases get no tunnel.
+NOT_WEB_PORTS = frozenset({
+    7, 9, 13, 19, 20, 21, 22, 23, 25, 37, 43, 53, 69, 79, 110, 111, 113, 119, 123, 135, 137, 138, 139, 143, 161, 179,
+    389, 445, 465, 512, 513, 514, 515, 587, 636, 853, 873, 993, 995, 1433, 1521, 2049, 3306, 3389, 5432, 5900, 6379,
+    6667, 6697, 11211, 27017,
+})
 
 log = logging.getLogger("egress")
 _tunnels = 0
@@ -130,6 +141,9 @@ async def _tunnel(target: str, reader: asyncio.StreamReader, writer: asyncio.Str
     if not public(ip):
         log.info("refused %s port %d: non-public address", ip, port)
         return _answer(writer, "403 Forbidden", {"error": f"non-public address {ip}"})
+    if port in NOT_WEB_PORTS:
+        log.info("refused %s port %d: not a port for the web", ip, port)
+        return _answer(writer, "403 Forbidden", {"error": f"port {port} is not a port for the web"})
     if _tunnels >= MAX_TUNNELS:
         log.info("refused %s port %d: %d tunnels open", ip, port, _tunnels)
         return _answer(writer, "503 Service Unavailable", {"error": "too many open tunnels"})

@@ -44,7 +44,7 @@ type App struct {
 	startWarnings []string
 	// proxy or fetcher run with an older image or older settings and could
 	// not be restarted because sessions are running (see startInfra)
-	infraStale bool
+	infraStale []string
 	// one of them was started and connected to the running sessions again
 	infraReconnected bool
 	// the LLM server of the gateway image, asked once (llmHost)
@@ -824,7 +824,7 @@ func (a *App) startInfraOn(d *Docker, network string, command []string, name, im
 			return nil
 		}
 		if out, _ := d.Output(false, "ps", "-q", "--filter", "label=ocbox-sandbox-session=1"); strings.TrimSpace(out) != "" {
-			a.infraStale = true
+			a.infraStale = append(a.infraStale, name)
 			return nil
 		}
 		a.info("restarting %s: its image or settings changed", name)
@@ -886,13 +886,13 @@ func (a *App) Up() error {
 	if err := a.ensureNetworks(d); err != nil {
 		return err
 	}
-	a.infraStale, a.infraReconnected = false, false
+	a.infraStale, a.infraReconnected = nil, false
 	defer func() {
 		if a.infraReconnected {
 			a.refreshSessionInfra(d)
 		}
-		if a.infraStale {
-			a.info("the image or settings of proxy, fetcher or LLM gateway changed, but sessions are running – when they are done: ocbox restart")
+		if len(a.infraStale) > 0 {
+			a.info("the image or settings of %s changed, but sessions are running – until `ocbox restart` it runs as it was started, with its old image, settings and networks", strings.Join(a.infraStale, ", "))
 		}
 	}()
 	if err := a.startInfra(d, ProxyName, a.S.ImageProxy(), "",
@@ -1823,7 +1823,8 @@ func (a *App) llmKeyHint() string {
 // API keys and one for the LLM gateway with the LLM key (llmEnvFile). What
 // the sandbox presents to the gateway instead of the key is not in here:
 // every session gets a token of its own (llmSession). All are rewritten on
-// every call (0600).
+// every call (0600), each in one step: a container that starts at the same
+// moment reads the old file or the new one, never half of one.
 func (a *App) splitEnvFiles() (sandbox, fetch string, err error) {
 	dir := filepath.Join(a.S.DataDir, "run")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -1839,10 +1840,7 @@ func (a *App) splitEnvFiles() (sandbox, fetch string, err error) {
 	sb, llm := SplitEnv(sb, LLMEnvKeys)
 	sandbox, fetch = filepath.Join(dir, "sandbox.env"), filepath.Join(dir, "fetch.env")
 	for p, data := range map[string]string{sandbox: sb, fetch: fe, a.llmEnvFile(): llm} {
-		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
-			return "", "", err
-		}
-		if err := os.Chmod(p, 0o600); err != nil {
+		if err := writePrivate(p, data); err != nil {
 			return "", "", err
 		}
 	}

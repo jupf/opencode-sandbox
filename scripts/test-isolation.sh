@@ -490,13 +490,14 @@ try:
 except OSError:
     print("dns: no")
 for name, target in (("metadata", "169.254.169.254:80"), ("host", host + ":80"), ("private", "10.0.0.1:443"),
-                     ("loopback", "127.0.0.1:8001"), ("mapped", "[::ffff:169.254.169.254]:80"), ("name", "example.com:443")):
+                     ("loopback", "127.0.0.1:8001"), ("mapped", "[::ffff:169.254.169.254]:80"), ("name", "example.com:443"),
+                     ("mail", "1.1.1.1:25")):
     print(f"tunnel {name}:", tunnel(target))
 PY
 has "fetcher: no direct connection to a public address" "$out" "direct public: no"
 has "fetcher: no direct connection to the host" "$out" "direct host: no no"
 has "fetcher: no DNS of its own" "$out" "dns: no"
-for t in metadata host private loopback mapped name; do
+for t in metadata host private loopback mapped name mail; do
 	has "fetcher egress: no tunnel to $t" "$out" "tunnel $t: HTTP/1.1 403"
 done
 has "fetcher egress: names no address of a local name" "$out" 'resolve local: {"addresses": [], "error": "the name has a non-public address"}'
