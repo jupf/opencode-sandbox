@@ -350,7 +350,7 @@ func TestInfraRestartsWhenConfigChanged(t *testing.T) {
 	f = newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:2\n").
 		on("inspect -f {{.State.Running}}", 0, "true\n").on(label, 0, hash+"\n").on("ps -q", 0, "abc\n")
 	a, _ = f.app()
-	if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil || len(f.calls("rm")) != 0 || !a.infraStale {
+	if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil || len(f.calls("rm")) != 0 || len(a.infraStale) != 1 {
 		t.Errorf("restarted under a session: %v %v stale=%v", err, f.calls(""), a.infraStale)
 	}
 }

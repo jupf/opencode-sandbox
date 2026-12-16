@@ -43,6 +43,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -51,13 +52,24 @@ const (
 	// upstream is: the managed config of the sandbox image names it.
 	prefix = "/v1/"
 	// reasonHeader marks an answer the gateway made up itself and says why
-	// ("token", "path", "size", "body", "upstream"); `ocbox doctor` reads it. Answers of the
+	// ("token", "path", "size", "body", "busy", "slow", "upstream"); `ocbox
+	// doctor` reads it. Answers of the
 	// LLM server never carry it.
 	reasonHeader = "X-Ocbox-Llm"
 )
 
 // maxBody bounds a request (prompts with images are a few MB).
 var maxBody int64 = 100 << 20
+
+// The gateway is one process for the sessions of all projects. One sandbox
+// must not be able to use it up: so many requests at a time from one
+// address (a session; an agent with helpers runs a handful), so many in
+// all, and so long for a request body to arrive.
+var (
+	maxPerClient = 32
+	maxInFlight  = 256
+	bodyTimeout  = 2 * time.Minute
+)
 
 // post are the endpoints of the OpenAI and the Anthropic API that a client
 // sends prompts to, relative to the base URL.
@@ -194,13 +206,24 @@ func newGateway(upstream, key string, known sessions, serverTools bool) (http.Ha
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		if r.Method == http.MethodPost && !serverTools {
+			// the body has to be here before anything goes to the server: a
+			// client that sends it drop by drop holds nothing but its own slot
+			rc := http.NewResponseController(w)
+			_ = rc.SetReadDeadline(time.Now().Add(bodyTimeout))
 			body, err := io.ReadAll(r.Body)
 			if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
 				refuseTooLarge(w)
 				return
+			} else if errors.Is(err, os.ErrDeadlineExceeded) {
+				// the deadline stays: the server must not wait for the rest
+				// of the body before it answers, and the connection ends here
+				w.Header().Set("Connection", "close")
+				refuse(w, http.StatusRequestTimeout, "slow", "the LLM gateway waited too long for the body of the request")
+				return
 			} else if err != nil {
 				return // the client went away
 			}
+			_ = rc.SetReadDeadline(time.Time{})
 			if err := checkBody(body); err != nil {
 				refuse(w, http.StatusForbidden, "body", "the LLM gateway does not forward this request: "+err.Error()+
 					". It forwards prompts with tools the client runs itself, not what makes the LLM server fetch something or act on its own")
@@ -258,6 +281,37 @@ func refuse(w http.ResponseWriter, status int, reason, msg string) {
 	w.Write(append(body, '\n'))
 }
 
+// limited lets through maxPerClient requests at a time per client address
+// and maxInFlight in all; the rest get a 429 at once.
+func limited(next http.Handler) http.Handler {
+	var mu sync.Mutex
+	perClient, all := map[string]int{}, 0
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		client, _, _ := net.SplitHostPort(r.RemoteAddr)
+		mu.Lock()
+		ok := perClient[client] < maxPerClient && all < maxInFlight
+		if ok {
+			perClient[client]++
+			all++
+		}
+		mu.Unlock()
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			refuse(w, http.StatusTooManyRequests, "busy", "the LLM gateway has too many requests open at a time")
+			return
+		}
+		defer func() {
+			mu.Lock()
+			all--
+			if perClient[client]--; perClient[client] <= 0 {
+				delete(perClient, client)
+			}
+			mu.Unlock()
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
 // logged writes one line per request: who, what, status, how long. Never
 // headers or bodies. The path is the client's text and is quoted, so that it
 // cannot start a line of its own or send control characters to a terminal.
@@ -293,7 +347,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	srv := &http.Server{Addr: ":8080", Handler: logged(gw), ReadHeaderTimeout: 30 * time.Second}
+	// IdleTimeout: a connection without a request does not stay forever. No
+	// timeout for the answer: a model may think for minutes and stream for longer.
+	srv := &http.Server{Addr: ":8080", Handler: logged(limited(gw)), ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 	log.Printf("LLM gateway for %s", os.Getenv("OCBOX_LLM_UPSTREAM"))
 	if os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1" {
 		log.Print("requests that use tools of the LLM server itself are forwarded (LLM_SERVER_TOOLS=1 of the build)")

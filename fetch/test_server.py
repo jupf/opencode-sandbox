@@ -1029,6 +1029,23 @@ class Egress(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(answer.startswith(b"HTTP/1.1 403"), (target, answer))
             self.assertIn(b"non-public address", answer)
 
+    async def test_tunnel_to_a_port_that_is_not_the_web_is_refused(self):
+        self.egress.public = lambda ip: True
+        for port in (22, 25, 53, 465, 587, 3306, 3389):
+            answer = await self.raw(f"CONNECT 93.184.216.34:{port} HTTP/1.1\r\n\r\n".encode())
+            self.assertTrue(answer.startswith(b"HTTP/1.1 403"), (port, answer))
+            self.assertIn(b"not a port for the web", answer)
+        for port in (80, 443, 8080, 8443, 3000):
+            self.assertNotIn(port, self.egress.NOT_WEB_PORTS)
+        # the fetcher reports it like a blocked address
+        sock = __import__("socket").socket()
+        async with server.http_client(egress=self.addr) as client:
+            t = server.Target(url="http://docs.test:25/", host="docs.test", port=25, ip="93.184.216.34")
+            with self.assertRaises(server.Blocked) as cm:
+                await client.send(server.pinned_request(client, t))
+            self.assertIn("port 25", str(cm.exception))
+        sock.close()
+
     async def test_tunnel_to_a_name_is_refused(self):
         answer = await self.raw(b"CONNECT localhost:80 HTTP/1.1\r\n\r\n")
         self.assertTrue(answer.startswith(b"HTTP/1.1 403"), answer)

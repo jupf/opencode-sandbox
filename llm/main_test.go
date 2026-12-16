@@ -321,3 +321,76 @@ func TestConfigErrorHidesURL(t *testing.T) {
 		t.Errorf("error: %v", err)
 	}
 }
+
+// One client gets so many requests at a time and no more; another client
+// is not held up by it.
+func TestLimits(t *testing.T) {
+	oldPer, oldAll := maxPerClient, maxInFlight
+	maxPerClient, maxInFlight = 2, 3
+	t.Cleanup(func() { maxPerClient, maxInFlight = oldPer, oldAll })
+	release, entered := make(chan struct{}), make(chan string, 8)
+	h := limited(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- r.RemoteAddr
+		<-release
+	}))
+	call := func(addr string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/v1/models", nil)
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	var wg sync.WaitGroup
+	hold := func(addr string) {
+		wg.Add(1)
+		go func() { defer wg.Done(); call(addr) }()
+		<-entered
+	}
+	hold("172.20.0.5:1000")
+	hold("172.20.0.5:1001")
+	if rec := call("172.20.0.5:1002"); rec.Code != 429 || rec.Header().Get(reasonHeader) != "busy" || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("third request of one client: %d %q", rec.Code, rec.Header().Get(reasonHeader))
+	}
+	hold("172.21.0.5:1000") // another session still gets through
+	if rec := call("172.22.0.5:1000"); rec.Code != 429 {
+		t.Errorf("request over the limit for all: %d", rec.Code)
+	}
+	close(release)
+	wg.Wait()
+	// the slots are free again
+	go func() { <-entered }()
+	if rec := call("172.20.0.5:1003"); rec.Code != 200 {
+		t.Errorf("after the others ended: %d", rec.Code)
+	}
+}
+
+// A body that does not arrive in time is answered with 408 and never
+// reaches the server.
+func TestSlowBody(t *testing.T) {
+	old := bodyTimeout
+	bodyTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { bodyTimeout = old })
+	gw, got := setup(t, "/v1", "real-key", nil)
+	conn, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	io.WriteString(conn, "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer "+testToken+"\r\nContent-Length: 100\r\n\r\n{\"model\":")
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 408 || resp.Header.Get(reasonHeader) != "slow" {
+		t.Errorf("status %d, reason %q", resp.StatusCode, resp.Header.Get(reasonHeader))
+	}
+	if got.method != "" {
+		t.Error("the request reached the server")
+	}
+	// a body that arrives in time still passes, and the deadline is gone after it
+	resp2 := do(t, "POST", gw.URL+"/v1/chat/completions", map[string]string{"Authorization": "Bearer " + testToken})
+	if resp2.StatusCode != 200 {
+		t.Errorf("status %d", resp2.StatusCode)
+	}
+}

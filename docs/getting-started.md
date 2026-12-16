@@ -207,7 +207,7 @@ Die Einzelheiten (Suchtreffer, Warteschlange, Weiterleitungen, Logs) stehen im K
 | `warning: no OCBOX_LLM_API_KEY in …` | Der Key fehlt in der `env`-Datei | Key eintragen, `ocbox doctor` prüft den Server |
 | `unknown command "statsu" – did you mean 'ocbox status'?` | Das erste Wort ist kein Befehl von `ocbox` | Befehl korrigieren (`ocbox help` zeigt alle), oder `ocbox -- statsu`, wenn das Wort an OpenCode gehen soll |
 | `"run" is a command of OpenCode, not of ocbox` | Befehle von OpenCode gehen nur nach `--` durch | `ocbox -- run "…"` |
-| `the image or settings of proxy, fetcher or LLM gateway changed, but sessions are running` | Proxy, Fetcher oder LLM-Gateway laufen noch mit dem alten Stand, weil ein Neustart laufende Sessions stören würde | Nach den Sessions `ocbox restart`, oder nichts tun: Der nächste Start ohne laufende Session erledigt es |
+| `the image or settings of ocbox-fetch changed, but sessions are running` | Die genannten Container (Proxy, Fetcher, dessen Egress oder LLM-Gateway) laufen so weiter, wie sie gestartet wurden, mit altem Image, alten Einstellungen und alten Netzen, weil ein Neustart laufende Sessions stören würde. Neue Regeln aus einem neuen Image gelten bis dahin nicht | Nach den Sessions `ocbox restart`, oder nichts tun: Der nächste Start ohne laufende Session erledigt es |
 
 Sicherheitswarnungen vor dem Start warten auf Enter, wenn ein Ordner sie zum ersten Mal zeigt oder sie sich geändert haben. Dieselbe Warnung erscheint danach weiter, hält den Start aber nicht mehr an. Die Warnung zu neuen Git-Repos wartet immer.
 
