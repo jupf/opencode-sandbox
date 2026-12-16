@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -765,10 +766,19 @@ func (a *App) ensureNetworks(d *Docker) error {
 			return err
 		}
 	}
-	if a.S.Fetch && !d.Exists("network", NetFetch) {
+	if !a.S.Fetch {
+		return nil
+	}
+	if !d.Exists("network", NetFetch) {
 		if out, err := d.Output(true, FetchNetworkArgs()...); err != nil {
 			return wrapOut(err, out)
 		}
+		return nil
+	}
+	// A network of this name that ocbox did not create (or an old one) may
+	// have a route out: the fetcher would be past its egress container.
+	if internal, err := d.Output(false, "network", "inspect", "-f", "{{.Internal}}", NetFetch); err == nil && strings.TrimSpace(internal) == "false" {
+		return fmt.Errorf("the network %s exists but is not internal: the fetcher would have a route out of its own – ocbox down, then: docker network rm %s", NetFetch, NetFetch)
 	}
 	return nil
 }
@@ -1429,19 +1439,31 @@ func checkProviderName(n string) error {
 	return nil
 }
 
-// checkBaseURL: like the provider name, the URL is put into a JSON string
-// by sed (delimiter "#", "&" = the matched text), so it must be an http(s)
-// URL without those characters, quotes, backslashes or whitespace. Empty =
-// the image's example URL.
+// checkBaseURL: the URL of the LLM server becomes OCBOX_LLM_UPSTREAM of the
+// gateway image, readable for everyone who has the image, and the gateway
+// refuses to start with one it cannot use (llm/main.go). So the same rules
+// apply here, before anything is built: an http(s) URL with a host, without
+// user or password (the key belongs in the env file), query or fragment, and
+// without quotes, backslashes or whitespace. Empty = the image's example
+// URL. The messages do not repeat the URL: it may hold a password.
 func checkBaseURL(u string) error {
 	if u == "" {
 		return nil
 	}
 	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		return fmt.Errorf("build.conf: LLM_BASE_URL must start with http:// or https:// (got %q)", u)
+		return errors.New("build.conf: LLM_BASE_URL must start with http:// or https://")
 	}
 	if strings.ContainsAny(u, "\"\\#& ") || strings.IndexFunc(u, unicode.IsSpace) >= 0 || strings.IndexFunc(u, unicode.IsControl) >= 0 {
-		return fmt.Errorf("build.conf: LLM_BASE_URL must not contain \" \\ # & or spaces (got %q)", u)
+		return errors.New("build.conf: LLM_BASE_URL must not contain \" \\ # & or spaces")
+	}
+	p, err := url.Parse(u)
+	switch {
+	case err != nil || p.Hostname() == "":
+		return errors.New("build.conf: LLM_BASE_URL names no host")
+	case p.User != nil:
+		return errors.New("build.conf: LLM_BASE_URL must not contain a user or password – the key of the server belongs in the env file (OCBOX_LLM_API_KEY)")
+	case p.RawQuery != "" || p.ForceQuery:
+		return errors.New("build.conf: LLM_BASE_URL must not contain a query (?...)")
 	}
 	return nil
 }
@@ -1694,6 +1716,11 @@ func (a *App) Doctor() error {
 		}
 	}
 	if a.S.Fetch {
+		// also with a fetcher too old for the approval bridge: that one has
+		// a route out of its own
+		state, routeOut := fetchEgressState(d)
+		line("fetcher egress:", state)
+		failed = failed || routeOut
 		a.doctorApprovals(d, line)
 	}
 	if hosts := withoutDoctorHosts(a.recentlyBlocked(d, "10m")); len(hosts) > 0 {
@@ -1826,22 +1853,23 @@ func (a *App) dialogState() string {
 
 // fetchEgressState says whether the fetcher's only way out is its egress
 // container: every network of the fetcher must be internal (no route out,
-// no external DNS), and the egress must run.
-func fetchEgressState(d *Docker) string {
+// no external DNS), and the egress must run. routeOut is the case that
+// breaks the isolation: the fetcher is in a network that is not internal.
+func fetchEgressState(d *Docker) (state string, routeOut bool) {
 	nets, err := d.Output(false, "inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}", FetchName)
 	if err != nil || len(strings.Fields(nets)) == 0 {
-		return "not checked (!) (docker inspect " + FetchName + " failed)"
+		return "not checked (!) (docker inspect " + FetchName + " failed)", false
 	}
 	for _, net := range strings.Fields(nets) {
 		internal, err := d.Output(false, "network", "inspect", "-f", "{{.Internal}}", net)
 		if err != nil || strings.TrimSpace(internal) != "true" {
-			return "the fetcher is in the network " + net + ", which has a route out (!) – it would reach private addresses on its own: ocbox restart"
+			return "the fetcher is in the network " + net + ", which HAS A ROUTE OUT (bad! it would reach private addresses on its own): ocbox restart", true
 		}
 	}
 	if !slices.Contains(strings.Fields(nets), NetFetch) || !d.Running(FetchEgressName) {
-		return FetchEgressName + " not running or not connected (!) – research_fetch cannot connect: ocbox restart"
+		return FetchEgressName + " not running or not connected (!) – research_fetch cannot connect: ocbox restart", false
 	}
-	return "ok (the fetcher has no route out, it connects through " + FetchEgressName + ", public addresses only)"
+	return "ok (the fetcher has no route out, it connects through " + FetchEgressName + ", public addresses only)", false
 }
 
 // doctorApprovals reports how research_fetch requests get approved.
@@ -1854,7 +1882,6 @@ func (a *App) doctorApprovals(d *Docker, line func(k, v string)) {
 		return
 	}
 	line("fetch approval bridge:", "ok")
-	line("fetcher egress:", fetchEgressState(d))
 	_, fetchEnv, _ := a.splitEnvFiles()
 	data, _ := os.ReadFile(fetchEnv)
 	hostKey, provider := false, "tavily"

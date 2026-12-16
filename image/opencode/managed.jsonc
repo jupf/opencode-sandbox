@@ -55,7 +55,8 @@
 
   "mcp": {
     "servers": {
-      // Research fetcher: runs in its own container (ocbox-fetch) with wider egress.
+      // Research fetcher: runs in its own container (ocbox-fetch); it reaches the
+      // public web through its egress container, the sandbox does not.
       // The agent's only way to the web: research_fetch (GET, public IPs only)
       // and research_search (search provider API; the key is only in the fetcher;
       // without a key the fetcher does not offer this tool at all). Every

@@ -191,7 +191,7 @@ func TestCheckProviderName(t *testing.T) {
 }
 
 func TestCheckBaseURL(t *testing.T) {
-	for _, u := range []string{"", "https://llm.example.internal/v1", "http://10.0.0.5:4000/v1", "https://h/v1?key=x"} {
+	for _, u := range []string{"", "https://llm.example.internal/v1", "http://10.0.0.5:4000/v1", "http://[fd00::5]:4000/v1", "https://h"} {
 		if err := checkBaseURL(u); err != nil {
 			t.Errorf("%q: %v", u, err)
 		}
@@ -199,9 +199,15 @@ func TestCheckBaseURL(t *testing.T) {
 	// sed in image/Dockerfile: "#" ends the expression, "&" inserts the
 	// placeholder; quotes and backslashes break the JSON string
 	for _, u := range []string{"llm.example.internal/v1", "ftp://h/", "https://h/v1?a=1&b=2", "https://h/#x",
-		`https://h/"x`, `https://h/\x`, "https://h/ v1", "https://h/v1\n", "https://h/\tv1"} {
-		if err := checkBaseURL(u); err == nil {
+		`https://h/"x`, `https://h/\x`, "https://h/ v1", "https://h/v1\n", "https://h/\tv1",
+		// what the gateway refuses to start with: a password would be
+		// readable in the image, a query cannot be combined with a path
+		"https://user:secret@h/v1", "https://user@h/v1", "https://h/v1?key=x", "https://h/v1?", "https:///v1", "https://:4000/v1", "https://"} {
+		err := checkBaseURL(u)
+		if err == nil {
 			t.Errorf("%q should be refused", u)
+		} else if strings.Contains(err.Error(), "secret") {
+			t.Errorf("the message repeats the password: %v", err)
 		}
 	}
 }
@@ -284,7 +290,9 @@ func TestDockerfileConfigStep(t *testing.T) {
 	// the URL of the server: the gateway image checks it like ocbox build
 	urlStep := dockerfileStep(t, "llm/Dockerfile", `RUN case "$LLM_BASE_URL"`)
 	for _, url := range []string{"https://llm.example.internal/v1", "http://10.0.0.5:4000/v1", "https://h/v1?key=x",
-		"https://h/v1?a=1&b=2", "https://h/#x", `https://h/"x`, "https://h/ v1", "llm/v1"} {
+		"https://h/v1?a=1&b=2", "https://h/#x", `https://h/"x`, "https://h/ v1", "llm/v1",
+		"https://user:secret@h/v1", "https://user@h/v1", "https://h/v1?", "https:///v1", "https://:4000/v1", "https://",
+		"https://h", "http://[fd00::5]:4000/v1", "https://h/v1/a@b"} {
 		cmd := exec.Command("sh", "-c", urlStep)
 		cmd.Env = append(os.Environ(), "LLM_BASE_URL="+url)
 		err := cmd.Run()

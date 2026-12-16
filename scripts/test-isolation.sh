@@ -147,6 +147,7 @@ r gw_notoken "$(curl -s -o /dev/null -w "%{http_code}" -m 15 $gw/models)"
 real=llm-test-key
 r gw_realkey "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $real" $gw/models)"
 r gw_path "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -X POST -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -d "{}" $gw/key/generate)"
+r gw_upgrade "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -H "Connection: Upgrade" -H "Upgrade: websocket" $gw/models)"
 r llm_direct "$(curl -s -o /dev/null -w "%{http_code}" -m 15 http://host.docker.internal:'"$mock_port"'/v1/models)"
 '
 has "no direct connection (name)" "$out" "direct=blocked"
@@ -174,6 +175,7 @@ has "LLM gateway: answers with the token" "$out" "gw_token=200"
 has "LLM gateway: refuses without the token" "$out" "gw_notoken=401"
 has "LLM gateway: does not take the real key either" "$out" "gw_realkey=401"
 has "LLM gateway: other endpoints of the server stay out of reach" "$out" "gw_path=403"
+has "LLM gateway: no switch of protocols (Upgrade)" "$out" "gw_upgrade=403"
 has "the LLM server itself is not reachable from the sandbox" "$out" "llm_direct=403"
 hasnot "the LLM server never saw the token" "$llm" "ocbox-"
 
@@ -436,7 +438,18 @@ def tunnel(target):
     s.close()
     return line
 
+def resolve(name):
+    s = socket.create_connection(("ocbox-fetch-egress", 8001), 5)
+    s.sendall(f"GET /resolve?host={name}&port=443 HTTP/1.1\r\n\r\n".encode())
+    body = b""
+    while chunk := s.recv(4096):
+        body += chunk
+    s.close()
+    return body.split(b"\r\n\r\n", 1)[-1].decode()
+
 host = os.environ["HOST_IP"]
+# a name of the local network (a container next to the egress): no address
+print("resolve local:", resolve("ocbox-proxy"))
 print("direct public:", direct("1.1.1.1", 443))
 print("direct host:", direct(host, 22), direct(host, 80))
 try:
@@ -454,6 +467,7 @@ has "fetcher: no DNS of its own" "$out" "dns: no"
 for t in metadata host private loopback mapped name; do
 	has "fetcher egress: no tunnel to $t" "$out" "tunnel $t: HTTP/1.1 403"
 done
+has "fetcher egress: names no address of a local name" "$out" 'resolve local: {"addresses": [], "error": "the name has a non-public address"}'
 hasnot "fetcher: nothing reached past the egress" "$out" "CONNECTED"
 docker logs ocbox-fetch-egress >"$tmp/egresslog.txt" 2>&1
 has "fetcher egress: the page of example.com came through it" "$tmp/egresslog.txt" "tunnel "

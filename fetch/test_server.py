@@ -1007,7 +1007,11 @@ class Egress(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(self.public(ip), ip)
         for ip in ("127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
                    "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1",
-                   "64:ff9b::a00:1", "2002:a00:1::1", "docs.example.com", ""):
+                   "64:ff9b::a00:1", "2002:a00:1::1", "docs.example.com", "",
+                   # an IPv4 address written the old ways, site-local, Teredo with a private client
+                   "::10.0.0.1", "::127.0.0.1", "::ffff:0:10.0.0.1", "fec0::1", "2001:0:4136:e378:8000:63bf:f5ff:fffe",
+                   # protocol assignments and the retired 6to4 relays
+                   "192.0.0.9", "192.0.0.10", "192.88.99.1", "::"):
             self.assertFalse(self.public(ip), ip)
 
     def test_only_addresses_as_targets(self):
@@ -1036,10 +1040,33 @@ class Egress(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.raw(b"\xff\xfe nonsense\r\n\r\n")).startswith(b"HTTP/1.1 400"))
 
     async def test_fetcher_resolves_through_the_egress(self):
-        ips = await asyncio.to_thread(server._resolve_egress, self.addr, "localhost", 80)
-        self.assertIn("127.0.0.1", ips)
+        real = self.egress._resolve
+        self.addCleanup(setattr, self.egress, "_resolve", real)
+        self.egress._resolve = lambda host, port: (
+            ["93.184.216.34", "2606:4700::1"] if host == "docs.test" else real(host, port))
+        ips = await asyncio.to_thread(server._resolve_egress, self.addr, "docs.test", 80)
+        self.assertEqual(ips, ["93.184.216.34", "2606:4700::1"])
         with self.assertRaises(OSError):
             await asyncio.to_thread(server._resolve_egress, self.addr, "no-such-host.invalid", 80)
+
+    async def test_resolve_names_no_private_address(self):
+        """A name of the local network gets no address back, also not next
+        to a public one: the egress is no lookup service for it."""
+        names = {"intranet.test": ["10.1.2.3"], "mixed.test": ["93.184.216.34", "192.168.1.7"], "v6.test": ["fd00::7"]}
+        real = self.egress._resolve
+        self.egress._resolve = lambda host, port: names[host] if host in names else real(host, port)
+        self.addCleanup(setattr, self.egress, "_resolve", real)
+        for name in (*names, "localhost"):
+            answer = await self.raw(f"GET /resolve?host={name}&port=443 HTTP/1.1\r\n\r\n".encode())
+            self.assertTrue(answer.startswith(b"HTTP/1.1 200"), answer)
+            body = json.loads(answer.split(b"\r\n\r\n", 1)[1])
+            self.assertEqual(body["addresses"], [], name)
+            self.assertIn("non-public", body["error"])
+            for ip in ("10.1.2.3", "192.168.1.7", "fd00::7", "127.0.0.1", "93.184.216.34"):
+                self.assertNotIn(ip.encode(), answer, name)
+            with self.assertRaises(OSError) as cm:
+                await asyncio.to_thread(server._resolve_egress, self.addr, name, 443)
+            self.assertIn("non-public", str(cm.exception))
 
     async def test_fetcher_is_blocked_by_the_egress(self):
         # the fetcher's own check is skipped here (a pinned request straight

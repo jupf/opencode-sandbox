@@ -21,6 +21,7 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -39,12 +40,13 @@ const (
 	// upstream is: the managed config of the sandbox image names it.
 	prefix = "/v1/"
 	// reasonHeader marks an answer the gateway made up itself and says why
-	// ("token", "path", "upstream"); `ocbox doctor` reads it. Answers of the
+	// ("token", "path", "size", "upstream"); `ocbox doctor` reads it. Answers of the
 	// LLM server never carry it.
 	reasonHeader = "X-Ocbox-Llm"
-	// maxBody bounds a request (prompts with images are a few MB).
-	maxBody = 100 << 20
 )
+
+// maxBody bounds a request (prompts with images are a few MB).
+var maxBody int64 = 100 << 20
 
 // post are the endpoints of the OpenAI and the Anthropic API that a client
 // sends prompts to, relative to the base URL.
@@ -79,7 +81,8 @@ func allowed(method, rest string) bool {
 func newGateway(upstream, key, token string) (http.Handler, error) {
 	up, err := url.Parse(upstream)
 	if err != nil || (up.Scheme != "http" && up.Scheme != "https") || up.Host == "" || up.User != nil || up.RawQuery != "" || up.Fragment != "" {
-		return nil, fmt.Errorf("OCBOX_LLM_UPSTREAM must be an http(s) URL without user, query or fragment (got %q)", upstream)
+		// the URL itself stays out of the message: it may hold a password
+		return nil, errors.New("OCBOX_LLM_UPSTREAM must be an http(s) URL without user, query or fragment (LLM_BASE_URL of the build)")
 	}
 	if token == "" {
 		return nil, errors.New("OCBOX_LLM_TOKEN is empty")
@@ -108,7 +111,7 @@ func newGateway(upstream, key, token string) (http.Handler, error) {
 		// answers are streamed (server-sent events): pass on every chunk at once
 		FlushInterval: -1,
 		Transport: &http.Transport{
-			// straight to the server, like the fetcher: no proxy from the environment
+			// straight to the server: no proxy from the environment
 			Proxy:                 nil,
 			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   30 * time.Second,
@@ -125,6 +128,10 @@ func newGateway(upstream, key, token string) (http.Handler, error) {
 			if errors.Is(err, context.Canceled) {
 				return // the client went away
 			}
+			if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
+				refuseTooLarge(w)
+				return
+			}
 			log.Printf("upstream %s: %v", up.Host, err)
 			refuse(w, http.StatusBadGateway, "upstream", "the LLM gateway could not reach the LLM server")
 		},
@@ -138,8 +145,19 @@ func newGateway(upstream, key, token string) (http.Handler, error) {
 			refuse(w, http.StatusForbidden, "path", "the LLM gateway does not forward "+r.Method+" "+r.URL.Path)
 			return
 		}
+		// A request to switch protocols (WebSocket, h2c) would turn the
+		// connection into a tunnel to the server once it answers 101: any
+		// path, no limit, no log line. No LLM endpoint needs one.
+		if r.Header.Get("Upgrade") != "" || tokenIn(r.Header.Values("Connection"), "upgrade") {
+			refuse(w, http.StatusForbidden, "path", "the LLM gateway does not forward requests to switch protocols (Upgrade)")
+			return
+		}
 		if !presents(r, token) {
 			refuse(w, http.StatusUnauthorized, "token", "the LLM gateway does not know this key (sessions get theirs from ocbox)")
+			return
+		}
+		if r.ContentLength > maxBody {
+			refuseTooLarge(w)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
@@ -157,22 +175,47 @@ func presents(r *http.Request, token string) bool {
 	return eq(r.Header.Get("X-Api-Key"))
 }
 
+// tokenIn reports whether one of the header values lists token
+// ("keep-alive, Upgrade").
+func tokenIn(values []string, token string) bool {
+	for _, v := range values {
+		for _, t := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(t), token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func refuseTooLarge(w http.ResponseWriter) {
+	refuse(w, http.StatusRequestEntityTooLarge, "size", fmt.Sprintf("the LLM gateway forwards requests of up to %d MB", maxBody>>20))
+}
+
+// refuse answers for the gateway itself. msg may hold text of the request
+// (the path), so it is encoded as JSON, not printed.
 func refuse(w http.ResponseWriter, status int, reason, msg string) {
+	type e struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	body, _ := json.Marshal(map[string]e{"error": {"ocbox_llm_gateway", msg}})
 	w.Header().Set(reasonHeader, reason)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, `{"error":{"type":"ocbox_llm_gateway","message":%q}}`+"\n", msg)
+	w.Write(append(body, '\n'))
 }
 
 // logged writes one line per request: who, what, status, how long. Never
-// headers or bodies.
+// headers or bodies. The path is the client's text and is quoted, so that it
+// cannot start a line of its own or send control characters to a terminal.
 func logged(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
 		client, _, _ := net.SplitHostPort(r.RemoteAddr)
-		log.Printf("%s %s %s %d %s", client, r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))
+		log.Printf("%s %q %q %d %s", client, r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))
 	})
 }
 
