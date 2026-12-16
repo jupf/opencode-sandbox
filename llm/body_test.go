@@ -89,7 +89,7 @@ func TestServerToolsRefused(t *testing.T) {
 	gw, got := setup(t, "/v1", "real-key", nil)
 	post := func(url, body string) *http.Response {
 		req, _ := http.NewRequest("POST", url+"/v1/messages", strings.NewReader(body))
-		req.Header.Set("X-Api-Key", "session-token")
+		req.Header.Set("X-Api-Key", testToken)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -122,7 +122,7 @@ func TestServerToolsRefused(t *testing.T) {
 		arrived = string(b)
 	}))
 	t.Cleanup(up.Close)
-	open, err := newGateway(up.URL+"/v1", "k", "session-token", true)
+	open, err := newGateway(up.URL+"/v1", "k", fixed{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestHeadersAndQuery(t *testing.T) {
 		headers, query = r.Header.Clone(), r.URL.RawQuery
 	})
 	do(t, "POST", gw.URL+"/v1/messages?api-version=1&key=abc", map[string]string{
-		"X-Api-Key": "session-token", "Content-Type": "application/json", "Accept": "text/event-stream",
+		"X-Api-Key": testToken, "Content-Type": "application/json", "Accept": "text/event-stream",
 		"User-Agent": "client/1", "Anthropic-Version": "2023-06-01", "Anthropic-Beta": "prompt-caching-2024-07-31",
 		// what a server in front of the model could act on
 		"X-Litellm-Api-Base": "https://elsewhere.example/", "Openai-Organization": "org", "Api-Key": "other",

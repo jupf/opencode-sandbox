@@ -84,28 +84,23 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 		t.Errorf("LLM gateway image: %v", llm)
 	}
 	// the search key only reaches the fetcher, the LLM key only the LLM
-	// gateway; the sandbox gets the token of the gateway in its place
+	// gateway
 	if data, _ := os.ReadFile(fetchEnv); string(data) != "OCBOX_SEARCH_API_KEY=search\n" {
 		t.Errorf("fetch.env = %q", data)
 	}
-	token, err := a.llmToken()
-	if err != nil || !strings.HasPrefix(token, "ocbox-") || len(token) != 70 {
-		t.Fatalf("token %q, %v", token, err)
-	}
-	if data, _ := os.ReadFile(llmEnv); string(data) != "OCBOX_LLM_API_KEY=llm\nOCBOX_LLM_TOKEN="+token+"\n" {
+	if data, _ := os.ReadFile(llmEnv); string(data) != "OCBOX_LLM_API_KEY=llm\n" {
 		t.Errorf("llm.env = %q", data)
 	}
-	if data, _ := os.ReadFile(filepath.Join(a.S.DataDir, "run", "sandbox.env")); string(data) != "OCBOX_LLM_API_KEY="+token+"\n" {
+	// no token in the env file all sessions share: each gets its own
+	if data, _ := os.ReadFile(filepath.Join(a.S.DataDir, "run", "sandbox.env")); string(data) != "" {
 		t.Errorf("sandbox.env = %q", data)
 	}
-	for _, p := range []string{llmEnv, filepath.Join(a.S.DataDir, "run", "llm-token")} {
-		if fi, err := os.Stat(p); err != nil || (fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase) {
-			t.Errorf("%s: %v, %v", p, fi, err)
-		}
+	if fi, err := os.Stat(llmEnv); err != nil || (fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase) {
+		t.Errorf("%s: %v, %v", llmEnv, fi, err)
 	}
-	// the token stays: a restarted gateway still knows the sessions that run
-	if again, _ := a.llmToken(); again != token {
-		t.Errorf("token changed: %q", again)
+	// the gateway reads the tokens of the sessions, as the user who owns them
+	if !hasArgs(llm, "-v", llmSessionDir(a.S.DataDir)+":"+LLMSessionsMount+":ro") || (len(UserArgs()) > 0 && !hasArgs(llm, UserArgs()...)) {
+		t.Errorf("LLM gateway run: %v", llm)
 	}
 	if fi, err := os.Stat(fetchEnv); err == nil && fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase {
 		t.Errorf("fetch.env mode %v", fi.Mode())
@@ -193,7 +188,7 @@ func TestPruneSessionFiles(t *testing.T) {
 	dir := sessionDir(data)
 	os.MkdirAll(dir, 0o755)
 	for _, n := range []string{"ocbox-gone-1", "ocbox-new-2", "ocbox-live-3"} {
-		os.WriteFile(filepath.Join(dir, n+".txt"), []byte(SessionEntry("172.30.0.0/16", "k")), 0o644)
+		os.WriteFile(filepath.Join(dir, n+".txt"), []byte(SessionEntry("172.30.0.0/16", "k", nil)), 0o644)
 	}
 	hourAgo := time.Now().Add(-time.Hour)
 	os.Chtimes(filepath.Join(dir, "ocbox-gone-1.txt"), hourAgo, hourAgo)
@@ -208,12 +203,12 @@ func TestPruneSessionFiles(t *testing.T) {
 
 func TestRegisterSession(t *testing.T) {
 	f := newFakeDocker(t)
-	f.on("network inspect -f {{range .IPAM.Config}}", 0, "fd00::/64 172.31.0.0/16 \n").
-		on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n")
+	f.on("network inspect -f {{range .IPAM.Config}}", 0, "fd00::/64 172.31.0.0/16 \n")
 	a, _ := f.app()
 	file := filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")
 
-	// a project without a list of its own: nothing for the proxy to reload
+	// nothing runs next to the session and the project has no list of its
+	// own: nothing for the proxy to reload
 	unregister, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123")
 	if err != nil {
 		t.Fatal(err)
@@ -227,14 +222,139 @@ func TestRegisterSession(t *testing.T) {
 	}
 
 	// with a project list the proxy learns the session at start and end
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
+		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.31.0.2/16\n")
 	addProjectHosts(a.S.ConfigDir, "app-123", "/p/app", []string{"docs.app.dev"}, time.Now())
 	unregister, err = a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if data, _ := os.ReadFile(file); string(data) != "172.31.0.0/16 app-123 172.31.0.2\n" {
+		t.Errorf("session file = %q", data)
+	}
 	unregister()
 	if n := len(f.calls("exec ocbox-proxy reload-allowlist")); n != 2 {
 		t.Errorf("reloads = %d, want 2", n)
+	}
+}
+
+// The proxy is told which addresses in a session network are not the
+// sandbox: those of proxy, fetcher and LLM gateway. One of them that runs
+// and has no address there stops the session.
+func TestSessionNamesInfraAddresses(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("network inspect -f {{range .IPAM.Config}}", 0, "172.31.0.0/16 \n").
+		on("network inspect -f {{range .Containers}}", 0, "ocbox-llm 172.31.0.4/16\nocbox-app-1 172.31.0.5/16\nocbox-fetch 172.31.0.3/16\nocbox-proxy 172.31.0.2/16\nother bad\n").
+		on("inspect -f {{.State.Running}}", 0, "true\n")
+	a, _ := f.app()
+	unregister, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")
+	// not the sandbox itself, and in the order proxy, fetcher, gateway
+	if data, _ := os.ReadFile(file); string(data) != "172.31.0.0/16 app-123 172.31.0.2,172.31.0.3,172.31.0.4\n" {
+		t.Errorf("session file = %q", data)
+	}
+	// the proxy loads them, also for a project without a list of its own
+	if n := len(f.calls("exec ocbox-proxy reload-allowlist")); n != 1 {
+		t.Errorf("reloads = %d, want 1", n)
+	}
+	unregister()
+
+	f = newFakeDocker(t)
+	f.on("network inspect -f {{range .IPAM.Config}}", 0, "172.31.0.0/16 \n").
+		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.31.0.2/16\n").
+		on("inspect -f {{.State.Running}}", 0, "true\n")
+	a, _ = f.app()
+	if _, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123"); err == nil || !strings.Contains(err.Error(), "ocbox-fetch has no address") {
+		t.Errorf("want a refusal, got %v", err)
+	}
+	if fileExists(filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")) {
+		t.Error("a session file without the addresses was written")
+	}
+}
+
+// After a restart the containers have new addresses in the networks of the
+// sessions that kept running.
+func TestRefreshSessionInfra(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("network ls", 0, "ocbox-app-1-net ocbox-app-1\nocbox-gone-2-net ocbox-gone-2\n").
+		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.31.0.7/16\n")
+	a, _ := f.app()
+	file := filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")
+	writeFile(t, file, "172.31.0.0/16 app-123 172.31.0.2,172.31.0.3\n")
+	a.refreshSessionInfra(f.d)
+	if data, _ := os.ReadFile(file); string(data) != "172.31.0.0/16 app-123 172.31.0.7\n" {
+		t.Errorf("session file = %q", data)
+	}
+	a.refreshSessionInfra(f.d) // nothing changed: nothing written, nothing loaded
+	if fileExists(filepath.Join(sessionDir(a.S.DataDir), "ocbox-gone-2.txt")) {
+		t.Error("an entry was made up for a session without one")
+	}
+}
+
+// Every session gets a token of its own for the LLM gateway, bound to its
+// network, and it is gone when the session ends.
+func TestLLMSession(t *testing.T) {
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	tokenFile, done, err := a.llmSession("ocbox-app-1", "172.31.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _ := os.ReadFile(tokenFile)
+	token, ok := strings.CutPrefix(strings.TrimSpace(string(env)), "OCBOX_LLM_API_KEY=")
+	if !ok || !strings.HasPrefix(token, "ocbox-") || len(token) != 70 {
+		t.Fatalf("token file %q", env)
+	}
+	session := filepath.Join(llmSessionDir(a.S.DataDir), "ocbox-app-1.txt")
+	if data, _ := os.ReadFile(session); string(data) != token+" 172.31.0.0/16\n" {
+		t.Errorf("session file of the gateway = %q", data)
+	}
+	for _, p := range []string{tokenFile, session} {
+		if fi, err := os.Stat(p); err != nil || (fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase) {
+			t.Errorf("%s: %v, %v", p, fi, err)
+		}
+	}
+	_, done2, err := a.llmSession("ocbox-app-2", "172.32.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := os.ReadFile(filepath.Join(llmSessionDir(a.S.DataDir), "ocbox-app-2.txt"))
+	if strings.HasPrefix(string(other), token) {
+		t.Error("two sessions share a token")
+	}
+	done()
+	done2()
+	if fileExists(tokenFile) || fileExists(session) {
+		t.Error("the token outlived the session")
+	}
+	// no network to bind it to: no token
+	if _, _, err := a.llmSession("ocbox-app-3", ""); err == nil {
+		t.Error("a token without a network")
+	}
+
+	// tokens of sessions that are gone are removed, young ones stay
+	f.on("container inspect ocbox-gone-1", 1, "").on("container inspect ocbox-new-2", 1, "")
+	for _, n := range []string{"ocbox-gone-1", "ocbox-new-2", "ocbox-live-3"} {
+		if _, _, err := a.llmSession(n, "172.33.0.0/16"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hourAgo := time.Now().Add(-time.Hour)
+	for _, n := range []string{"ocbox-gone-1", "ocbox-live-3"} {
+		os.Chtimes(filepath.Join(llmSessionDir(a.S.DataDir), n+".txt"), hourAgo, hourAgo)
+		os.Chtimes(filepath.Join(llmTokenDir(a.S.DataDir), n+".env"), hourAgo, hourAgo)
+	}
+	pruneLLMSessions(f.d, a.S.DataDir)
+	for n, want := range map[string]bool{"ocbox-gone-1": false, "ocbox-new-2": true, "ocbox-live-3": true} {
+		if got := fileExists(filepath.Join(llmSessionDir(a.S.DataDir), n+".txt")); got != want {
+			t.Errorf("%s kept = %v, want %v", n, got, want)
+		}
+		if got := fileExists(filepath.Join(llmTokenDir(a.S.DataDir), n+".env")); got != want {
+			t.Errorf("token of %s kept = %v, want %v", n, got, want)
+		}
 	}
 }
 

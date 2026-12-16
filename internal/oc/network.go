@@ -1,6 +1,9 @@
 package oc
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -66,6 +69,61 @@ func createSessionNet(d *Docker, container string) (string, error) {
 		}
 	}
 	return net, nil
+}
+
+// infraAddrs are the addresses of proxy, fetcher and LLM gateway in a
+// session network. Every one of them that runs must have one: an address
+// that is missing here is one the proxy would serve.
+func infraAddrs(d *Docker, net string) ([]string, error) {
+	out, err := d.Output(false, "network", "inspect", "-f", "{{range .Containers}}{{.Name}} {{.IPv4Address}}{{println}}{{end}}", net)
+	if err != nil {
+		return nil, wrapOut(err, out)
+	}
+	found := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			addr, _, _ := strings.Cut(f[1], "/")
+			if ipRe.MatchString(addr) {
+				found[f[0]] = addr
+			}
+		}
+	}
+	var addrs []string
+	for _, infra := range infraNames {
+		switch addr, ok := found[infra]; {
+		case ok:
+			addrs = append(addrs, addr)
+		case d.Running(infra):
+			return nil, fmt.Errorf("%s has no address in the network %s", infra, net)
+		}
+	}
+	return addrs, nil
+}
+
+// refreshSessionInfra writes the addresses of proxy, fetcher and LLM
+// gateway into the entries of the running sessions again: a container that
+// was started again has new ones (connectInfra).
+func (a *App) refreshSessionInfra(d *Docker) {
+	changed := false
+	for net, container := range sessionNets(d) {
+		p := filepath.Join(sessionDir(a.S.DataDir), container+".txt")
+		data, err := os.ReadFile(p)
+		f := strings.Fields(string(data))
+		if err != nil || len(f) < 2 {
+			continue
+		}
+		infra, err := infraAddrs(d, net)
+		if err != nil {
+			a.info("warning: %v – ocbox restart", err)
+			continue
+		}
+		if entry := SessionEntry(f[0], f[1], infra); entry != string(data) {
+			changed = os.WriteFile(p, []byte(entry), 0o644) == nil || changed
+		}
+	}
+	if changed {
+		a.reloadProxyQuiet()
+	}
 }
 
 // removeSessionNet disconnects the infra containers and removes the network.

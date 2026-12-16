@@ -3,9 +3,7 @@ package oc
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -47,6 +45,8 @@ type App struct {
 	// proxy or fetcher run with an older image or older settings and could
 	// not be restarted because sessions are running (see startInfra)
 	infraStale bool
+	// one of them was started and connected to the running sessions again
+	infraReconnected bool
 	// the LLM server of the gateway image, asked once (llmHost)
 	llmHostKnown bool
 	llmHostValue string
@@ -436,6 +436,13 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	defer unregister()
 	subnet, _ := sessionSubnet(d, net)
+	// the session's own token for the LLM gateway, good from this network
+	tokenFile, tokenDone, err := a.llmSession(opts.Name, subnet)
+	if err != nil {
+		return err
+	}
+	defer tokenDone()
+	opts.TokenFile = tokenFile
 	started := time.Now()
 	ended := a.recordSession(opts.Name, subnet, HomeKey(root), root)
 	defer ended()
@@ -458,6 +465,7 @@ func (a *App) Run(shell bool, args []string) error {
 	code, err := runDocker(dockerPath, runArgs)
 	cancel() // no dialog or bell after the session
 	ended()
+	tokenDone()
 	summed := a.sessionSummary(d, root, subnet, started)
 	warnedNew := scan.end(a)
 	warnedRebase := a.warnUnfinishedGit(sessionGitDirs(cwd, a.S.GitScan))
@@ -767,6 +775,7 @@ func fileExists(p string) bool {
 func (a *App) ensureNetworks(d *Docker) error {
 	pruneSessionNets(d)
 	pruneSessionFiles(d, a.S.DataDir)
+	pruneLLMSessions(d, a.S.DataDir)
 	if !d.Exists("network", NetEgress) {
 		if err := d.Quiet("network", "create", "--label", "ocbox-sandbox=1", NetEgress); err != nil {
 			return err
@@ -835,6 +844,7 @@ func (a *App) startInfraOn(d *Docker, network string, command []string, name, im
 	}
 	if slices.Contains(infraNames, name) {
 		connectInfra(d, name) // sessions that kept running across ocbox down / ocbox up
+		a.infraReconnected = true
 	}
 	return nil
 }
@@ -876,8 +886,11 @@ func (a *App) Up() error {
 	if err := a.ensureNetworks(d); err != nil {
 		return err
 	}
-	a.infraStale = false
+	a.infraStale, a.infraReconnected = false, false
 	defer func() {
+		if a.infraReconnected {
+			a.refreshSessionInfra(d)
+		}
 		if a.infraStale {
 			a.info("the image or settings of proxy, fetcher or LLM gateway changed, but sessions are running – when they are done: ocbox restart")
 		}
@@ -896,11 +909,18 @@ func (a *App) Up() error {
 	// the LLM gateway: the only one that holds the key of the LLM server.
 	// host.docker.internal: an LLM server on this computer (e.g. Ollama) is
 	// reachable for the gateway under that name, also on Linux.
+	// It reads the tokens of the sessions from a directory that only this
+	// user opens, so it runs as this user.
 	llmEnv := a.llmEnvFile()
 	env, _ := os.ReadFile(llmEnv)
-	if err := a.startInfra(d, LLMName, a.S.ImageLLM(), string(env),
-		"--cap-drop", "ALL", "--read-only", "--env-file", llmEnv,
-		"--add-host", "host.docker.internal:host-gateway"); err != nil {
+	llmSessions := llmSessionDir(a.S.DataDir)
+	if err := os.MkdirAll(llmSessions, 0o700); err != nil {
+		return err
+	}
+	llmArgs := append([]string{"--cap-drop", "ALL", "--read-only", "--env-file", llmEnv,
+		"--add-host", "host.docker.internal:host-gateway",
+		"-v", llmSessions + ":" + LLMSessionsMount + ":ro"}, UserArgs()...)
+	if err := a.startInfra(d, LLMName, a.S.ImageLLM(), string(env), llmArgs...); err != nil {
 		return err
 	}
 	if a.S.Fetch {
@@ -1587,7 +1607,7 @@ else
   case "$c/$gw" in
     000/*) echo "LLM gateway ocbox-llm NOT reachable (!) – ocbox restart, then: docker logs ocbox-llm" ;;
     */upstream) echo "$up NOT reachable from the LLM gateway (!) (host name, port, certificate or server down? details: docker logs ocbox-llm)" ;;
-    */token) echo "the LLM gateway does not accept the token of this session (!) – ocbox restart" ;;
+    */token) echo "the LLM gateway does not accept the token of this session (!) – ocbox restart; if that does not help, ocbox and the gateway image are of different versions: ocbox build / ocbox pull" ;;
     */?*) echo "the LLM gateway refused the request (!) ($gw, HTTP $c)" ;;
     2*/) echo "$up ok (HTTP $c, key accepted)" ;;
     401/) echo "$up reachable, but the key was rejected (!) (HTTP 401) – check OCBOX_LLM_API_KEY in the env file" ;;
@@ -1686,8 +1706,14 @@ func (a *App) Doctor() error {
 	args := []string{"run", "--rm", "--name", name, "--network", network}
 	args = append(args, UserArgs()...)
 	if sandboxEnv, _, err := a.splitEnvFiles(); err == nil {
-		// the token for the LLM gateway, as in a session, for the LLM check
 		args = append(args, "--env-file", sandboxEnv)
+	}
+	// a token for the LLM gateway, as in a session, for the LLM check
+	if subnet, err := sessionSubnet(d, network); err == nil {
+		if tokenFile, tokenDone, err := a.llmSession(name, subnet); err == nil {
+			defer tokenDone()
+			args = append(args, "--env-file", tokenFile)
+		}
 	}
 	args = append(args, "-e", "OCBOX_LLM_URL="+LLMURL, "-e", "OCBOX_LLM_UPSTREAM="+a.llmUpstream(d))
 	args = append(args, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -1794,10 +1820,10 @@ func (a *App) llmKeyHint() string {
 
 // splitEnvFiles writes the user's env file as three files under DataDir/run:
 // one for the sandbox without the keys, one for the fetcher with the search
-// API keys and one for the LLM gateway with the LLM key (llmEnvFile). The
-// sandbox gets the token of the gateway under the name of the LLM key:
-// that is where OpenCode looks for its key. All are rewritten on every
-// call (0600).
+// API keys and one for the LLM gateway with the LLM key (llmEnvFile). What
+// the sandbox presents to the gateway instead of the key is not in here:
+// every session gets a token of its own (llmSession). All are rewritten on
+// every call (0600).
 func (a *App) splitEnvFiles() (sandbox, fetch string, err error) {
 	dir := filepath.Join(a.S.DataDir, "run")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -1809,14 +1835,8 @@ func (a *App) splitEnvFiles() (sandbox, fetch string, err error) {
 	} else if !os.IsNotExist(err) {
 		return "", "", err
 	}
-	token, err := a.llmToken()
-	if err != nil {
-		return "", "", err
-	}
 	sb, fe := SplitEnv(string(content), FetchEnvKeys)
 	sb, llm := SplitEnv(sb, LLMEnvKeys)
-	sb += "OCBOX_LLM_API_KEY=" + token + "\n"
-	llm += "OCBOX_LLM_TOKEN=" + token + "\n"
 	sandbox, fetch = filepath.Join(dir, "sandbox.env"), filepath.Join(dir, "fetch.env")
 	for p, data := range map[string]string{sandbox: sb, fetch: fe, a.llmEnvFile(): llm} {
 		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
@@ -1831,29 +1851,6 @@ func (a *App) splitEnvFiles() (sandbox, fetch string, err error) {
 
 // llmEnvFile is the env file of the LLM gateway (written by splitEnvFiles).
 func (a *App) llmEnvFile() string { return filepath.Join(a.S.DataDir, "run", "llm.env") }
-
-// llmToken is what sessions present to the LLM gateway instead of the key
-// of the LLM server. ocbox makes it up once and keeps it (DataDir/run/llm-token),
-// so that a restarted gateway still knows the sessions that run. It is worth
-// nothing outside this computer: only the gateway accepts it, and the
-// gateway is reachable only from the session networks and from the host.
-func (a *App) llmToken() (string, error) {
-	p := filepath.Join(a.S.DataDir, "run", "llm-token")
-	if data, err := os.ReadFile(p); err == nil {
-		if t := strings.TrimSpace(string(data)); len(t) >= 32 && !strings.ContainsFunc(t, func(r rune) bool { return r <= ' ' || r > '~' }) {
-			return t, nil
-		}
-	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	t := "ocbox-" + hex.EncodeToString(buf)
-	if err := os.WriteFile(p, []byte(t+"\n"), 0o600); err != nil {
-		return "", err
-	}
-	return t, os.Chmod(p, 0o600)
-}
 
 // llmUpstream is the LLM server the gateway image forwards to ("" = image
 // missing or without one), for the messages of `ocbox doctor`.

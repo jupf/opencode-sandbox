@@ -95,6 +95,7 @@ func TestRunMountsEditorDirsReadOnly(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		f := newFakeDocker(t)
 		f.on("network inspect -f {{range .IPAM.Config}}", 0, "172.30.0.0/16 \n").
+			on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.30.0.2/16\nocbox-fetch 172.30.0.3/16\nocbox-llm 172.30.0.4/16\nocbox-app-1 172.30.0.5/16\n").
 			on("inspect -f {{.State.Running}}", 0, "true\n").
 			on("run --rm", 0, "")
 		a, out := f.app()

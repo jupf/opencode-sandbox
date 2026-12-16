@@ -188,6 +188,9 @@ func TranslateForWSL(o *RunOptions) {
 		o.HomeDir = WSLHostPath(o.HomeDir)
 	}
 	o.UserConfig = WSLHostPath(o.UserConfig)
+	if o.TokenFile != "" {
+		o.TokenFile = WSLHostPath(o.TokenFile)
+	}
 	if o.EnvFile != "" {
 		o.EnvFile = WSLHostPath(o.EnvFile)
 	}

@@ -17,7 +17,7 @@ RUN case "$LLM_BASE_URL" in http://*|https://*) ;; *) echo "LLM_BASE_URL must be
 COPY certs/ /usr/local/share/ca-certificates/corp/
 RUN find /usr/local/share/ca-certificates/corp -type f ! -name '*.crt' -delete; update-ca-certificates
 WORKDIR /src
-COPY go.mod main.go body.go ./
+COPY go.mod main.go body.go sessions.go ./
 RUN CGO_ENABLED=0 GOFLAGS=-buildvcs=false go build -trimpath -ldflags "-s -w" -o /ocbox-llm .
 
 FROM scratch

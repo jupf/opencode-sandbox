@@ -33,7 +33,7 @@ func setup(t *testing.T, basePath, key string, h http.HandlerFunc) (gateway *htt
 		io.WriteString(w, `{"ok":true}`)
 	}))
 	t.Cleanup(up.Close)
-	gw, err := newGateway(up.URL+basePath, key, "session-token", false)
+	gw, err := newGateway(up.URL+basePath, key, fixed{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func do(t *testing.T, method, url string, header map[string]string) *http.Respon
 func TestTokenBecomesKey(t *testing.T) {
 	gw, got := setup(t, "/api/v2", "real-key", nil)
 	// OpenAI API: bearer token
-	resp := do(t, "POST", gw.URL+"/v1/chat/completions?x=1", map[string]string{"Authorization": "Bearer session-token", "Cookie": "a=b"})
+	resp := do(t, "POST", gw.URL+"/v1/chat/completions?x=1", map[string]string{"Authorization": "Bearer " + testToken, "Cookie": "a=b"})
 	if resp.StatusCode != 200 || resp.Header.Get(reasonHeader) != "" {
 		t.Fatalf("status %d, reason %q", resp.StatusCode, resp.Header.Get(reasonHeader))
 	}
@@ -67,11 +67,11 @@ func TestTokenBecomesKey(t *testing.T) {
 		t.Errorf("upstream saw %+v", *got)
 	}
 	// Anthropic API: x-api-key
-	do(t, "POST", gw.URL+"/v1/messages", map[string]string{"X-Api-Key": "session-token"})
+	do(t, "POST", gw.URL+"/v1/messages", map[string]string{"X-Api-Key": testToken})
 	if *got != (seen{"POST", "/api/v2/messages", "", "", "real-key", ""}) {
 		t.Errorf("upstream saw %+v", *got)
 	}
-	do(t, "GET", gw.URL+"/v1/models/org/name-1.5", map[string]string{"Authorization": "Bearer session-token"})
+	do(t, "GET", gw.URL+"/v1/models/org/name-1.5", map[string]string{"Authorization": "Bearer " + testToken})
 	if got.path != "/api/v2/models/org/name-1.5" {
 		t.Errorf("upstream saw %+v", *got)
 	}
@@ -79,7 +79,7 @@ func TestTokenBecomesKey(t *testing.T) {
 
 func TestNoKeyMeansNoHeader(t *testing.T) {
 	gw, got := setup(t, "/v1/", "", nil)
-	do(t, "GET", gw.URL+"/v1/models", map[string]string{"Authorization": "Bearer session-token"})
+	do(t, "GET", gw.URL+"/v1/models", map[string]string{"Authorization": "Bearer " + testToken})
 	if *got != (seen{"GET", "/v1/models", "", "", "", ""}) {
 		t.Errorf("upstream saw %+v", *got)
 	}
@@ -87,7 +87,7 @@ func TestNoKeyMeansNoHeader(t *testing.T) {
 
 func TestRefusals(t *testing.T) {
 	gw, got := setup(t, "/v1", "real-key", nil)
-	tok := map[string]string{"Authorization": "Bearer session-token"}
+	tok := map[string]string{"Authorization": "Bearer " + testToken}
 	for _, c := range []struct {
 		method, path string
 		header       map[string]string
@@ -96,7 +96,7 @@ func TestRefusals(t *testing.T) {
 	}{
 		{"POST", "/v1/chat/completions", nil, 401, "token"},
 		{"POST", "/v1/chat/completions", map[string]string{"Authorization": "Bearer real-key"}, 401, "token"},
-		{"POST", "/v1/chat/completions", map[string]string{"Authorization": "session-token"}, 401, "token"},
+		{"POST", "/v1/chat/completions", map[string]string{"Authorization": testToken}, 401, "token"},
 		{"POST", "/v1/messages", map[string]string{"X-Api-Key": "other"}, 401, "token"},
 		// other endpoints of the server stay out of reach, also with the token
 		{"POST", "/v1/key/generate", tok, 403, "path"},
@@ -130,20 +130,20 @@ func TestServerAnswersPass(t *testing.T) {
 		w.Header().Set("Location", "https://elsewhere.example/")
 		w.WriteHeader(401)
 	})
-	resp := do(t, "GET", gw.URL+"/v1/models", map[string]string{"Authorization": "Bearer session-token"})
+	resp := do(t, "GET", gw.URL+"/v1/models", map[string]string{"Authorization": "Bearer " + testToken})
 	if resp.StatusCode != 401 || resp.Header.Get(reasonHeader) != "" {
 		t.Errorf("status %d, reason %q", resp.StatusCode, resp.Header.Get(reasonHeader))
 	}
 }
 
 func TestServerDown(t *testing.T) {
-	gw, err := newGateway("http://127.0.0.1:1/v1", "k", "session-token", false)
+	gw, err := newGateway("http://127.0.0.1:1/v1", "k", fixed{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(gw)
 	defer srv.Close()
-	resp := do(t, "GET", srv.URL+"/v1/models", map[string]string{"Authorization": "Bearer session-token"})
+	resp := do(t, "GET", srv.URL+"/v1/models", map[string]string{"Authorization": "Bearer " + testToken})
 	if resp.StatusCode != 502 || resp.Header.Get(reasonHeader) != "upstream" {
 		t.Errorf("status %d, reason %q", resp.StatusCode, resp.Header.Get(reasonHeader))
 	}
@@ -159,7 +159,7 @@ func TestStreaming(t *testing.T) {
 		<-release
 		io.WriteString(w, "data: two\n\n")
 	})
-	resp := do(t, "POST", gw.URL+"/v1/chat/completions", map[string]string{"Authorization": "Bearer session-token"})
+	resp := do(t, "POST", gw.URL+"/v1/chat/completions", map[string]string{"Authorization": "Bearer " + testToken})
 	line := make(chan string, 1)
 	rd := bufio.NewReader(resp.Body)
 	go func() {
@@ -183,11 +183,11 @@ func TestStreaming(t *testing.T) {
 
 func TestConfig(t *testing.T) {
 	for _, u := range []string{"", "llm.example.internal/v1", "ftp://h/v1", "https://user:pw@h/v1", "https://h/v1?a=1", "https://h/v1#x", "https:///v1"} {
-		if _, err := newGateway(u, "k", "t", false); err == nil {
+		if _, err := newGateway(u, "k", fixed{}, false); err == nil {
 			t.Errorf("upstream %q accepted", u)
 		}
 	}
-	if _, err := newGateway("https://h/v1", "k", "", false); err == nil {
+	if _, err := newGateway("https://h/v1", "k", nil, false); err == nil {
 		t.Error("empty token accepted")
 	}
 }
@@ -207,7 +207,7 @@ func TestUpgradeRefused(t *testing.T) {
 		{"Connection": "UPGRADE"},
 	} {
 		*got = seen{}
-		h["Authorization"] = "Bearer session-token"
+		h["Authorization"] = "Bearer " + testToken
 		// a raw connection: http.Client would not show a 101 as it is
 		conn, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
 		if err != nil {
@@ -245,7 +245,7 @@ func TestBodyLimit(t *testing.T) {
 	big := strings.Repeat("x", 4<<10)
 	post := func(body io.Reader) *http.Response {
 		req, _ := http.NewRequest("POST", gw.URL+"/v1/chat/completions", body)
-		req.Header.Set("Authorization", "Bearer session-token")
+		req.Header.Set("Authorization", "Bearer "+testToken)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -277,7 +277,7 @@ func TestPathInLogAndAnswer(t *testing.T) {
 	log.SetOutput(buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	gw, _ := setup(t, "/v1", "real-key", nil)
-	resp := do(t, "GET", gw.URL+"/v1/x%0a2026/01/01 00:00:00 10.0.0.9 GET /v1/models 200 1ms%07%1b[2J", map[string]string{"Authorization": "Bearer session-token"})
+	resp := do(t, "GET", gw.URL+"/v1/x%0a2026/01/01 00:00:00 10.0.0.9 GET /v1/models 200 1ms%07%1b[2J", map[string]string{"Authorization": "Bearer " + testToken})
 	body, _ := io.ReadAll(resp.Body)
 	var answer struct {
 		Error struct{ Type, Message string }
@@ -316,7 +316,7 @@ func (b *lockedBuffer) String() string {
 // The message for a bad upstream URL does not repeat it: it may hold a
 // password.
 func TestConfigErrorHidesURL(t *testing.T) {
-	_, err := newGateway("https://user:secret@h/v1", "k", "t", false)
+	_, err := newGateway("https://user:secret@h/v1", "k", fixed{}, false)
 	if err == nil || strings.Contains(err.Error(), "secret") {
 		t.Errorf("error: %v", err)
 	}
