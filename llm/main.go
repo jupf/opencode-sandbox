@@ -10,8 +10,12 @@
 //	                    built: build arg LLM_BASE_URL)
 //	OCBOX_LLM_API_KEY   the real key (env file of the user; empty: the
 //	                    server gets no key)
-//	OCBOX_LLM_TOKEN     what a session has to present instead (ocbox makes
-//	                    it up and gives it to the sessions as their key)
+//	OCBOX_LLM_SESSIONS  directory with one file per session (default
+//	                    /run/ocbox-llm/sessions, mounted read-only): the
+//	                    token the session presents instead of the key, and
+//	                    the network it has to come from. ocbox writes the
+//	                    file when a session starts and removes it at its
+//	                    end. See sessions.go.
 //	OCBOX_LLM_SERVER_TOOLS  1: requests that make the server act itself
 //	                    (its own tools, MCP servers, files by address) are
 //	                    forwarded too (set when the image is built: build
@@ -27,7 +31,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -103,14 +106,14 @@ func allowed(method, rest string) bool {
 // to upstream with key.
 // serverTools: also forward requests that make the server act itself
 // (body.go).
-func newGateway(upstream, key, token string, serverTools bool) (http.Handler, error) {
+func newGateway(upstream, key string, known sessions, serverTools bool) (http.Handler, error) {
 	up, err := url.Parse(upstream)
 	if err != nil || (up.Scheme != "http" && up.Scheme != "https") || up.Host == "" || up.User != nil || up.RawQuery != "" || up.Fragment != "" {
 		// the URL itself stays out of the message: it may hold a password
 		return nil, errors.New("OCBOX_LLM_UPSTREAM must be an http(s) URL without user, query or fragment (LLM_BASE_URL of the build)")
 	}
-	if token == "" {
-		return nil, errors.New("OCBOX_LLM_TOKEN is empty")
+	if known == nil {
+		return nil, errors.New("no sessions to accept tokens from")
 	}
 	base := strings.TrimRight(up.Path, "/")
 	proxy := &httputil.ReverseProxy{
@@ -181,8 +184,8 @@ func newGateway(upstream, key, token string, serverTools bool) (http.Handler, er
 			refuse(w, http.StatusForbidden, "path", "the LLM gateway does not forward requests to switch protocols (Upgrade)")
 			return
 		}
-		if !presents(r, token) {
-			refuse(w, http.StatusUnauthorized, "token", "the LLM gateway does not know this key (sessions get theirs from ocbox)")
+		if !presents(r, known) {
+			refuse(w, http.StatusUnauthorized, "token", "the LLM gateway does not know this key for this network (a session gets its own from ocbox, and it counts only there)")
 			return
 		}
 		if r.ContentLength > maxBody {
@@ -210,14 +213,18 @@ func newGateway(upstream, key, token string, serverTools bool) (http.Handler, er
 	}), nil
 }
 
-// presents reports whether the request carries the session token, as a
-// bearer token or as x-api-key.
-func presents(r *http.Request, token string) bool {
-	eq := func(v string) bool { return subtle.ConstantTimeCompare([]byte(v), []byte(token)) == 1 }
-	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && eq(strings.TrimSpace(v)) {
+// presents reports whether the request carries the token of the session
+// it comes from, as a bearer token or as x-api-key.
+func presents(r *http.Request, known sessions) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	from := net.ParseIP(host)
+	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && known.accepts(strings.TrimSpace(v), from) {
 		return true
 	}
-	return eq(r.Header.Get("X-Api-Key"))
+	return known.accepts(r.Header.Get("X-Api-Key"), from)
 }
 
 // tokenIn reports whether one of the header values lists token
@@ -278,7 +285,11 @@ func (r *recorder) WriteHeader(status int) {
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func main() {
-	gw, err := newGateway(os.Getenv("OCBOX_LLM_UPSTREAM"), strings.TrimSpace(os.Getenv("OCBOX_LLM_API_KEY")), strings.TrimSpace(os.Getenv("OCBOX_LLM_TOKEN")), os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1")
+	dir := os.Getenv("OCBOX_LLM_SESSIONS")
+	if dir == "" {
+		dir = "/run/ocbox-llm/sessions"
+	}
+	gw, err := newGateway(os.Getenv("OCBOX_LLM_UPSTREAM"), strings.TrimSpace(os.Getenv("OCBOX_LLM_API_KEY")), sessionDir(dir), os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1")
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -485,18 +485,21 @@ type RunOptions struct {
 	HomeDir    string // persistent sandbox home: host dir or docker volume name
 	UserConfig string // ~/.config/opencode-sandbox/opencode.jsonc
 	EnvFile    string // optional
-	GitConfig  string // optional ~/.gitconfig
-	UserArgs   []string
-	Memory     string
-	CPUs       string
-	Pids       string
-	TmpSize    string
-	Term       string
-	ColorTerm  string
-	TTY        bool
-	Protect    []string // from GitProtectMounts
-	Extra      []string // OCBOX_DOCKER_ARGS
-	Command    []string
+	// TokenFile: env file with the session's token for the LLM gateway
+	// (optional). After EnvFile: a line there cannot replace the token.
+	TokenFile string
+	GitConfig string // optional ~/.gitconfig
+	UserArgs  []string
+	Memory    string
+	CPUs      string
+	Pids      string
+	TmpSize   string
+	Term      string
+	ColorTerm string
+	TTY       bool
+	Protect   []string // from GitProtectMounts
+	Extra     []string // OCBOX_DOCKER_ARGS
+	Command   []string
 }
 
 // BuildRunArgs assembles the `docker run` arguments. Pure function: no I/O.
@@ -533,6 +536,9 @@ func BuildRunArgs(o RunOptions) []string {
 	)
 	if o.EnvFile != "" {
 		args = append(args, "--env-file", o.EnvFile)
+	}
+	if o.TokenFile != "" {
+		args = append(args, "--env-file", o.TokenFile)
 	}
 	if o.GitConfig != "" {
 		args = append(args, "-v", o.GitConfig+":/home/dev/.gitconfig:ro")
@@ -580,7 +586,7 @@ var FetchEnvKeys = []string{"OCBOX_SEARCH_API_KEY", "OCBOX_SEARCH_PROVIDER"}
 
 // LLMEnvKeys are the env-file keys that only the LLM gateway gets: with the
 // key of the LLM server in the sandbox, the agent could take it along. The
-// sandbox gets a token instead that only the gateway accepts (llmToken).
+// sandbox gets a token instead that only the gateway accepts (llmSession).
 var LLMEnvKeys = []string{"OCBOX_LLM_API_KEY"}
 
 // SearchProviders are the values of OCBOX_SEARCH_PROVIDER the fetcher knows
