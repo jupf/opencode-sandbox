@@ -12,7 +12,7 @@ import (
 
 // Network and container names of the shared sandbox infrastructure.
 const (
-	NetEgress = "ocbox-egress" // normal bridge network for proxy, fetcher and LLM gateway
+	NetEgress = "ocbox-egress" // normal bridge network for proxy, LLM gateway and the fetcher's egress
 	ProxyName = "ocbox-proxy"
 	FetchName = "ocbox-fetch"
 	LLMName   = "ocbox-llm"

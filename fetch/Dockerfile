@@ -1,6 +1,7 @@
 # Research fetcher: a tiny MCP server (streamable HTTP) that fetches public
 # web pages (GET only) and returns them as markdown/text.
-# Runs in its own container with direct egress; OpenCode reaches it via the
+# Runs in its own container without a route out (its way out is the egress
+# container, egress.py in this image); OpenCode reaches it via the
 # internal sandbox network as http://ocbox-fetch:8000/mcp.
 # Every URL is approved on the host: `ocbox` connects via
 # `docker exec -i ocbox-fetch python -I /app/approve_bridge.py` (see server.py).

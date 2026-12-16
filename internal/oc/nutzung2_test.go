@@ -423,10 +423,10 @@ func TestDoctorEndsWithAVerdict(t *testing.T) {
 	a, out = f.app()
 	a.S.DialogPosition = false
 	writeFile(t, filepath.Join(a.S.ConfigDir, "env"), "OCBOX_LLM_API_KEY=sk-1\nOCBOX_SEARCH_API_KEY=k\n")
-	if err := a.Doctor(); err != nil {
-		t.Fatal(err)
+	if err := a.Doctor(); err == nil || !strings.Contains(err.Error(), "a check failed") {
+		t.Errorf("doctor must fail for a fetcher with a route out, got %v", err)
 	}
-	if !strings.Contains(out.String(), "the fetcher is in the network "+NetEgress+", which has a route out (!)") ||
+	if !strings.Contains(out.String(), "the fetcher is in the network "+NetEgress+", which HAS A ROUTE OUT (bad!") ||
 		strings.Contains(out.String(), "all good") {
 		t.Errorf("doctor:\n%s", out)
 	}

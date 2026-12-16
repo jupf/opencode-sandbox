@@ -280,3 +280,51 @@ func TestProjectForIP(t *testing.T) {
 		}
 	}
 }
+
+// A network with the name of the fetcher's network that is not internal
+// would give the fetcher a route out of its own: nothing starts on it.
+func TestFetchNetworkMustBeInternal(t *testing.T) {
+	f := newFakeDocker(t).on("network inspect -f {{.Internal}} "+NetFetch, 0, "false\n")
+	a, _ := f.app()
+	a.S.Fetch = true
+	if err := a.ensureNetworks(f.d); err == nil || !strings.Contains(err.Error(), "not internal") {
+		t.Errorf("want a refusal, got %v", err)
+	}
+	f = newFakeDocker(t).on("network inspect -f {{.Internal}} "+NetFetch, 0, "true\n")
+	a, _ = f.app()
+	a.S.Fetch = true
+	if err := a.ensureNetworks(f.d); err != nil {
+		t.Error(err)
+	}
+	// without the fetcher the network does not matter
+	f = newFakeDocker(t).on("network inspect -f {{.Internal}} "+NetFetch, 0, "false\n")
+	a, _ = f.app()
+	a.S.Fetch = false
+	if err := a.ensureNetworks(f.d); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestFetchEgressState(t *testing.T) {
+	const nets = "inspect -f {{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}} " + FetchName
+	for _, c := range []struct {
+		nets, egressInternal string
+		running              string
+		want                 string
+		routeOut             bool
+	}{
+		{NetFetch + "\n", "true\n", "true\n", "ok (", false},
+		{NetFetch + "\n" + NetEgress + "\n", "false\n", "true\n", "HAS A ROUTE OUT", true},
+		{NetFetch + "\n", "true\n", "false\n", "not running or not connected (!)", false},
+		{"", "true\n", "true\n", "not checked (!)", false},
+	} {
+		f := newFakeDocker(t).on(nets, 0, c.nets).
+			on("network inspect -f {{.Internal}} "+NetEgress, 0, c.egressInternal).
+			on("network inspect -f {{.Internal}}", 0, "true\n").
+			on("inspect -f {{.State.Running}} "+FetchEgressName, 0, c.running)
+		state, routeOut := fetchEgressState(f.d)
+		if !strings.Contains(state, c.want) || routeOut != c.routeOut {
+			t.Errorf("%q: %q, route out %v", c.nets, state, routeOut)
+		}
+	}
+}
