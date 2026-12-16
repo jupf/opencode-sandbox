@@ -2,10 +2,16 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -183,5 +189,135 @@ func TestConfig(t *testing.T) {
 	}
 	if _, err := newGateway("https://h/v1", "k", ""); err == nil {
 		t.Error("empty token accepted")
+	}
+}
+
+// A request to switch protocols never reaches the server: after a 101 the
+// connection would be a tunnel past the path list and the log.
+func TestUpgradeRefused(t *testing.T) {
+	gw, got := setup(t, "/v1", "real-key", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Connection", "Upgrade")
+		w.Header().Set("Upgrade", r.Header.Get("Upgrade"))
+		w.WriteHeader(http.StatusSwitchingProtocols)
+	})
+	for _, h := range []map[string]string{
+		{"Connection": "Upgrade", "Upgrade": "h2c", "HTTP2-Settings": "AAMAAABkAAQAoAAAAAIAAAAA"},
+		{"Connection": "keep-alive, upgrade", "Upgrade": "websocket"},
+		{"Upgrade": "websocket"},
+		{"Connection": "UPGRADE"},
+	} {
+		*got = seen{}
+		h["Authorization"] = "Bearer session-token"
+		// a raw connection: http.Client would not show a 101 as it is
+		conn, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequest("GET", gw.URL+"/v1/models", nil)
+		for k, v := range h {
+			req.Header.Set(k, v)
+		}
+		req.Write(conn)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != 403 || resp.Header.Get(reasonHeader) != "path" {
+			t.Errorf("%v: status %d, reason %q", h, resp.StatusCode, resp.Header.Get(reasonHeader))
+		}
+		if got.method != "" {
+			t.Errorf("%v reached the server", h)
+		}
+		conn.Close()
+	}
+}
+
+// A body over the limit is the gateway's own answer (413), not "the server
+// is unreachable": with a length the server never sees it, without one the
+// answer is still the right one.
+func TestBodyLimit(t *testing.T) {
+	old := maxBody
+	maxBody = 1 << 10
+	t.Cleanup(func() { maxBody = old })
+	gw, got := setup(t, "/v1", "real-key", func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+	})
+	big := strings.Repeat("x", 4<<10)
+	post := func(body io.Reader) *http.Response {
+		req, _ := http.NewRequest("POST", gw.URL+"/v1/chat/completions", body)
+		req.Header.Set("Authorization", "Bearer session-token")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		return resp
+	}
+	resp := post(strings.NewReader(big))
+	if resp.StatusCode != 413 || resp.Header.Get(reasonHeader) != "size" {
+		t.Errorf("with a length: status %d, reason %q", resp.StatusCode, resp.Header.Get(reasonHeader))
+	}
+	if got.method != "" {
+		t.Errorf("a body with a length over the limit reached the server")
+	}
+	// io.MultiReader hides the length: chunked
+	resp = post(io.MultiReader(strings.NewReader(big)))
+	if resp.StatusCode != 413 || resp.Header.Get(reasonHeader) != "size" {
+		t.Errorf("chunked: status %d, reason %q", resp.StatusCode, resp.Header.Get(reasonHeader))
+	}
+	if resp := post(strings.NewReader("{}")); resp.StatusCode != 200 {
+		t.Errorf("small body: status %d", resp.StatusCode)
+	}
+}
+
+// The path is the client's text: it starts no log line of its own, sends no
+// control characters to a terminal, and the refusal stays valid JSON.
+func TestPathInLogAndAnswer(t *testing.T) {
+	buf := &lockedBuffer{}
+	log.SetOutput(buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	gw, _ := setup(t, "/v1", "real-key", nil)
+	resp := do(t, "GET", gw.URL+"/v1/x%0a2026/01/01 00:00:00 10.0.0.9 GET /v1/models 200 1ms%07%1b[2J", map[string]string{"Authorization": "Bearer session-token"})
+	body, _ := io.ReadAll(resp.Body)
+	var answer struct {
+		Error struct{ Type, Message string }
+	}
+	if err := json.Unmarshal(body, &answer); err != nil || answer.Error.Type != "ocbox_llm_gateway" || !strings.Contains(answer.Error.Message, "\x1b[2J") {
+		t.Errorf("refusal is not the JSON it should be (%v): %q", err, body)
+	}
+	// the log line is written after the answer is sent
+	deadline := time.Now().Add(5 * time.Second)
+	for buf.String() == "" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	out := buf.String()
+	if strings.Count(out, "\n") != 1 || strings.ContainsAny(out, "\a\x1b") {
+		t.Errorf("log: %q", out)
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// The message for a bad upstream URL does not repeat it: it may hold a
+// password.
+func TestConfigErrorHidesURL(t *testing.T) {
+	_, err := newGateway("https://user:secret@h/v1", "k", "t")
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("error: %v", err)
 	}
 }

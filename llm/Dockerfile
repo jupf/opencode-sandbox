@@ -1,12 +1,18 @@
 # LLM gateway: forwards the LLM requests of the sandbox to your LLM server and
 # puts in the API key, which therefore never enters the sandbox (main.go).
-# Runs in its own container with direct egress, like the fetcher; OpenCode
+# Runs in its own container with a direct way to that server; OpenCode
 # reaches it via the session network as http://ocbox-llm:8080/v1.
 FROM golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 # the server the gateway forwards to (build.conf or a CI variable)
 ARG LLM_BASE_URL=https://llm.example.internal/v1
+# It ends up in the ENV of this image: no user or password in it (the key
+# comes from the env file when the container starts). The gateway refuses
+# what is refused here (main.go).
 RUN case "$LLM_BASE_URL" in http://*|https://*) ;; *) echo "LLM_BASE_URL must be an http(s) URL"; exit 1 ;; esac; \
-    case "$LLM_BASE_URL" in *[\"\\\#\&[:space:]]*) echo "LLM_BASE_URL: contains \" \\ # & or whitespace"; exit 1 ;; esac
+    case "$LLM_BASE_URL" in *[\"\\\#\&[:space:]]*) echo "LLM_BASE_URL: contains \" \\ # & or whitespace"; exit 1 ;; esac; \
+    case "$LLM_BASE_URL" in *\?*) echo "LLM_BASE_URL: contains a query"; exit 1 ;; esac; \
+    authority="${LLM_BASE_URL#*://}"; authority="${authority%%/*}"; \
+    case "$authority" in ""|:*) echo "LLM_BASE_URL names no host"; exit 1 ;; *@*) echo "LLM_BASE_URL: contains a user or password"; exit 1 ;; esac
 # root certificates for the connection to the server, with your own (certs/)
 COPY certs/ /usr/local/share/ca-certificates/corp/
 RUN find /usr/local/share/ca-certificates/corp -type f ! -name '*.crt' -delete; update-ca-certificates
