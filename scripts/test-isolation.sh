@@ -148,6 +148,8 @@ real=llm-test-key
 r gw_realkey "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $real" $gw/models)"
 r gw_path "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -X POST -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -d "{}" $gw/key/generate)"
 r gw_upgrade "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -H "Connection: Upgrade" -H "Upgrade: websocket" $gw/models)"
+r gw_servertool "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -X POST -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -H "Content-Type: application/json" -d "{\"model\":\"m\",\"messages\":[],\"tools\":[{\"type\":\"web_search\"}]}" $gw/chat/completions)"
+r gw_imageurl "$(curl -s -o /dev/null -w "%{http_code}" -m 15 -X POST -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -H "Content-Type: application/json" -d "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"https://example.com/a.png\"}}]}]}" $gw/chat/completions)"
 r llm_direct "$(curl -s -o /dev/null -w "%{http_code}" -m 15 http://host.docker.internal:'"$mock_port"'/v1/models)"
 '
 has "no direct connection (name)" "$out" "direct=blocked"
@@ -176,6 +178,8 @@ has "LLM gateway: refuses without the token" "$out" "gw_notoken=401"
 has "LLM gateway: does not take the real key either" "$out" "gw_realkey=401"
 has "LLM gateway: other endpoints of the server stay out of reach" "$out" "gw_path=403"
 has "LLM gateway: no switch of protocols (Upgrade)" "$out" "gw_upgrade=403"
+has "LLM gateway: no tools the server runs itself" "$out" "gw_servertool=403"
+has "LLM gateway: no image the server would fetch" "$out" "gw_imageurl=403"
 has "the LLM server itself is not reachable from the sandbox" "$out" "llm_direct=403"
 hasnot "the LLM server never saw the token" "$llm" "ocbox-"
 
