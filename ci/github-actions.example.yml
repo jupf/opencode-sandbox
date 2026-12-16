@@ -10,6 +10,7 @@
 # Repository settings:
 #   Variables:  LLM_BASE_URL   e.g. https://llm.example.internal/v1 (required; image of the LLM gateway)
 #               LLM_PROVIDER_NAME  optional, provider name shown in OpenCode
+#               LLM_SERVER_TOOLS  optional, 1: the gateway also forwards requests that use tools of the server itself
 #               LLM_API        optional, openai (default) or anthropic (prompt caching)
 #               MODELS_JSONC   optional, content of image/opencode/models.jsonc
 #                              (multi-line; template models.example.jsonc)
@@ -103,9 +104,10 @@ jobs:
         if: matrix.variant == 'base'
         env:
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+          LLM_SERVER_TOOLS: ${{ vars.LLM_SERVER_TOOLS || '0' }}
         run: |
           p="${{ steps.tags.outputs.prefix }}"
           docker build -t "$p/opencode-sandbox-proxy:latest" proxy && docker push "$p/opencode-sandbox-proxy:latest"
           docker build -t "$p/opencode-sandbox-fetch:latest" fetch && docker push "$p/opencode-sandbox-fetch:latest"
           # the gateway is the only image that knows the URL of the LLM server
-          docker build --build-arg LLM_BASE_URL="$LLM_BASE_URL" -t "$p/opencode-sandbox-llm:latest" llm && docker push "$p/opencode-sandbox-llm:latest"
+          docker build --build-arg LLM_BASE_URL="$LLM_BASE_URL" --build-arg LLM_SERVER_TOOLS="$LLM_SERVER_TOOLS" -t "$p/opencode-sandbox-llm:latest" llm && docker push "$p/opencode-sandbox-llm:latest"

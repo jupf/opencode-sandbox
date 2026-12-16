@@ -17,14 +17,17 @@ RUN case "$LLM_BASE_URL" in http://*|https://*) ;; *) echo "LLM_BASE_URL must be
 COPY certs/ /usr/local/share/ca-certificates/corp/
 RUN find /usr/local/share/ca-certificates/corp -type f ! -name '*.crt' -delete; update-ca-certificates
 WORKDIR /src
-COPY go.mod main.go ./
+COPY go.mod main.go body.go ./
 RUN CGO_ENABLED=0 GOFLAGS=-buildvcs=false go build -trimpath -ldflags "-s -w" -o /ocbox-llm .
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /ocbox-llm /ocbox-llm
 ARG LLM_BASE_URL=https://llm.example.internal/v1
-ENV OCBOX_LLM_UPSTREAM=$LLM_BASE_URL
+# 1: also forward requests that make the server act itself (its own tools,
+# MCP servers, files by address), see body.go
+ARG LLM_SERVER_TOOLS=0
+ENV OCBOX_LLM_UPSTREAM=$LLM_BASE_URL OCBOX_LLM_SERVER_TOOLS=$LLM_SERVER_TOOLS
 USER 65534:65534
 EXPOSE 8080
 ENTRYPOINT ["/ocbox-llm"]

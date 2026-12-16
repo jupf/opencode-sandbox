@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -358,6 +359,10 @@ func (a *App) applyWhat(root string, draft []ContextFile) string {
 
 func (a *App) missingRequested(root string, raw []byte) []string {
 	hosts, _ := parseRequest(raw)
+	// the LLM server is never allowed (applyRequest says so)
+	if llm := a.llmHost(); llm != "" {
+		hosts = slices.DeleteFunc(hosts, func(h string) bool { return coversHost(h, llm) })
+	}
 	return missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, HomeKey(root))))
 }
 
@@ -371,6 +376,7 @@ func (a *App) applyRequest(root, key string) error {
 	for _, e := range invalid {
 		a.info("warning: %s: not a host, ignored: %s", projectRequestName, visible(e))
 	}
+	hosts = a.dropLLMHost(hosts, projectRequestName)
 	if miss := missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))); len(miss) > 0 {
 		added, err := addProjectHosts(a.S.ConfigDir, key, root, miss, time.Now())
 		if err != nil {

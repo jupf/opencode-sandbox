@@ -206,6 +206,7 @@ func (a *App) pendingProjectHosts(root, key string) (miss []string, raw []byte) 
 	for _, e := range invalid {
 		a.info("warning: %s: not a host, ignored: %s", file, visible(e))
 	}
+	hosts = a.dropLLMHost(hosts, file)
 	return missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))), raw
 }
 

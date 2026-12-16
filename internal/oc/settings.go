@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -403,6 +404,11 @@ func StripJSONC(data []byte) []byte {
 // up in the managed OpenCode config. CI passes the same names as variables.
 var BuildConfKeys = []string{"LLM_API", "LLM_BASE_URL", "LLM_PROVIDER_NAME", "LLM_DEFAULT_MODEL"}
 
+// GatewayConfKeys are the keys of build.conf that go into the image of the
+// LLM gateway, not into the sandbox images: the server it forwards to, and
+// whether it forwards requests that make the server act itself (llm/body.go).
+var GatewayConfKeys = []string{"LLM_BASE_URL", "LLM_SERVER_TOOLS"}
+
 // LoadBuildConf reads <repo>/build.conf. A missing file is no error: the
 // image then keeps its example values.
 func LoadBuildConf(repo string) (map[string]string, []string, error) {
@@ -414,12 +420,7 @@ func LoadBuildConf(repo string) (map[string]string, []string, error) {
 	}
 	defer f.Close()
 	known := func(k string) bool {
-		for _, b := range BuildConfKeys {
-			if k == b {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(BuildConfKeys, k) || slices.Contains(GatewayConfKeys, k)
 	}
 	return parseKV(f, known, "build.conf key")
 }

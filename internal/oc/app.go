@@ -47,6 +47,9 @@ type App struct {
 	// proxy or fetcher run with an older image or older settings and could
 	// not be restarted because sessions are running (see startInfra)
 	infraStale bool
+	// the LLM server of the gateway image, asked once (llmHost)
+	llmHostKnown bool
+	llmHostValue string
 }
 
 func (a *App) info(format string, args ...any) {
@@ -333,6 +336,9 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	if err := a.askProjectRequest(root, HomeKey(root)); err != nil {
 		return err
+	}
+	if llm, remove := a.llmHostAllowed(HomeKey(root)); len(remove) > 0 {
+		a.warn("the LLM server (%s) is on the allowlist: the agent reaches every path of it through the proxy, past the LLM gateway. Remove it: %s", llm, strings.Join(remove, "; "))
 	}
 	if draftWaiting(root) {
 		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply'", DraftDir(root))
@@ -1011,6 +1017,13 @@ func (a *App) Allow(args []string) error {
 		}
 		norm = append(norm, n)
 	}
+	if llm := a.llmHost(); llm != "" {
+		for _, h := range norm {
+			if coversHost(h, llm) {
+				return fmt.Errorf("%s is the LLM server (%s): the sandbox reaches it through the LLM gateway, which forwards LLM requests only. On the allowlist every path of the server would be open to the agent – not added", h, llm)
+			}
+		}
+	}
 	if key == "" {
 		if _, err := AddHosts(path, norm, time.Now()); err != nil {
 			return err
@@ -1357,8 +1370,14 @@ func (a *App) Build(variants []string) error {
 	if err := checkBaseURL(conf["LLM_BASE_URL"]); err != nil {
 		return err
 	}
+	for _, e := range teamAllowlistCovers(repo, conf["LLM_BASE_URL"]) {
+		a.info("warning: proxy/allowlist.d/%s lets the sandbox reach the LLM server past the LLM gateway – remove the entry", e)
+	}
 	if err := checkLLMAPI(conf["LLM_API"]); err != nil {
 		return err
+	}
+	if v := conf["LLM_SERVER_TOOLS"]; v != "" && v != "0" && v != "1" {
+		return fmt.Errorf("build.conf: LLM_SERVER_TOOLS must be 0 or 1 (got %q)", visible(v))
 	}
 	// fetcher and LLM gateway need the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
@@ -1381,8 +1400,10 @@ func (a *App) Build(variants []string) error {
 	// the URL of the LLM server is in the gateway image only: the sandbox
 	// images name the gateway
 	llm := []string{"build"}
-	if conf["LLM_BASE_URL"] != "" {
-		llm = append(llm, "--build-arg", "LLM_BASE_URL="+conf["LLM_BASE_URL"])
+	for _, k := range GatewayConfKeys {
+		if conf[k] != "" {
+			llm = append(llm, "--build-arg", k+"="+conf[k])
+		}
 	}
 	if err := d.Run(append(llm, "-t", a.S.ImageLLM(), filepath.Join(repo, "llm"))...); err != nil {
 		return err
@@ -1390,7 +1411,7 @@ func (a *App) Build(variants []string) error {
 	for _, v := range variants {
 		args := []string{"build", "--target", v}
 		for _, k := range BuildConfKeys {
-			if conf[k] != "" && k != "LLM_BASE_URL" {
+			if conf[k] != "" && !slices.Contains(GatewayConfKeys, k) {
 				args = append(args, "--build-arg", k+"="+conf[k])
 			}
 		}
@@ -1704,6 +1725,13 @@ func (a *App) Doctor() error {
 	}
 	if hint := a.llmKeyHint(); hint != "" {
 		line("LLM API key:", hint)
+	}
+	key := ""
+	if root := ProjectRoot(cwd, ExecGit); root != "" {
+		key = HomeKey(root)
+	}
+	if llm, remove := a.llmHostAllowed(key); len(remove) > 0 {
+		line("LLM server on the allowlist:", llm+" (!) – the agent reaches every path of it past the LLM gateway: "+strings.Join(remove, "; "))
 	}
 	if a.S.Registry != "" {
 		switch outdated, err := a.outdatedImages(d, variant); {

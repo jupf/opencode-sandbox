@@ -12,18 +12,26 @@
 //	                    server gets no key)
 //	OCBOX_LLM_TOKEN     what a session has to present instead (ocbox makes
 //	                    it up and gives it to the sessions as their key)
+//	OCBOX_LLM_SERVER_TOOLS  1: requests that make the server act itself
+//	                    (its own tools, MCP servers, files by address) are
+//	                    forwarded too (set when the image is built: build
+//	                    arg LLM_SERVER_TOOLS). See body.go.
 //
 // Only the paths an LLM client needs are forwarded (allowed below), to
 // exactly one server: the agent cannot reach other endpoints of that server
-// (key management, files, admin pages) with the user's key.
+// (key management, files, admin pages) with the user's key. Of a request
+// only the headers an LLM client needs go along (forwarded below), never the
+// query, and the body is read before it is forwarded (body.go).
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -40,7 +48,7 @@ const (
 	// upstream is: the managed config of the sandbox image names it.
 	prefix = "/v1/"
 	// reasonHeader marks an answer the gateway made up itself and says why
-	// ("token", "path", "size", "upstream"); `ocbox doctor` reads it. Answers of the
+	// ("token", "path", "size", "body", "upstream"); `ocbox doctor` reads it. Answers of the
 	// LLM server never carry it.
 	reasonHeader = "X-Ocbox-Llm"
 )
@@ -57,6 +65,21 @@ var post = map[string]bool{
 	"embeddings":            true,
 	"messages":              true,
 	"messages/count_tokens": true,
+}
+
+// forwarded are the request headers that go to the server: what says how to
+// read the body and the answer, and what picks the version of the API. All
+// others stay here, among them headers that tell a server in front of the
+// model where to send the request or on whose account.
+var forwarded = map[string]bool{
+	"Accept":            true,
+	"Accept-Encoding":   true,
+	"Content-Type":      true,
+	"User-Agent":        true,
+	"Anthropic-Version": true,
+	"Anthropic-Beta":    true,
+	"Openai-Beta":       true,
+	"Idempotency-Key":   true,
 }
 
 // model matches "models" and "models/<id>"; an id may contain slashes
@@ -78,7 +101,9 @@ func allowed(method, rest string) bool {
 
 // newGateway returns the handler: it checks token and path, then forwards
 // to upstream with key.
-func newGateway(upstream, key, token string) (http.Handler, error) {
+// serverTools: also forward requests that make the server act itself
+// (body.go).
+func newGateway(upstream, key, token string, serverTools bool) (http.Handler, error) {
 	up, err := url.Parse(upstream)
 	if err != nil || (up.Scheme != "http" && up.Scheme != "https") || up.Host == "" || up.User != nil || up.RawQuery != "" || up.Fragment != "" {
 		// the URL itself stays out of the message: it may hold a password
@@ -93,11 +118,15 @@ func newGateway(upstream, key, token string) (http.Handler, error) {
 			rest := strings.TrimPrefix(r.In.URL.Path, prefix)
 			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = up.Scheme, up.Host, up.Host
 			r.Out.URL.Path, r.Out.URL.RawPath = base+"/"+rest, ""
+			// no endpoint of the list takes its input from the query
+			r.Out.URL.RawQuery = ""
 			// the key in the form the client used for the token: "Authorization:
 			// Bearer" (OpenAI API) or "x-api-key" (Anthropic API)
 			bearer, apiKey := r.In.Header.Get("Authorization") != "", r.In.Header.Get("X-Api-Key") != ""
-			for _, h := range []string{"Authorization", "X-Api-Key", "Proxy-Authorization", "Cookie"} {
-				r.Out.Header.Del(h)
+			for h := range r.Out.Header {
+				if !forwarded[h] {
+					delete(r.Out.Header, h)
+				}
 			}
 			if key != "" {
 				if bearer {
@@ -161,6 +190,22 @@ func newGateway(upstream, key, token string) (http.Handler, error) {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		if r.Method == http.MethodPost && !serverTools {
+			body, err := io.ReadAll(r.Body)
+			if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
+				refuseTooLarge(w)
+				return
+			} else if err != nil {
+				return // the client went away
+			}
+			if err := checkBody(body); err != nil {
+				refuse(w, http.StatusForbidden, "body", "the LLM gateway does not forward this request: "+err.Error()+
+					". It forwards prompts with tools the client runs itself, not what makes the LLM server fetch something or act on its own")
+				return
+			}
+			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+			r.TransferEncoding = nil
+		}
 		proxy.ServeHTTP(w, r)
 	}), nil
 }
@@ -233,11 +278,14 @@ func (r *recorder) WriteHeader(status int) {
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func main() {
-	gw, err := newGateway(os.Getenv("OCBOX_LLM_UPSTREAM"), strings.TrimSpace(os.Getenv("OCBOX_LLM_API_KEY")), strings.TrimSpace(os.Getenv("OCBOX_LLM_TOKEN")))
+	gw, err := newGateway(os.Getenv("OCBOX_LLM_UPSTREAM"), strings.TrimSpace(os.Getenv("OCBOX_LLM_API_KEY")), strings.TrimSpace(os.Getenv("OCBOX_LLM_TOKEN")), os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1")
 	if err != nil {
 		log.Fatal(err)
 	}
 	srv := &http.Server{Addr: ":8080", Handler: logged(gw), ReadHeaderTimeout: 30 * time.Second}
 	log.Printf("LLM gateway for %s", os.Getenv("OCBOX_LLM_UPSTREAM"))
+	if os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1" {
+		log.Print("requests that use tools of the LLM server itself are forwarded (LLM_SERVER_TOOLS=1 of the build)")
+	}
 	log.Fatal(srv.ListenAndServe())
 }
