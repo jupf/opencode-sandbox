@@ -29,6 +29,8 @@ func completionTree() []compCmd {
 		{Name: "allow", Desc: "allow egress to a host", Words: []string{"-g", "--global"}},
 		{Name: "disallow", Desc: "remove a host from the allowlist", Words: []string{"-g", "--global"}},
 		{Name: "allowlist", Desc: "show the global and project allowlist"},
+		{Name: "forward", Desc: "bring ports of this computer's localhost into the sandbox"},
+		{Name: "unforward", Desc: "remove forwarded host ports"},
 		{Name: "blocked", Desc: "hosts the proxy denied for this project", Words: []string{"-a", "--all"}},
 		{Name: "log", Desc: "follow the proxy log"},
 		{Name: "fetchlog", Desc: "follow the research fetcher log"},

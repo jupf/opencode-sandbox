@@ -174,6 +174,10 @@ func (a *App) Main(args []string) error {
 		return a.Disallow(rest)
 	case "allowlist":
 		return a.Allowlist()
+	case "forward":
+		return a.Forward(rest)
+	case "unforward":
+		return a.Unforward(rest)
 	case "blocked":
 		return a.Blocked(rest)
 	case "log":
@@ -227,7 +231,7 @@ func (a *App) Main(args []string) error {
 
 // ocCommands are the first words ocbox handles itself.
 var ocCommands = []string{"help", "version", "completion", "shell", "open", "setup", "uninstall", "allow",
-	"disallow", "allowlist", "blocked", "log", "fetchlog", "approvals", "homes", "casedir", "project", "build",
+	"disallow", "allowlist", "forward", "unforward", "blocked", "log", "fetchlog", "approvals", "homes", "casedir", "project", "build",
 	"pull", "up", "down", "restart", "status", "doctor"}
 
 // openCodeCommands are subcommands of OpenCode: the error for them says
@@ -339,6 +343,10 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	if llm, remove := a.llmHostAllowed(HomeKey(root)); len(remove) > 0 {
 		a.warn("the LLM server (%s) is on the allowlist: the agent reaches every path of it through the proxy, past the LLM gateway. Remove it: %s", llm, strings.Join(remove, "; "))
+	}
+	hostPorts := ForwardedPorts(a.S.ConfigDir, HomeKey(root))
+	if len(hostPorts) > 0 {
+		a.info("host ports in this session: localhost:%s of this computer, under the same number in the sandbox (ocbox forward)", strings.Join(portWords(hostPorts), ", "))
 	}
 	if draftWaiting(root) {
 		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply'", DraftDir(root))
@@ -462,8 +470,13 @@ func (a *App) Run(shell bool, args []string) error {
 			go a.approvalBridge(ctx, d, ask, nil)
 		}
 	}
+	stopForwards := a.startForwards(ctx, d, opts.Name, hostPorts)
 	code, err := runDocker(dockerPath, runArgs)
 	cancel() // no dialog or bell after the session
+	forwardProblem := stopForwards()
+	if forwardProblem != "" {
+		a.info("the host ports were not forwarded into this session: %s", forwardProblem)
+	}
 	ended()
 	tokenDone()
 	summed := a.sessionSummary(d, root, subnet, started)
@@ -471,7 +484,7 @@ func (a *App) Run(shell bool, args []string) error {
 	warnedRebase := a.warnUnfinishedGit(sessionGitDirs(cwd, a.S.GitScan))
 	warnedCase := a.warnCaseLost(caseDirs)
 	warnedEditor := a.warnEditorDirs(editorMissing)
-	if (summed || warnedNew || warnedRebase || warnedCase || warnedEditor) && ownConsoleWindow() {
+	if (summed || forwardProblem != "" || warnedNew || warnedRebase || warnedCase || warnedEditor) && ownConsoleWindow() {
 		// started from Explorer: the window closes when ocbox exits
 		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
@@ -776,6 +789,7 @@ func (a *App) ensureNetworks(d *Docker) error {
 	pruneSessionNets(d)
 	pruneSessionFiles(d, a.S.DataDir)
 	pruneLLMSessions(d, a.S.DataDir)
+	pruneForwards(d)
 	if !d.Exists("network", NetEgress) {
 		if err := d.Quiet("network", "create", "--label", "ocbox-sandbox=1", NetEgress); err != nil {
 			return err

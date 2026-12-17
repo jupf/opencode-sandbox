@@ -39,6 +39,8 @@ Network
   ocbox allow -g <host>...     the same for all projects (global)
   ocbox disallow [-g] <host>.. remove a host from the project's (global) allowlist
   ocbox allowlist              show the global and this project's allowlist
+  ocbox forward [<port>..]     bring ports of this computer's localhost into the project's sandbox
+  ocbox unforward <port>..     remove such ports again
   ocbox log [since]            follow the proxy log
   ocbox fetchlog [since]       follow the research fetcher log
   ocbox approvals              approve the requests of the web tools in this terminal
@@ -124,6 +126,27 @@ global list). Hosts built into the proxy image stay.
 
 Shows the global allowlist (built into the proxy image plus yours) and the
 list of the current project.`,
+	"forward": `ocbox forward <port>...
+ocbox forward
+
+Brings ports of this computer's localhost into the sandbox of the current
+project (the git root): what listens on localhost:<port> here is reachable
+as localhost:<port> there, e.g. an app that runs on this computer or a
+tunnel. It counts from the next session on. Without a port: lists them.
+
+Only the named ports arrive; the network of the session stays closed. The
+agent can use everything the service behind a port offers, and whatever
+that service reaches: an app with internet access that runs code from the
+project folder is a way out for the agent.
+
+  ocbox forward 3000
+  ocbox forward 3000 8811`,
+	"unforward": `ocbox unforward <port>...
+
+Removes ports from the host ports of the current project, from the next
+session on.
+
+  ocbox unforward 3000`,
 	"blocked": `ocbox blocked [-a] [since]
 
 Hosts the proxy denied for the current project, most frequent first, and

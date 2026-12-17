@@ -397,6 +397,43 @@ touch "$p1/.other-session-done"
 wait "$apid"
 rm -f "$p1/.other-session-done"
 
+echo "--- host ports: only the forwarded one, only for its project"
+# two services on this computer's localhost only: 8124 is forwarded into
+# project p3, 8125 is not
+mkdir -p "$tmp/hostsrv"
+echo "from-the-host" >"$tmp/hostsrv/hostport.txt"
+(cd "$tmp/hostsrv" && exec python3 -m http.server 8124 --bind 127.0.0.1) >/dev/null 2>&1 &
+srv1=$!
+(cd "$tmp/hostsrv" && exec python3 -m http.server 8125 --bind 127.0.0.1) >/dev/null 2>&1 &
+srv2=$!
+p3=$tmp/work/p3
+newrepo "$p3"
+out=$tmp/session8a.txt
+if (cd "$p3" && "$OC" forward 8124) >"$out" 2>&1; then ok "ocbox forward"; else bad "ocbox forward" "$out"; fi
+out=$tmp/session8b.txt
+# the forwarders start once the session container runs: give them a moment
+# shellcheck disable=SC2016
+session "$p3" "$out" '
+for i in $(seq 40); do curl -s -o /dev/null -m 2 http://localhost:8124/hostport.txt && break; sleep 0.5; done
+echo "forwarded=$(curl -s -m 5 http://localhost:8124/hostport.txt)"
+echo "by_ip=$(curl -s -m 5 http://127.0.0.1:8124/hostport.txt)"
+curl -s -o /dev/null -m 5 http://localhost:8125/hostport.txt && echo other_port=open || echo other_port=closed
+curl -s -o /dev/null -m 5 --noproxy "*" http://host.docker.internal:8124/ && echo host_name=open || echo host_name=closed
+'
+has "host port: the forwarded port answers on localhost of the sandbox" "$out" "forwarded=from-the-host"
+has "host port: also as 127.0.0.1" "$out" "by_ip=from-the-host"
+has "host port: another port of the host stays closed" "$out" "other_port=closed"
+has "host port: the host itself stays unreachable" "$out" "host_name=closed"
+has "host port: the start names the port" "$out" "host ports in this session: localhost:8124"
+hasnot "host port: no problem reported" "$out" "were not forwarded"
+out=$tmp/session8c.txt
+session "$p2" "$out" 'curl -s -o /dev/null -m 5 http://localhost:8124/hostport.txt && echo other_project=open || echo other_project=closed'
+has "host port: a project without it does not get the port" "$out" "other_project=closed"
+out=$tmp/session8d.txt
+{ docker ps -a --filter label=ocbox-ports --format '{{.Names}}'; docker volume ls --filter label=ocbox-ports --format '{{.Name}}'; echo "left=end"; } >"$out" 2>&1
+hasnot "host port: forwarders and volume are gone after the session" "$out" "-ports"
+kill "$srv1" "$srv2" 2>/dev/null
+
 echo "--- web access only with approval on the host"
 mkfifo "$tmp/answers"
 "$OC" approvals <"$tmp/answers" >"$tmp/approvals.txt" 2>&1 &
