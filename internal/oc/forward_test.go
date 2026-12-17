@@ -21,7 +21,7 @@ func TestForwardCommands(t *testing.T) {
 	if got := ForwardedPorts(a.S.ConfigDir, key); !slices.Equal(got, []int{3000, 8811}) {
 		t.Errorf("ports = %v, want [3000 8811]", got)
 	}
-	if !strings.Contains(out.String(), "from the next session on") || !strings.Contains(out.String(), "everything the service behind such a port offers") {
+	if !strings.Contains(out.String(), "forwarded for project "+ProjectName(proj)+": 3000, 8811\n") || !strings.Contains(out.String(), "from the next session on; the agent can use whatever is behind these ports") {
 		t.Errorf("forward does not say when it counts and what it opens:\n%s", out)
 	}
 	out.Reset()
@@ -38,7 +38,7 @@ func TestForwardCommands(t *testing.T) {
 	if got := ForwardedPorts(a.S.ConfigDir, key); !slices.Equal(got, []int{8811}) {
 		t.Errorf("ports after unforward = %v, want [8811]", got)
 	}
-	if !strings.Contains(out.String(), "some ports were not forwarded") {
+	if !strings.Contains(out.String(), "no longer forwarded for project "+ProjectName(proj)+": 3000 ") || !strings.Contains(out.String(), "was not forwarded: 9\n") {
 		t.Errorf("unforward of a port that was not there says nothing:\n%s", out)
 	}
 	// another project has none
@@ -214,5 +214,25 @@ func TestPruneForwards(t *testing.T) {
 	}
 	if v := f.calls("volume rm -f"); len(v) != 2 {
 		t.Errorf("volumes removed: %v", v)
+	}
+}
+
+// The line about host ports asks for Enter once: when the list is new for
+// the directory or has changed, not at every start.
+func TestHostPortsLineWaitsOnce(t *testing.T) {
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	a.startWarnings = []string{"host ports: 3000"}
+	unseen, confirmed := a.unseenWarnings("k")
+	if !unseen {
+		t.Fatal("a new list of host ports does not wait for Enter")
+	}
+	confirmed()
+	if unseen, _ := a.unseenWarnings("k"); unseen {
+		t.Error("the same list waits again")
+	}
+	a.startWarnings = []string{"host ports: 3000, 8811"}
+	if unseen, _ := a.unseenWarnings("k"); !unseen {
+		t.Error("a changed list does not wait")
 	}
 }

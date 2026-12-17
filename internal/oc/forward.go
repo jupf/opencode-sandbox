@@ -95,12 +95,12 @@ func (a *App) Forward(args []string) error {
 	}
 	if len(ports) == 0 {
 		have := ForwardedPorts(a.S.ConfigDir, key)
-		fmt.Fprintf(a.Stdout, "# host ports in the sandbox of project %s (%s)\n", ProjectName(root), root)
+		fmt.Fprintf(a.Stdout, "# host ports of project %s (%s)\n", ProjectName(root), root)
 		for _, p := range have {
 			fmt.Fprintf(a.Stdout, "%d\n", p)
 		}
 		if len(have) == 0 {
-			a.info("no host ports for this project – add one with: ocbox forward <port>")
+			a.info("none – add one: ocbox forward <port>")
 		}
 		return nil
 	}
@@ -113,13 +113,16 @@ func (a *App) Forward(args []string) error {
 			return err
 		}
 	}
-	if _, err := AddHosts(p, ports, time.Now()); err != nil {
+	added, err := AddHosts(p, ports, time.Now())
+	if err != nil {
 		return err
 	}
-	for _, port := range ports {
-		a.info("project %s: localhost:%s of this computer is localhost:%s in the sandbox, from the next session on", ProjectName(root), port, port)
+	if len(added) == 0 {
+		a.info("already forwarded for project %s: %s", ProjectName(root), strings.Join(ports, ", "))
+		return nil
 	}
-	a.info("the agent can use everything the service behind such a port offers, and whatever that service reaches")
+	a.info("forwarded for project %s: %s", ProjectName(root), strings.Join(added, ", "))
+	a.info("from the next session on; the agent can use whatever is behind these ports")
 	return nil
 }
 
@@ -136,11 +139,17 @@ func (a *App) Unforward(args []string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	for _, port := range removed {
-		a.info("project %s: host port %s removed, from the next session on", ProjectName(root), port)
+	if len(removed) > 0 {
+		a.info("no longer forwarded for project %s: %s (from the next session on)", ProjectName(root), strings.Join(removed, ", "))
 	}
-	if len(removed) < len(ports) {
-		a.info("some ports were not forwarded for this project (ocbox forward lists them)")
+	var missing []string
+	for _, port := range ports {
+		if !slices.Contains(removed, port) && !slices.Contains(missing, port) {
+			missing = append(missing, port)
+		}
+	}
+	if len(missing) > 0 {
+		a.info("was not forwarded: %s", strings.Join(missing, ", "))
 	}
 	return nil
 }
@@ -240,14 +249,14 @@ func (a *App) runForwards(ctx context.Context, d *Docker, session string, ports 
 	if out, err := d.Output(true, "volume", "create", "--label", ForwardLabel+"="+session,
 		"--driver", "local", "--opt", "type=tmpfs", "--opt", "device=tmpfs",
 		"--opt", "o=uid="+forwardUser+",gid="+forwardUser+",mode=0700,size=1m", forwardVolume(session)); err != nil {
-		return strings.TrimSpace(out)
+		return forwardProblemLine(out)
 	}
 	image := a.S.ImageLLM()
 	if out, err := d.Output(true, ForwardOutArgs(session, image, ports, engineIsDesktop(d))...); err != nil {
-		return strings.TrimSpace(out)
+		return forwardProblemLine(out)
 	}
 	if out, err := d.Output(true, ForwardInArgs(session, image, ports)...); err != nil {
-		return strings.TrimSpace(out)
+		return forwardProblemLine(out)
 	}
 	// a forwarder that stops right away says why in its log: a port that
 	// is taken in the sandbox, an image without the mode `ports`
@@ -258,11 +267,28 @@ func (a *App) runForwards(ctx context.Context, d *Docker, session string, ports 
 	}
 	for _, name := range []string{forwardOut(session), forwardIn(session)} {
 		if ctx.Err() == nil && d.Running(session) && !d.Running(name) {
-			logs, _ := d.Output(true, "logs", "--tail", "3", name)
-			return strings.TrimSpace(name + " stopped: " + strings.TrimSpace(logs))
+			logs, _ := d.Output(true, "logs", "--tail", "1", name)
+			// without the timestamp of the log line
+			if _, msg, ok := strings.Cut(strings.TrimSpace(logs), " listen "); ok {
+				logs = msg
+			}
+			return strings.TrimSpace(logs)
 		}
 	}
 	return ""
+}
+
+// forwardProblemLine is the one line of docker's answer that says what went
+// wrong: `docker run -d` prints the id of the container first and a pointer
+// to its help last.
+func forwardProblemLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	for _, l := range lines {
+		if strings.Contains(l, "Error") || strings.Contains(l, "error") {
+			return strings.TrimSpace(l)
+		}
+	}
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // removeForwards removes the forwarders and the volume of a session.

@@ -346,7 +346,11 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	hostPorts := ForwardedPorts(a.S.ConfigDir, HomeKey(root))
 	if len(hostPorts) > 0 {
-		a.info("host ports in this session: localhost:%s of this computer, under the same number in the sandbox (ocbox forward)", strings.Join(portWords(hostPorts), ", "))
+		// like a warning, without the word: the start waits for Enter when
+		// this list is new for the directory or has changed
+		msg := "host ports: " + strings.Join(portWords(hostPorts), ", ")
+		a.info("%s", msg)
+		a.startWarnings = append(a.startWarnings, msg)
 	}
 	if draftWaiting(root) {
 		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply'", DraftDir(root))
@@ -475,7 +479,7 @@ func (a *App) Run(shell bool, args []string) error {
 	cancel() // no dialog or bell after the session
 	forwardProblem := stopForwards()
 	if forwardProblem != "" {
-		a.info("the host ports were not forwarded into this session: %s", forwardProblem)
+		a.info("host ports not forwarded: %s", forwardProblem)
 	}
 	ended()
 	tokenDone()

@@ -424,8 +424,8 @@ has "host port: the forwarded port answers on localhost of the sandbox" "$out" "
 has "host port: also as 127.0.0.1" "$out" "by_ip=from-the-host"
 has "host port: another port of the host stays closed" "$out" "other_port=closed"
 has "host port: the host itself stays unreachable" "$out" "host_name=closed"
-has "host port: the start names the port" "$out" "host ports in this session: localhost:8124"
-hasnot "host port: no problem reported" "$out" "were not forwarded"
+has "host port: the start names the port" "$out" "ocbox: host ports: 8124"
+hasnot "host port: no problem reported" "$out" "host ports not forwarded"
 out=$tmp/session8c.txt
 session "$p2" "$out" 'curl -s -o /dev/null -m 5 http://localhost:8124/hostport.txt && echo other_project=open || echo other_project=closed'
 has "host port: a project without it does not get the port" "$out" "other_project=closed"
