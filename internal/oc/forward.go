@@ -95,7 +95,7 @@ func (a *App) Forward(args []string) error {
 	}
 	if len(ports) == 0 {
 		have := ForwardedPorts(a.S.ConfigDir, key)
-		fmt.Fprintf(a.Stdout, "# host ports of project %s (%s)\n", ProjectName(root), root)
+		fmt.Fprintf(a.Stdout, "# host ports of project %s (%s)\n", visible(ProjectName(root)), visible(root))
 		for _, p := range have {
 			fmt.Fprintf(a.Stdout, "%d\n", p)
 		}
@@ -109,7 +109,7 @@ func (a *App) Forward(args []string) error {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(p, []byte("# project: "+root+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte("# project: "+visible(root)+"\n"), 0o644); err != nil {
 			return err
 		}
 	}
@@ -118,10 +118,10 @@ func (a *App) Forward(args []string) error {
 		return err
 	}
 	if len(added) == 0 {
-		a.info("already forwarded for project %s: %s", ProjectName(root), strings.Join(ports, ", "))
+		a.info("already forwarded for project %s: %s", visible(ProjectName(root)), strings.Join(ports, ", "))
 		return nil
 	}
-	a.info("forwarded for project %s: %s", ProjectName(root), strings.Join(added, ", "))
+	a.info("forwarded for project %s: %s", visible(ProjectName(root)), strings.Join(added, ", "))
 	a.info("from the next session on; the agent can use whatever is behind these ports")
 	return nil
 }
@@ -140,7 +140,7 @@ func (a *App) Unforward(args []string) error {
 		return err
 	}
 	if len(removed) > 0 {
-		a.info("no longer forwarded for project %s: %s (from the next session on)", ProjectName(root), strings.Join(removed, ", "))
+		a.info("no longer forwarded for project %s: %s (from the next session on)", visible(ProjectName(root)), strings.Join(removed, ", "))
 	}
 	var missing []string
 	for _, port := range ports {
@@ -265,8 +265,11 @@ func (a *App) runForwards(ctx context.Context, d *Docker, session string, ports 
 		return ""
 	case <-time.After(4 * forwardPoll):
 	}
+	if ctx.Err() != nil || !d.Running(session) {
+		return ""
+	}
 	for _, name := range []string{forwardOut(session), forwardIn(session)} {
-		if ctx.Err() == nil && d.Running(session) && !d.Running(name) {
+		if !d.Running(name) {
 			logs, _ := d.Output(true, "logs", "--tail", "1", name)
 			// without the timestamp of the log line
 			if _, msg, ok := strings.Cut(strings.TrimSpace(logs), " listen "); ok {
@@ -275,7 +278,16 @@ func (a *App) runForwards(ctx context.Context, d *Docker, session string, ports 
 			return strings.TrimSpace(logs)
 		}
 	}
-	return ""
+	// the inner forwarder runs without the ports that are taken in the
+	// sandbox and names each in a line of its log (llm/ports.go)
+	logs, _ := d.Output(true, "logs", forwardIn(session))
+	var skipped []string
+	for _, line := range strings.Split(logs, "\n") {
+		if _, msg, ok := strings.Cut(line, " skipped "); ok {
+			skipped = append(skipped, visible(strings.TrimSpace(msg)))
+		}
+	}
+	return strings.Join(skipped, "; ")
 }
 
 // forwardProblemLine is the one line of docker's answer that says what went
@@ -299,24 +311,52 @@ func removeForwards(d *Docker, session string) {
 
 // pruneForwards removes the forwarders and volumes of sessions that are
 // gone (ocbox killed, machine restarted). They are created only while their
-// session container runs, so one without it is left over.
+// session container runs, so one without it is left over. The label alone
+// names nothing to remove – an image can carry any label, and its container
+// inherits it: only an object that has the name ocbox gave it for the
+// session in its label goes.
 func pruneForwards(d *Docker) {
-	sessions := map[string]bool{}
-	for _, list := range [][]string{
-		{"ps", "-a", "--filter", "label=" + ForwardLabel, "--format", `{{.Label "` + ForwardLabel + `"}}`},
-		{"volume", "ls", "--filter", "label=" + ForwardLabel, "--format", `{{.Label "` + ForwardLabel + `"}}`},
-	} {
-		out, err := d.Output(false, list...)
+	gone := map[string]bool{}
+	left := func(kind string, suffixes ...string) (names []string) {
+		args := []string{"ps", "-a"}
+		if kind == "volume" {
+			args = []string{"volume", "ls"}
+		}
+		name := "{{.Names}}"
+		if kind == "volume" {
+			name = "{{.Name}}"
+		}
+		out, err := d.Output(false, append(args, "--filter", "label="+ForwardLabel, "--format", name+` {{.Label "`+ForwardLabel+`"}}`)...)
 		if err != nil {
-			continue
+			return nil
 		}
-		for _, s := range strings.Fields(out) {
-			sessions[s] = true
+		for _, line := range strings.Split(out, "\n") {
+			f := strings.Fields(line)
+			if len(f) != 2 || !strings.HasPrefix(f[1], "ocbox-") {
+				continue
+			}
+			ours := false
+			for _, suffix := range suffixes {
+				ours = ours || f[0] == f[1]+suffix
+			}
+			if !ours {
+				continue
+			}
+			isGone, asked := gone[f[1]]
+			if !asked {
+				isGone = !d.Exists("container", f[1])
+				gone[f[1]] = isGone
+			}
+			if isGone {
+				names = append(names, f[0])
+			}
 		}
+		return names
 	}
-	for s := range sessions {
-		if !d.Exists("container", s) {
-			removeForwards(d, s)
-		}
+	if names := left("container", "-ports-in", "-ports-out"); len(names) > 0 {
+		_ = d.Quiet(append([]string{"rm", "-f"}, names...)...)
+	}
+	if names := left("volume", "-ports"); len(names) > 0 {
+		_ = d.Quiet(append([]string{"volume", "rm", "-f"}, names...)...)
 	}
 }

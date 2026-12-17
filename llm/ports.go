@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -133,26 +134,39 @@ func dialFirst(hosts []string, port int) (net.Conn, error) {
 }
 
 // portsIn listens on localhost:<port> (IPv4, and IPv6 where the namespace
-// has it) and returns the listeners. A port that is taken is an error:
-// the caller reports it.
-func portsIn(dir string, ports []int) ([]net.Listener, error) {
-	var ls []net.Listener
+// has it) and returns the listeners. A port that is taken in the sandbox is
+// left out and named in skipped; the others are forwarded all the same.
+func portsIn(dir string, ports []int) (ls []net.Listener, skipped []string) {
 	for _, p := range ports {
 		sock := socketPath(dir, p)
 		dial := func() (net.Conn, error) { return net.DialTimeout("unix", sock, dialTimeout) }
 		l, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
 		if err != nil {
-			return ls, err
+			skipped = append(skipped, fmt.Sprintf("%d: %s", p, listenProblem(err)))
+			continue
 		}
 		ls = append(ls, l)
 		go serve(l, dial)
-		// "localhost" is ::1 first for many programs
-		if l6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(p))); err == nil {
+		// "localhost" is ::1 first for many programs. A namespace without
+		// IPv6 is no problem; something else on ::1:<port> is: "localhost"
+		// would be that, not the host
+		l6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(p)))
+		if err == nil {
 			ls = append(ls, l6)
 			go serve(l6, dial)
+		} else if errors.Is(err, syscall.EADDRINUSE) {
+			skipped = append(skipped, fmt.Sprintf("%d on ::1: %s", p, listenProblem(err)))
 		}
 	}
-	return ls, nil
+	return ls, skipped
+}
+
+// listenProblem says in a few words why a port could not be listened on.
+func listenProblem(err error) string {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return "in use in the sandbox"
+	}
+	return err.Error()
 }
 
 // portsOut listens on <dir>/<port>.sock and connects to the host.
@@ -183,8 +197,13 @@ func runPorts(args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := portsIn(args[1], ports); err != nil {
-			return err
+		ls, skipped := portsIn(args[1], ports)
+		// ocbox reads these lines (forward.go) and shows them after the session
+		for _, s := range skipped {
+			log.Printf("ports in: skipped %s", s)
+		}
+		if len(ls) == 0 {
+			return errors.New("ports in: no port could be listened on")
 		}
 		log.Printf("ports in: localhost %v", ports)
 	case "out":

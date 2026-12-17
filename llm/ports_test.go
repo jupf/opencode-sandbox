@@ -61,10 +61,10 @@ func TestPortsForward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, err := portsIn(dir, []int{port})
+	in, skipped := portsIn(dir, []int{port})
 	closeAll(t, in)
-	if err != nil {
-		t.Skipf("port %d is taken on 127.0.0.1: %v", port, err)
+	if len(skipped) > 0 {
+		t.Skipf("port %d is taken on localhost: %v", port, skipped)
 	}
 	c, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 2*time.Second)
 	if err != nil {
@@ -114,10 +114,10 @@ func TestPortsInWithoutTheOtherSide(t *testing.T) {
 	l := echoOn(t, "127.0.0.1:0")
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	in, err := portsIn(shortDir(t), []int{port})
+	in, skipped := portsIn(shortDir(t), []int{port})
 	closeAll(t, in)
-	if err != nil {
-		t.Skip(err)
+	if len(skipped) > 0 {
+		t.Skip(skipped)
 	}
 	c, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 2*time.Second)
 	if err != nil {
@@ -130,12 +130,21 @@ func TestPortsInWithoutTheOtherSide(t *testing.T) {
 	}
 }
 
+// A port that is taken in the sandbox is named and left out; the other
+// ports are forwarded all the same.
 func TestPortsInTakenPort(t *testing.T) {
-	l := echoOn(t, "127.0.0.1:0")
-	in, err := portsIn(shortDir(t), []int{l.Addr().(*net.TCPAddr).Port})
+	taken := echoOn(t, "127.0.0.1:0")
+	free := echoOn(t, "127.0.0.1:0")
+	freePort := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	takenPort := taken.Addr().(*net.TCPAddr).Port
+	in, skipped := portsIn(shortDir(t), []int{takenPort, freePort})
 	closeAll(t, in)
-	if err == nil {
-		t.Error("a port that is taken must be an error, the session reports it")
+	if len(skipped) != 1 || skipped[0] != strconv.Itoa(takenPort)+": in use in the sandbox" {
+		t.Errorf("skipped = %q, want the taken port", skipped)
+	}
+	if len(in) == 0 {
+		t.Error("the free port is not forwarded because another one is taken")
 	}
 }
 

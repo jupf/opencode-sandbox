@@ -2,6 +2,9 @@ package oc
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -198,22 +201,71 @@ func TestStartForwardsSessionEndsBeforeItRuns(t *testing.T) {
 
 func TestPruneForwards(t *testing.T) {
 	f := newFakeDocker(t)
-	f.on("ps -a --filter label="+ForwardLabel, 0, "ocbox-gone-1\nocbox-gone-1\nocbox-live-2\n").
-		on("volume ls --filter label="+ForwardLabel, 0, "ocbox-gone-1\nocbox-vol-3\n").
+	f.on("ps -a --filter label="+ForwardLabel, 0, "ocbox-gone-1-ports-in ocbox-gone-1\nocbox-gone-1-ports-out ocbox-gone-1\nocbox-live-2-ports-in ocbox-live-2\n").
+		on("volume ls --filter label="+ForwardLabel, 0, "ocbox-gone-1-ports ocbox-gone-1\nocbox-vol-3-ports ocbox-vol-3\nocbox-live-2-ports ocbox-live-2\n").
 		on("container inspect ocbox-gone-1", 1, "").
 		on("container inspect ocbox-vol-3", 1, "")
 	pruneForwards(f.d)
-	var removed []string
-	for _, c := range f.calls("rm -f") {
-		removed = append(removed, c.String())
+	if rm := f.calls("rm -f"); len(rm) != 1 || rm[0].String() != "rm -f ocbox-gone-1-ports-in ocbox-gone-1-ports-out" {
+		t.Errorf("containers removed: %v", rm)
 	}
-	slices.Sort(removed)
-	want := []string{"rm -f ocbox-gone-1-ports-in ocbox-gone-1-ports-out", "rm -f ocbox-vol-3-ports-in ocbox-vol-3-ports-out"}
-	if !slices.Equal(removed, want) {
-		t.Errorf("removed %v, want %v", removed, want)
-	}
-	if v := f.calls("volume rm -f"); len(v) != 2 {
+	if v := f.calls("volume rm -f"); len(v) != 1 || v[0].String() != "volume rm -f ocbox-gone-1-ports ocbox-vol-3-ports" {
 		t.Errorf("volumes removed: %v", v)
+	}
+}
+
+// The label can come from anywhere (an image carries it into its
+// container): only what has the name of a session's forwarder goes.
+func TestPruneForwardsLeavesWhatOnlyCarriesTheLabel(t *testing.T) {
+	f := newFakeDocker(t)
+	// a session of a project image with the label, a foreign container and
+	// volume with names the label would build, a value that is no session
+	f.on("ps -a --filter label="+ForwardLabel, 0, "ocbox-p-7 myapp\nmyapp-ports-in myapp\nocbox-p-8 ocbox-db\n-ports-in -f\n").
+		on("volume ls --filter label="+ForwardLabel, 0, "myapp-ports myapp\nother ocbox-db\n").
+		on("container inspect myapp", 1, "").
+		on("container inspect ocbox-db", 1, "")
+	pruneForwards(f.d)
+	if rm := append(f.calls("rm -f"), f.calls("volume rm")...); len(rm) != 0 {
+		t.Errorf("removed on the word of a label: %v", rm)
+	}
+}
+
+// A line break in the project path must not become a line of the list.
+func TestForwardPathWithLineBreak(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no line breaks in Windows paths")
+	}
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	dir := filepath.Join(t.TempDir(), "demo\n2375\n")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	if err := a.Forward([]string{"3000"}); err != nil {
+		t.Fatal(err)
+	}
+	cwd, _ := os.Getwd()
+	if got := ForwardedPorts(a.S.ConfigDir, HomeKey(ProjectRoot(cwd, ExecGit))); !slices.Equal(got, []int{3000}) {
+		t.Errorf("ports = %v, want only 3000", got)
+	}
+}
+
+// A port that is taken in the sandbox: the forwarder runs with the others
+// and the session says which one is missing.
+func TestStartForwardsReportsSkippedPorts(t *testing.T) {
+	fastForwardWait(t)
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}}", 0, "true\n").
+		on("logs ocbox-p-1-ports-in", 0, "2026/01/01 10:00:00 ports in: skipped 3000: in use in the sandbox\n2026/01/01 10:00:00 ports in: localhost [3000 8811]\n")
+	a, _ := f.app()
+	stop := a.startForwards(context.Background(), f.d, "ocbox-p-1", []int{3000, 8811})
+	deadline := time.Now().Add(5 * time.Second)
+	for len(f.calls("logs")) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if problem := stop(); problem != "3000: in use in the sandbox" {
+		t.Errorf("problem = %q", problem)
 	}
 }
 
