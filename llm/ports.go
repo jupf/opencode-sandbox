@@ -7,9 +7,11 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -70,11 +72,35 @@ type halfCloser interface {
 	CloseWrite() error
 }
 
-// pipe copies both directions until both are done.
-func pipe(a, b net.Conn) {
+// usage counts what went through one port: ocbox names it after the
+// session, the only trace of what the sandbox did with the port.
+type usage struct {
+	conns, sent, received atomic.Int64 // sent: from the sandbox to the host
+}
+
+// counted adds what is written to n as it goes, so that a connection that
+// is still open at the end counts too.
+type counted struct {
+	io.Writer
+	n *atomic.Int64
+}
+
+func (c counted) Write(p []byte) (int, error) {
+	n, err := c.Writer.Write(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+// pipe copies both directions until both are done. With u, the bytes from
+// a to b count as sent and those from b to a as received.
+func pipe(a, b net.Conn, u *usage) {
 	done := make(chan struct{}, 2)
-	one := func(dst, src net.Conn) {
-		_, _ = io.Copy(dst, src)
+	one := func(dst, src net.Conn, n *atomic.Int64) {
+		var w io.Writer = dst
+		if n != nil {
+			w = counted{dst, n}
+		}
+		_, _ = io.Copy(w, src)
 		if h, ok := dst.(halfCloser); ok {
 			_ = h.CloseWrite()
 		} else {
@@ -82,8 +108,12 @@ func pipe(a, b net.Conn) {
 		}
 		done <- struct{}{}
 	}
-	go one(a, b)
-	go one(b, a)
+	var sent, received *atomic.Int64
+	if u != nil {
+		sent, received = &u.sent, &u.received
+	}
+	go one(b, a, sent)
+	go one(a, b, received)
 	<-done
 	<-done
 	_ = a.Close()
@@ -91,7 +121,8 @@ func pipe(a, b net.Conn) {
 }
 
 // serve accepts on l and connects each connection with what dial returns.
-func serve(l net.Listener, dial func() (net.Conn, error)) {
+// With u it counts the connections and their bytes.
+func serve(l net.Listener, dial func() (net.Conn, error), u *usage) {
 	slots := make(chan struct{}, maxForwarded)
 	for {
 		c, err := l.Accept()
@@ -110,12 +141,15 @@ func serve(l net.Listener, dial func() (net.Conn, error)) {
 		}
 		go func() {
 			defer func() { <-slots }()
+			if u != nil {
+				u.conns.Add(1)
+			}
 			up, err := dial()
 			if err != nil {
 				_ = c.Close()
 				return
 			}
-			pipe(c, up)
+			pipe(c, up, u)
 		}()
 	}
 }
@@ -146,14 +180,14 @@ func portsIn(dir string, ports []int) (ls []net.Listener, skipped []string) {
 			continue
 		}
 		ls = append(ls, l)
-		go serve(l, dial)
+		go serve(l, dial, nil)
 		// "localhost" is ::1 first for many programs. A namespace without
 		// IPv6 is no problem; something else on ::1:<port> is: "localhost"
 		// would be that, not the host
 		l6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(p)))
 		if err == nil {
 			ls = append(ls, l6)
-			go serve(l6, dial)
+			go serve(l6, dial, nil)
 		} else if errors.Is(err, syscall.EADDRINUSE) {
 			skipped = append(skipped, fmt.Sprintf("%d on ::1: %s", p, listenProblem(err)))
 		}
@@ -169,20 +203,30 @@ func listenProblem(err error) string {
 	return err.Error()
 }
 
-// portsOut listens on <dir>/<port>.sock and connects to the host.
-func portsOut(dir string, hosts []string, ports []int) ([]net.Listener, error) {
+// portsOut listens on <dir>/<port>.sock and connects to the host. It
+// counts what goes through each port.
+func portsOut(dir string, hosts []string, ports []int) ([]net.Listener, map[int]*usage, error) {
 	var ls []net.Listener
+	used := map[int]*usage{}
 	for _, p := range ports {
 		sock := socketPath(dir, p)
 		_ = os.Remove(sock) // left by a run before
 		l, err := net.Listen("unix", sock)
 		if err != nil {
-			return ls, err
+			return ls, used, err
 		}
 		ls = append(ls, l)
-		go serve(l, func() (net.Conn, error) { return dialFirst(hosts, p) })
+		used[p] = &usage{}
+		go serve(l, func() (net.Conn, error) { return dialFirst(hosts, p) }, used[p])
 	}
-	return ls, nil
+	return ls, used, nil
+}
+
+// totalLine is what the outer forwarder logs for a port when it is stopped:
+// "total <port> <connections> <bytes sent> <bytes received>". ocbox reads
+// these lines (forward.go).
+func totalLine(port int, u *usage) string {
+	return fmt.Sprintf("ports out: total %d %d %d %d", port, u.conns.Load(), u.sent.Load(), u.received.Load())
 }
 
 // runPorts is `ocbox-llm ports ...`; it only returns with an error.
@@ -215,10 +259,20 @@ func runPorts(args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := portsOut(args[1], hosts, ports); err != nil {
+		_, used, err := portsOut(args[1], hosts, ports)
+		if err != nil {
 			return err
 		}
 		log.Printf("ports out: %v on %s", ports, args[2])
+		// ocbox stops this container at the end of the session and reads
+		// what went through each port
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+		<-stop
+		for _, p := range ports {
+			log.Print(totalLine(p, used[p]))
+		}
+		os.Exit(0)
 	default:
 		return usage
 	}

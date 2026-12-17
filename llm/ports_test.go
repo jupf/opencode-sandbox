@@ -56,7 +56,7 @@ func TestPortsForward(t *testing.T) {
 	host := echoOn(t, "127.0.0.2:0")
 	port := host.Addr().(*net.TCPAddr).Port
 	dir := shortDir(t)
-	out, err := portsOut(dir, []string{"127.0.0.2"}, []int{port})
+	out, used, err := portsOut(dir, []string{"127.0.0.2"}, []int{port})
 	closeAll(t, out)
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +84,10 @@ func TestPortsForward(t *testing.T) {
 	if err != nil || string(got) != "hello" {
 		t.Errorf("through the forwarders: %q, %v (want hello)", got, err)
 	}
+	// what went through the port is counted on the host's side
+	if line := totalLine(port, used[port]); line != "ports out: total "+strconv.Itoa(port)+" 1 5 5" {
+		t.Errorf("total = %q, want 1 connection, 5 bytes each way", line)
+	}
 }
 
 func TestPortsOutNothingBehindThePort(t *testing.T) {
@@ -92,7 +96,7 @@ func TestPortsOutNothingBehindThePort(t *testing.T) {
 	port := free.Addr().(*net.TCPAddr).Port
 	free.Close()
 	dir := shortDir(t)
-	out, err := portsOut(dir, []string{"127.0.0.2"}, []int{port})
+	out, _, err := portsOut(dir, []string{"127.0.0.2"}, []int{port})
 	closeAll(t, out)
 	if err != nil {
 		t.Fatal(err)

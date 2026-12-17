@@ -132,7 +132,7 @@ func TestStartForwards(t *testing.T) {
 	for len(f.calls("run -d --name ocbox-p-1-ports-in")) == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if problem := stop(); problem != "" {
+	if problem, _ := stop(); problem != "" {
 		t.Errorf("problem = %q", problem)
 	}
 	vol := f.calls("volume create")
@@ -157,7 +157,7 @@ func TestStartForwards(t *testing.T) {
 func TestStartForwardsNoPortsNoDocker(t *testing.T) {
 	f := newFakeDocker(t)
 	a, _ := f.app()
-	if problem := a.startForwards(context.Background(), f.d, "ocbox-p-1", nil)(); problem != "" {
+	if problem, _ := a.startForwards(context.Background(), f.d, "ocbox-p-1", nil)(); problem != "" {
 		t.Errorf("problem = %q", problem)
 	}
 	if len(f.calls("")) != 0 {
@@ -177,7 +177,7 @@ func TestStartForwardsReportsWhatFailed(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	time.Sleep(50 * time.Millisecond)
-	if problem := stop(); !strings.Contains(problem, "unknown command ports") {
+	if problem, _ := stop(); !strings.Contains(problem, "unknown command ports") {
 		t.Errorf("problem = %q, want docker's message", problem)
 	}
 	if in := f.calls("run -d --name ocbox-p-1-ports-in"); len(in) != 0 {
@@ -191,7 +191,7 @@ func TestStartForwardsSessionEndsBeforeItRuns(t *testing.T) {
 	a, _ := f.app()
 	stop := a.startForwards(context.Background(), f.d, "ocbox-p-1", []int{3000})
 	time.Sleep(30 * time.Millisecond)
-	if problem := stop(); problem != "" {
+	if problem, _ := stop(); problem != "" {
 		t.Errorf("problem = %q, want none for a session that ended", problem)
 	}
 	if c := f.calls("run -d"); len(c) != 0 {
@@ -264,7 +264,7 @@ func TestStartForwardsReportsSkippedPorts(t *testing.T) {
 	for len(f.calls("logs")) == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if problem := stop(); problem != "3000: in use in the sandbox" {
+	if problem, _ := stop(); problem != "3000: in use in the sandbox" {
 		t.Errorf("problem = %q", problem)
 	}
 }
@@ -286,5 +286,30 @@ func TestHostPortsLineWaitsOnce(t *testing.T) {
 	a.startWarnings = []string{"host ports: 3000, 8811"}
 	if unseen, _ := a.unseenWarnings("k"); !unseen {
 		t.Error("a changed list does not wait")
+	}
+}
+
+// At the end of the session the outer forwarder is stopped and says what
+// went through each port.
+func TestForwardUsage(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("logs ocbox-p-1-ports-out", 0, "2026/01/01 10:00:00 ports out: [3000 8811 9000] on 127.0.0.1,::1\n"+
+		"2026/01/01 10:05:00 ports out: total 3000 41 2300000 812\n"+
+		"2026/01/01 10:05:00 ports out: total 8811 0 0 0\n"+
+		"2026/01/01 10:05:00 ports out: total 9000 1 12345 1500000000\n"+
+		"2026/01/01 10:05:00 ports out: total x\n")
+	got := forwardUsage(f.d, "ocbox-p-1")
+	want := "3000 (41 connections, 2.3 MB sent, 812 B received), 8811 (not used), 9000 (1 connection, 12 kB sent, 1.5 GB received)"
+	if got != want {
+		t.Errorf("usage = %q\nwant    %q", got, want)
+	}
+	if stop := f.calls("stop -t 2 ocbox-p-1-ports-out"); len(stop) != 1 {
+		t.Errorf("the outer forwarder was not stopped before its log was read: %v", f.calls(""))
+	}
+	// no forwarder: nothing to say, and no log is read
+	f2 := newFakeDocker(t)
+	f2.on("stop", 1, "No such container")
+	if got := forwardUsage(f2.d, "ocbox-p-1"); got != "" || len(f2.calls("logs")) != 0 {
+		t.Errorf("usage without a forwarder = %q, logs read: %v", got, f2.calls("logs"))
 	}
 }

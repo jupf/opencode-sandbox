@@ -215,21 +215,67 @@ var forwardWait, forwardPoll = 2 * time.Minute, 250 * time.Millisecond
 // startForwards brings the ports into the session once its container runs
 // (the forwarder shares that container's network namespace, so it cannot
 // start earlier). It returns at once; stop removes everything and returns
-// what went wrong ("" = nothing), to be shown after the session – while it
-// runs, OpenCode owns the terminal.
-func (a *App) startForwards(ctx context.Context, d *Docker, session string, ports []int) (stop func() string) {
+// what went wrong and what went through the ports ("" = nothing), to be
+// shown after the session – while it runs, OpenCode owns the terminal.
+func (a *App) startForwards(ctx context.Context, d *Docker, session string, ports []int) (stop func() (problem, used string)) {
 	if len(ports) == 0 {
-		return func() string { return "" }
+		return func() (string, string) { return "", "" }
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan string, 1)
 	go func() { done <- a.runForwards(ctx, d, session, ports) }()
-	return func() string {
+	return func() (string, string) {
 		cancel()
 		problem := <-done
+		used := forwardUsage(d, session)
 		removeForwards(d, session)
-		return problem
+		return problem, used
 	}
+}
+
+// forwardUsage stops the outer forwarder, which then logs what went
+// through each port (llm/ports.go: "total <port> <connections> <bytes
+// sent> <bytes received>"), and returns it in words: the forwarded ports
+// are the one way out of the sandbox that no other log shows. "" = no
+// forwarder ran.
+func forwardUsage(d *Docker, session string) string {
+	if d.Quiet("stop", "-t", "2", forwardOut(session)) != nil {
+		return ""
+	}
+	logs, _ := d.Output(true, "logs", forwardOut(session))
+	var parts []string
+	for _, line := range strings.Split(logs, "\n") {
+		_, msg, ok := strings.Cut(line, " total ")
+		if !ok {
+			continue
+		}
+		var port, conns, sent, received int64
+		if n, _ := fmt.Sscanf(msg, "%d %d %d %d", &port, &conns, &sent, &received); n != 4 {
+			continue
+		}
+		switch {
+		case conns == 0:
+			parts = append(parts, fmt.Sprintf("%d (not used)", port))
+		case conns == 1:
+			parts = append(parts, fmt.Sprintf("%d (1 connection, %s sent, %s received)", port, byteWords(sent), byteWords(received)))
+		default:
+			parts = append(parts, fmt.Sprintf("%d (%d connections, %s sent, %s received)", port, conns, byteWords(sent), byteWords(received)))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// byteWords writes a number of bytes the short way: 812 B, 12 kB, 2.3 MB.
+func byteWords(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprintf("%d B", n)
+	case n < 999_500:
+		return fmt.Sprintf("%.0f kB", float64(n)/1e3)
+	case n < 999_950_000:
+		return fmt.Sprintf("%.1f MB", float64(n)/1e6)
+	}
+	return fmt.Sprintf("%.1f GB", float64(n)/1e9)
 }
 
 func (a *App) runForwards(ctx context.Context, d *Docker, session string, ports []int) string {

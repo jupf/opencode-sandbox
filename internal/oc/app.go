@@ -477,9 +477,12 @@ func (a *App) Run(shell bool, args []string) error {
 	stopForwards := a.startForwards(ctx, d, opts.Name, hostPorts)
 	code, err := runDocker(dockerPath, runArgs)
 	cancel() // no dialog or bell after the session
-	forwardProblem := stopForwards()
+	forwardProblem, forwardUsed := stopForwards()
 	if forwardProblem != "" {
 		a.info("host ports not forwarded: %s", forwardProblem)
+	}
+	if forwardUsed != "" {
+		a.info("host ports used: %s", forwardUsed)
 	}
 	ended()
 	tokenDone()
