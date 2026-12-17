@@ -34,6 +34,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 
 **Netz und Recherche**
 - Squid-Proxy mit Allowlist: global, pro Projekt (`ocbox allow`, `-g` für alle) und als Vorschlag aus dem Repo (`.sandbox/allowlist.txt`, wird erst nach Rückfrage übernommen). Ports nur ausdrücklich, `ocbox blocked` zeigt, was für das Projekt abgewiesen wurde, und am Ende jeder Session fasst `ocbox` es samt den passenden `ocbox allow`-Zeilen zusammen ([Allowlist pro Projekt](docs/getting-started.md#allowlist-pro-projekt))
+- Einzelne Ports von `localhost` des Rechners in der Sandbox, pro Projekt (`ocbox forward <port>`): Die Dev-Version einer App oder ein Tunnel liegt dort unter derselben Adresse ([Ports des Rechners](docs/konzept.md#ports-des-rechners))
 - Web-Tools `research_fetch` und `research_search` statt `webfetch`/`websearch`, Suchanbieter wählbar: Tavily, Brave, Exa oder Kagi. Der API-Key liegt nur im Fetcher ([Netzwerk-Konzept](docs/konzept.md#netzwerk-konzept))
 - Abrufe und Suchen werden auf dem Host freigegeben: Dialog mit Art der Anfrage, Projekt und Warteschlange (zenity unter Linux/WSL, TaskDialog unter Windows), merkt sich die Position. Die Treffer einer erlaubten Suche brauchen keine eigene Frage, mehrere wartende Seiten kommen in einen Dialog, neue Hosts sind markiert. Er wird nur mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. Ohne Dialog geht `ocbox approvals` im Terminal ([Freigabe auf dem Host](docs/konzept.md#freigabe-auf-dem-host))
 - Warteschlange pro Session, Anfragen warten statt abzulaufen, Logs ohne Query-Strings

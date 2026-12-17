@@ -246,6 +246,8 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox disallow [-g] <host>` | Freigabe wieder entfernen (Projekt bzw. global) |
 | `ocbox blocked [-a] [2h]` | Welche Hosts (mit Port und letztem Zeitpunkt) hat der Proxy für das aktuelle Projekt abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt. Darunter stehen die passenden `ocbox allow`-Zeilen zum Kopieren. `-a` zeigt alle Projekte, nach Projekt gruppiert |
 | `ocbox allowlist` | globale Allowlist und die des aktuellen Projekts anzeigen |
+| `ocbox forward <port>...` | Ports von `localhost` dieses Rechners in die Sandbox des aktuellen Projekts holen, siehe [Ports des Rechners in der Sandbox](#ports-des-rechners-in-der-sandbox). Ohne Port: Liste anzeigen |
+| `ocbox unforward <port>...` | solche Ports wieder entfernen |
 | `ocbox log [10m]` / `ocbox fetchlog [1h]` | Proxy- bzw. Recherche-Log live mitlesen, ab dem genannten Zeitraum |
 | `ocbox approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
 | `ocbox approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
@@ -277,6 +279,7 @@ Ein anderer Ordner als der aktuelle geht nur mit `ocbox open <ordner>`.
 
 - `settings` und `opencode.jsonc` liest `ocbox` bei jedem Start einer Session.
 - Die Keys in `env` (LLM-Server, Websuche), `OCBOX_FETCH_SEARCH_RESULTS` und neue Images betreffen Proxy, Fetcher und LLM-Gateway, die über Sessions hinweg laufen. `ocbox` merkt beim Start, dass sie mit einem älteren Stand laufen, und startet sie selbst neu, wenn gerade keine Session läuft.
+- `ocbox forward` und `ocbox unforward` gelten ab der nächsten Session des Projekts.
 - Läuft eine Session, bleiben sie, weil ein Neustart deren Downloads und wartende Web-Anfragen abbricht. `ocbox` sagt das in einer Zeile. Dann nach den Sessions `ocbox restart`, oder einfach warten: Der nächste Start ohne laufende Session erledigt es.
 
 ### Projekt und gestarteter Ordner
@@ -342,6 +345,23 @@ Ein Eintrag wirkt sofort: Den abgewiesenen Befehl in der Sandbox einfach wiederh
 **Paket-Registries** (npm, PyPI, Maven Central, Gradle, NuGet) sind von Haus aus nicht freigegeben. `ocbox project init <variante>` trägt die Registries der Variante in `.sandbox/allowlist.txt` ein, die der anderen Varianten stehen auskommentiert daneben. Was das Projekt nicht nutzt, löscht man vor dem ersten Start. Ohne `.sandbox/` gibt man sie einzeln frei, z.B. `ocbox allow registry.npmjs.org`. Gibt es im Team einen Repository-Manager (Nexus, Artifactory, …), ist er der bessere Weg: Er steht einmal in `proxy/allowlist.d/` des Team-Builds, kein Projekt fragt mehr nach öffentlichen Registries, und er bietet nur Lesen an, siehe [Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
 
 Braucht ein Projekt immer bestimmte Hosts, kann es sie in `.sandbox/allowlist.txt` vorschlagen (eine Zeile pro Host, Format wie bei `ocbox allow`). Das ist nur eine Anfrage: Beim nächsten Start zeigt `ocbox` die Hosts, die noch fehlen, und fragt `Allow these hosts for this project? [y/N]`. Erst dann landen sie in der Liste auf dem eigenen Rechner. Gefragt wird einmal pro Fassung der Datei. Steht beim selben Start auch die Freigabe eines Projekt-Images an, kommen beide in einer Frage: `Build this image and allow these hosts for this project? [y/N/i]`, mit `i` baut `ocbox` nur das Image. Warum das so ist, steht unter [Allowlist pro Projekt](konzept.md#allowlist-pro-projekt).
+
+### Ports des Rechners in der Sandbox
+
+Läuft auf dem Rechner etwas auf `localhost`, das die Sandbox erreichen soll (die Dev-Version der App, ein Tunnel, ein MCP-Server), holt `ocbox forward <port>` den Port in die Sandbox des Projekts:
+
+```bash
+ocbox forward 3000        # localhost:3000 des Rechners ist localhost:3000 in der Sandbox
+ocbox forward             # Liste der Ports des Projekts
+ocbox unforward 3000
+```
+
+- Der Port hat in der Sandbox dieselbe Nummer und liegt dort ebenfalls auf `localhost`. Eine App verhält sich deshalb im Browser der Sandbox (Variante `browser`) wie im eigenen Browser: feste Adressen wie `http://localhost:8080/api`, Login-Rückleitungen und Cookies passen.
+- Es gilt pro Projekt und ab der nächsten Session. Beim Start nennt `ocbox` die Ports in einer Zeile (`host ports: 3000`). Ist die Liste für den Ordner neu oder hat sie sich geändert, wartet der Start einmal auf Enter.
+- Es reicht, wenn der Dienst auf dem Rechner nur an `127.0.0.1` lauscht, zum Beispiel ein Container mit `-p 127.0.0.1:3000:3000` oder ein SSH-Tunnel. Läuft er gerade nicht, nimmt die Sandbox die Verbindung noch an und schließt sie sofort wieder (bei `curl` „Empty reply from server“).
+- Nur TCP, und nur die genannten Ports. Der Port muss in der Sandbox frei sein. Ist er dort belegt, fehlt nur dieser Port, die anderen werden weitergeleitet. Was nicht geklappt hat, sagt `ocbox` am Ende der Session.
+- Am Ende der Session nennt `ocbox` pro Port, wie viel darüber lief: `host ports used: 3000 (41 connections, 2.3 MB sent, 812 B received)`. „sent“ ist, was die Sandbox an den Dienst geschickt hat.
+- **Was man damit öffnet:** Die KI kann alles nutzen, was der Dienst hinter dem Port anbietet, und alles, was dieser Dienst erreicht. Eine App mit Internetzugang, die Code aus dem Projektordner ausführt, ist für die KI ein Weg ins Internet an Allowlist und Freigabe-Dialog vorbei. Ein Datenbank-Port gibt die Daten frei, der Port der Docker-API den ganzen Rechner. Mehr dazu im [Konzept](konzept.md#ports-des-rechners).
 
 ### Eigenes Image pro Projekt
 

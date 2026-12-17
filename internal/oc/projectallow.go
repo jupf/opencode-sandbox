@@ -65,7 +65,7 @@ func addProjectHosts(configDir, key, project string, hosts []string, now time.Ti
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(p, []byte("# project: "+project+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte("# project: "+visible(project)+"\n"), 0o644); err != nil {
 			return nil, err
 		}
 	}

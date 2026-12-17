@@ -339,6 +339,10 @@ func (r *recorder) WriteHeader(status int) {
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "ports" {
+		// the port forwarders of a session, see ports.go
+		log.Fatal(runPorts(os.Args[2:]))
+	}
 	dir := os.Getenv("OCBOX_LLM_SESSIONS")
 	if dir == "" {
 		dir = "/run/ocbox-llm/sessions"

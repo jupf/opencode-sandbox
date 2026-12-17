@@ -15,6 +15,7 @@ Den Browser gibt es nur in der Variante **`browser`** (Node.js, Chromium, Playwr
 
 - Chromium läuft **in der Sandbox**, headless, mit einem frischen Profil pro Session (keine Cookies, keine Logins von früher).
 - **localhost** erreicht er direkt: Dev-Server, die du in der Sandbox startest (`npm run dev`, `vite`, `python -m http.server`, …).
+- Hat der Nutzer einen Port seines Rechners geholt (`ocbox forward <port>`, siehe Skill `sandbox`), ist `http://localhost:<port>` die App, die bei ihm läuft, zum Beispiel seine Dev-Version. Sie verhält sich wie in seinem Browser, weil die Adresse dieselbe ist.
 - Alles andere geht wie bei `curl` über den Proxy mit Allowlist. Seiten außerhalb der Allowlist laden nicht (`ERR_TUNNEL_CONNECTION_FAILED` oder 403). Bindet die App externe Skripte, Fonts oder APIs ein, fehlen sie im Test, bis der Nutzer die Hosts freigibt (`ocbox blocked`, `ocbox allow <host>`). Der Browser ist kein Weg, um im Web zu recherchieren, dafür gibt es `research_fetch`.
 - Der Nutzer sieht den Browser nicht und erreicht deinen Dev-Server nicht von seinem Rechner aus. Zeig ihm Ergebnisse als Screenshot oder Video.
 
