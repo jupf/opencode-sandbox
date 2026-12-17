@@ -399,21 +399,21 @@ rm -f "$p1/.other-session-done"
 
 echo "--- host ports: only the forwarded one, only for its project"
 # two services on this computer's localhost only: 8124 is forwarded into
-# project p3, 8125 is not
+# a project of its own, 8125 is not
 mkdir -p "$tmp/hostsrv"
 echo "from-the-host" >"$tmp/hostsrv/hostport.txt"
 (cd "$tmp/hostsrv" && exec python3 -m http.server 8124 --bind 127.0.0.1) >/dev/null 2>&1 &
 srv1=$!
 (cd "$tmp/hostsrv" && exec python3 -m http.server 8125 --bind 127.0.0.1) >/dev/null 2>&1 &
 srv2=$!
-p3=$tmp/work/p3
-newrepo "$p3"
+php=$tmp/work/hostports
+newrepo "$php"
 out=$tmp/session8a.txt
-if (cd "$p3" && "$OC" forward 8124) >"$out" 2>&1; then ok "ocbox forward"; else bad "ocbox forward" "$out"; fi
+if (cd "$php" && "$OC" forward 8124) >"$out" 2>&1; then ok "ocbox forward"; else bad "ocbox forward" "$out"; fi
 out=$tmp/session8b.txt
 # the forwarders start once the session container runs: give them a moment
 # shellcheck disable=SC2016
-session "$p3" "$out" '
+session "$php" "$out" '
 for i in $(seq 40); do curl -s -o /dev/null -m 2 http://localhost:8124/hostport.txt && break; sleep 0.5; done
 echo "forwarded=$(curl -s -m 5 http://localhost:8124/hostport.txt)"
 echo "by_ip=$(curl -s -m 5 http://127.0.0.1:8124/hostport.txt)"
