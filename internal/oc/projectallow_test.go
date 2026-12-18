@@ -112,7 +112,7 @@ func TestReloadAllowlistProjects(t *testing.T) {
 	writeFile(t, filepath.Join(sess, "bad2.txt"), "all shop-abc\n")
 	reload := func() ([]byte, error) {
 		cmd := exec.Command(sh, filepath.Join("..", "..", "proxy", "reload-allowlist.sh"))
-		cmd.Env = append(os.Environ(), "ALLOWLIST_DIRS="+g+" "+u, "PROJECT_DIR="+proj, "SESSION_DIR="+sess, "ALLOWLIST_OUT="+out, "OWN_NETS=")
+		cmd.Env = append(os.Environ(), "ALLOWLIST_DIRS="+g+" "+u, "PROJECT_DIR="+proj, "SESSION_DIR="+sess, "ALLOWLIST_OUT="+out, "OWN_NETS=", "HOST_ADDRS=")
 		return cmd.CombinedOutput()
 	}
 	msg, err := reload()

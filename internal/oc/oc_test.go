@@ -427,7 +427,7 @@ func TestReloadAllowlistScript(t *testing.T) {
 	os.WriteFile(filepath.Join(base, "00.txt"), []byte(".example.com\na.example.com\n10.0.0.0/8\n999.1.1.1\n10.0.0.0/99\n1.2.3\n"), 0o644)
 	os.WriteFile(filepath.Join(user, "user.txt"), []byte("# me\nLLM.example.internal:4000  # litellm\n192.168.1.5:30000\nplain.org\nbad_host:80\nx.org:99999\n.wild.org:8443\n300.1.1.1:80\n1.2.3.4/40:81\n"), 0o644)
 	cmd := exec.Command("sh", filepath.Join("..", "..", "proxy", "reload-allowlist.sh"))
-	cmd.Env = append(os.Environ(), "ALLOWLIST_DIRS="+base+" "+user, "ALLOWLIST_OUT="+out, "OWN_NETS=172.20.0.0/16 172.31.0.0/16")
+	cmd.Env = append(os.Environ(), "ALLOWLIST_DIRS="+base+" "+user, "ALLOWLIST_OUT="+out, "OWN_NETS=172.20.0.0/16 172.31.0.0/16", "HOST_ADDRS=192.168.65.254 fdc4:f303:9324::254")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, b)
 	}
@@ -451,7 +451,7 @@ func TestReloadAllowlistScript(t *testing.T) {
 	}
 	// where the proxy never connects to: loopback, link-local and the
 	// networks it is attached to (here named by the test, else its routes)
-	if got := read("blocked-dst.txt"); got != "0.0.0.0/8\n127.0.0.0/8\n169.254.0.0/16\n172.20.0.0/16\n172.31.0.0/16\n::/128\n::1/128\nfe80::/10\n" {
+	if got := read("blocked-dst.txt"); got != "0.0.0.0/8\n127.0.0.0/8\n169.254.0.0/16\n172.20.0.0/16\n172.31.0.0/16\n192.168.65.254\n::/128\n::1/128\nfdc4:f303:9324::254\nfe80::/10\n" {
 		t.Errorf("blocked destinations: %q", got)
 	}
 }

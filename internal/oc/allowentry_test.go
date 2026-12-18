@@ -1,6 +1,7 @@
 package oc
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,18 +55,26 @@ func TestEntryRisk(t *testing.T) {
 		"ocbox-proxy":        {"container of ocbox", ""},
 		"ocbox-fetch-egress": {"container of ocbox", ""},
 		// opens more than a host on the internet
-		".com":                         {"", "every host under .com"},
-		".internal:8443":               {"", "every host under .internal"},
-		"0.0.0.0/0":                    {"", "every IPv4 address"},
-		"10.0.0.0/8":                   {"", "16777216 addresses"},
-		"128.0.0.0/1:443":              {"", "2147483648 addresses"},
-		"nexus:8081":                   {"", "without a dot"},
-		"com":                          {"", "without a dot"},
-		"ocbox-app-1":                  {"", "without a dot"},
-		"host.docker.internal":         {"", "this computer itself"},
-		"host.docker.internal:3000":    {"", "this computer itself"},
-		"gateway.docker.internal":      {"", "this computer itself"},
-		"host.containers.internal:443": {"", "this computer itself"},
+		".com":            {"", "every host under .com"},
+		".internal:8443":  {"", "every host under .internal"},
+		"0.0.0.0/0":       {"", "every IPv4 address"},
+		"10.0.0.0/8":      {"", "16777216 addresses"},
+		"128.0.0.0/1:443": {"", "2147483648 addresses"},
+		"nexus:8081":      {"", "without a dot"},
+		"com":             {"", "without a dot"},
+		"ocbox-app-1":     {"", "without a dot"},
+		// the computer itself, by the names it has in a container: only
+		// `ocbox forward` leads there
+		"host.docker.internal":         {"this computer itself", ""},
+		"host.docker.internal:3000":    {"this computer itself", ""},
+		"gateway.docker.internal":      {"this computer itself", ""},
+		"host.containers.internal:443": {"this computer itself", ""},
+		"host.lima.internal":           {"this computer itself", ""},
+		".docker.internal":             {"this computer itself", ""},
+		"x.host.docker.internal:80":    {"this computer itself", ""},
+		// not such a name
+		"docker.internal.example.com": {"", ""},
+		"mydocker.internal":           {"", ""},
 	} {
 		never, broad := EntryRisk(entry)
 		if (want[0] == "") != (never == "") || !strings.Contains(never, want[0]) {
@@ -97,6 +106,11 @@ func TestAllowLooksAtTheEntry(t *testing.T) {
 		"http://169.254.169.254/":   "link-local",
 		"ocbox-fetch:8000":          "container of ocbox",
 		"https://app.localhost:443": "ocbox forward 443",
+		// the computer itself by its names in a container: only `ocbox
+		// forward` leads there
+		"host.docker.internal:3000":      "ocbox forward 3000",
+		"http://gateway.docker.internal": "this computer itself",
+		".docker.internal":               "ocbox forward <port>",
 	} {
 		err := a.Allow([]string{"ok.example", entry})
 		if err == nil || !strings.Contains(err.Error(), "not added") || !strings.Contains(err.Error(), want) {
@@ -130,17 +144,14 @@ func TestAllowLooksAtTheEntry(t *testing.T) {
 	// two such entries: two questions, each answered on its own line
 	out.Reset()
 	a.Stdin = strings.NewReader("y\ny\n")
-	if err := a.Allow([]string{"nexus:8081", "host.docker.internal:3000", "ok.example"}); err != nil {
+	if err := a.Allow([]string{"nexus:8081", ".dev", "ok.example"}); err != nil {
 		t.Fatal(err)
 	}
-	if have() != "nexus:8081 host.docker.internal:3000 ok.example" {
+	if have() != "nexus:8081 .dev ok.example" {
 		t.Errorf("after two yes: %q", have())
 	}
 	if n := strings.Count(out.String(), "[y/N]"); n != 2 {
 		t.Errorf("%d questions, want 2:\n%s", n, out)
-	}
-	if !strings.Contains(out.String(), "ocbox forward 3000") {
-		t.Errorf("no pointer to ocbox forward for the computer itself:\n%s", out)
 	}
 	// a yes to the first, a no to the second: nothing of this call is added
 	a.Stdin = strings.NewReader("y\nn\n")
@@ -177,7 +188,7 @@ func TestProjectRequestTakesOnlyHosts(t *testing.T) {
 	for entry, want := range map[string]string{
 		".com":                      "ocbox allow .com",
 		"0.0.0.0/0":                 "every IPv4 address",
-		"host.docker.internal:3000": "this computer itself",
+		"host.docker.internal:3000": "never connects",
 		"nexus:8081":                "ocbox allow nexus:8081",
 		"localhost:3000":            "never connects",
 		"169.254.169.254":           "never connects",
@@ -193,8 +204,10 @@ func TestProjectRequestTakesOnlyHosts(t *testing.T) {
 		t.Errorf("%d lines not taken, want 9: %v", len(skipped), skipped)
 	}
 	// what `ocbox allow` refuses gets no pointer to it
-	if strings.Contains(why["localhost:3000"], "ocbox allow") {
-		t.Errorf("pointer to a command that refuses: %q", why["localhost:3000"])
+	for _, e := range []string{"localhost:3000", "host.docker.internal:3000"} {
+		if strings.Contains(why[e], "ocbox allow") {
+			t.Errorf("pointer to a command that refuses: %q", why[e])
+		}
 	}
 
 	// at the start of a session: the question lists only the hosts, the
@@ -243,5 +256,27 @@ func TestAllowFromBlockedLooksAtTheEntry(t *testing.T) {
 	}
 	if got := ReadAllowlist(UserAllowlist(a.S.ConfigDir)); len(got) != 0 {
 		t.Errorf("allowed %v", got)
+	}
+}
+
+// `ocbox allow` and the proxy refuse the same names of the computer itself:
+// the list is written down twice (hostDomains, this_computer in squid.conf).
+func TestHostDomainsMatchTheProxy(t *testing.T) {
+	conf, err := os.ReadFile(filepath.Join("..", "..", "proxy", "squid.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "acl this_computer dstdomain -n ." + strings.Join(hostDomains, " .")
+	if !strings.Contains(string(conf), "\n"+want+"\n") {
+		t.Errorf("proxy/squid.conf lacks the line %q", want)
+	}
+	for _, rule := range []string{"http_access deny !CONNECT this_computer", "http_access allow CONNECT this_computer"} {
+		if !strings.Contains(string(conf), "\n"+rule+"\n") {
+			t.Errorf("proxy/squid.conf lacks the rule %q", rule)
+		}
+	}
+	// before every allow rule
+	if strings.Index(string(conf), "http_access deny !CONNECT this_computer") > strings.Index(string(conf), "include /run/squid/allow-ports.conf") {
+		t.Error("the rule for the computer itself comes after an allow rule")
 	}
 }

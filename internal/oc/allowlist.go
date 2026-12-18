@@ -82,21 +82,39 @@ var neverNets = []struct {
 	{netip.MustParsePrefix("169.254.0.0/16"), "a link-local address"},
 }
 
-// names that mean the computer ocbox runs on, seen from a container
-var hostNames = []string{"host.docker.internal", "gateway.docker.internal", "host.containers.internal", "kubernetes.docker.internal"}
+// The computer docker runs on has names of its own in a container:
+// host.docker.internal and its relatives, each under a domain that the
+// container software keeps for itself. With a virtual machine in between
+// (Docker Desktop) what connects to that name arrives at localhost of the
+// computer. A port of the computer comes into a sandbox with `ocbox
+// forward` and never through the proxy, which refuses these domains
+// (this_computer in proxy/squid.conf, the same list).
+var hostDomains = []string{"docker.internal", "containers.internal", "lima.internal", "rancher-desktop.internal"}
+
+// meansHost: the entry is a name of the computer itself, or a wildcard
+// for a whole domain of such names (".docker.internal").
+func meansHost(h string) bool {
+	name := strings.TrimPrefix(h, ".")
+	for _, d := range hostDomains {
+		if name == d || strings.HasSuffix(name, "."+d) {
+			return true
+		}
+	}
+	return false
+}
 
 // EntryRisk looks at an allowlist entry (a NormalizeHost result) for what
 // makes it more than one host on the internet.
 //
 // never: the proxy does not connect there at all, so the entry would
 // promise something that does not work (loopback, link-local, a container
-// of ocbox itself).
+// of ocbox itself, the computer itself by one of its names in a container).
 //
 // broad: the entry opens much more than it looks like, or something local:
 // every host of a top-level domain, a large network, a name without a dot
-// (a host of the local network or a container next to the proxy), the
-// computer itself. Such an entry is never taken from a file of the project,
-// and `ocbox allow` asks before it adds one.
+// (a host of the local network or a container next to the proxy). Such an
+// entry is never taken from a file of the project, and `ocbox allow` asks
+// before it adds one.
 func EntryRisk(entry string) (never, broad string) {
 	h := entry
 	if i := strings.LastIndexByte(h, ':'); i >= 0 {
@@ -126,8 +144,8 @@ func EntryRisk(entry string) (never, broad string) {
 		return "the proxy's own loopback: the proxy never connects there", ""
 	case slices.Contains(allInfra, name):
 		return "a container of ocbox itself: the proxy never connects to the networks it is in", ""
-	case slices.Contains(hostNames, name):
-		return "", "this computer itself: the sandbox reaches whatever listens there on that port"
+	case meansHost(h):
+		return "this computer itself: the proxy never connects there", ""
 	case !strings.Contains(name, ".") && strings.HasPrefix(h, "."):
 		return "", "every host under " + h
 	case !strings.Contains(name, "."):
@@ -141,7 +159,7 @@ func EntryRisk(entry string) (never, broad string) {
 func forwardHint(entry string) string {
 	h, port, ok := strings.Cut(entry, ":")
 	h = strings.TrimPrefix(h, ".")
-	local := h == "localhost" || strings.HasSuffix(h, ".localhost") || slices.Contains(hostNames, h)
+	local := h == "localhost" || strings.HasSuffix(h, ".localhost") || meansHost(h)
 	if p, isIP := entryPrefix(h); !local && numericRe.MatchString(h) && isIP {
 		local = neverNets[0].net.Contains(p.Addr())
 	}

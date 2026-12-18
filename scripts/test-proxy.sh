@@ -37,6 +37,10 @@
 #     with one good and one such address gets nothing either. A name whose
 #     DNS answers differently the second time (TTL 0) is connected to at the
 #     address that was checked.
+#   - the computer itself by its names in a container (host.docker.internal
+#     and relatives): refused although the name is on a list, without a DNS
+#     question for it, and so is another allowlisted name that points at
+#     the address behind such a name, and that address itself
 #   - the check `ocbox doctor` makes: a CONNECT to an allowlisted name that
 #     does not exist, with another name in the handshake, is cut off before
 #     the proxy looks for the host, and the proxy log says "terminate" and
@@ -62,6 +66,7 @@ infra=127.0.0.20      # address of the fetcher in the session network
 loop=127.0.0.30       # a service on a loopback address; local*.test point here
 loopent=127.0.0.31    # a loopback address that is on the allowlist itself
 linklocal=169.254.169.254
+hostaddr=$net.10      # what host.docker.internal is for the proxy container (HOST_ADDRS of the reload)
 port=3199             # the proxy under test
 # an address of this machine in a network it is attached to (not loopback):
 # what the network of another session is for the proxy container
@@ -77,7 +82,7 @@ cleanup() {
   rm -r -f -- "$tmp"
 }
 trap cleanup EXIT
-for a in $web $ptr $ptrhp $ptrproj $ipent $iphp $ipproj; do
+for a in $web $ptr $ptrhp $ptrproj $ipent $iphp $ipproj $hostaddr; do
   ip addr add "$a/32" dev lo || { echo "cannot add the test address $a to the loopback device (needs root with CAP_NET_ADMIN)" >&2; exit 2; }
   added="$added $a"
 done
@@ -87,6 +92,10 @@ echo ok > "$tmp/www/index.html"
 printf 'allowed.test\nhostport.test:80\ntlsport.test:8443\nallowed-1.ocbox-doctor.invalid\n%s\n%s:80\n' $ipent $iphp > "$tmp/allow/test.txt"
 # names and addresses the proxy must refuse although they are on a list
 printf 'local.test\nlocal-port.test:80\nlinklocal.test\nmixed.test\nown.test\n.rebind.test\n%s\n%s:80\n%s\n' $loopent $loopent "${own:-$loopent}" > "$tmp/allow/local.txt"
+# the computer itself: its names (they point to the good web server here, so
+# only the rule for the names can refuse them), a name that points at its
+# address, and that address
+printf 'host.docker.internal\n.containers.internal\nhostalias.test\n%s\n' $hostaddr > "$tmp/allow/host.txt"
 printf 'project.test\nlocal-project.test\n%s\n' $ipproj > "$tmp/projects/proj-1.txt"
 echo "127.0.0.0/8 proj-1 $infra,not-an-address" > "$tmp/sessions/s1.txt"
 # a session without a project list: its addresses count as well
@@ -98,6 +107,7 @@ dnsmasq --keep-in-foreground --no-resolv --no-hosts --listen-address=$dns --bind
   --address=/tlsport.test/$web --address=/later.test/$web \
   --address=/local.test/$loop --address=/local-port.test/$loop --address=/local-project.test/$loop \
   --address=/linklocal.test/$linklocal --address=/own.test/"${own:-$loop}" \
+  --address=/host.docker.internal/$web --address=/host.containers.internal/$web --address=/hostalias.test/$hostaddr \
   --host-record=mixed.test,$web --host-record=mixed.test,$loop \
   --server=/rebind.test/$dns#5354 \
   --ptr-record=3.100.51.198.in-addr.arpa,allowed.test \
@@ -111,7 +121,7 @@ for ip in $web $ptr $ptrhp $ptrproj $ipent $iphp $ipproj; do
 done
 # the services the proxy must not reach write down every request
 : > "$tmp/local.log"
-for ip in $loop $loopent $own; do
+for ip in $loop $loopent $own $hostaddr; do
   (cd "$tmp/www" && exec python3 -m http.server 80 --bind "$ip") >>"$tmp/local.log" 2>&1 &
   pids="$pids $!"
 done
@@ -185,14 +195,14 @@ for addr in "$web 443" "$web 8443" "$ipent 443"; do
 done
 # TLS on the addresses the proxy must not reach, with a log of its own
 : > "$tmp/local-sni.log"
-for ip in $loop $loopent $own; do
+for ip in $loop $loopent $own $hostaddr; do
   python3 "$tmp/tls.py" "$ip" 443 "$tmp/web.pem" "$tmp/local-sni.log" >/dev/null 2>&1 &
   pids="$pids $!"
 done
 
 reload() {
   ALLOWLIST_DIRS="$tmp/allow" PROJECT_DIR="$tmp/projects" SESSION_DIR="$tmp/sessions" ALLOWLIST_OUT="$tmp/out" \
-    SQUID_CONF="$tmp/squid.conf" sh "$repo/proxy/reload-allowlist.sh"
+    SQUID_CONF="$tmp/squid.conf" HOST_ADDRS="$hostaddr" sh "$repo/proxy/reload-allowlist.sh"
 }
 reload >/dev/null
 cp "$repo/proxy/tls-name.sh" "$tmp/tls-name"
@@ -380,6 +390,14 @@ if [ -n "$own" ]; then
 else
   echo "skip        no network besides loopback here: the check of the proxy's own networks did not run"
 fi
+# The computer itself, as a container sees it: its names are refused, and
+# so is the address behind them, by whatever name.
+check 403 "http://host.docker.internal/"       "host.docker.internal although it is on the list"
+check 403 "http://host.containers.internal/"   "a name of the computer under an allowlisted wildcard"
+connect 403 "https://host.docker.internal/"    "host.docker.internal although it is on the list (CONNECT)"
+check 403 "http://hostalias.test/"             "allowlisted name that points at the address of host.docker.internal"
+check 403 "http://$hostaddr/"                  "the address of host.docker.internal that is on the list itself"
+tls cut "TLS to an allowlisted name that points at the address of host.docker.internal" "https://hostalias.test/"
 # DNS that answers differently the second time: the proxy connects to the
 # address it checked, also for the next request within the minute
 check 200 "http://http.rebind.test/"  "name whose DNS changes its answer after the check (first request)"
@@ -395,7 +413,7 @@ if grep -q '"GET ' "$tmp/local.log" || [ -s "$tmp/local-sni.log" ]; then
   cat "$tmp/local.log" "$tmp/local-sni.log"
   fail=1
 else
-  echo "ok    nothing reached the services on loopback and own addresses"
+  echo "ok    nothing reached the services on loopback, own addresses and the address of the computer itself"
 fi
 
 # A reload while Squid runs (what `ocbox allow` and every session start do):
@@ -427,7 +445,7 @@ check 200 "http://allowed.test/" "the proxy still serves after the refused reloa
 
 # no DNS query for any denied name (the start loop above asked for one too)
 sleep 1
-if grep -i -e 'query\[.*denied\.test' -e 'query\[.*ocbox-doctor' "$tmp/dns.log"; then
+if grep -i -e 'query\[.*denied\.test' -e 'query\[.*ocbox-doctor' -e 'query\[.*docker\.internal' -e 'query\[.*containers\.internal' "$tmp/dns.log"; then
   echo "FAIL  the proxy resolved denied names (DNS exfiltration), see above"
   fail=1
 else

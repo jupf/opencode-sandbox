@@ -181,9 +181,48 @@ own_nets() {
     $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?$/ || $1 ~ /^[0-9a-f:]*:[0-9a-f:]*(\/[0-9]+)?$/ { print $1 }'
 }
 nets=$(own_nets)
+
+# The computer docker runs on, by the names it has in a container
+# (this_computer in squid.conf refuses the names themselves). With Docker
+# Desktop host.docker.internal is an address in the network of docker's
+# virtual machine, and what connects there arrives at localhost of the
+# computer: for the proxy it is another loopback. Another allowlisted name
+# could point at that address, so it is blocked as an address too.
+# Looked up once per start of the container (the entrypoint removes the
+# file): docker answers for its own names itself and at once. Where it does
+# not know them (docker without a virtual machine), the question goes to
+# the DNS server, the answer is "no such name" and nothing is added; it
+# ends after three seconds at the latest.
+# HOST_ADDRS (a list, may be empty) stands in for the lookup in tests.
+host_names="host.docker.internal gateway.docker.internal kubernetes.docker.internal host.containers.internal host.lima.internal host.rancher-desktop.internal"
+if [ -z "${HOST_ADDRS+set}" ] && [ ! -f "$out/host-addrs.txt" ]; then
+  : > "$out/host-addrs.new"
+  if command -v getent >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+    (
+      for name in $host_names; do
+        timeout 3 getent ahosts "$name" 2>/dev/null | awk '{ print $1 }' &
+      done
+      wait
+    ) > "$out/host-addrs.new" || true
+  fi
+  mv "$out/host-addrs.new" "$out/host-addrs.txt"
+  # once per start, for `docker logs`
+  [ ! -s "$out/host-addrs.txt" ] || echo "this computer as containers see it: $(sort -u "$out/host-addrs.txt" | tr '\n' ' ')– the proxy never connects there"
+fi
+# only what Squid can read as an address reaches its list
+host_addrs() {
+  if [ -n "${HOST_ADDRS+set}" ]; then
+    # shellcheck disable=SC2086
+    [ -z "$HOST_ADDRS" ] || printf '%s\n' $HOST_ADDRS
+  else
+    cat "$out/host-addrs.txt"
+  fi | grep -E '^[0-9a-f:.]+$' | valid_ips | sort -u || true
+}
+hosts=$(host_addrs)
 {
   printf '%s\n' 127.0.0.0/8 0.0.0.0/8 169.254.0.0/16 ::1/128 ::/128 fe80::/10
   [ -z "$nets" ] || printf '%s\n' "$nets"
+  [ -z "$hosts" ] || printf '%s\n' "$hosts"
 } | sort -u > "$out/blocked-dst.new"
 mv "$out/blocked-dst.new" "$out/blocked-dst.txt"
 
