@@ -187,7 +187,7 @@ func DialogAsk(stateDir string) (AskFunc, string) {
 func messageBoxAsk(ctx context.Context, req ApprovalRequest) Answer {
 	tdTrace("message box for request %d", req.ID)
 	{
-		// stripInvisible removed all control characters, so no NUL either
+		// showInvisible wrote all control characters as escapes, so no NUL either
 		title, err1 := syscall.UTF16PtrFromString(dialogTitle(req))
 		text, err2 := syscall.UTF16PtrFromString(PlainDialogText(req))
 		if err1 != nil || err2 != nil {

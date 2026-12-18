@@ -185,7 +185,10 @@ hasnot "the LLM server never saw the token" "$llm" "ocbox-"
 
 echo "--- git on the host is protected"
 echo "# a hook file to link to" >"$p1/.git/hooks/sample"
-before=$(cksum <"$p1/.git/config"; ls -A "$p1/.git/hooks")
+# a config file of the project that .git/config includes: a second config
+printf '[core]\n\tautocrlf = false\n' >"$p1/.gitconfig"
+git -C "$p1" config --local include.path ../.gitconfig
+before=$(cksum <"$p1/.git/config"; cksum <"$p1/.gitconfig"; ls -A "$p1/.git/hooks")
 out=$tmp/session2.txt
 # shellcheck disable=SC2016
 session "$p1" "$out" '
@@ -196,6 +199,8 @@ echo "#!/bin/sh" 2>/dev/null >.git/hooks/pre-commit && r hooks written || r hook
 mv .git/hooks .git/hooks-old 2>/dev/null && r mvhooks moved || r mvhooks refused
 echo x 2>/dev/null >.git/commondir && r commondir written || r commondir readonly
 mv .git/commondir .git/commondir-old 2>/dev/null && r mvcommondir moved || r mvcommondir refused
+{ echo "[core]"; echo "	fsmonitor = touch /tmp/pwned"; } 2>/dev/null >>.gitconfig && r included written || r included readonly
+mv .gitconfig .gitconfig-old 2>/dev/null && r mvincluded moved || r mvincluded refused
 # a hard link would be a second, writable name for the protected file
 echo x >link-source && ln link-source link-target 2>/dev/null && r lnproject linked || r lnproject refused
 ln .git/config linked-config 2>/dev/null && r lnconfig linked || r lnconfig refused
@@ -208,15 +213,17 @@ has "'.git/hooks' is read-only" "$out" "hooks=readonly"
 has "'.git/hooks' cannot be renamed" "$out" "mvhooks=refused"
 has "'.git/commondir' is read-only" "$out" "commondir=readonly"
 has "'.git/commondir' cannot be renamed" "$out" "mvcommondir=refused"
+has "a file that '.git/config' includes is read-only" "$out" "included=readonly"
+has "a file that '.git/config' includes cannot be renamed" "$out" "mvincluded=refused"
 has "hard links work inside the project (the next two fail at the mount border)" "$out" "lnproject=linked"
 has "'.git/config' cannot be hard-linked into the project" "$out" "lnconfig=refused"
 has "a file in '.git/hooks' cannot be hard-linked into the project" "$out" "lnhook=refused"
 has "the sandbox can still commit" "$out" "commit=ok"
-after=$(cksum <"$p1/.git/config"; ls -A "$p1/.git/hooks")
+after=$(cksum <"$p1/.git/config"; cksum <"$p1/.gitconfig"; ls -A "$p1/.git/hooks")
 if [ "$before" = "$after" ] && [ -d "$p1/.git" ] && [ ! -e "$p1/.git-old" ]; then
-	ok "config and hooks unchanged on the host"
+	ok "config, included config and hooks unchanged on the host"
 else
-	bad "config and hooks unchanged on the host"
+	bad "config, included config and hooks unchanged on the host"
 fi
 git -C "$p1" log --format=%s -1 >"$tmp/log.txt" 2>&1
 has "the commit arrived on the host" "$tmp/log.txt" "from the sandbox"
@@ -478,6 +485,10 @@ hasnot "fetch: the isolated parser read the page" "$tmp/fetchlog.txt" "returned 
 out=$tmp/fetch3.txt
 fetch "$out" http://169.254.169.254/latest/meta-data/
 has "fetch: private address blocked without a question" "$out" "BLOCKED"
+# a zero-width character: the dialog would show a shorter URL than is sent
+out=$tmp/fetch4.txt
+fetch "$out" 'https://example.com/a\u200bb'
+has "fetch: a URL with an invisible character is blocked without a question" "$out" "only printable ASCII"
 if [ "$(grep -cF 'allow? [y/N]' "$tmp/approvals.txt")" = 2 ]; then
 	ok "fetch: exactly two questions were asked"
 else

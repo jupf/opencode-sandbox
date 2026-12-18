@@ -20,6 +20,11 @@ Restrictions (the point of this container):
   * the HTML of a page is never parsed in this process: each page goes to a
     process of its own without network, environment or a way to the approval
     socket (extract_worker.py, see extract_markdown)
+  * a URL is printable ASCII and nothing else, a host name letters, digits,
+    "-" and ".": what the human reads in the dialog is what is sent. Other
+    characters would go out percent-encoded, and some show as nothing
+    (zero-width and tag characters). A search query may be in any script,
+    but without characters that have no visible form
   * every request and every decision is logged to stdout (docker logs ocbox-fetch),
     URLs without query values and fragment (log_url) – they may hold tokens
 
@@ -73,8 +78,9 @@ fewer questions that are read:
     lists up to APPROVE_BATCH others ("also"), and the host may answer
     {"allow": true, "allow_also": true} to allow all listed ones at once.
     Every URL is still shown in full.
-  * "host_seen" tells the host how often this session was already allowed to
-    read from the host of the URL: a new host deserves a closer look.
+  * "host_seen" tells the host how often the user already allowed this
+    session to read from the host of the URL: a new host deserves a closer
+    look. Pages read without a question (search results) do not count.
 """
 
 from __future__ import annotations
@@ -92,8 +98,9 @@ import re
 import socket
 import ssl
 import sys
+import unicodedata
 from dataclasses import dataclass
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import httpcore
 import httpx
@@ -166,6 +173,10 @@ def log_url(url: str) -> str:
         # keep parameter names ("token=…"), drop values and bare values ("?abc")
         items = [p.partition("=") for p in parts.query.split("&")[:20]]
         out += "?" + "&".join(f"{k[:40]}=…" if sep else "…" for k, sep, _ in items)
+    # a refused URL is logged as the agent wrote it: nothing in it reaches
+    # the terminal of whoever reads the log as a control sequence
+    out = "".join(c if (0x20 <= ord(c) < 0x7F and c != "\\") or c == "…" else c.encode("unicode_escape").decode("ascii")
+                  for c in out)
     return f"{out} #{digest}"
 
 
@@ -433,6 +444,31 @@ class Target(Parsed):
     ip: str           # checked public IP we connect to
 
 
+# a host name: labels of letters, digits and "-", separated by dots (an
+# IPv4 address has this form too; an IPv6 address is checked as an address)
+_HOST_NAME = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.?")
+# every printable ASCII character: ascii_url leaves these as they are
+_ASCII_PRINTABLE = "".join(chr(c) for c in range(0x21, 0x7F))
+
+
+def ascii_url(url: str) -> str:
+    """A URL that a server named (a search result, a redirect target) in the
+    form parse_url accepts: the host in its xn-- form, every other character
+    outside printable ASCII percent-encoded as UTF-8. This is what would go
+    over the wire anyway, and what the user is shown. A URL the agent writes
+    is not converted: it has to arrive in this form (parse_url)."""
+    if url.isascii():
+        return url
+    try:
+        parts = urlsplit(url)
+        netloc = parts.netloc if parts.netloc.isascii() else parts.netloc.encode("idna").decode("ascii")
+    except (ValueError, UnicodeError):
+        return url  # parse_url refuses it
+    return parts._replace(netloc=netloc, path=quote(parts.path, safe=_ASCII_PRINTABLE),
+                          query=quote(parts.query, safe=_ASCII_PRINTABLE),
+                          fragment=quote(parts.fragment, safe=_ASCII_PRINTABLE)).geturl()
+
+
 def parse_url(url: str) -> Parsed:
     """Validate a URL WITHOUT any DNS lookup.
 
@@ -443,6 +479,13 @@ def parse_url(url: str) -> Parsed:
         raise Blocked(f"URL longer than {MAX_URL_LEN} characters")
     if any(ord(c) < 0x21 or ord(c) == 0x7F for c in url):
         raise Blocked("whitespace or control characters in URL")
+    # The user approves the URL they read, so it must be what is sent. Other
+    # characters would go out percent-encoded, and some of them show as
+    # nothing at all (zero-width and tag characters): a URL that looks short
+    # could carry a long message.
+    if not url.isascii():
+        raise Blocked("only printable ASCII in a URL: percent-encode other characters (ö is %C3%B6) "
+                      "and write a host name with such characters in its xn-- form")
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https"):
         raise Blocked(f"scheme {parts.scheme!r} not allowed")
@@ -452,9 +495,13 @@ def parse_url(url: str) -> Parsed:
     if not host:
         raise Blocked("missing host")
     try:
-        host = host.encode("idna").decode("ascii")  # show punycode, not look-alike unicode
+        host = host.encode("idna").decode("ascii")  # checks the length of the labels
     except UnicodeError as e:
         raise Blocked(f"invalid host name: {e}") from e
+    # the host is the line of the dialog that counts: nothing in it that
+    # could read as the end of the name (a backslash, %, quotes)
+    if ":" not in host and not _HOST_NAME.fullmatch(host):
+        raise Blocked("invalid host name: only letters, digits, '-' and '.'")
     try:
         port = parts.port
     except ValueError as e:
@@ -469,6 +516,8 @@ def parse_url(url: str) -> Parsed:
         literal = None
     if literal is not None and not literal.is_global:
         raise Blocked(f"non-public address {host}")
+    if literal is None and ":" in host:
+        raise Blocked("invalid host name")
     return Parsed(url=url, host=host, port=port)
 
 
@@ -693,8 +742,8 @@ async def _approve_fetch(p: Parsed, caller: str, first: bool = False) -> None:
     passes without a question if an approved search of this session returned it."""
     if first and is_result(caller, p):
         log.info("approved as a result of an approved search: %s", log_url(p.url))
-    else:
-        await _approve(_fetch_question(p, caller))
+        return  # no answer of the user: the dialog must not count it as one
+    await _approve(_fetch_question(p, caller))
     _host_seen.setdefault(caller, collections.Counter())[p.host] += 1
 
 
@@ -734,7 +783,7 @@ async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
             resp = await client.send(pinned_request(client, t), stream=True)
             try:
                 if resp.is_redirect:
-                    url = urljoin(url, resp.headers.get("location", ""))
+                    url = ascii_url(urljoin(url, resp.headers.get("location", "")))
                     log.info("redirect -> %s", log_url(url))
                     p = parse_url(url)
                     if not same_origin(approved, p):  # another host, port or scheme: ask again
@@ -849,7 +898,8 @@ async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> s
     URL is not allowed (private address, bad URL, too large, ...).
 
     Args:
-        url: http(s) URL of a public page (documentation, API reference, ...).
+        url: http(s) URL of a public page (documentation, API reference, ...),
+            in printable ASCII: percent-encode other characters (ö is %C3%B6).
         max_chars: truncate the returned text to this many characters.
     """
     caller = _client_ip(ctx)
@@ -880,6 +930,25 @@ async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> s
     return header + "\n" + text
 
 
+# characters without a visible form that are not in the categories below:
+# combining grapheme joiner, Hangul and Khmer fillers, Mongolian variation
+# selectors, the blank Braille pattern
+_INVISIBLE = frozenset([0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F,
+                        0x2800, 0x3164, 0xFFA0])
+
+
+def _invisible(c: str) -> bool:
+    """A character a reader does not see: control and format characters
+    (zero-width, direction overrides, tag characters, soft hyphen), private
+    use, unassigned, separators and spaces other than U+0020, variation
+    selectors."""
+    o = ord(c)
+    if c == " ":
+        return False
+    return (unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zs", "Zl", "Zp")
+            or 0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF or o in _INVISIBLE)
+
+
 def check_query(query: str) -> str:
     query = " ".join(query.split())  # newlines/tabs -> spaces, shown as one line
     if not query:
@@ -888,6 +957,11 @@ def check_query(query: str) -> str:
         raise Blocked(f"search query longer than {MAX_QUERY_LEN} characters")
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in query):
         raise Blocked("control characters in search query")
+    # the user approves the query they read: nothing in it that shows as
+    # nothing (it would reach the search provider all the same)
+    hidden = sorted({f"U+{ord(c):04X}" for c in query if _invisible(c)})
+    if hidden:
+        raise Blocked(f"invisible characters in search query ({', '.join(hidden[:5])}): remove them")
     return query
 
 
@@ -1006,7 +1080,8 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         if resp.status_code != 200:
             log.warning("search error %s %s: %s", provider, resp.status_code, resp.text[:200])
             return f"ERROR: search API ({provider}) answered HTTP {resp.status_code}"
-        results = SEARCH_RESULTS[provider](resp.json())[:10]
+        results = [(title, ascii_url(_text(url)), snippet)
+                   for title, url, snippet in SEARCH_RESULTS[provider](resp.json())[:10]]
         free = remember_results(caller, query, [r[1] for r in results])
         log.info("search ok: %s (%d results, %d readable without a question)", log_query(query), len(results), free)
         return format_results(results, query, free)

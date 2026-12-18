@@ -415,10 +415,10 @@ func kindLabel(req ApprovalRequest) string {
 // Describe is the question shown in the terminal (`ocbox approvals`).
 func Describe(req ApprovalRequest) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  ·  %s\n", strings.ToUpper(kindLabel(req)), stripInvisible(ProjectName(req.Project)))
+	fmt.Fprintf(&b, "%s  ·  %s\n", strings.ToUpper(kindLabel(req)), showInvisible(ProjectName(req.Project)))
 	_, fields := dialogFields(req)
 	for _, f := range fields {
-		fmt.Fprintf(&b, "  %-9s %s\n", f.label+":", stripInvisible(f.value))
+		fmt.Fprintf(&b, "  %-9s %s\n", f.label+":", showInvisible(f.value))
 	}
 	if w := waitingText(req); w != "" {
 		b.WriteString("  (" + w + ")\n")
@@ -429,7 +429,7 @@ func Describe(req ApprovalRequest) string {
 // dialogTitle: request type and project, e.g. "Read a web page? · my-app".
 func dialogTitle(req ApprovalRequest) string {
 	title := kindLabel(req) + "?"
-	if name := stripInvisible(ProjectName(req.Project)); name != "" {
+	if name := showInvisible(ProjectName(req.Project)); name != "" {
 		title += " · " + name
 	}
 	return title
@@ -500,10 +500,10 @@ func dialogText(req ApprovalRequest) string {
 	}
 	var b strings.Builder
 	b.WriteString(`<span size="x-large" foreground="` + color + `">` + pangoEscape(kindLabel(req)) +
-		"?  –  " + pangoEscape(stripInvisible(ProjectName(req.Project))) + "</span>\n")
+		"?  –  " + pangoEscape(showInvisible(ProjectName(req.Project))) + "</span>\n")
 	for _, f := range fields {
 		b.WriteString("\n<b>" + f.label + ":</b>\n")
-		for _, l := range hardWrap(stripInvisible(f.value), dialogWrap) {
+		for _, l := range hardWrap(showInvisible(f.value), dialogWrap) {
 			b.WriteString("      " + pangoEscape(l) + "\n")
 		}
 	}
@@ -521,10 +521,10 @@ func PlainDialogText(req ApprovalRequest) string {
 	tool, fields := dialogFields(req)
 	var b strings.Builder
 	b.WriteString(strings.ToUpper(kindLabel(req)) + "?\n")
-	b.WriteString("from " + stripInvisible(ProjectName(req.Project)) + "\n")
+	b.WriteString("from " + showInvisible(ProjectName(req.Project)) + "\n")
 	for _, f := range fields {
 		b.WriteString("\n" + f.label + ":\n")
-		for _, l := range hardWrap(stripInvisible(f.value), dialogWrap) {
+		for _, l := range hardWrap(showInvisible(f.value), dialogWrap) {
 			b.WriteString("    " + l + "\n")
 		}
 	}
@@ -541,14 +541,14 @@ func PlainDialogText(req ApprovalRequest) string {
 // Plain text: the TaskDialog shows no markup (hyperlinks are off).
 func TaskDialogText(req ApprovalRequest) (instruction, content, footer string) {
 	tool, fields := dialogFields(req)
-	instruction = kindLabel(req) + "?  –  " + stripInvisible(ProjectName(req.Project))
+	instruction = kindLabel(req) + "?  –  " + showInvisible(ProjectName(req.Project))
 	var b strings.Builder
 	for i, f := range fields {
 		if i > 0 {
 			b.WriteString("\n")
 		}
 		b.WriteString(f.label + ":\n")
-		for _, l := range hardWrap(stripInvisible(f.value), dialogWrap) {
+		for _, l := range hardWrap(showInvisible(f.value), dialogWrap) {
 			b.WriteString("      " + l + "\n")
 		}
 	}
@@ -560,22 +560,18 @@ func TaskDialogText(req ApprovalRequest) (instruction, content, footer string) {
 	return instruction, content, footer
 }
 
-// stripInvisible removes control characters and Unicode direction overrides
-// from sandbox values: a URL must not be able to hide or reorder parts of
-// itself in the dialog (e.g. U+202E RIGHT-TO-LEFT OVERRIDE).
-func stripInvisible(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\t' || r == '\n':
+// showInvisible prepares a value from the sandbox for a dialog. Nothing is
+// removed: what the user would not see (control characters, direction
+// overrides such as U+202E, zero-width and tag characters, see invisibleRune)
+// is shown as an escape. A URL must not be able to hide or reorder parts of
+// itself, and the dialog must not show less than is sent.
+func showInvisible(s string) string {
+	return visible(strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' {
 			return ' '
-		case r < 0x20 || (r >= 0x7f && r < 0xa0):
-			return -1
-		case r == 0x061c || r == 0x200b || r == 0x200e || r == 0x200f || r == 0xfeff,
-			r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
-			return -1
 		}
 		return r
-	}, s)
+	}, s))
 }
 
 // pangoEscape makes text safe inside Pango markup.

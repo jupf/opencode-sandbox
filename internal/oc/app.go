@@ -477,6 +477,9 @@ func (a *App) Run(shell bool, args []string) error {
 	stopForwards := a.startForwards(ctx, d, opts.Name, hostPorts)
 	code, err := runDocker(dockerPath, runArgs)
 	cancel() // no dialog or bell after the session
+	// what follows is ocbox speaking again: not in the colours, on the screen
+	// or behind the pending input the session left (terminal.go)
+	resetTerminal(os.Stdin, os.Stderr, os.Stdout)
 	forwardProblem, forwardUsed := stopForwards()
 	if forwardProblem != "" {
 		a.info("host ports not forwarded: %s", forwardProblem)
@@ -1023,13 +1026,9 @@ func (a *App) reloadProxy() { a.reloadProxyOut(true) }
 func (a *App) reloadProxyQuiet() { a.reloadProxyOut(false) }
 
 func (a *App) reloadProxyOut(verbose bool) {
-	d, err := a.dockerCLI()
-	if err != nil || !d.Running(ProxyName) {
-		return
-	}
-	cmd := []string{"exec", ProxyName, "reload-allowlist"}
-	if out, err := d.Output(true, cmd...); err != nil {
-		a.info("proxy reload failed: %v: %s", err, strings.TrimSpace(out))
+	out, err := a.reloadProxyErr()
+	if err != nil {
+		a.info("%v", err)
 	} else if verbose {
 		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
 			if strings.HasPrefix(l, "allowlist:") {
@@ -1037,6 +1036,21 @@ func (a *App) reloadProxyOut(verbose bool) {
 			}
 		}
 	}
+}
+
+// reloadProxyErr makes the proxy read the allowlists and session files
+// again and returns what it printed. A proxy that is not running is no
+// error: there is nothing to reload, and a session has no way out.
+func (a *App) reloadProxyErr() (string, error) {
+	d, err := a.dockerCLI()
+	if err != nil || !d.Running(ProxyName) {
+		return "", nil
+	}
+	out, err := d.Output(true, "exec", ProxyName, "reload-allowlist")
+	if err != nil {
+		return "", fmt.Errorf("proxy reload failed: %v: %s", err, strings.TrimSpace(out))
+	}
+	return out, nil
 }
 
 // Allow adds hosts to the personal allowlist and reloads the proxy.
@@ -1324,13 +1338,16 @@ func allowArg(hostPort string) string {
 	return hostPort
 }
 
-// Logs follows the log of an infra container.
+// Logs follows the log of an infra container. The lines hold what the
+// sandbox sent (URLs, also refused ones), so they are not passed to the
+// terminal as they are: control and invisible characters are shown as
+// escapes (visible).
 func (a *App) Logs(name, since string) error {
 	d, err := a.dockerCLI()
 	if err != nil {
 		return err
 	}
-	return execDocker(d.Path, []string{"logs", "-f", "--since", since, name})
+	return runFiltered(d.Path, []string{"logs", "-f", "--since", since, name}, a.Stdout, a.Stderr)
 }
 
 // Images -----------------------------------------------------------------------

@@ -146,7 +146,7 @@ func (a *App) warnNewGit(paths []string, when string) bool {
 	if len(paths) == 0 {
 		return false
 	}
-	fmt.Fprintf(a.Stderr, "\noc: warning: new git repositories appeared %s:\n", when)
+	fmt.Fprintf(a.Stderr, "\nocbox: warning: new git repositories appeared %s:\n", when)
 	for i, p := range paths {
 		if i == 20 {
 			fmt.Fprintf(a.Stderr, "  ... and %d more\n", len(paths)-i)
@@ -200,7 +200,7 @@ func (a *App) warnUnfinishedGit(gitDirs []string) bool {
 	if len(found) == 0 {
 		return false
 	}
-	fmt.Fprint(a.Stderr, "\noc: warning: a rebase, cherry-pick or revert is still in progress:\n")
+	fmt.Fprint(a.Stderr, "\nocbox: warning: a rebase, cherry-pick or revert is still in progress:\n")
 	for _, p := range found {
 		fmt.Fprintf(a.Stderr, "  %s\n", visible(p))
 	}

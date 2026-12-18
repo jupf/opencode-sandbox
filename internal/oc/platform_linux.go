@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -154,6 +155,22 @@ func execDocker(dockerPath string, args []string) error {
 func isTerminal(f *os.File) bool {
 	fi, err := f.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// termWrite writes control sequences to the terminal f.
+func termWrite(f *os.File, s string) { _, _ = f.WriteString(s) }
+
+// flushInput discards what was typed (or answered by the terminal) on f and
+// not read yet.
+func flushInput(f *os.File) {
+	// ioctl TCFLSH with TCIFLUSH. The number is the one of the common ioctl
+	// list (x86, ARM, RISC-V); where Linux numbers it differently, the
+	// input stays.
+	switch runtime.GOARCH {
+	case "amd64", "arm64", "386", "arm", "riscv64", "loong64":
+		const tcflsh, tciflush = 0x540b, 0
+		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), tcflsh, tciflush)
+	}
 }
 
 // DialogAsk returns an AskFunc that shows a zenity dialog for research_fetch
