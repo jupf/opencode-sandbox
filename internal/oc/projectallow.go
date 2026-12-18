@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -127,7 +126,7 @@ func (a *App) registerSession(d *Docker, container, net, key string) (func(), er
 		// (infra): no session then
 		if _, err := a.reloadProxyErr(); err != nil {
 			_ = os.Remove(p)
-			return nil, fmt.Errorf("%w – 'ocbox restart' starts the proxy again", err)
+			return nil, messageOf(err).do("'ocbox restart' starts the proxy again")
 		}
 	}
 	return func() {
@@ -193,9 +192,9 @@ func parseRequest(raw []byte) (hosts []string, skipped []skippedEntry) {
 		seen[h] = true
 		switch never, broad := EntryRisk(h); {
 		case never != "":
-			skipped = append(skipped, skippedEntry{h, never})
+			skipped = append(skipped, skippedEntry{h, "the proxy never connects to " + never})
 		case broad != "":
-			skipped = append(skipped, skippedEntry{h, broad + " – if the project needs it: ocbox allow " + h})
+			skipped = append(skipped, skippedEntry{h, broad + " (if the project needs it: ocbox allow " + h + ")"})
 		default:
 			hosts = append(hosts, h)
 		}
@@ -205,9 +204,14 @@ func parseRequest(raw []byte) (hosts []string, skipped []skippedEntry) {
 
 // reportSkipped names the lines of a request that were not taken.
 func (a *App) reportSkipped(file string, skipped []skippedEntry) {
-	for _, s := range skipped {
-		a.info("warning: %s: not taken: %s (%s)", file, visible(s.Entry), s.Why)
+	if len(skipped) == 0 {
+		return
 	}
+	m := note("entries of the project file not taken (%d)", len(skipped)).at("file: " + file)
+	for _, s := range skipped {
+		m.at(visible(s.Entry) + ": " + s.Why)
+	}
+	a.caution(m)
 }
 
 // missingHosts are the requested hosts that the list does not have yet.
@@ -265,7 +269,7 @@ func (a *App) answerProjectRequest(root, key string, miss []string, raw []byte, 
 			a.info("allowed for this project: %s", h)
 		}
 	} else if len(miss) > 0 {
-		a.info("hosts not allowed – ocbox asks again when %s changes (or: ocbox allow <host>)", file)
+		a.tell(note("hosts not allowed: asked again when the project file changes").at(file).do("any time: ocbox allow <host>"))
 	}
 	return writeState(requestStatePath(a.S.DataDir, key), raw)
 }
@@ -282,14 +286,12 @@ func (a *App) askProjectRequest(root, key string) error {
 		return writeState(requestStatePath(a.S.DataDir, key), raw)
 	}
 	if !a.interactive() {
-		a.info("%s asks for %s – not allowed without a terminal (allow with 'ocbox allow <host>' in the project)", file, strings.Join(miss, ", "))
+		a.tell(note("project file asks for hosts: not allowed without a terminal").at("file: "+file, strings.Join(miss, ", ")).
+			do("run 'ocbox allow <host>' in the project"))
 		return nil
 	}
-	fmt.Fprintf(a.Stderr, "ocbox: %s asks for network access to:\n\n", file)
-	for _, h := range miss {
-		fmt.Fprintf(a.Stderr, "  %s\n", h)
-	}
-	fmt.Fprintf(a.Stderr, "\nAllow these hosts for this project? [y/N] ")
+	a.tell(note("the project file asks for network access (%s)", counted(len(miss), "host")).at("file: " + file).at(miss...))
+	fmt.Fprint(a.Stderr, "Allow these hosts for this project? [y/N] ")
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 	return a.answerProjectRequest(root, key, miss, raw, isYes(strings.TrimSpace(line)))
 }
@@ -328,4 +330,4 @@ func (a *App) allowScope(args []string) (path, key, root string, hosts []string,
 }
 
 // errNoHosts is the usage error of allow/disallow.
-var errNoHosts = errors.New("usage: ocbox allow|disallow [-g|--global] <host|.domain|ip[/cidr]>[:port]...")
+var errNoHosts = note("no host given").at("usage: ocbox allow|disallow [-g|--global] <host|.domain|ip[/cidr]>[:port]...")

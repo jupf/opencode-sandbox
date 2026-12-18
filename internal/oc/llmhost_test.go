@@ -65,7 +65,7 @@ func TestAllowRefusesTheLLMServer(t *testing.T) {
 	t.Chdir(proj)
 	for _, args := range [][]string{{"llm.example.internal"}, {"-g", "https://llm.example.internal/v1"}, {"docs.example.com", ".example.internal"}} {
 		err := a.Allow(args)
-		if err == nil || !strings.Contains(err.Error(), "is the LLM server") {
+		if err == nil || !strings.Contains(err.Error(), "LLM server not added: it never goes on the allowlist") {
 			t.Errorf("allow %v: %v", args, err)
 		}
 	}
@@ -96,7 +96,7 @@ func TestProjectCannotAskForTheLLMServer(t *testing.T) {
 	if strings.Join(miss, " ") != "registry.npmjs.org" || raw == nil {
 		t.Errorf("pending = %v", miss)
 	}
-	if !strings.Contains(out.String(), "asks for llm.example.internal, which is the LLM server") {
+	if !strings.Contains(out.String(), "warning: entry ignored: it names the LLM server\n") || !strings.Contains(out.String(), "allowlist.txt: llm.example.internal\n") {
 		t.Errorf("no word about it:\n%s", out)
 	}
 	if got := a.missingRequested(root, raw); strings.Join(got, " ") != "registry.npmjs.org" {
@@ -144,7 +144,7 @@ func TestBuildWarnsAboutLLMServerInTeamAllowlist(t *testing.T) {
 	if err := a.Build([]string{"node"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "proxy/allowlist.d/10-team.txt: llm.example.internal:4000 lets the sandbox reach the LLM server") {
+	if !strings.Contains(out.String(), "warning: an allowlist file of the proxy image names the LLM server\n  proxy/allowlist.d/10-team.txt: llm.example.internal:4000\n") {
 		t.Errorf("no warning:\n%s", out)
 	}
 	// both settings of the gateway go into its image and into no other

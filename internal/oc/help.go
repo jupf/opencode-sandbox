@@ -15,72 +15,90 @@ import (
 // session.
 
 func (a *App) usage() {
-	fmt.Fprintf(a.Stdout, `ocbox %s – OpenCode in a Docker sandbox (only the current directory is mounted)
+	fmt.Fprintf(a.Stdout, `ocbox %s – OpenCode in a Docker sandbox
+Only the current directory is mounted.
 
 Every day
   ocbox                        run OpenCode in the current directory
   ocbox -- <args>              the same, <args> go to OpenCode: ocbox -- -c,
-                               ocbox -- run "prompt", ocbox -- --help (its help).
+                               ocbox -- run "prompt", ocbox -- --help.
                                Nothing in front of -- is passed on
   ocbox --variant <variant>    use another image variant for this start:
                                ocbox --variant node -- -c
   ocbox shell                  bash in the same sandbox (debugging)
   ocbox open <dir> [-- args]   run OpenCode in <dir> (Explorer context menu)
-  ocbox status                 proxy, fetcher, LLM gateway and the running sessions
-                               with their project and waiting web requests
+  ocbox status                 proxy, fetcher, LLM gateway and the running
+                               sessions with their project and what the web
+                               tools wait for
 
 Network
   ocbox blocked [-a] [since]   hosts the proxy denied for this project (-a: all
                                projects; default: last 2h), with the ocbox allow
                                commands for them
-  ocbox allow <host>[:port]... allow egress to a host for this project (.domain =
-                               incl. subdomains; without port: 80 and 443 only);
+  ocbox allow <host>[:port]... allow a host for this project (.domain = with
+                               subdomains; without port: 80 and 443 only);
                                without a host: choose from the blocked ones
   ocbox allow -g <host>...     the same for all projects (global)
-  ocbox disallow [-g] <host>.. remove a host from the project's (global) allowlist
+  ocbox disallow [-g] <host>.. remove a host from the project's or the global
+                               allowlist
   ocbox allowlist              show the global and this project's allowlist
-  ocbox forward [<port>..]     bring ports of this computer's localhost into the project's sandbox
+  ocbox forward [<port>..]     bring ports of this computer's localhost into
+                               the project's sandbox
   ocbox unforward <port>..     remove such ports again
   ocbox log [since]            follow the proxy log
-  ocbox fetchlog [since]       follow the research fetcher log
-  ocbox approvals              approve the requests of the web tools in this terminal
-  ocbox approvals test         show a sample approval dialog (nothing is fetched)
+  ocbox fetchlog [since]       follow the log of the web tools
+  ocbox approvals              answer the requests of the web tools in this
+                               terminal
+  ocbox approvals test         show a sample approval dialog (nothing is
+                               fetched)
 
 Project
-  ocbox project                show variant, allowlist, image and a waiting draft of this project
-  ocbox project init [variant] create .sandbox/ with Dockerfile and config templates
+  ocbox project                show variant, allowlist, image and a waiting
+                               draft of this project
+  ocbox project init [variant] create .sandbox/ with Dockerfile and config
+                               templates
   ocbox project apply          take over the agent's draft from .sandbox/draft/
                                (shows the changes, asks once, builds the image)
-  ocbox build --project        rebuild this project's image (.sandbox/Dockerfile, no cache)
-  ocbox homes                  list the project homes (/home/dev of each project) with their size
-  ocbox homes rm <name|dir>    remove one (rm --gone: those of projects that are gone)
-  ocbox casedir <folder>       create an empty case-sensitive folder for a project (Windows drives)
+  ocbox build --project        rebuild this project's image
+                               (.sandbox/Dockerfile, no cache)
+  ocbox homes                  list the project homes (/home/dev of each
+                               project) with their size
+  ocbox homes rm <name|dir>    remove one (rm --gone: those of projects that
+                               are gone)
+  ocbox casedir <folder>       create an empty case-sensitive folder for a
+                               project (Windows drives)
 
 Setup and maintenance
-  ocbox setup [--no-pull]      install ocbox for this user, create missing config in
-                               %s, ask for the API key,
-                               pull the images (Windows: also PATH entry and Explorer menu)
-  ocbox doctor                 check isolation, LLM server and key, images and the
-                               approval dialog; ends with what is left to do
-  ocbox pull [variant]         pull proxy, fetcher, LLM gateway and the variants you have
-                               (or one variant) from OCBOX_REGISTRY; ocbox checks for newer ones
-                               once a day at a session start and asks
+  ocbox setup [--no-pull]      install ocbox for this user, create missing
+                               config, ask for the API key, pull the images
+                               (Windows: also PATH entry and Explorer menu)
+  ocbox doctor                 check isolation, LLM server and key, images and
+                               the approval dialog; says what is left to do
+  ocbox pull [variant]         pull proxy, fetcher, LLM gateway and the variants
+                               you have (or one variant) from OCBOX_REGISTRY;
+                               ocbox checks for newer ones once a day at a
+                               session start and asks
   ocbox build [variant...]     build images locally from the repo checkout
-  ocbox up | down | restart    start, stop or restart proxy, fetcher and LLM gateway (ocbox
-                               restarts them itself when settings or images changed)
-  ocbox uninstall [--all]      remove the installed ocbox (Windows: PATH entry and
-                               Explorer menu); config and data stay. --all: also
-                               containers, images, project homes, config and data
+  ocbox up | down | restart    start, stop or restart proxy, fetcher and LLM
+                               gateway (ocbox restarts them itself when
+                               settings or images changed)
+  ocbox uninstall [--all]      remove the installed ocbox (Windows: PATH entry
+                               and Explorer menu); config and data stay.
+                               --all: also containers, images, project homes,
+                               config and data
   ocbox version                version of this wrapper and of the images
-  ocbox completion <shell>     tab completion script for bash, zsh, fish or powershell
-                               (ocbox setup installs bash and fish; the others:
-                               ocbox help completion)
+  ocbox completion <shell>     tab completion script for bash, zsh, fish or
+                               powershell (ocbox setup installs bash and fish;
+                               the others: ocbox help completion)
 
-Variants: %s (default: %s; per project via .sandbox/config
-containing "variant=java", for one start: ocbox --variant java)
+Variants: %s
+  default: %s; per project: "variant=java" in .sandbox/config;
+  for one start: ocbox --variant java
+Config: %s
 
 One command in detail: 'ocbox help <command>' or 'ocbox <command> --help'.
-`, Version, a.S.ConfigDir, strings.Join(Variants, " "), a.S.DefaultVariant)
+What a warning means: 'ocbox help warnings'.
+`, Version, strings.Join(Variants, " "), a.S.DefaultVariant, a.S.ConfigDir)
 }
 
 // commandHelp is the text of `ocbox help <command>`.
@@ -103,8 +121,8 @@ goes to OpenCode.
 ocbox allow [-g]
 
 Allows programs in the sandbox to reach a host through the proxy, for the
-current project (the git root). -g: for all projects, e.g. a repository manager.
-It works at once, sessions need no restart.
+current project (the git root). -g: for all projects, e.g. a repository
+manager. It works at once, sessions need no restart.
 
   .example.com        the domain and its subdomains
   host                ports 80 and 443 only
@@ -195,8 +213,8 @@ menu). Config, data, images and project homes stay.
 	"build": `ocbox build [variant...]
 ocbox build --project
 
-Builds proxy, fetcher, LLM gateway and the given variants (default: your default
-variant) from the repo checkout, with build.conf and models.jsonc.
+Builds proxy, fetcher, LLM gateway and the given variants (default: your
+default variant) from the repo checkout, with build.conf and models.jsonc.
 
 --project rebuilds the image of the current project from
 .sandbox/Dockerfile without the Docker cache, e.g. for fresh packages.
@@ -217,9 +235,9 @@ apply   takes over the agent's draft from .sandbox/draft/: shows all
   ocbox project init java`,
 	"pull": `ocbox pull [variant]
 
-Pulls proxy, fetcher, LLM gateway and every image variant you already have from the
-registry, or one named variant. Proxy, fetcher and LLM gateway restart with the new
-images when no session is running.
+Pulls proxy, fetcher, LLM gateway and every image variant you already have
+from the registry, or one named variant. Proxy, fetcher and LLM gateway
+restart with the new images when no session is running.
 
   ocbox pull
   ocbox pull java`,
@@ -241,29 +259,40 @@ project into it, so that .GIT/config is no way around the protection of
 .git/config.
 
   ocbox casedir C:\dev\shop-cs`,
-	"up":   "ocbox up\n\nStarts proxy, fetcher and LLM gateway if they are not running. A session start does that itself.",
-	"down": "ocbox down\n\nStops proxy, fetcher and LLM gateway. Open sessions keep running, but without network, model and web tools until 'ocbox up' or the next session start.",
+	"up": `ocbox up
+
+Starts proxy, fetcher and LLM gateway if they are not running. A session
+start does that itself.`,
+	"down": `ocbox down
+
+Stops proxy, fetcher and LLM gateway. Open sessions keep running, but
+without network, model and web tools until 'ocbox up' or the next session
+start.`,
 	"restart": `ocbox restart
 
-Stops and starts proxy, fetcher and LLM gateway, e.g. after changing the env file. Open
-sessions lose the network for a moment and waiting web requests.
-ocbox does this itself at the next start when settings or images changed
-and no session is running.`,
+Stops and starts proxy, fetcher and LLM gateway, e.g. after changing the
+env file. Open sessions lose the network for a moment, and what the web
+tools were waiting for. ocbox does this itself at the next start when
+settings or images changed and no session is running.`,
 	"status": `ocbox status
 
-Shows whether proxy, fetcher and LLM gateway run, and every running session with its
-project folder, image and the web requests waiting for your answer.`,
+Shows whether proxy, fetcher and LLM gateway run, and every running session
+with its project folder, image and how many requests of the web tools wait
+for your answer.`,
 	"doctor": `ocbox doctor
 
-Checks that the sandbox cannot get out (direct access, DNS, the host, another
-name in the TLS handshake of a tunnel to an allowlisted host), that
-proxy, fetcher and LLM gateway work, that the LLM server is reachable and accepts the
-key, whether the registry has newer images and how web requests are
-approved. The checks run with your extra docker arguments
-(OCBOX_DOCKER_ARGS); doctor names them and the settings that come from
-the environment. Lines marked (!) need attention; the last line sums it up.
-It fails only when the isolation does not hold.`,
-	"version": "ocbox version\n\nVersion of ocbox, and the OpenCode version and age of the image of your default variant.",
+Checks that the sandbox cannot get out (direct access, DNS, the host,
+another name in the TLS handshake of a tunnel to an allowlisted host), that
+proxy, fetcher and LLM gateway work, that the LLM server is reachable and
+accepts the key, whether the registry has newer images and how the requests
+of the web tools are answered. The checks run with your extra docker
+arguments (OCBOX_DOCKER_ARGS); doctor names them and the settings that come
+from the environment. Lines marked (!) need attention; the last lines sum
+it up. It fails only when the isolation does not hold.`,
+	"version": `ocbox version
+
+Version of ocbox, and the OpenCode version and age of the image of your
+default variant.`,
 	"completion": `ocbox completion bash|zsh|fish|powershell
 
 Prints the tab completion script for a shell. 'ocbox setup' installs it for
@@ -271,18 +300,94 @@ bash and fish. The others need one line in the file the shell reads at start:
 
   source <(ocbox completion zsh)      in ~/.zshrc, after compinit
   ocbox completion powershell | Out-String | Invoke-Expression
-                                      in the PowerShell profile (notepad $PROFILE)`,
-	"help": "ocbox help [command]\n\nThe overview of all commands, or one command in detail.",
+                                      in the PowerShell profile
+                                      (notepad $PROFILE)`,
+	"help": `ocbox help [command]
+ocbox help warnings
+
+The overview of all commands, one command in detail, or what the warnings
+of ocbox mean.`,
+}
+
+// helpPages are the pages of `ocbox help <word>` that are no command.
+var helpPages = map[string]string{
+	"warnings": `What the warnings and refusals of ocbox mean. Each of them says what to
+do in its 'do:' line; this page says why.
+
+Git on this computer
+  Git runs what the config and hooks of a repository say: a 'git status' is
+  enough, also the one of a shell prompt or an editor. ocbox mounts config
+  and hooks of the repositories in the folder read-only.
+
+  new git repositories ...
+  new git repository while another session runs in this folder
+      A repository that was not there before has a config and hooks the
+      sandbox could write. If you did not create it, the agent did.
+  rebase, cherry-pick or revert still in progress
+      The sandbox can write the todo list of such an operation, and
+      '--continue' on this computer runs its 'exec' lines.
+  this drive ignores letter case
+  folders made case-sensitive, folders no longer case-sensitive
+  folder is case-sensitive now
+      On such a drive .GIT/config is the same file as .git/config, but
+      the read-only mount only covers the one spelling. ocbox makes the
+      folders of the protected files case-sensitive at the start. Windows
+      programs then need the exact spelling of the names in there; undo:
+      fsutil file setCaseSensitiveInfo <folder> disable. If the setting
+      is gone after a session, the sandbox may have written config or
+      hooks through another spelling.
+  symlink on the way to a file ..., symlink where ocbox mounts ...
+  a .git file points ..., a file points git at another folder
+  git include missing, git include under another spelling
+  git config has include lines
+      A start that ocbox refuses. It can only protect a file where git
+      reads it. A symlink on the way, a pointer to another folder or an
+      included file that does not exist yet could lead git to a file the
+      sandbox writes. Which files a config includes, git itself says:
+      without git on this computer ocbox cannot follow include lines.
+
+Editor
+  editor settings created by the session
+      An editor runs what it finds in .vscode and .idea (tasks, launch
+      configurations, tool paths). From the next start on these folders
+      are read-only in the sandbox.
+
+LLM server
+  the LLM server is on the allowlist
+  entry ignored: it names the LLM server
+  LLM server not added: it never goes on the allowlist
+  an allowlist file of the proxy image names the LLM server
+      The sandbox reaches the LLM server through the LLM gateway, which
+      holds the key and forwards model requests only. On the allowlist
+      every path of the server would be open to the agent.
+
+What weakens the sandbox from outside
+  extra docker arguments switch off parts of the sandbox
+      OCBOX_DOCKER_ARGS reaches 'docker run' as it is. Options such as
+      --privileged, --network or -v take away what makes the sandbox.
+  settings from the environment win over the settings file
+      A variable such as OCBOX_DOCKER_ARGS changes the sandbox without a
+      line in your settings file. An editor can set variables for the
+      terminals it opens, from settings that lie in the project.
+  the sandbox runs as root
+      On Linux the sandbox runs with the user id of whoever starts ocbox.
+      As root, a hole in the kernel or in Docker would end as root on
+      this computer.
+
+A start waits for Enter when a folder shows a warning for the first time.`,
 }
 
 // CommandHelp prints the help of one command.
 func (a *App) CommandHelp(cmd string) error {
 	text, ok := commandHelp[cmd]
 	if !ok {
+		text, ok = helpPages[cmd]
+	}
+	if !ok {
 		if near := nearCommand(cmd); near != "" {
-			return fmt.Errorf("no command %q – did you mean 'ocbox help %s'?", cmd, near)
+			return note("no help for %q", cmd).do("ocbox help %s", near)
 		}
-		return fmt.Errorf("no command %q – 'ocbox help' lists them; the help of OpenCode is 'ocbox -- --help'", cmd)
+		return note("no help for %q", cmd).do("'ocbox help' lists the commands (the help of OpenCode: ocbox -- --help)")
 	}
 	fmt.Fprintln(a.Stdout, text)
 	return nil

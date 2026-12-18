@@ -139,7 +139,7 @@ func TestCaseGuardClosesOtherSpellings(t *testing.T) {
 	if p, alias := caseAlias(wd, protected); p != "" {
 		t.Errorf("after the guard %s is still reachable as %s", p, alias)
 	}
-	if !strings.Contains(errOut.String(), "case-sensitive") || strings.Contains(errOut.String(), "warning") {
+	if !strings.Contains(errOut.String(), "ocbox: folders made case-sensitive (") || strings.Contains(errOut.String(), "warning:") {
 		t.Errorf("want a note about the change and no warning:\n%s", errOut)
 	}
 	// the short names: the same file or directory, read-only
@@ -177,12 +177,12 @@ func TestCaseGuardClosesOtherSpellings(t *testing.T) {
 		t.Errorf("second start: %s", errOut)
 	}
 	// the flags are still there at the end of the session
-	if a.warnCaseLost(watch) {
+	if a.warnCaseLost(wd, watch) {
 		t.Errorf("warned without a change: %s", errOut)
 	}
 	// ... and if the sandbox took one away, ocbox says so
 	delete(f.sensitive, filepath.Join(wd, ".git"))
-	if !a.warnCaseLost(watch) || !strings.Contains(errOut.String(), filepath.Join(wd, ".git")) {
+	if !a.warnCaseLost(wd, watch) || !strings.Contains(errOut.String(), "warning: folders no longer case-sensitive (1)\n  .git\n") {
 		t.Errorf("no warning about the lost flag: %s", errOut)
 	}
 }
@@ -278,7 +278,7 @@ func TestUnseenWarnings(t *testing.T) {
 	if unseen, _ := a.unseenWarnings("key"); unseen {
 		t.Error("no warning, nothing to confirm")
 	}
-	a.warn("this drive ignores letter case: %s", "x")
+	a.warn(note("this drive ignores letter case: %s", "x"))
 	unseen, confirmed := a.unseenWarnings("key")
 	if !unseen {
 		t.Fatal("a new warning must be confirmed")
@@ -294,7 +294,7 @@ func TestUnseenWarnings(t *testing.T) {
 	if unseen, _ := a.unseenWarnings("other"); !unseen {
 		t.Error("another directory has not seen it")
 	}
-	a.warn("another warning")
+	a.warn(note("another warning"))
 	unseen, confirmed = a.unseenWarnings("key")
 	if !unseen {
 		t.Error("a changed set of warnings must be confirmed")
@@ -303,7 +303,7 @@ func TestUnseenWarnings(t *testing.T) {
 	// gone, then back: asks again
 	a.startWarnings = nil
 	a.unseenWarnings("key")
-	a.warn("another warning")
+	a.warn(note("another warning"))
 	if unseen, _ := a.unseenWarnings("key"); !unseen {
 		t.Error("a warning that comes back must be confirmed")
 	}

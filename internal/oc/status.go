@@ -76,15 +76,16 @@ var startedAsRoot = func() bool { return runtime.GOOS == "linux" && os.Geteuid()
 // time.
 func (a *App) warnWeakened() {
 	if risky := riskyDockerArgs(a.S.DockerArgs); len(risky) > 0 {
-		a.warn("extra docker arguments switch off parts of the sandbox (%s): OCBOX_DOCKER_ARGS=%s",
-			strings.Join(risky, ", "), visible(strings.Join(a.S.DockerArgs, " ")))
+		a.warn(note("extra docker arguments switch off parts of the sandbox").
+			at("risky: "+strings.Join(risky, ", "), "OCBOX_DOCKER_ARGS="+visible(strings.Join(a.S.DockerArgs, " "))).
+			do("remove them, unless you set them on purpose").why("warnings"))
 	}
 	if len(a.S.FromEnv) > 0 {
-		a.warn("settings from the environment win over the settings file: %s – not set by you? Look where they come from (shell profile, terminal settings of an editor in the project)",
-			visible(strings.Join(a.S.FromEnv, ", ")))
+		a.warn(note("settings from the environment win over the settings file").at(visible(strings.Join(a.S.FromEnv, ", "))).
+			do("not set by you? Look where they come from (shell profile, editor settings in the project)").why("warnings"))
 	}
 	if startedAsRoot() {
-		a.warn("the sandbox runs as root, because ocbox was started as root – start ocbox as your own user")
+		a.warn(note("the sandbox runs as root: ocbox was started as root").do("start ocbox as your own user").why("warnings"))
 	}
 }
 

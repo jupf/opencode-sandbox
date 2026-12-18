@@ -3,7 +3,6 @@
 package oc
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 )
@@ -13,7 +12,7 @@ import (
 
 const PlatformSupported = false
 
-var errUnsupported = errors.New("this platform is not supported yet – use ocbox on Linux, in WSL2 or on Windows")
+var errUnsupported = note("this platform is not supported yet").do("use ocbox on Linux, in WSL2 or on Windows")
 
 func defaultConfigDir(func(string) (string, bool)) string {
 	d, _ := os.UserConfigDir()
@@ -42,7 +41,7 @@ func (a *App) homeSizes(_ *Docker, homes []HomeEntry) map[string]string {
 	return dirHomeSizes(a.S.DataDir, homes)
 }
 
-func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
+func checkWorkdir(dir, home string) (*Message, error) { return CheckWorkdir(dir, home) }
 
 // sandboxDocker: the session container is started with this docker CLI.
 func sandboxDocker(d *Docker, _ string, _ *RunOptions) (string, []string, error) {
@@ -51,9 +50,11 @@ func sandboxDocker(d *Docker, _ string, _ *RunOptions) (string, []string, error)
 
 const pathsFoldCase = false
 
-const (
-	dockerMissingHint = "docker not found"
-	dockerDownHint    = "docker daemon not reachable"
+const ()
+
+var (
+	dockerMissing = note("docker not found")
+	dockerDown    = note("docker daemon not reachable")
 )
 
 const exeName = "ocbox"
@@ -65,7 +66,7 @@ func installDir() string {
 
 func (a *App) setupPlatform(string, string) error { return nil }
 func (a *App) uninstallPlatform() error           { return nil }
-func dialogHints() []string                       { return nil }
+func dialogHints() []*Message                     { return nil }
 
 func startedByDoubleClick() bool { return false }
 func ownConsoleWindow() bool     { return false }

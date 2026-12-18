@@ -115,32 +115,32 @@ func TestGitScanWarnsAboutNewRepositories(t *testing.T) {
 	var errOut bytes.Buffer
 	a := &App{S: &Settings{DataDir: t.TempDir()}, Stdout: &bytes.Buffer{}, Stderr: &errOut}
 
-	scan, warned := a.startGitScan(wd, "key")
-	if warned || scan.end(a) || errOut.Len() != 0 {
+	scan, warned := a.startGitScan(wd, "key", FindGitDirs)
+	if warned || scan.end(a, FindGitDirs) || errOut.Len() != 0 {
 		t.Fatalf("nothing changed, but: %s", errOut.String())
 	}
 	planted := filepath.Join(wd, "sub", ".git")
 	bareRepo(t, planted)
-	if !scan.end(a) {
+	if !scan.end(a, FindGitDirs) {
 		t.Error("end reported no warning")
 	}
-	if out := errOut.String(); !strings.Contains(out, planted) || !strings.Contains(out, "during this session") {
+	if out := errOut.String(); !strings.Contains(out, "warning: new git repositories during this session (1)\n  "+filepath.Join("sub", ".git")+"\n") {
 		t.Errorf("no warning at the end of the session: %q", out)
 	}
 	errOut.Reset()
-	if _, warned := a.startGitScan(wd, "key"); !warned {
+	if _, warned := a.startGitScan(wd, "key", FindGitDirs); !warned {
 		t.Error("start reported no warning")
 	}
-	if out := errOut.String(); !strings.Contains(out, planted) || !strings.Contains(out, "since the last session") {
+	if out := errOut.String(); !strings.Contains(out, "warning: new git repositories since the last session started (1)\n  "+filepath.Join("sub", ".git")+"\n") {
 		t.Errorf("no warning at the next start: %q", out)
 	}
 	errOut.Reset()
-	a.startGitScan(wd, "key") // known now
+	a.startGitScan(wd, "key", FindGitDirs) // known now
 	if errOut.Len() != 0 {
 		t.Errorf("warned twice: %s", errOut.String())
 	}
 	var nilScan *gitScan
-	nilScan.end(a) // OCBOX_GIT_SCAN=0
+	nilScan.end(a, FindGitDirs) // OCBOX_GIT_SCAN=0
 }
 
 // Files from the project are printed in the terminal when the user approves

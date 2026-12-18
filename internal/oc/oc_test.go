@@ -39,7 +39,8 @@ garbage
 	if !reflect.DeepEqual(vals, want) {
 		t.Errorf("values = %#v, want %#v", vals, want)
 	}
-	if len(warns) != 2 {
+	if len(warns) != 2 || warns[0].text() != "unknown setting ignored: FOO\n  line 6" ||
+		warns[1].text() != "line ignored: it is not KEY=value\n  line 7" {
 		t.Errorf("want 2 warnings (unknown key, garbage), got %v", warns)
 	}
 }

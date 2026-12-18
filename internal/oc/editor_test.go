@@ -47,7 +47,7 @@ func TestEditorMountsRefuseSymlink(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(wd, ".idea")); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := EditorMounts(wd); err == nil || !strings.Contains(err.Error(), "is a symlink") {
+	if _, _, err := EditorMounts(wd); err == nil || !strings.Contains(err.Error(), "symlink where ocbox mounts a protected path") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -60,13 +60,13 @@ func TestWarnEditorDirs(t *testing.T) {
 	}
 	var out bytes.Buffer
 	a := &App{S: &Settings{}, Stdout: &out, Stderr: &out}
-	if a.warnEditorDirs(missing) || out.Len() != 0 {
+	if a.warnEditorDirs(wd, missing) || out.Len() != 0 {
 		t.Errorf("warned without a new folder: %q", out.String())
 	}
 	if err := os.Mkdir(filepath.Join(wd, ".vscode"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if !a.warnEditorDirs(missing) || !strings.Contains(out.String(), filepath.Join(wd, ".vscode")) || strings.Contains(out.String(), ".idea") {
+	if !a.warnEditorDirs(wd, missing) || !strings.Contains(out.String(), "warning: editor settings created by the session\n  .vscode\n") || strings.Contains(out.String(), ".idea") {
 		t.Errorf("warning: %q", out.String())
 	}
 }

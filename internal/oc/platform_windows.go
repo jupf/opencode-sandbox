@@ -5,7 +5,6 @@ package oc
 import (
 	"bufio"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -27,9 +26,11 @@ const PlatformSupported = true
 // pathsFoldCase: NTFS paths are case-insensitive.
 const pathsFoldCase = true
 
-const (
-	dockerMissingHint = "docker not found – install Docker Desktop, then open a new terminal"
-	dockerDownHint    = "Docker Desktop not reachable – is it running?"
+const ()
+
+var (
+	dockerMissing = note("docker not found").do("install Docker Desktop, then open a new terminal")
+	dockerDown    = note("Docker Desktop not reachable").do("start Docker Desktop and wait until it is running")
 )
 
 // %APPDATA%\opencode-sandbox (roams with the profile, small text files)
@@ -122,8 +123,8 @@ func projectExists(p string) bool {
 	return err == nil
 }
 
-func checkWorkdir(dir, home string) (string, error) {
-	return "", CheckWorkdirWindows(dir, WindowsDirs{Home: home, System: WindowsSystemDirs(os.Getenv)})
+func checkWorkdir(dir, home string) (*Message, error) {
+	return nil, CheckWorkdirWindows(dir, WindowsDirs{Home: home, System: WindowsSystemDirs(os.Getenv)})
 }
 
 // sandboxDocker: a folder inside a WSL distribution (\\wsl.localhost\...)
@@ -144,11 +145,11 @@ func sandboxDocker(d *Docker, cwd string, o *RunOptions) (string, []string, erro
 	}
 	inDistro, err := exec.Command(wsl, "-d", distro, "--exec", "docker", "info", "--format", "{{.ID}}").Output()
 	if err != nil {
-		return "", nil, fmt.Errorf("no docker in the WSL distribution %s – enable it in Docker Desktop → Settings → Resources → WSL integration", distro)
+		return "", nil, note("no docker in the WSL distribution %s", distro).do("enable it in Docker Desktop → Settings → Resources → WSL integration")
 	}
 	ours, err := d.Output(false, "info", "--format", "{{.ID}}")
 	if err != nil || strings.TrimSpace(ours) != strings.TrimSpace(string(inDistro)) {
-		return "", nil, fmt.Errorf("docker in the WSL distribution %s is not Docker Desktop's engine – use Docker Desktop's WSL integration there", distro)
+		return "", nil, note("docker in the WSL distribution %s is not Docker Desktop's engine", distro).do("use Docker Desktop's WSL integration there")
 	}
 	TranslateForWSL(o)
 	return wsl, []string{"-d", distro, "--exec", "docker"}, nil

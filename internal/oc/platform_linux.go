@@ -69,7 +69,7 @@ func (a *App) homeSizes(_ *Docker, homes []HomeEntry) map[string]string {
 	return dirHomeSizes(a.S.DataDir, homes)
 }
 
-func checkWorkdir(dir, home string) (string, error) { return CheckWorkdir(dir, home) }
+func checkWorkdir(dir, home string) (*Message, error) { return CheckWorkdir(dir, home) }
 
 // sandboxDocker: the session container is started with this docker CLI.
 func sandboxDocker(d *Docker, _ string, _ *RunOptions) (string, []string, error) {
@@ -79,9 +79,11 @@ func sandboxDocker(d *Docker, _ string, _ *RunOptions) (string, []string, error)
 // pathsFoldCase: Linux paths are case-sensitive.
 const pathsFoldCase = false
 
-const (
-	dockerMissingHint = "docker not found (Docker Desktop with WSL integration enabled?)"
-	dockerDownHint    = "docker daemon not reachable"
+const ()
+
+var (
+	dockerMissing = note("docker not found").do("install Docker (in WSL: enable the WSL integration of Docker Desktop)")
+	dockerDown    = note("docker daemon not reachable").do("start it (Docker Desktop, or: sudo systemctl start docker); 'docker info' says more")
 )
 
 const exeName = "ocbox"
@@ -103,7 +105,7 @@ func (a *App) setupPlatform(dir, _ string) error {
 			return nil
 		}
 	}
-	a.info("%s is not in your PATH yet – open a new terminal, or: export PATH=\"%s:$PATH\"", dir, dir)
+	a.tell(note("not in your PATH yet").at(dir).do("open a new terminal, or: export PATH=\"%s:$PATH\"", dir))
 	return nil
 }
 
@@ -125,12 +127,14 @@ func installHint(pkgs ...string) string {
 }
 
 // dialogHints: what is missing for the approval dialog.
-func dialogHints() []string {
+func dialogHints() []*Message {
 	if _, err := exec.LookPath("zenity"); err != nil {
-		return []string{"warning: zenity not found – approve web research with 'ocbox approvals' in a second terminal, or install the dialog: " + installHint("zenity", "xdotool")}
+		return []*Message{note("no approval dialog for the web tools: zenity not found").
+			do("%s (until then: 'ocbox approvals' in a second terminal)", installHint("zenity", "xdotool"))}
 	}
 	if _, err := exec.LookPath("xdotool"); err != nil {
-		return []string{"tip: with xdotool the approval dialog reopens where you last put it, stays above other windows and ignores the keyboard: " + installHint("xdotool")}
+		return []*Message{note("approval dialog without xdotool: the keyboard answers it too").
+			at("with xdotool it also reopens where you last put it and stays above other windows").do("%s", installHint("xdotool"))}
 	}
 	return nil
 }

@@ -92,7 +92,7 @@ func TestDoctorChecksTheTLSName(t *testing.T) {
 	if err != nil || !strings.Contains(out, "TLS name check of the proxy:            active (good") {
 		t.Fatalf("doctor: %v\n%s", err, out)
 	}
-	if !strings.HasSuffix(out, "all good – start with: cd <project> && ocbox\n") {
+	if !strings.HasSuffix(out, "ocbox: all good\n  do: cd <project> && ocbox\n") {
 		t.Errorf("no verdict:\n%s", out)
 	}
 	// the names of the check are not listed as blocked hosts
@@ -119,7 +119,7 @@ func TestDoctorChecksTheTLSName(t *testing.T) {
 	}
 	// no line in the log: a problem, not a failure
 	_, _, out, err = run("")
-	if err != nil || !strings.Contains(out, "not tested (!)") || !strings.Contains(out, "1 problem(s)") {
+	if err != nil || !strings.Contains(out, "not tested (!)") || !strings.Contains(out, "ocbox: problems found (1)\n") {
 		t.Errorf("doctor: %v\n%s", err, out)
 	}
 }

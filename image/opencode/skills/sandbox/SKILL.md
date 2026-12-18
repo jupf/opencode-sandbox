@@ -38,7 +38,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 | `ocbox` | OpenCode im aktuellen Ordner starten |
 | `ocbox -- <argumente>` | Alles dahinter geht an OpenCode: `ocbox -- -c` (weitermachen), `ocbox -- -m selfhosted/<modell>`, `ocbox -- run "…"`, `ocbox -- --help`. Alles vor `--` gehört `ocbox`: ein unbekanntes Wort oder eine unbekannte Option (`ocbox -c`) ist ein Fehler und startet keine Session |
 | `ocbox --variant <variante>` | Eine andere Image-Variante für diesen einen Start, vor allen anderen Argumenten |
-| `ocbox help <befehl>` | Einen Befehl im Einzelnen erklären, auch als `ocbox <befehl> --help` |
+| `ocbox help <befehl>` | Einen Befehl im Einzelnen erklären, auch als `ocbox <befehl> --help`. `ocbox help warnings` erklärt die Warnungen von `ocbox` |
 | `ocbox shell` | Bash in derselben Sandbox, z.B. zum Ausprobieren |
 | `ocbox open <ordner>` | OpenCode in einem anderen Ordner starten (Windows: Kontextmenü „Open OpenCode sandbox here“) |
 | `ocbox allow [-g] <host>[:port]` | Host für dieses Projekt (mit `-g` für alle) freigeben. Ohne Host bietet `ocbox allow` die zuletzt abgewiesenen Hosts des Projekts zur Auswahl an. `.example.com` schließt Subdomains ein, IPs und CIDR gehen auch. `localhost`, `host.docker.internal` und Loopback-Adressen nimmt es nicht an (für einen Port des Rechners gibt es nur `ocbox forward`), bei `.com`, einem großen Netz oder einem Namen ohne Punkt fragt es den Nutzer eigens: Bitte nur um einzelne Hosts, die das Projekt braucht |
@@ -82,4 +82,5 @@ Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-san
 - „Der Dialog reagiert nicht auf Enter“: Das ist Absicht, er wird mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. `OCBOX_DIALOG_KEYBOARD=1` in `settings` schaltet die Tastatur ein.
 - „OpenCode erreicht das Modell nicht“: `ocbox doctor`, die Zeile `LLM server:` nennt den Grund und den Handgriff (meist der Key in `env` oder `ocbox restart`).
 - „Git geht hier nicht“: Wurde `ocbox` in einem Unterordner des Repos gestartet, ist `.git` nicht eingehängt. In der Git-Wurzel starten.
+- „Was bedeutet diese Meldung von `ocbox`?“: Die erste Zeile sagt, was los ist, darunter stehen eingerückt die betroffenen Pfade oder Hosts, die Zeile `do:` nennt den Handgriff. Steht darunter `why: ocbox help warnings`, erklärt diese Hilfeseite den Grund.
 - „Modell wechseln“: `/models` in OpenCode oder `ocbox -- -m selfhosted/<schlüssel>`.

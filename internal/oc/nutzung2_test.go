@@ -16,11 +16,11 @@ import (
 // OpenCode option or a path.
 func TestUnknownWordIsAnError(t *testing.T) {
 	for word, want := range map[string]string{
-		"run":           `"run" is a command of OpenCode`,
+		"run":           "command of OpenCode, not of ocbox: run\n  do: pass it on with: ocbox -- run x",
 		"models":        "ocbox -- models",
 		"frobnicate":    "'ocbox help' lists the commands",
 		"../other/repo": "ocbox -- ../other/repo",
-		"statsu":        "did you mean 'ocbox status'",
+		"statsu":        "unknown command \"statsu\"\n  do: ocbox status (",
 		"-c":            "options of OpenCode go behind --: ocbox -- -c x",
 		"--model":       `unknown option "--model"`,
 	} {
@@ -209,7 +209,7 @@ func TestBlockedShowsOnlyTheProject(t *testing.T) {
 	})
 	got := out.String()
 	if !strings.Contains(got, "ocbox allow shop-cdn.example\n") || strings.Contains(got, "blog-fonts") ||
-		!strings.Contains(got, "2 more request(s) were blocked for other projects") {
+		!strings.Contains(got, "ocbox: more requests were blocked for other projects (2)\n  do: all of them: ocbox blocked -a\n") {
 		t.Errorf("project view:\n%s", got)
 	}
 	out.Reset()
@@ -288,7 +288,7 @@ func TestSessionSummary(t *testing.T) {
 	}
 	got := out.String()
 	for _, want := range []string{"the proxy blocked these hosts in this session", "ocbox allow shop-cdn.example\n",
-		"web requests of this session: 1 denied", "ocbox project apply"} {
+		"ocbox: web tools were refused in this session: 1 denied\n  do: details: ocbox fetchlog\n", "ocbox project apply"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in\n%s", want, got)
 		}
@@ -396,7 +396,7 @@ func TestDoctorEndsWithAVerdict(t *testing.T) {
 	if err := a.Doctor(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), " problem(s) – see the lines marked (!)") || strings.Contains(out.String(), "all good") {
+	if !strings.Contains(out.String(), "ocbox: problems found (") || strings.Contains(out.String(), "all good") {
 		t.Errorf("doctor:\n%s", out)
 	}
 	const fetchNets = "inspect -f {{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}} " + FetchName
@@ -410,7 +410,7 @@ func TestDoctorEndsWithAVerdict(t *testing.T) {
 	if err := a.Doctor(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(out.String(), "ocbox: all good – start with: cd <project> && ocbox\n") ||
+	if !strings.HasSuffix(out.String(), "ocbox: all good\n  do: cd <project> && ocbox\n") ||
 		!strings.Contains(out.String(), "the fetcher has no route out") {
 		t.Errorf("doctor:\n%s", out)
 	}
@@ -423,7 +423,7 @@ func TestDoctorEndsWithAVerdict(t *testing.T) {
 	a, out = f.app()
 	a.S.DialogPosition = false
 	writeFile(t, filepath.Join(a.S.ConfigDir, "env"), "OCBOX_LLM_API_KEY=sk-1\nOCBOX_SEARCH_API_KEY=k\n")
-	if err := a.Doctor(); err == nil || !strings.Contains(err.Error(), "a check failed") {
+	if err := a.Doctor(); err == nil || !strings.Contains(err.Error(), "a check of the isolation failed") {
 		t.Errorf("doctor must fail for a fetcher with a route out, got %v", err)
 	}
 	if !strings.Contains(out.String(), "the fetcher is in the network "+NetEgress+", which HAS A ROUTE OUT (bad!") ||
@@ -442,8 +442,8 @@ func TestStatusNamesTheProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	for _, want := range []string{"proxy    running", "fetcher  not running", "2 session(s):",
-		"  /p/shop  (opencode-sandbox:node, started 5 minutes ago)  –  2 web request(s) waiting for your answer\n",
+	for _, want := range []string{"proxy    running", "fetcher  not running", "sessions (2):",
+		"  /p/shop  (opencode-sandbox:node, started 5 minutes ago)  –  web tools waiting for your answer (2)\n",
 		"  /p/blog  (opencode-sandbox:full, started 2 hours ago)\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in\n%s", want, got)

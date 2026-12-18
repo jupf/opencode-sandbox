@@ -90,7 +90,7 @@ func (a *App) dropLLMHost(hosts []string, where string) []string {
 	var keep []string
 	for _, h := range hosts {
 		if coversHost(h, llm) {
-			a.info("warning: %s asks for %s, which is the LLM server (%s) – ignored: the sandbox reaches it through the LLM gateway only", where, h, llm)
+			a.caution(note("entry ignored: it names the LLM server").at(where + ": " + h).why("warnings"))
 			continue
 		}
 		keep = append(keep, h)

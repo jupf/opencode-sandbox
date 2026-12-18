@@ -135,15 +135,16 @@ func defaultSettings() *Settings {
 // ParseSettings reads KEY=value lines. It accepts the format of the former
 // bash-sourced settings file (comments, `export`, quoted values) but never
 // executes anything. Unknown or malformed lines produce warnings.
-func ParseSettings(r io.Reader) (map[string]string, []string, error) {
+func ParseSettings(r io.Reader) (map[string]string, []*Message, error) {
 	return parseKV(r, func(k string) bool { _, ok := settingKeys[k]; return ok }, "setting")
 }
 
 // parseKV reads KEY=value lines (comments, `export`, quotes) without
-// executing anything; keys that known rejects produce warnings.
-func parseKV(r io.Reader, known func(string) bool, what string) (map[string]string, []string, error) {
+// executing anything; keys that known rejects produce warnings. A warning
+// says where with the number of the line, the caller adds the file.
+func parseKV(r io.Reader, known func(string) bool, what string) (map[string]string, []*Message, error) {
 	values := map[string]string{}
-	var warnings []string
+	var warnings []*Message
 	sc := bufio.NewScanner(r)
 	n := 0
 	for sc.Scan() {
@@ -156,11 +157,11 @@ func parseKV(r io.Reader, known func(string) bool, what string) (map[string]stri
 		key, val, ok := strings.Cut(line, "=")
 		key = strings.TrimSpace(key)
 		if !ok || key == "" {
-			warnings = append(warnings, fmt.Sprintf("line %d: not KEY=value, ignored", n))
+			warnings = append(warnings, note("line ignored: it is not KEY=value").at(fmt.Sprintf("line %d", n)))
 			continue
 		}
 		if !known(key) {
-			warnings = append(warnings, fmt.Sprintf("line %d: unknown %s %s, ignored", n, what, key))
+			warnings = append(warnings, note("unknown %s ignored: %s", what, visible(key)).at(fmt.Sprintf("line %d", n)))
 			continue
 		}
 		values[key] = unquote(strings.TrimSpace(val))
@@ -232,8 +233,8 @@ func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, erro
 		if perr != nil {
 			return nil, nil, fmt.Errorf("reading settings: %w", perr)
 		}
-		for _, msg := range w {
-			warnings = append(warnings, "settings "+msg)
+		for _, m := range w {
+			warnings = append(warnings, m.at("in "+filepath.Join(s.ConfigDir, "settings")).text())
 		}
 		keys := make([]string, 0, len(values))
 		for k := range values {
@@ -453,7 +454,7 @@ var GatewayConfKeys = []string{"LLM_BASE_URL", "LLM_SERVER_TOOLS", "LLM_STRICT"}
 
 // LoadBuildConf reads <repo>/build.conf. A missing file is no error: the
 // image then keeps its example values.
-func LoadBuildConf(repo string) (map[string]string, []string, error) {
+func LoadBuildConf(repo string) (map[string]string, []*Message, error) {
 	f, err := os.Open(filepath.Join(repo, "build.conf"))
 	if os.IsNotExist(err) {
 		return map[string]string{}, nil, nil
@@ -464,5 +465,5 @@ func LoadBuildConf(repo string) (map[string]string, []string, error) {
 	known := func(k string) bool {
 		return slices.Contains(BuildConfKeys, k) || slices.Contains(GatewayConfKeys, k)
 	}
-	return parseKV(f, known, "build.conf key")
+	return parseKV(f, known, "key")
 }

@@ -161,14 +161,14 @@ func TestWarnUnfinishedRebase(t *testing.T) {
 	git(nil, "commit", "-q", "--allow-empty", "-m", "2")
 	var errOut bytes.Buffer
 	a := &App{S: &Settings{DataDir: t.TempDir()}, Stdout: &bytes.Buffer{}, Stderr: &errOut}
-	dirs := sessionGitDirs(repo, true)
-	if a.warnUnfinishedGit(dirs) || errOut.Len() != 0 {
+	dirs := sessionGitDirs(repo, true, FindGitDirs)
+	if a.warnUnfinishedGit(repo, dirs) || errOut.Len() != 0 {
 		t.Fatalf("no rebase, but: %s", errOut.String())
 	}
 	// "break" stops the rebase, the exec line after it is still to come
 	editor := `sh -c 'printf "break\nexec touch /tmp/pwned-by-sandbox\n" >> "$1"' --`
 	git([]string{"GIT_SEQUENCE_EDITOR=" + editor}, "rebase", "-q", "-i", "HEAD~1")
-	if !a.warnUnfinishedGit(dirs) {
+	if !a.warnUnfinishedGit(repo, dirs) {
 		t.Fatal("no warning about the rebase")
 	}
 	out := errOut.String()
@@ -196,7 +196,7 @@ func TestConcurrentGitCheck(t *testing.T) {
 		t.Fatal("check without a running session")
 	}
 	// the first session's start records the repositories (also wd's own)
-	a.startGitScan(wd, "key")
+	a.startGitScan(wd, "key", FindGitDirs)
 
 	f.on("ps", 0, "/some/other/project\n"+wd+"\n")
 	check := a.concurrentGitCheck(f.d, wd)

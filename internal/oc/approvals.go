@@ -245,7 +245,7 @@ func bridgeOnce(ctx context.Context, d *Docker, ask AskFunc) error {
 	_ = stdin.Close()
 	werr := cmd.Wait()
 	if msg := strings.TrimSpace(stderr.String()); msg != "" {
-		return fmt.Errorf("%s", lastLine(msg))
+		return fmt.Errorf("bridge: %s", lastLine(msg))
 	}
 	if serr != nil {
 		return serr
@@ -269,7 +269,7 @@ func (a *App) Approvals() error {
 		return err
 	}
 	if !d.Running(FetchName) {
-		return fmt.Errorf("%s not running (ocbox up)", FetchName)
+		return note("fetcher not running").do("ocbox up")
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -281,7 +281,7 @@ func (a *App) Approvals() error {
 		}
 		stop() // no more input: stop serving instead of denying everything
 	}()
-	a.info("waiting for research_fetch / research_search requests – answer y/N, Ctrl-C to stop")
+	a.info("waiting for requests of the web tools (answer y/N, Ctrl-C stops)")
 	a.approvalBridge(ctx, d, TerminalAsk(a.Stdout, lines), a.info)
 	return nil
 }

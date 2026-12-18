@@ -1,7 +1,6 @@
 package oc
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 )
@@ -87,7 +86,7 @@ func WindowsSystemDirs(getenv func(string) string) []string {
 // folders in the profile and everything below the system directories.
 func CheckWorkdirWindows(dir string, d WindowsDirs) error {
 	refuse := func() error {
-		return fmt.Errorf("refusing to mount '%s' – cd into a project directory first", dir)
+		return neverMounted(dir, "")
 	}
 	if _, linux, ok := ParseWSLPath(dir); ok {
 		// a folder in a WSL distribution: the Linux rules, with the home
@@ -99,13 +98,13 @@ func CheckWorkdirWindows(dir string, d WindowsDirs) error {
 			home = "/root"
 		}
 		if _, err := CheckWorkdir(linux, home); err != nil {
-			return fmt.Errorf("refusing to mount '%s'", dir)
+			return neverMounted(dir, "no project folder of the WSL distribution")
 		}
 		return nil
 	}
 	clean := strings.TrimRight(strings.ReplaceAll(dir, "/", `\`), `\`)
 	if strings.HasPrefix(dir, `\\`) || strings.HasPrefix(dir, "//") {
-		return fmt.Errorf("refusing to mount '%s' – network paths are not supported, use a folder on a local drive or in WSL", dir)
+		return neverMounted(dir, "network path").do("use a folder on a local drive or in WSL")
 	}
 	if m := winDrive.FindStringSubmatch(clean); m == nil || m[2] == "" {
 		return refuse() // C:\ (or something that is not an absolute drive path)
@@ -118,14 +117,14 @@ func CheckWorkdirWindows(dir string, d WindowsDirs) error {
 		for _, sub := range []string{".ssh", ".config", ".gnupg", ".docker", ".kube", ".aws", "AppData"} {
 			p := home + `\` + sub
 			if strings.EqualFold(clean, p) || hasWinPrefix(clean, p) {
-				return fmt.Errorf("refusing to mount '%s'", dir)
+				return neverMounted(dir, "keys and settings")
 			}
 		}
 	}
 	for _, s := range d.System {
 		s = strings.TrimRight(s, `\`)
 		if s != "" && (strings.EqualFold(clean, s) || hasWinPrefix(clean, s)) {
-			return fmt.Errorf("refusing to mount '%s' (system directory)", dir)
+			return neverMounted(dir, "system folder")
 		}
 	}
 	return nil

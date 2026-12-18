@@ -166,6 +166,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
    - `Pull now? [y/N]`: Die Registry hat neuere Images, siehe [Images aktualisieren](#images-aktualisieren).
    - `Build this image? [y/N]`: Das Projekt bringt ein neues oder geändertes `.sandbox/Dockerfile` mit. `ocbox` zeigt den Inhalt bzw. die Änderung. Erst lesen, dann antworten, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt).
    - `Allow these hosts for this project? [y/N]`: Das Projekt schlägt in `.sandbox/allowlist.txt` Hosts vor, siehe [Allowlist pro Projekt](#allowlist-pro-projekt).
+   - `looking for git repositories in this folder …` oder `asking the registry for newer images …`: Ein Schritt dauert länger als zwei Sekunden, und `ocbox` sagt, was es gerade tut. Das kann die Suche nach Git-Repos in einem großen Ordner sein oder die tägliche Frage an die Registry.
    - `Press Enter to start the session`: `ocbox` hat eine Sicherheitswarnung ausgegeben und wartet, damit man sie liest. Was sie bedeuten, steht unter [Meldungen und was zu tun ist](#meldungen-und-was-zu-tun-ist).
    - **Die Statuszeile** kommt bei jedem Start als Letztes und bleibt nach der Session im Terminal stehen. Sie sagt, womit die Session läuft: `ocbox: shop · image: java · project allowlist (3) · host ports: 3000 · web tools: dialog`. Das sind Projekt, Image (mit `+ project image`, wenn das Projekt ein eigenes mitbringt), die Zahl der Hosts auf der Liste des Projekts, die Ports des Rechners und wie Web-Anfragen freigegeben werden (`dialog`, `ocbox approvals` oder `off`). Nur wenn es zutrifft, folgen `docker arguments: …` (aus `OCBOX_DOCKER_ARGS`), `from the environment: …` (die Namen der Einstellungen, die aus der Umgebung statt aus `settings` kommen, die Warnung darüber nennt die Werte) und `runs as root`.
 2. **OpenCode startet.** Modell wechseln mit `/models`. Die KI arbeitet im Projektordner, Programme wie `npm` oder `mvn` erreichen nur die Hosts der Allowlist.
@@ -195,28 +196,46 @@ Die Einzelheiten (Suchtreffer, Warteschlange, Weiterleitungen, Logs) stehen im K
 
 ### Meldungen und was zu tun ist
 
+Jede Meldung ist gleich aufgebaut:
+
+```
+ocbox: warning: new git repositories during this session (2)
+  vendor/lib/.git
+  tools/gen/.git
+  do: check config and hooks there before using git, or delete them
+  why: ocbox help warnings
+```
+
+- **Die erste Zeile sagt, was los ist.** Ihre ersten Wörter unterscheiden sie von jeder anderen Meldung, eine Anzahl steht am Ende in Klammern. `warning:` ist eine Warnung, `error:` ein Fehler, mit dem der Befehl endet. Ohne beides ist es ein Hinweis.
+- **Darunter eingerückt steht, wo:** Pfade, Hosts oder Namen, je einer pro Zeile. Pfade im gestarteten Ordner sind relativ zu ihm. Lange Listen enden mit `... and N more`.
+- **`do:`** nennt den einen Handgriff.
+- **`why:`** steht bei Sicherheitswarnungen und nennt die Hilfeseite mit dem Grund. `ocbox help warnings` erklärt sie alle.
+
+Eine Meldung, die nichts davon braucht, ist eine Zeile. Die Tabelle nennt die ersten Zeilen.
+
 | Meldung von `ocbox` | Bedeutung | Was zu tun ist |
 |---|---|---|
-| `only … is mounted, the project (git root) is …` | Start in einem Unterordner eines Repos: kein `.git` in der Sandbox | Für Git in der Sandbox in der Git-Wurzel starten |
-| `a draft is waiting in …/.sandbox/draft` | Die KI hat ein Projekt-Image oder Hosts als Entwurf vorgeschlagen | `ocbox project apply` zeigt die Änderungen und fragt einmal |
-| `warning: … has no build steps yet` | `.sandbox/Dockerfile` ist noch die leere Vorlage | Nichts, es läuft das Image der Variante |
-| `warning: new git repositories appeared …` | Während einer Session ist ein neues Git-Repo im Ordner entstanden. Git auf dem Host führt aus, was dessen `config` und Hooks sagen | Hat man es nicht selbst angelegt: `config` und `hooks` darin ansehen oder das Repo löschen, bevor man dort Git benutzt |
-| `warning: a rebase, cherry-pick or revert is still in progress` | Die KI hat einen Rebase liegen lassen. `ocbox` zeigt die `exec`-Zeilen, die ein `--continue` auf dem Host ausführen würde | `git rebase --abort`, oder die Zeilen prüfen, bevor man fortsetzt |
-| `refusing to start: … includes …, which does not exist` | Eine Git-Konfiguration bindet eine Datei im Projektordner ein (`include.path`), die es nicht gibt. Die KI könnte sie anlegen, und Git auf dem Host würde ausführen, was darin steht | Die Datei anlegen (sie darf leer sein) oder die `include`-Zeile entfernen |
-| `session network: proxy reload failed: …` | Der Proxy hat die Listen der neuen Session nicht geladen, die Session startet deshalb nicht | `ocbox restart`, danach noch einmal starten |
-| `warning: …/.sandbox/allowlist.txt: not taken: .com (…)` | Die Datei des Projekts fragt nach einem Eintrag, der mehr öffnet als einen Host, oder nach einem Ziel, zu dem der Proxy nie verbindet. `ocbox` übernimmt ihn nicht | Braucht das Projekt ihn wirklich: `ocbox allow <eintrag>` und die Rückfrage lesen. Sonst die Zeile aus der Datei löschen |
-| `warning: extra docker arguments switch off parts of the sandbox (--privileged): OCBOX_DOCKER_ARGS=…` | Die zusätzlichen Docker-Argumente enthalten eine Option, die der Sandbox einen Teil wegnimmt: Rechte, einen Namensraum oder Dateien des Rechners, einen Weg am Proxy vorbei | Selbst gesetzt und gewollt: nichts. Sonst `OCBOX_DOCKER_ARGS` in `settings` und in der Umgebung der Shell prüfen |
-| `warning: settings from the environment win over the settings file: OCBOX_GIT_SCAN=0` | Eine Einstellung, die den Rechner schützt oder bestimmt, welche Images laufen, kommt aus einer Umgebungsvariable und weicht von `settings` ab. Auch `OCBOX_CONFIG_DIR` und `OCBOX_DATA_DIR` zählen dazu. Eine Variable kann aus einer Datei des Projekts stammen, etwa aus den Terminal-Einstellungen eines Editors | Selbst gesetzt: nichts. Sonst nachsehen, woher sie kommt (Shell-Profil, `.vscode/settings.json` des Projekts), und sie entfernen |
-| `warning: the sandbox runs as root, because ocbox was started as root` | `ocbox` lief mit `sudo` oder in einer WSL-Distribution, deren Standardbenutzer root ist. Die Sandbox hat dann die Benutzer-ID 0 | `ocbox` als eigener Benutzer starten |
-| `session ended without its end checks (started …): checking now what it left` | Eine frühere Session in diesem Ordner endete, ohne dass `ocbox` ihre Schlussprüfungen machen konnte (Terminal geschlossen, `ocbox` beendet, Rechner aus). Der Start holt sie nach: offener Rebase, Ordner ohne Groß-/Kleinschreibung, neu angelegte Editor-Ordner | Die Warnungen darunter lesen. Was der Proxy in jener Session abgewiesen hat, zeigt `ocbox blocked` |
-| `sessions still running are without network and model now (2)` | `ocbox down` hat Proxy, Fetcher und LLM-Gateway gestoppt, während Sessions liefen. OpenCode zeigt dort nur noch Verbindungsfehler | `ocbox up` verbindet sie wieder |
-| `warning: this drive ignores letter case …` | Projekt auf einem Windows-Laufwerk: Der Schutz von Git und `.sandbox` ist lückenhaft | Projekt in die WSL legen oder einmal `ocbox casedir`, siehe [Windows](#windows-docker-desktop) |
-| `warning: these folders are no longer case-sensitive` | Ein Ordner hat während der Session sein Flag verloren | `config` und `hooks` der Repos darin und `.sandbox` ansehen, bevor man Git benutzt oder das Projekt-Image baut |
-| `warning: … is on the Windows filesystem` | Projekt unter `/mnt/c` in der WSL: langsam | Projekt ins WSL-Dateisystem legen |
-| `warning: no OCBOX_LLM_API_KEY in …` | Der Key fehlt in der `env`-Datei | Key eintragen, `ocbox doctor` prüft den Server |
-| `unknown command "statsu" – did you mean 'ocbox status'?` | Das erste Wort ist kein Befehl von `ocbox` | Befehl korrigieren (`ocbox help` zeigt alle), oder `ocbox -- statsu`, wenn das Wort an OpenCode gehen soll |
-| `"run" is a command of OpenCode, not of ocbox` | Befehle von OpenCode gehen nur nach `--` durch | `ocbox -- run "…"` |
-| `the image or settings of ocbox-fetch changed, but sessions are running` | Die genannten Container (Proxy, Fetcher, dessen Egress oder LLM-Gateway) laufen so weiter, wie sie gestartet wurden, mit altem Image, alten Einstellungen und alten Netzen, weil ein Neustart laufende Sessions stören würde. Neue Regeln aus einem neuen Image gelten bis dahin nicht | Nach den Sessions `ocbox restart`, oder nichts tun: Der nächste Start ohne laufende Session erledigt es |
+| `only a subfolder is mounted: no .git and no .sandbox/draft here` | Start in einem Unterordner eines Repos: kein `.git` in der Sandbox | Für Git in der Sandbox in der Git-Wurzel starten |
+| `a draft of the agent is waiting` | Die KI hat ein Projekt-Image oder Hosts als Entwurf vorgeschlagen | `ocbox project apply` zeigt die Änderungen und fragt einmal |
+| `warning: project Dockerfile has no build steps yet: using the base image` | `.sandbox/Dockerfile` ist noch die leere Vorlage | Nichts, es läuft das Image der Variante |
+| `warning: new git repositories … (2)` | Während einer Session ist ein neues Git-Repo im Ordner entstanden. Git auf dem Host führt aus, was dessen `config` und Hooks sagen | Hat man es nicht selbst angelegt: `config` und `hooks` darin ansehen oder das Repo löschen, bevor man dort Git benutzt |
+| `warning: rebase, cherry-pick or revert still in progress` | Die KI hat einen Rebase liegen lassen. `ocbox` zeigt die `exec`-Zeilen, die ein `--continue` auf dem Host ausführen würde | `git rebase --abort`, oder die Zeilen prüfen, bevor man fortsetzt |
+| `error: git include missing: the file does not exist` | Eine Git-Konfiguration bindet eine Datei im Projektordner ein (`include.path`), die es nicht gibt. Die KI könnte sie anlegen, und Git auf dem Host würde ausführen, was darin steht | Die Datei anlegen (sie darf leer sein) oder die `include`-Zeile entfernen |
+| `error: proxy did not load the allowlists` | Der Proxy hat die Listen der neuen Session nicht geladen, die Session startet deshalb nicht. Darunter steht, was er dazu gesagt hat | `ocbox restart`, danach noch einmal starten |
+| `warning: entries of the project file not taken (2)` | Die Datei des Projekts fragt nach einem Eintrag, der mehr öffnet als einen Host, oder nach einem Ziel, zu dem der Proxy nie verbindet. `ocbox` übernimmt ihn nicht und nennt zu jedem Eintrag den Grund | Braucht das Projekt ihn wirklich: `ocbox allow <eintrag>` und die Rückfrage lesen. Sonst die Zeile aus der Datei löschen |
+| `warning: extra docker arguments switch off parts of the sandbox` | Die zusätzlichen Docker-Argumente enthalten eine Option, die der Sandbox einen Teil wegnimmt: Rechte, einen Namensraum oder Dateien des Rechners, einen Weg am Proxy vorbei. Die Zeile `risky:` nennt die Option, darunter steht `OCBOX_DOCKER_ARGS` im Ganzen | Selbst gesetzt und gewollt: nichts. Sonst `OCBOX_DOCKER_ARGS` in `settings` und in der Umgebung der Shell prüfen |
+| `warning: settings from the environment win over the settings file` | Eine Einstellung, die den Rechner schützt oder bestimmt, welche Images laufen, kommt aus einer Umgebungsvariable und weicht von `settings` ab, z.B. `OCBOX_GIT_SCAN=0`. Auch `OCBOX_CONFIG_DIR` und `OCBOX_DATA_DIR` zählen dazu. Eine Variable kann aus einer Datei des Projekts stammen, etwa aus den Terminal-Einstellungen eines Editors | Selbst gesetzt: nichts. Sonst nachsehen, woher sie kommt (Shell-Profil, `.vscode/settings.json` des Projekts), und sie entfernen |
+| `warning: the sandbox runs as root: ocbox was started as root` | `ocbox` lief mit `sudo` oder in einer WSL-Distribution, deren Standardbenutzer root ist. Die Sandbox hat dann die Benutzer-ID 0 | `ocbox` als eigener Benutzer starten |
+| `session ended without its end checks: checking now what it left` | Eine frühere Session in diesem Ordner endete, ohne dass `ocbox` ihre Schlussprüfungen machen konnte (Terminal geschlossen, `ocbox` beendet, Rechner aus). Der Start holt sie nach: offener Rebase, Ordner ohne Groß-/Kleinschreibung, neu angelegte Editor-Ordner | Die Warnungen darunter lesen. Was der Proxy in jener Session abgewiesen hat, zeigt `ocbox blocked` |
+| `running sessions are without network and model now (2)` | `ocbox down` hat Proxy, Fetcher und LLM-Gateway gestoppt, während Sessions liefen. OpenCode zeigt dort nur noch Verbindungsfehler | `ocbox up` verbindet sie wieder |
+| `warning: this drive ignores letter case: git protection is not reliable` | Projekt auf einem Windows-Laufwerk: Der Schutz von Git und `.sandbox` ist lückenhaft | Projekt in die WSL legen oder einmal `ocbox casedir`, siehe [Windows](#windows-docker-desktop) |
+| `warning: folders no longer case-sensitive (2)` | Ein Ordner hat während der Session sein Flag verloren | `config` und `hooks` der Repos darin und `.sandbox` ansehen, bevor man Git benutzt oder das Projekt-Image baut |
+| `warning: project is on the Windows filesystem: slow, permission quirks` | Projekt unter `/mnt/c` in der WSL: langsam | Projekt ins WSL-Dateisystem legen |
+| `warning: no key for the LLM server: OpenCode cannot use it` | Der Key fehlt in der `env`-Datei | Key eintragen, `ocbox doctor` prüft den Server |
+| `error: unknown command "statsu"` | Das erste Wort ist kein Befehl von `ocbox`. Bei einem Tippfehler nennt die Zeile `do:` den gemeinten Befehl | Befehl korrigieren (`ocbox help` zeigt alle), oder `ocbox -- statsu`, wenn das Wort an OpenCode gehen soll |
+| `error: command of OpenCode, not of ocbox: run` | Befehle von OpenCode gehen nur nach `--` durch | `ocbox -- run "…"` |
+| `error: unexpected argument "--fix"` | Hinter einem Befehl steht ein Wort, das er nicht kennt. `ocbox` führt ihn dann nicht aus. Darunter steht, wie der Befehl aufgerufen wird | Aufruf korrigieren, `ocbox help <befehl>` zeigt die Einzelheiten |
+| `old image or settings still running (2 containers)` | Die genannten Container (Proxy, Fetcher, dessen Egress oder LLM-Gateway) laufen so weiter, wie sie gestartet wurden, mit altem Image, alten Einstellungen und alten Netzen, weil ein Neustart laufende Sessions stören würde. Neue Regeln aus einem neuen Image gelten bis dahin nicht | Nach den Sessions `ocbox restart`, oder nichts tun: Der nächste Start ohne laufende Session erledigt es |
 
 Sicherheitswarnungen vor dem Start warten auf Enter, wenn ein Ordner sie zum ersten Mal zeigt oder sie sich geändert haben. Dieselbe Warnung erscheint danach weiter, hält den Start aber nicht mehr an. Die Warnung zu neuen Git-Repos wartet immer.
 
@@ -235,8 +254,8 @@ Die KI bekommt von den Web-Tools `DENIED` (abgelehnt, nicht erneut versuchen), `
 | Es erscheint kein Dialog | `ocbox approvals test`, `ocbox doctor` Zeile `fetch approval dialog:` | Linux: `zenity` installieren, unter WSL `wsl --update` für WSLg. Sonst `ocbox approvals` in einem zweiten Terminal |
 | Die KI hat kein `research_search` | `ocbox doctor`, Zeile `research_search:` | `OCBOX_SEARCH_API_KEY` in `env` eintragen. Der nächste Start von `ocbox` startet den Fetcher damit neu, bei laufenden Sessions `ocbox restart` |
 | „Model unavailable“ | Modell-Schlüssel stimmt nicht mit dem Image überein | `/models` in OpenCode zeigt die Modelle des Images |
-| `docker daemon not reachable` | Docker läuft nicht | Docker bzw. Docker Desktop starten, unter WSL die WSL-Integration einschalten |
-| `image … missing` | Lokal gebaute Images fehlen | `ocbox build <variante>` im Repo-Checkout, mit Registry `ocbox pull` |
+| `error: docker daemon not reachable` (Windows: `Docker Desktop not reachable`) | Docker läuft nicht | Docker bzw. Docker Desktop starten, unter WSL die WSL-Integration einschalten. Die Zeile `do:` nennt den Handgriff |
+| `error: image missing` | Lokal gebaute Images fehlen | `ocbox build <variante>` im Repo-Checkout, mit Registry `ocbox pull` |
 | Git funktioniert in der Sandbox nicht | Start in einem Unterordner? | In der Git-Wurzel starten |
 | Kaputte Caches, merkwürdiges Verhalten nur in einem Projekt | – | `ocbox homes rm <ordner>` setzt das Sandbox-Home des Projekts zurück (Verläufe und Caches gehen verloren) |
 
@@ -249,7 +268,7 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox` | OpenCode im aktuellen Verzeichnis |
 | `ocbox -- <argumente>` | Dasselbe, alles hinter `--` geht an OpenCode: `ocbox -- -c`, `ocbox -- -m <modell>`, `ocbox -- run "…"`, `ocbox -- --help` (die Hilfe von OpenCode). Siehe [Was an OpenCode geht](#was-an-opencode-geht) |
 | `ocbox --variant <variante>` | Eine andere Image-Variante für diesen einen Start, vor allen anderen Argumenten: `ocbox --variant node -- -c` |
-| `ocbox help <befehl>` / `ocbox <befehl> --help` | Ein Befehl im Einzelnen, mit Beispielen. `ocbox help` ist die Übersicht |
+| `ocbox help <befehl>` / `ocbox <befehl> --help` | Ein Befehl im Einzelnen, mit Beispielen. `ocbox help` ist die Übersicht, `ocbox help warnings` erklärt die Warnungen. Alle Seiten passen in ein Terminal mit 80 Spalten |
 | `ocbox shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
 | `ocbox open <ordner> [-- <argumente>]` | OpenCode in einem anderen Ordner starten (nutzt das Kontextmenü unter Windows). Was hinter `--` steht, geht an OpenCode |
 | `ocbox allow` | Ohne Host: zeigt die Hosts, die der Proxy in den letzten 2 Stunden für das Projekt abgewiesen hat, als nummerierte Liste und fragt, welche freigegeben werden sollen. Enter gibt keinen frei |
@@ -259,7 +278,7 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox allowlist` | globale Allowlist und die des aktuellen Projekts anzeigen |
 | `ocbox forward <port>...` | Ports von `localhost` dieses Rechners in die Sandbox des aktuellen Projekts holen, siehe [Ports des Rechners in der Sandbox](#ports-des-rechners-in-der-sandbox). Ohne Port: Liste anzeigen |
 | `ocbox unforward <port>...` | solche Ports wieder entfernen |
-| `ocbox log [10m]` / `ocbox fetchlog [1h]` | Proxy- bzw. Recherche-Log live mitlesen, ab dem genannten Zeitraum |
+| `ocbox log [10m]` / `ocbox fetchlog [1h]` | Das Log des Proxys bzw. der Web-Tools live mitlesen, ab dem genannten Zeitraum |
 | `ocbox approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
 | `ocbox approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
 | `ocbox project` | Variante, Allowlist und Image des aktuellen Projekts anzeigen (eigenes Image gebaut? freigegeben? wartet ein Entwurf?) |
@@ -277,11 +296,13 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox uninstall [--all]` | Installation rückgängig machen: Linux löscht `~/.local/bin/ocbox` und die Vervollständigung, Windows entfernt PATH-Eintrag und Kontextmenü. `--all` entfernt nach einer Rückfrage auch Container, Netze, Images, die Sandbox-Homes aller Projekte, Config und Daten |
 | `ocbox completion bash\|zsh\|fish\|powershell` | Skript für die Tab-Vervollständigung ausgeben, siehe [Tab-Vervollständigung](#tab-vervollständigung) |
 
+**Ausgabe umleiten:** Wonach man einen Befehl gefragt hat, geht auf die Standardausgabe, z.B. die Zeilen und das Urteil von `ocbox doctor` oder die Liste von `ocbox blocked`. Hinweise, Warnungen, Rückfragen und Fehler gehen auf die Fehlerausgabe. `ocbox doctor > doctor.txt` schreibt also alles in die Datei, was die Prüfung ergeben hat.
+
 ### Was an OpenCode geht
 
 Die Regel ist fest und hängt nicht davon ab, welche Wörter und Optionen `ocbox` gerade kennt:
 
-- **Alles vor `--` gehört `ocbox`.** Kennt `ocbox` ein Wort oder eine Option nicht, ist das ein Fehler, und es startet keine Session. Das gilt für Tippfehler (`ocbox statsu`), für Befehle und Optionen von OpenCode (`ocbox run`, `ocbox -c`) und für Pfade. Die Fehlermeldung nennt den Aufruf mit `--`.
+- **Alles vor `--` gehört `ocbox`.** Kennt `ocbox` ein Wort oder eine Option nicht, ist das ein Fehler, und es startet keine Session. Das gilt für Tippfehler (`ocbox statsu`), für Befehle und Optionen von OpenCode (`ocbox run`, `ocbox -c`) und für Pfade. Die Fehlermeldung nennt den Aufruf mit `--`. Auch ein Wort zu viel hinter einem Befehl ist ein Fehler (`ocbox doctor --fix`, `ocbox up extra`): Der Befehl läuft dann nicht, die Meldung zeigt seinen Aufruf.
 - **Alles nach `--` geht an OpenCode:** `ocbox -- -c`, `ocbox -- -m selfhosted/<schlüssel>`, `ocbox -- run "…"`, `ocbox -- models`, `ocbox -- --help`.
 
 Ein anderer Ordner als der aktuelle geht nur mit `ocbox open <ordner>`.

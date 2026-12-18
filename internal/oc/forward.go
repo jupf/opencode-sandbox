@@ -2,7 +2,6 @@ package oc
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,18 +62,18 @@ func ForwardedPorts(configDir, key string) []int {
 func parsePort(s string) (int, error) {
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != s {
-		return 0, fmt.Errorf("%q is not a port (1-65535)", visible(s))
+		return 0, note("not a port (1-65535): %s", visible(s))
 	}
 	return n, nil
 }
 
-var errForwardUsage = errors.New("usage: ocbox forward [<port>...] | ocbox unforward <port>...")
+var errForwardUsage = usageError("unforward", "no port given")
 
 // forwardArgs reads the ports of forward/unforward for the current project.
 func (a *App) forwardArgs(args []string) (key, root string, ports []string, err error) {
 	for _, x := range args {
 		if strings.HasPrefix(x, "-") {
-			return "", "", nil, fmt.Errorf("unknown option %q (%v)", x, errForwardUsage)
+			return "", "", nil, usageError("forward", "unknown option %q", x)
 		}
 		n, err := parsePort(x)
 		if err != nil {
@@ -100,7 +99,7 @@ func (a *App) Forward(args []string) error {
 			fmt.Fprintf(a.Stdout, "%d\n", p)
 		}
 		if len(have) == 0 {
-			a.info("none – add one: ocbox forward <port>")
+			a.say("none (add one: ocbox forward <port>)")
 		}
 		return nil
 	}
@@ -121,8 +120,8 @@ func (a *App) Forward(args []string) error {
 		a.info("already forwarded for project %s: %s", visible(ProjectName(root)), strings.Join(ports, ", "))
 		return nil
 	}
-	a.info("forwarded for project %s: %s", visible(ProjectName(root)), strings.Join(added, ", "))
-	a.info("from the next session on; the agent can use whatever is behind these ports")
+	a.tell(note("forwarded for project %s: %s", visible(ProjectName(root)), strings.Join(added, ", ")).
+		at("from the next session on; the agent can use whatever is behind these ports"))
 	return nil
 }
 

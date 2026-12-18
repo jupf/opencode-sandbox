@@ -62,9 +62,9 @@ var homeSecrets = []string{".ssh", ".config", ".gnupg", ".docker", ".kube", ".aw
 // sandbox. dir must be absolute and symlink-resolved; home is compared as
 // given and symlink-resolved (a $HOME that is a symlink must not slip
 // through). It returns a warning for slow Windows-filesystem paths in WSL.
-func CheckWorkdir(dir, home string) (warning string, err error) {
-	refuse := func() (string, error) {
-		return "", fmt.Errorf("refusing to mount '%s' – cd into a project directory first", dir)
+func CheckWorkdir(dir, home string) (warning *Message, err error) {
+	refuse := func() (*Message, error) {
+		return nil, neverMounted(dir, "")
 	}
 	under := func(p, root string) bool { return p == root || strings.HasPrefix(p, root+"/") }
 	for _, r := range workdirRefused {
@@ -74,7 +74,7 @@ func CheckWorkdir(dir, home string) (warning string, err error) {
 	}
 	for _, r := range workdirRefusedTree {
 		if under(dir, r) {
-			return "", fmt.Errorf("refusing to mount '%s' (system directory)", dir)
+			return nil, neverMounted(dir, "system folder")
 		}
 	}
 	if windowsDriveRoot.MatchString(dir) {
@@ -94,12 +94,12 @@ func CheckWorkdir(dir, home string) (warning string, err error) {
 		}
 		for _, sub := range homeSecrets {
 			if under(dir, h+"/"+sub) { // Linux paths, also when checked from ocbox.exe
-				return "", fmt.Errorf("refusing to mount '%s'", dir)
+				return nil, neverMounted(dir, "keys and settings")
 			}
 		}
 	}
 	if windowsDrivePath.MatchString(dir) {
-		warning = dir + " is on the Windows filesystem – slow and permission quirks; prefer a path inside WSL"
+		warning = note("project is on the Windows filesystem: slow, permission quirks").at(dir).do("prefer a folder inside WSL")
 	}
 	return warning, nil
 }
@@ -155,6 +155,12 @@ func GitProtectMounts(wd string, git GitRunner, nested bool) ([]string, error) {
 // GitProtectMountsChecked is GitProtectMounts with an extra check for each
 // git directory before it is mounted (nil: none). See concurrentGitCheck.
 func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(gitDir string) error) ([]string, error) {
+	return gitProtectMounts(wd, git, nested, check, FindGitDirs)
+}
+
+// gitProtectMounts: find lists the git directories below wd (FindGitDirs, or
+// the answer a start already has, see gitWalk).
+func gitProtectMounts(wd string, git GitRunner, nested bool, check func(gitDir string) error, find func(string) (dirs, files []string)) ([]string, error) {
 	var args []string
 	mounted := map[string]bool{} // docker refuses two mounts at one path
 	mount := func(p, opt string) {
@@ -230,7 +236,8 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 			return err
 		}
 		if target, ok := gitFileTarget(f); ok && (samePath(target, wd) || hasPathPrefix(target, wd)) && !isMounted(target) {
-			return fmt.Errorf("refusing to start: %s points git at %q, which is no git directory that ocbox protects – the sandbox may have written it (git would take config and hooks from there); look at it, then repair it ('git submodule update --init') or remove it", f, target)
+			return note("a .git file points at a folder that ocbox does not protect").at("file: "+f, "points at: "+target).
+				do("look at it, then repair it ('git submodule update --init') or remove it").why("warnings")
 		}
 		ro(f)
 		pin(f)
@@ -245,10 +252,10 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 		if !nested {
 			return args, nil
 		}
-		dirs, files := FindGitDirs(wd)
+		dirs, files := find(wd)
 		if len(dirs)+len(files) > maxGitDirs {
-			return nil, fmt.Errorf("%d git repositories below %s – too many to protect; start ocbox in one of the projects (or set OCBOX_GIT_SCAN=0 to protect only %s)",
-				len(dirs)+len(files), wd, filepath.Join(wd, ".git"))
+			return nil, note("too many git repositories to protect (%d)", len(dirs)+len(files)).at(wd).
+				do("start ocbox in one of the projects (or OCBOX_GIT_SCAN=0: only %s is protected)", filepath.Join(wd, ".git"))
 		}
 		for _, d := range dirs {
 			if err := gitDir(d); err != nil {
@@ -399,7 +406,8 @@ func protectGitDirFiles(gd string, rw, ro func(string)) error {
 			target = filepath.Join(dir, target)
 		}
 		if !samePath(filepath.Clean(target), filepath.Clean(want)) {
-			return fmt.Errorf("refusing to start: %s points git at %q – the sandbox may have written it (git would take config and hooks from there); look at it and remove it", p, strings.TrimSpace(string(data)))
+			return note("a file points git at another folder (written by the sandbox?)").
+				at("file: "+p, "points at: "+strings.TrimSpace(string(data))).do("look at it and remove it").why("warnings")
 		}
 		return nil
 	}
@@ -478,14 +486,14 @@ func noSymlink(p string, dir bool) error {
 		return err
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing to start: %s is a symlink (it would be mounted into the sandbox) – remove it and check who created it", p)
+		return note("symlink where ocbox mounts a protected path").at(p).do("remove it and check who created it").why("warnings")
 	}
 	if dir != fi.IsDir() || (!dir && !fi.Mode().IsRegular()) {
 		what := "a regular file"
 		if dir {
 			what = "a directory"
 		}
-		return fmt.Errorf("refusing to start: %s must be %s", p, what)
+		return note("protected path has the wrong kind: it must be %s", what).at(p)
 	}
 	return nil
 }

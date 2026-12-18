@@ -1,7 +1,6 @@
 package oc
 
 import (
-	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -95,7 +94,7 @@ func infraAddrs(d *Docker, net string) ([]string, error) {
 		case ok:
 			addrs = append(addrs, addr)
 		case d.Running(infra):
-			return nil, fmt.Errorf("%s has no address in the network %s", infra, net)
+			return nil, note("container has no address in its network").at(infra + " in " + net)
 		}
 	}
 	return addrs, nil
@@ -115,7 +114,7 @@ func (a *App) refreshSessionInfra(d *Docker) {
 		}
 		infra, err := infraAddrs(d, net)
 		if err != nil {
-			a.info("warning: %v – ocbox restart", err)
+			a.caution(messageOf(err).do("ocbox restart"))
 			continue
 		}
 		if entry := SessionEntry(f[0], f[1], infra); entry != string(data) {

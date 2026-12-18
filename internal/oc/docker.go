@@ -2,7 +2,6 @@ package oc
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -22,15 +21,15 @@ type Docker struct {
 func FindDocker(stdout, stderr io.Writer) (*Docker, error) {
 	p, err := exec.LookPath("docker")
 	if err != nil {
-		return nil, errors.New(dockerMissingHint)
+		return nil, dockerMissing
 	}
 	d := &Docker{Path: p, Stdout: stdout, Stderr: stderr}
 	out, err := d.Output(false, "info", "--format", "{{.OSType}}")
 	if err != nil {
-		return nil, errors.New(dockerDownHint)
+		return nil, dockerDown
 	}
 	if ostype := strings.TrimSpace(out); ostype != "" && ostype != "linux" {
-		return nil, fmt.Errorf("docker runs %s containers – switch Docker Desktop to Linux containers", ostype)
+		return nil, note("docker runs %s containers", ostype).do("switch Docker Desktop to Linux containers")
 	}
 	return d, nil
 }

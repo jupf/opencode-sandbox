@@ -60,9 +60,9 @@ func TestEntryRisk(t *testing.T) {
 		"0.0.0.0/0":       {"", "every IPv4 address"},
 		"10.0.0.0/8":      {"", "16777216 addresses"},
 		"128.0.0.0/1:443": {"", "2147483648 addresses"},
-		"nexus:8081":      {"", "without a dot"},
-		"com":             {"", "without a dot"},
-		"ocbox-app-1":     {"", "without a dot"},
+		"nexus:8081":      {"", "has no dot"},
+		"com":             {"", "has no dot"},
+		"ocbox-app-1":     {"", "has no dot"},
 		// the computer itself, by the names it has in a container: only
 		// `ocbox forward` leads there
 		"host.docker.internal":         {"this computer itself", ""},
@@ -134,7 +134,7 @@ func TestAllowLooksAtTheEntry(t *testing.T) {
 		if err := a.Allow([]string{"ok.example", ".com"}); err == nil || !strings.Contains(err.Error(), "nothing allowed") {
 			t.Errorf("answer %q: %v", answer, err)
 		}
-		if !strings.Contains(out.String(), ".com is every host under .com") || !strings.Contains(out.String(), "[y/N]") {
+		if !strings.Contains(out.String(), "ocbox: this entry opens every host under .com\n  .com\n") || !strings.Contains(out.String(), "[y/N]") {
 			t.Errorf("answer %q: the question does not say what the entry opens:\n%s", answer, out)
 		}
 	}
@@ -230,7 +230,7 @@ func TestProjectRequestTakesOnlyHosts(t *testing.T) {
 			t.Errorf("the question lists %q:\n%s", no, question)
 		}
 	}
-	if !strings.Contains(out.String(), "not taken: .com (every host under .com") {
+	if !strings.Contains(out.String(), "not taken (9)\n") || !strings.Contains(out.String(), "\n  .com: opens every host under .com (") {
 		t.Errorf("nothing said about the entries that were not taken:\n%s", out)
 	}
 }
@@ -251,7 +251,7 @@ func TestAllowFromBlockedLooksAtTheEntry(t *testing.T) {
 	if strings.Contains(out.String(), "localhost") || strings.Contains(out.String(), "ocbox-fetch") {
 		t.Errorf("offered what allow refuses:\n%s", out)
 	}
-	if err == nil || !strings.Contains(out.String(), "nexus is a name without a dot") {
+	if err == nil || !strings.Contains(out.String(), "this entry has no dot: a host of the local network or a container\n  nexus\n") {
 		t.Errorf("no question for the name without a dot: %v\n%s", err, out)
 	}
 	if got := ReadAllowlist(UserAllowlist(a.S.ConfigDir)); len(got) != 0 {

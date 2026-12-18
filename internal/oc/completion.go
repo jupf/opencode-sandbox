@@ -33,7 +33,7 @@ func completionTree() []compCmd {
 		{Name: "unforward", Desc: "remove forwarded host ports"},
 		{Name: "blocked", Desc: "hosts the proxy denied for this project", Words: []string{"-a", "--all"}},
 		{Name: "log", Desc: "follow the proxy log"},
-		{Name: "fetchlog", Desc: "follow the research fetcher log"},
+		{Name: "fetchlog", Desc: "follow the log of the web tools"},
 		{Name: "approvals", Desc: "approve web tool requests in this terminal",
 			Subs: []compCmd{{Name: "test", Desc: "show a sample approval dialog"}}},
 		{Name: "setup", Desc: "install ocbox and create missing config", Words: []string{"--no-pull"}},
@@ -66,6 +66,9 @@ func helpTopics() []string {
 			t = append(t, c)
 		}
 	}
+	for page := range helpPages {
+		t = append(t, page)
+	}
 	return t
 }
 
@@ -77,7 +80,7 @@ var completionShells = []string{"bash", "zsh", "fish", "powershell"}
 // Completion prints the completion script for one shell.
 func (a *App) Completion(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: ocbox completion %s", strings.Join(completionShells, "|"))
+		return usageError("completion", "ocbox completion needs one shell")
 	}
 	script, err := CompletionScript(args[0])
 	if err != nil {
@@ -100,7 +103,7 @@ func CompletionScript(shell string) (string, error) {
 	case "powershell":
 		return powershellCompletion(cmds), nil
 	}
-	return "", fmt.Errorf("unknown shell %q (one of: %s)", shell, strings.Join(completionShells, " "))
+	return "", note("unknown shell %q", shell).at("one of: " + strings.Join(completionShells, " "))
 }
 
 func names(cmds []compCmd) []string {
@@ -429,7 +432,7 @@ func ownCompletionFile(p string) bool {
 func (a *App) installCompletions(files map[string]string) {
 	for p, content := range files {
 		if !ownCompletionFile(p) {
-			a.info("left alone (not from ocbox): %s – 'ocbox completion %s' prints the script", p, shellOf(p))
+			a.tell(note("completion file left alone: it is not from ocbox").at(p).do("'ocbox completion %s' prints the script", shellOf(p)))
 			continue
 		}
 		err := os.MkdirAll(filepath.Dir(p), 0o755)
@@ -437,7 +440,7 @@ func (a *App) installCompletions(files map[string]string) {
 			err = os.WriteFile(p, []byte(content), 0o644)
 		}
 		if err != nil {
-			a.info("warning: shell completion %s: %v", p, err)
+			a.caution(note("shell completion not installed").at(p, err.Error()))
 			continue
 		}
 		a.info("shell completion: %s", p)

@@ -156,7 +156,7 @@ func TestLoadBuildConf(t *testing.T) {
 	if err != nil || vals["LLM_BASE_URL"] != "https://llm.example.internal/v1" || vals["LLM_DEFAULT_MODEL"] != "deep" {
 		t.Errorf("got %v %v", vals, err)
 	}
-	if len(warns) != 1 || !strings.Contains(warns[0], "LLM_MODELS") {
+	if len(warns) != 1 || warns[0].text() != "unknown key ignored: LLM_MODELS\n  line 4" {
 		t.Errorf("want a warning for LLM_MODELS, got %v", warns)
 	}
 }

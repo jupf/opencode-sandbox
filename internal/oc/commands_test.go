@@ -53,7 +53,7 @@ func TestAllowAndDisallowProject(t *testing.T) {
 	if got := strings.Join(ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)), " "); got != "api.foo.dev:8443" {
 		t.Errorf("after disallow = %q", got)
 	}
-	if !strings.Contains(out.String(), "not in the allowlist of this project") {
+	if !strings.Contains(out.String(), "ocbox: not on the allowlist of this project (1)\n  never.added\n  do: a global entry: ocbox disallow --global <host>\n") {
 		t.Errorf("no hint about the missing host: %s", out)
 	}
 	a.Stdin = strings.NewReader("") // no terminal: no question about blocked hosts
@@ -497,7 +497,7 @@ func TestRunRefusesHome(t *testing.T) {
 	home, _ := filepath.EvalSymlinks(t.TempDir())
 	t.Setenv("HOME", home)
 	t.Chdir(home)
-	if err := a.Run(false, nil); err == nil || !strings.Contains(err.Error(), "refusing to mount") {
+	if err := a.Run(false, nil); err == nil || !strings.Contains(err.Error(), "this folder is never mounted\n  "+home) {
 		t.Errorf("error = %v", err)
 	}
 	if len(f.calls("run")) != 0 {

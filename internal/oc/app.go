@@ -51,17 +51,66 @@ type App struct {
 	llmHostValue string
 }
 
+// What ocbox says goes to two places. The result of a command that was asked
+// for one (doctor, status, blocked, forward, homes) goes to the standard
+// output, its last line included, so that a redirected output is complete:
+// say and report. Everything else goes to the error output: what happens
+// around a session (the standard output belongs to OpenCode there), notes,
+// warnings, questions and errors: info, tell, caution and warn.
+
+// info is a note of one line.
 func (a *App) info(format string, args ...any) {
 	fmt.Fprintf(a.Stderr, "ocbox: "+format+"\n", args...)
 }
 
+// tell is a note with more than its first line (see Message).
+func (a *App) tell(m *Message) {
+	fmt.Fprintf(a.Stderr, "ocbox: %s\n", m.text())
+}
+
+// say is one line of a result.
+func (a *App) say(format string, args ...any) {
+	fmt.Fprintf(a.Stdout, "ocbox: "+format+"\n", args...)
+}
+
+// report is a message that belongs to a result.
+func (a *App) report(m *Message) {
+	fmt.Fprintf(a.Stdout, "ocbox: %s\n", m.text())
+}
+
+// caution is a warning that does not hold up a start.
+func (a *App) caution(m *Message) {
+	fmt.Fprintf(a.Stderr, "ocbox: warning: %s\n", m.text())
+}
+
+// slow runs f and says what ocbox is doing when that takes longer than two
+// seconds: a start that is silent for a while looks as if it hangs. f itself
+// prints nothing, and slow only returns when the line is either written or
+// will not come: what ocbox says next never gets mixed up with it.
+func (a *App) slow(what string, f func()) {
+	done, said := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(said)
+		t := time.NewTimer(slowAfter)
+		defer t.Stop()
+		select {
+		case <-done:
+		case <-t.C:
+			a.info("%s …", what)
+		}
+	}()
+	defer func() { close(done); <-said }()
+	f()
+}
+
+var slowAfter = 2 * time.Second
+
 // warn prints a security warning and remembers it: before OpenCode takes
 // over the screen, Run waits for Enter if the project has not shown exactly
 // these warnings before (unseenWarnings).
-func (a *App) warn(format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
-	a.info("warning: %s", msg)
-	a.startWarnings = append(a.startWarnings, msg)
+func (a *App) warn(m *Message) {
+	a.caution(m)
+	a.startWarnings = append(a.startWarnings, m.text())
 }
 
 // unseenWarnings reports whether the warnings of this start differ from
@@ -108,7 +157,7 @@ func (a *App) Main(args []string) error {
 		n := 1
 		if !ok && args[0] == "--variant" {
 			if len(args) < 2 {
-				return fmt.Errorf("--variant needs a variant (one of: %s)", strings.Join(Variants, " "))
+				return note("--variant needs a variant").at("one of: " + strings.Join(Variants, " "))
 			}
 			v, ok, n = args[1], true, 2
 		}
@@ -116,7 +165,7 @@ func (a *App) Main(args []string) error {
 			break
 		}
 		if !validVariant(v) {
-			return fmt.Errorf("unknown variant %q (one of: %s)", v, strings.Join(Variants, " "))
+			return unknownVariant(v)
 		}
 		a.S.Variant = v
 		args = args[n:]
@@ -142,6 +191,9 @@ func (a *App) Main(args []string) error {
 	}
 	if wantsHelp(cmd, rest) {
 		return a.CommandHelp(cmd)
+	}
+	if max, ok := maxArgs[cmd]; ok && len(rest) > max {
+		return usageError(cmd, "unexpected argument %q", rest[max])
 	}
 	switch cmd {
 	case "help", "-h", "--help":
@@ -187,6 +239,9 @@ func (a *App) Main(args []string) error {
 		if len(rest) > 0 && rest[0] == "test" {
 			return a.ApprovalsTest()
 		}
+		if len(rest) > 0 {
+			return usageError(cmd, "unknown word %q", rest[0])
+		}
 		return a.Approvals()
 	case "homes":
 		return a.Homes(rest)
@@ -216,17 +271,23 @@ func (a *App) Main(args []string) error {
 		}
 		pass := "ocbox -- " + strings.Join(args, " ")
 		if strings.HasPrefix(cmd, "-") {
-			return fmt.Errorf("unknown option %q – options of OpenCode go behind --: %s", cmd, pass)
+			return note("unknown option %q", cmd).do("options of OpenCode go behind --: %s", pass)
 		}
 		if slices.Contains(openCodeCommands, cmd) {
-			return fmt.Errorf("%q is a command of OpenCode, not of ocbox – pass it on with: %s", cmd, pass)
+			return note("command of OpenCode, not of ocbox: %s", cmd).do("pass it on with: %s", pass)
 		}
 		if near := nearCommand(cmd); near != "" {
-			return fmt.Errorf("unknown command %q – did you mean 'ocbox %s'? (to pass it to OpenCode: %s)", cmd, near, pass)
+			return note("unknown command %q", cmd).do("ocbox %s (to pass the word to OpenCode: %s)", near, pass)
 		}
-		return fmt.Errorf("unknown command %q – 'ocbox help' lists the commands; to pass it to OpenCode: %s", cmd, pass)
+		return note("unknown command %q", cmd).do("'ocbox help' lists the commands (to pass the word to OpenCode: %s)", pass)
 	}
 }
+
+// maxArgs: how many arguments the commands take that do not look at each of
+// them. One more is an error, like an unknown command; before, 'ocbox doctor
+// --fix' and 'ocbox up extra' ran as if nothing stood behind them.
+var maxArgs = map[string]int{"version": 0, "restart": 0, "allowlist": 0, "up": 0, "down": 0, "status": 0, "doctor": 0,
+	"log": 1, "fetchlog": 1, "pull": 1, "approvals": 1, "help": 1, "completion": 1}
 
 // ocCommands are the first words ocbox handles itself.
 var ocCommands = []string{"help", "version", "completion", "shell", "open", "setup", "uninstall", "allow",
@@ -313,19 +374,20 @@ func (a *App) Run(shell bool, args []string) error {
 	if err := checkOwnDirs(cwd, a.S.ConfigDir, a.S.DataDir); err != nil {
 		return err
 	}
-	if warning != "" {
-		a.warn("%s", warning)
+	if warning != nil {
+		a.warn(warning)
 	}
 	a.warnWeakened()
 	// a session here that ended without ocbox: its end checks first
 	caughtUp := a.catchUp(d, cwd)
 	if strings.Contains(ContainerPath(cwd), ":") {
 		// docker -v splits source:target:options at ':'
-		return fmt.Errorf("cannot mount '%s': docker does not accept ':' in the path of a mount – rename the folder", cwd)
+		return note("docker cannot mount a path with ':' in it").at(cwd).do("rename the folder")
 	}
 	root := ProjectRoot(cwd, ExecGit)
 	if !samePath(root, cwd) {
-		a.info("only %s is mounted, the project (git root) is %s: this session has no .git and no %s. Start ocbox in the git root to use git in the sandbox", cwd, root, ProjectDir+"/draft")
+		a.tell(note("only a subfolder is mounted: no .git and no %s here", ProjectDir+"/draft").
+			at("mounted: "+cwd, "project: "+root).do("start ocbox in the project folder to use git in the sandbox"))
 	}
 	variant, err := PickVariant(a.S, root)
 	if err != nil {
@@ -344,7 +406,7 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 	if llm, remove := a.llmHostAllowed(HomeKey(root)); len(remove) > 0 {
-		a.warn("the LLM server (%s) is on the allowlist: the agent reaches every path of it through the proxy, past the LLM gateway. Remove it: %s", llm, strings.Join(remove, "; "))
+		a.warn(note("the LLM server is on the allowlist, past the LLM gateway").at(llm).do("%s", strings.Join(remove, "; ")).why("warnings"))
 	}
 	hostPorts := ForwardedPorts(a.S.ConfigDir, HomeKey(root))
 	if len(hostPorts) > 0 {
@@ -354,13 +416,14 @@ func (a *App) Run(shell bool, args []string) error {
 		a.startWarnings = append(a.startWarnings, "host ports: "+strings.Join(portWords(hostPorts), ", "))
 	}
 	if draftWaiting(root) {
-		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply'", DraftDir(root))
+		a.tell(note("a draft of the agent is waiting").at(DraftDir(root)).do("review and apply it with 'ocbox project apply'"))
 	}
 	projectMounts, err := ProjectMounts(cwd, root)
 	if err != nil {
 		return err
 	}
-	gitMounts, err := GitProtectMountsChecked(cwd, ExecGit, a.S.GitScan, a.concurrentGitCheck(d, cwd))
+	walk := &gitWalk{a: a}
+	gitMounts, err := gitProtectMounts(cwd, ExecGit, a.S.GitScan, a.concurrentGitCheck(d, cwd), walk.find)
 	if err != nil {
 		return err
 	}
@@ -378,7 +441,7 @@ func (a *App) Run(shell bool, args []string) error {
 	if a.S.GitScan {
 		// key of the mounted directory: sessions in subdirectories of one
 		// project see different parts of it
-		scan, warnedGit = a.startGitScan(cwd, HomeKey(cwd))
+		scan, warnedGit = a.startGitScan(cwd, HomeKey(cwd), walk.find)
 	}
 	// what applies to this session, in one line (status.go)
 	status := sessionStatus{Project: ProjectName(root), Image: variant, Hosts: countEntries(ProjectAllowlist(a.S.ConfigDir, HomeKey(root))),
@@ -416,7 +479,7 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	userConfig := filepath.Join(a.S.ConfigDir, "opencode.jsonc")
 	if _, err := os.Stat(userConfig); err != nil {
-		return fmt.Errorf("no %s – run 'ocbox setup'", userConfig)
+		return note("the OpenCode config of ocbox is missing").at(userConfig).do("ocbox setup")
 	}
 	opts := RunOptions{
 		Name:       ContainerName(cwd, os.Getpid()),
@@ -444,7 +507,7 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	opts.EnvFile = sandboxEnv
 	if a.llmKey() == "" && !shell {
-		a.info("warning: %s – OpenCode cannot use the LLM server without it; 'ocbox doctor' checks the server", a.llmKeyHint())
+		a.caution(note("no key for the LLM server: OpenCode cannot use it").at(a.llmKeyHint()).do("'ocbox doctor' checks the server"))
 	}
 	if opts.GitConfig, err = a.sandboxGitConfig(home, ExecGit); err != nil {
 		return err
@@ -460,7 +523,9 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	defer removeSessionNet(d, net)
 	unregister, err := a.registerSession(d, opts.Name, net, HomeKey(root))
-	if err != nil {
+	if _, said := err.(*Message); said {
+		return err // a proxy that did not load its lists: the message says it all
+	} else if err != nil {
 		return fmt.Errorf("session network: %w", err)
 	}
 	defer unregister()
@@ -482,7 +547,7 @@ func (a *App) Run(shell bool, args []string) error {
 	defer cancel()
 	if a.S.Fetch {
 		if ask == nil {
-			a.info("web tools: no approval dialog (%s) – approve in a second terminal with 'ocbox approvals'", noDialog)
+			a.tell(note("web tools: no approval dialog").at(noDialog).do("answer in a second terminal with 'ocbox approvals'"))
 		} else {
 			// serve approvals from this session while it runs (silently: the
 			// TUI owns the terminal; decisions are in 'ocbox fetchlog')
@@ -508,10 +573,11 @@ func (a *App) Run(shell bool, args []string) error {
 	ended()
 	tokenDone()
 	summed := a.sessionSummary(d, root, subnet, started)
-	warnedNew := scan.end(a)
-	warnedRebase := a.warnUnfinishedGit(sessionGitDirs(cwd, a.S.GitScan))
-	warnedCase := a.warnCaseLost(caseDirs)
-	warnedEditor := a.warnEditorDirs(editorMissing)
+	walk.again()
+	warnedNew := scan.end(a, walk.find)
+	warnedRebase := a.warnUnfinishedGit(cwd, sessionGitDirs(cwd, a.S.GitScan, walk.find))
+	warnedCase := a.warnCaseLost(cwd, caseDirs)
+	warnedEditor := a.warnEditorDirs(cwd, editorMissing)
 	checked()
 	if (summed || forwardProblem != "" || warnedNew || warnedRebase || warnedCase || warnedEditor) && ownConsoleWindow() {
 		// started from Explorer: the window closes when ocbox exits
@@ -752,7 +818,7 @@ func checkOwnDirs(dir string, own ...string) error {
 			o = real
 		}
 		if samePath(dir, o) || hasPathPrefix(dir, o) || hasPathPrefix(o, dir) {
-			return fmt.Errorf("refusing to mount '%s' – it holds ocbox's own files (%s)", dir, o)
+			return neverMounted(dir, "ocbox's own files").at("holds: " + o)
 		}
 	}
 	return nil
@@ -766,7 +832,7 @@ func (a *App) baseImage(d *Docker, variant string) (string, error) {
 		return image, nil
 	}
 	if a.S.Registry == "" {
-		return "", fmt.Errorf("image %s missing – run 'ocbox build %s'", image, variant)
+		return "", note("image missing").at(image).do("ocbox build %s", variant)
 	}
 	return image, d.Run("pull", image)
 }
@@ -776,7 +842,7 @@ func (a *App) baseImage(d *Docker, variant string) (string, error) {
 // terminal window closes when ocbox exits.
 func (a *App) Open(args []string) error {
 	if len(args) == 0 || (len(args) > 1 && args[1] != "--") {
-		return errors.New("usage: ocbox open <directory> [-- <opencode args>]")
+		return usageError("open", "ocbox open needs one directory")
 	}
 	if err := os.Chdir(args[0]); err != nil {
 		return a.pauseOnError(err)
@@ -795,7 +861,7 @@ func (a *App) pauseOnError(err error) error {
 	if err == nil || errors.As(err, &code) || !ownConsoleWindow() {
 		return err
 	}
-	fmt.Fprintf(a.Stderr, "ocbox: %v\n\nPress Enter to close this window.", err)
+	fmt.Fprintf(a.Stderr, "%s\n\nPress Enter to close this window.", ErrorText(err))
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	return ExitCode(1)
 }
@@ -836,7 +902,7 @@ func (a *App) ensureNetworks(d *Docker) error {
 	// A network of this name that ocbox did not create (or an old one) may
 	// have a route out: the fetcher would be past its egress container.
 	if internal, err := d.Output(false, "network", "inspect", "-f", "{{.Internal}}", NetFetch); err == nil && strings.TrimSpace(internal) == "false" {
-		return fmt.Errorf("the network %s exists but is not internal: the fetcher would have a route out of its own – ocbox down, then: docker network rm %s", NetFetch, NetFetch)
+		return note("the fetcher's network is not internal: it would have a route out").at(NetFetch).do("ocbox down, then: docker network rm %s", NetFetch)
 	}
 	return nil
 }
@@ -883,7 +949,7 @@ func (a *App) startInfraOn(d *Docker, network string, command []string, name, im
 	args = append(args, image)
 	args = append(args, command...)
 	if out, err := d.Output(true, args...); err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
+		return note("container did not start: %s", name).at(most(strings.Split(strings.TrimSpace(out), "\n"), 8)...).at(err.Error())
 	}
 	if slices.Contains(infraNames, name) {
 		connectInfra(d, name) // sessions that kept running across ocbox down / ocbox up
@@ -935,7 +1001,8 @@ func (a *App) Up() error {
 			a.refreshSessionInfra(d)
 		}
 		if len(a.infraStale) > 0 {
-			a.info("the image or settings of %s changed, but sessions are running – until `ocbox restart` it runs as it was started, with its old image, settings and networks", strings.Join(a.infraStale, ", "))
+			a.tell(note("old image or settings still running (%s)", counted(len(a.infraStale), "container")).
+				at(strings.Join(a.infraStale, ", ") + " (sessions are running)").do("ocbox restart"))
 		}
 	}()
 	if err := a.startInfra(d, ProxyName, a.S.ImageProxy(), "",
@@ -1038,7 +1105,7 @@ func (a *App) Down() error {
 	_ = d.Quiet(append([]string{"rm", "-f"}, allInfra...)...)
 	a.info("proxy, fetcher and LLM gateway stopped")
 	if len(sessions) > 0 {
-		a.info("sessions still running are without network and model now (%d) – 'ocbox up' connects them again", len(sessions))
+		a.tell(note("running sessions are without network and model now (%d)", len(sessions)).do("'ocbox up' connects them again"))
 	}
 	return nil
 }
@@ -1062,7 +1129,7 @@ func (a *App) reloadProxyQuiet() { a.reloadProxyOut(false) }
 func (a *App) reloadProxyOut(verbose bool) {
 	out, err := a.reloadProxyErr()
 	if err != nil {
-		a.info("%v", err)
+		a.caution(messageOf(err).do("ocbox restart"))
 	} else if verbose {
 		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
 			if strings.HasPrefix(l, "allowlist:") {
@@ -1082,7 +1149,7 @@ func (a *App) reloadProxyErr() (string, error) {
 	}
 	out, err := d.Output(true, "exec", ProxyName, "reload-allowlist")
 	if err != nil {
-		return "", fmt.Errorf("proxy reload failed: %v: %s", err, strings.TrimSpace(out))
+		return "", note("proxy did not load the allowlists").at(most(strings.Split(strings.TrimSpace(out), "\n"), 8)...).at(err.Error())
 	}
 	return out, nil
 }
@@ -1109,7 +1176,7 @@ func (a *App) Allow(args []string) error {
 	if llm := a.llmHost(); llm != "" {
 		for _, h := range norm {
 			if coversHost(h, llm) {
-				return fmt.Errorf("%s is the LLM server (%s): the sandbox reaches it through the LLM gateway, which forwards LLM requests only. On the allowlist every path of the server would be open to the agent – not added", h, llm)
+				return note("LLM server not added: it never goes on the allowlist").at(h).why("warnings")
 			}
 		}
 	}
@@ -1128,7 +1195,7 @@ func (a *App) Allow(args []string) error {
 	}
 	if key != "" {
 		if _, err := ExecGit(root, "rev-parse", "--git-dir"); err != nil {
-			a.info("%s is not a git repository: the entry counts only for sessions started in this folder. For all projects: ocbox allow -g <host>", root)
+			a.tell(note("no git repository here: the entry counts for this folder only").at(root).do("for all projects: ocbox allow -g <host>"))
 		}
 	}
 	a.reloadProxy()
@@ -1143,7 +1210,7 @@ func (a *App) Allow(args []string) error {
 func (a *App) confirmEntries(entries []string, key, root string) error {
 	for _, h := range entries {
 		if never, _ := EntryRisk(h); never != "" {
-			return fmt.Errorf("not added: %s is %s%s", h, never, forwardHint(h))
+			return note("not added: the proxy never connects to %s", never).at(h).do("%s", forwardHint(h))
 		}
 	}
 	for _, h := range entries {
@@ -1152,9 +1219,10 @@ func (a *App) confirmEntries(entries []string, key, root string) error {
 			continue
 		}
 		if !a.interactive() {
-			return fmt.Errorf("not added without a terminal: %s is %s%s", h, broad, forwardHint(h))
+			return note("broad entry not added without a terminal").at(h+": "+broad).do("run 'ocbox allow %s' in a terminal", h)
 		}
-		fmt.Fprintf(a.Stderr, "ocbox: %s is %s%s\nAllow it %s? [y/N] ", visible(h), broad, forwardHint(h), scopeName(key, root))
+		a.tell(note("this entry %s", broad).at(visible(h)))
+		fmt.Fprintf(a.Stderr, "Allow it %s? [y/N] ", scopeName(key, root))
 		if !isYes(readLine(a.stdin())) {
 			return errors.New("nothing allowed")
 		}
@@ -1212,7 +1280,7 @@ func (a *App) pickBlocked(key, root string) ([]string, error) {
 		}
 	}
 	if len(hosts) == 0 {
-		return nil, fmt.Errorf("nothing was blocked %s in the last 2h – name the host: ocbox allow [-g] <host>[:port]", scope)
+		return nil, note("nothing was blocked %s in the last 2h", scope).do("name the host: ocbox allow [-g] <host>[:port]")
 	}
 	fmt.Fprintf(a.Stderr, "ocbox: the proxy blocked these hosts %s in the last 2h:\n\n", scope)
 	for i, h := range hosts {
@@ -1227,7 +1295,7 @@ func (a *App) pickBlocked(key, root string) ([]string, error) {
 		}
 		n, err := strconv.Atoi(f)
 		if err != nil || n < 1 || n > len(hosts) {
-			return nil, fmt.Errorf("%q is not a number from the list – nothing allowed", f)
+			return nil, note("nothing allowed: %q is not a number from the list", f)
 		}
 		if !slices.Contains(picked, hosts[n-1]) {
 			picked = append(picked, hosts[n-1])
@@ -1267,11 +1335,19 @@ func (a *App) Disallow(args []string) error {
 	for _, h := range removed {
 		a.info("removed %s: %s", scopeName(key, root), h)
 	}
-	if len(removed) < len(norm) {
+	var missing []string
+	for _, h := range norm {
+		if h = visible(h); !slices.Contains(removed, h) && !slices.Contains(missing, h) {
+			missing = append(missing, h)
+		}
+	}
+	if len(missing) > 0 {
 		if key == "" {
-			a.info("some hosts were not in your global allowlist (central entries can only change in the repo)")
+			a.tell(note("not on your global allowlist (%d)", len(missing)).at(missing...).
+				do("an entry of the list in the proxy image changes in the repo only"))
 		} else {
-			a.info("some hosts were not in the allowlist of this project (global ones: ocbox disallow --global)")
+			a.tell(note("not on the allowlist of this project (%d)", len(missing)).at(missing...).
+				do("a global entry: ocbox disallow --global <host>"))
 		}
 	}
 	a.reloadProxy()
@@ -1325,7 +1401,7 @@ func (a *App) Blocked(args []string) error {
 			all = true
 		default:
 			if strings.HasPrefix(x, "-") {
-				return fmt.Errorf("unknown option %q (ocbox blocked [-a] [since], e.g. ocbox blocked 30m)", x)
+				return usageError("blocked", "unknown option %q", x)
 			}
 			since = x
 		}
@@ -1335,13 +1411,13 @@ func (a *App) Blocked(args []string) error {
 		return err
 	}
 	if !d.Running(ProxyName) {
-		return errors.New("proxy not running (ocbox up)")
+		return note("proxy not running").do("ocbox up")
 	}
 	hits := blockedHits(d, since)
 	if all {
 		hosts := a.printBlockedByProject(hits)
 		if hosts == 0 {
-			a.info("nothing blocked in the last %s", since)
+			a.say("nothing blocked in the last %s", since)
 		}
 		return nil
 	}
@@ -1351,14 +1427,14 @@ func (a *App) Blocked(args []string) error {
 	}
 	mine, others := a.projectHits(hits, key)
 	hosts := countHits(mine)
-	a.printBlocked(hosts)
+	a.printBlocked(a.Stdout, hosts)
 	if len(hosts) == 0 {
-		a.info("nothing blocked for project %s in the last %s", ProjectName(root), since)
+		a.say("nothing blocked for project %s in the last %s", ProjectName(root), since)
 	} else {
-		a.printAllowHints(hosts)
+		a.printAllowHints(a.Stdout, hosts)
 	}
 	if others > 0 {
-		a.info("%d more request(s) were blocked for other projects – all of them: ocbox blocked -a", others)
+		a.report(note("more requests were blocked for other projects (%d)", others).do("all of them: ocbox blocked -a"))
 	}
 	return nil
 }
@@ -1400,7 +1476,7 @@ func (a *App) printBlockedByProject(hits []blockedHit) int {
 	for _, name := range order {
 		fmt.Fprintf(a.Stdout, "# %s\n", visible(name))
 		hosts := countHits(byProject[name])
-		a.printBlocked(hosts)
+		a.printBlocked(a.Stdout, hosts)
 		n += len(hosts)
 	}
 	if n > 0 {
@@ -1472,7 +1548,7 @@ func (a *App) findRepo() (string, error) {
 			}
 		}
 	}
-	return "", errors.New("repo checkout not found – set OCBOX_REPO or run ocbox build inside the repo")
+	return "", note("repo checkout not found").do("set OCBOX_REPO or run 'ocbox build' inside the repo")
 }
 
 // Build builds proxy, fetcher, LLM gateway and the given variants from the repo, or
@@ -1484,7 +1560,7 @@ func (a *App) Build(variants []string) error {
 	}
 	if len(variants) > 0 && variants[0] == "--project" {
 		if len(variants) > 1 {
-			return errors.New("usage: ocbox build --project")
+			return usageError("build", "--project takes no other argument")
 		}
 		return a.buildProject(d)
 	}
@@ -1497,7 +1573,7 @@ func (a *App) Build(variants []string) error {
 	}
 	for _, v := range variants {
 		if !validVariant(v) {
-			return fmt.Errorf("unknown variant %q (one of: %s)", v, strings.Join(Variants, " "))
+			return unknownVariant(v)
 		}
 	}
 	conf, warns, err := LoadBuildConf(repo)
@@ -1505,10 +1581,11 @@ func (a *App) Build(variants []string) error {
 		return err
 	}
 	for _, w := range warns {
-		a.info("warning: build.conf %s", w)
+		a.caution(w.at("in " + filepath.Join(repo, "build.conf")))
 	}
 	if !fileExists(filepath.Join(repo, "build.conf")) && conf["LLM_BASE_URL"] == "" {
-		a.info("warning: no %s – the image gets the example LLM URL and model (template: build.conf.example)", filepath.Join(repo, "build.conf"))
+		a.caution(note("no build.conf: the image gets the example LLM URL and model").at(filepath.Join(repo, "build.conf")).
+			do("copy build.conf.example to build.conf and fill it in"))
 	}
 	if err := checkModels(repo, conf); err != nil {
 		return err
@@ -1520,7 +1597,7 @@ func (a *App) Build(variants []string) error {
 		return err
 	}
 	for _, e := range teamAllowlistCovers(repo, conf["LLM_BASE_URL"]) {
-		a.info("warning: proxy/allowlist.d/%s lets the sandbox reach the LLM server past the LLM gateway – remove the entry", e)
+		a.caution(note("an allowlist file of the proxy image names the LLM server").at("proxy/allowlist.d/" + e).do("remove the entry").why("warnings"))
 	}
 	if err := checkLLMAPI(conf["LLM_API"]); err != nil {
 		return err
@@ -1531,7 +1608,8 @@ func (a *App) Build(variants []string) error {
 		}
 	}
 	if conf["LLM_SERVER_TOOLS"] == "1" && conf["LLM_STRICT"] == "1" {
-		return errors.New("build.conf: LLM_STRICT=1 has no effect with LLM_SERVER_TOOLS=1, which turns the check of requests off – set one of them")
+		return note("build.conf: LLM_STRICT=1 has no effect with LLM_SERVER_TOOLS=1").
+			at("LLM_SERVER_TOOLS=1 turns the check of requests off").do("set one of them")
 	}
 	// fetcher and LLM gateway need the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
@@ -1574,7 +1652,7 @@ func (a *App) Build(variants []string) error {
 			return err
 		}
 	}
-	a.info("built. Proxy, fetcher and LLM gateway restart with the new images at the next start (now: ocbox restart)")
+	a.tell(note("images built").at("proxy, fetcher and LLM gateway use them from the next start on").do("ocbox restart, to use them now"))
 	return nil
 }
 
@@ -1587,7 +1665,7 @@ func (a *App) buildProject(d *Docker) error {
 	if pc, err := LoadProjectContext(root); err != nil {
 		return err
 	} else if pc == nil {
-		return fmt.Errorf("no %s – create one with 'ocbox project init'", filepath.Join(root, ProjectDir, "Dockerfile"))
+		return note("no Dockerfile of the project").at(filepath.Join(root, ProjectDir, "Dockerfile")).do("ocbox project init")
 	}
 	variant, err := PickVariant(a.S, root)
 	if err != nil {
@@ -1636,7 +1714,7 @@ func checkBaseURL(u string) error {
 	case err != nil || p.Hostname() == "":
 		return errors.New("build.conf: LLM_BASE_URL names no host")
 	case p.User != nil:
-		return errors.New("build.conf: LLM_BASE_URL must not contain a user or password – the key of the server belongs in the env file (OCBOX_LLM_API_KEY)")
+		return note("build.conf: LLM_BASE_URL must not contain a user or password").do("put the key of the server into the env file (OCBOX_LLM_API_KEY)")
 	case p.RawQuery != "" || p.ForceQuery:
 		return errors.New("build.conf: LLM_BASE_URL must not contain a query (?...)")
 	}
@@ -1725,7 +1803,7 @@ echo "--- opencode: $(HOME=/tmp/home XDG_DATA_HOME=/tmp/home/data XDG_CONFIG_HOM
 printf "%-40s" "direct (no proxy) https://example.com:"; if curl -s -o /dev/null -m 5 --noproxy "*" https://example.com; then echo "REACHABLE (bad!)"; bad=1; else echo "blocked (good)"; fi
 printf "%-40s" "via proxy https://example.com:"; c=$(curl -s -o /dev/null -w "%{http_code}" -m 10 https://example.com); [ "$c" = 000 ] || [ "$c" = 403 ] && echo "blocked (good, not allowlisted)" || echo "HTTP $c (allowlisted?)"
 printf "%-40s" "DNS example.com inside sandbox:"; if getent hosts example.com >/dev/null; then echo "RESOLVES (bad: data can leave in DNS queries)"; bad=1; else echo "no external DNS (good)"; fi
-printf "%-40s" "research fetcher http://ocbox-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://ocbox-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
+printf "%-40s" "fetcher http://ocbox-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://ocbox-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
 # the LLM server, the way OpenCode reaches it: through the LLM gateway, which puts in the key of the env file
 url=$(sed -n 's/^ *"baseURL": *"\([^"]*\)".*/\1/p' /etc/opencode/opencode.jsonc | head -n 1)
 up=${OCBOX_LLM_UPSTREAM:-the LLM server}
@@ -1802,7 +1880,7 @@ func (a *App) Doctor() error {
 	if err != nil {
 		return err
 	}
-	a.info("variant: %s  image: %s", variant, a.S.ImageMain(variant))
+	a.say("variant: %s  image: %s", variant, a.S.ImageMain(variant))
 	name := fmt.Sprintf("ocbox-doctor-%d", os.Getpid())
 	network, err := createSessionNet(d, name)
 	if err != nil {
@@ -1919,17 +1997,17 @@ func (a *App) Doctor() error {
 		a.doctorApprovals(d, line)
 	}
 	if hosts := withoutDoctorHosts(a.recentlyBlocked(d, "10m")); len(hosts) > 0 {
-		a.info("blocked by the proxy in the last 10 minutes:")
-		a.printBlocked(hosts)
+		a.say("blocked by the proxy in the last 10 minutes:")
+		a.printBlocked(a.Stdout, hosts)
 	}
 	if failed || runErr != nil {
-		return errors.New("doctor: a check failed – see the lines marked bad above")
+		return note("a check of the isolation failed").do("see the lines marked bad above")
 	}
 	// the last line is the answer to "can I start?"
 	if n := strings.Count(checks.String()+rest.String(), "(!)"); n > 0 {
-		a.info("%d problem(s) – see the lines marked (!) above", n)
+		a.report(note("problems found (%d)", n).do("see the lines marked (!) above"))
 	} else {
-		a.info("all good – start with: cd <project> && ocbox")
+		a.report(note("all good").do("cd <project> && ocbox"))
 	}
 	return nil
 }
@@ -2073,7 +2151,7 @@ func hostProbe(d *Docker, image, name string) (port int, hits func() int, done f
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return 0, hits, done, errors.New("the image of the LLM gateway does not know this check – ocbox build or ocbox pull")
+	return 0, hits, done, errors.New("the LLM gateway image is too old (ocbox build or ocbox pull)")
 }
 
 // fetchEgressState says whether the fetcher's only way out is its egress
@@ -2092,7 +2170,7 @@ func fetchEgressState(d *Docker) (state string, routeOut bool) {
 		}
 	}
 	if !slices.Contains(strings.Fields(nets), NetFetch) || !d.Running(FetchEgressName) {
-		return FetchEgressName + " not running or not connected (!) – research_fetch cannot connect: ocbox restart", false
+		return FetchEgressName + " not running or not connected (!) – the web tools cannot connect: ocbox restart", false
 	}
 	return "ok (the fetcher has no route out, it connects through " + FetchEgressName + ", public addresses only)", false
 }
@@ -2103,7 +2181,7 @@ func (a *App) doctorApprovals(d *Docker, line func(k, v string)) {
 		line = func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
 	}
 	if d.Quiet("exec", FetchName, "test", "-f", "/app/approve_bridge.py") != nil {
-		line("fetch approval bridge:", "MISSING (!) – fetcher image too old, research_fetch is always denied (ocbox build / ocbox pull)")
+		line("fetch approval bridge:", "MISSING (!) – fetcher image too old, the web tools are always denied (ocbox build / ocbox pull)")
 		return
 	}
 	line("fetch approval bridge:", "ok")

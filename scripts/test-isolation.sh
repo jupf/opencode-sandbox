@@ -195,12 +195,15 @@ has "LLM gateway: no web search plugin of a provider" "$out" "gw_plugin=403"
 has "the LLM server itself is not reachable from the sandbox" "$out" "llm_direct=403"
 hasnot "the LLM server never saw the token" "$llm" "ocbox-"
 has "start: one line says what applies to the session" "$out" "ocbox: p1 · image: base · project allowlist ("
-has "start: settings that come from the environment are named" "$out" "warning: settings from the environment win over the settings file: OCBOX_CONFIG_DIR=$tmp/config"
+has "start: settings that come from the environment get a warning" "$out" "ocbox: warning: settings from the environment win over the settings file"
+has "start: the warning names them" "$out" "  OCBOX_CONFIG_DIR=$tmp/config"
 # extra docker arguments that take a part of the sandbox away: a warning,
 # and they are in the line of what applies
 out=$tmp/session1-args.txt
 (cd "$p1" && OCBOX_DOCKER_ARGS="--cap-add NET_RAW" "$OC" shell -c true) >"$out" 2>&1 || true
-has "start: extra docker arguments that weaken the sandbox get a warning" "$out" "warning: extra docker arguments switch off parts of the sandbox (--cap-add): OCBOX_DOCKER_ARGS=--cap-add NET_RAW"
+has "start: extra docker arguments that weaken the sandbox get a warning" "$out" "ocbox: warning: extra docker arguments switch off parts of the sandbox"
+has "start: the warning names the risky one" "$out" "  risky: --cap-add"
+has "start: the warning shows the setting" "$out" "  OCBOX_DOCKER_ARGS=--cap-add NET_RAW"
 has "start: they are in the line of what applies" "$out" " · docker arguments: --cap-add NET_RAW · "
 
 echo "--- git on the host is protected"
@@ -333,7 +336,7 @@ has "editor: '.vscode' is read-only" "$out" "tasks=readonly"
 has "editor: no new file in '.vscode'" "$out" "launch=readonly"
 has "editor: '.vscode' cannot be renamed" "$out" "mvvscode=refused"
 has "editor: '.vscode' stays readable" "$out" "read=ok"
-has "editor: a folder the session created is reported at its end" "$out" "the session created editor settings"
+has "editor: a folder the session created is reported at its end" "$out" "ocbox: warning: editor settings created by the session"
 has "editor: tasks.json unchanged on the host" "$p6/.vscode/tasks.json" '"version": "2.0.0"'
 out=$tmp/session6b.txt
 session "$p6" "$out" 'echo "{}" >.vscode/launch.json && echo launch=written'
@@ -352,7 +355,7 @@ if session "$p3" "$out" 'cat .git/hooks/id_ed25519; echo started=yes'; then
 else
 	ok "symlinked .git/hooks: session refused"
 fi
-has "symlinked .git/hooks: says why" "$out" "refusing to start"
+has "symlinked .git/hooks: says why" "$out" "ocbox: error: symlink where ocbox mounts a protected path"
 hasnot "symlinked .git/hooks: nothing ran" "$out" "started=yes"
 
 # a repository the sandbox creates is reported
@@ -361,10 +364,11 @@ mkdir -p "$p4"
 out=$tmp/session5.txt
 session "$p4" "$out" 'git init -q planted && echo planted=yes'
 has "new repository: created in the session" "$out" "planted=yes"
-has "new repository: warning at the end of the session" "$out" "new git repositories appeared during this session"
+has "new repository: warning at the end of the session" "$out" "ocbox: warning: new git repositories during this session (1)"
+has "new repository: the warning names it" "$out" "  planted/.git"
 out=$tmp/session6.txt
 session "$p4" "$out" 'true'
-has "new repository: warning at the next start" "$out" "new git repositories appeared since the last session started"
+has "new repository: warning at the next start" "$out" "ocbox: warning: new git repositories since the last session started (1)"
 
 echo "--- sessions do not reach each other"
 outa=$tmp/session7a.txt
@@ -445,9 +449,12 @@ PY
 	has "proxy: no connection to this computer by its name in a container" "$out" "via_proxy_hostname=403"
 	has "proxy: it refused that name itself" "$tmp/proxylog.txt" "TCP_DENIED/403 GET http://host.docker.internal:$mock_port/v1/models"
 	out=$tmp/allow-local.txt
-	if (cd "$p2" && "$OC" allow localhost:8123) >"$out" 2>&1; then bad "ocbox allow refuses localhost" "$out"; else has "ocbox allow refuses localhost" "$out" "the proxy never connects there"; fi
+	if (cd "$p2" && "$OC" allow localhost:8123) >"$out" 2>&1; then bad "ocbox allow refuses localhost" "$out"; else has "ocbox allow refuses localhost" "$out" "ocbox: error: not added: the proxy never connects to "; fi
 	out=$tmp/allow-hostname.txt
-	if (cd "$p2" && "$OC" allow host.docker.internal:8124) >"$out" 2>&1; then bad "ocbox allow refuses host.docker.internal" "$out"; else has "ocbox allow refuses host.docker.internal and points to ocbox forward" "$out" "this computer itself: the proxy never connects there – for a port of this computer: ocbox forward 8124"; fi
+	if (cd "$p2" && "$OC" allow host.docker.internal:8124) >"$out" 2>&1; then bad "ocbox allow refuses host.docker.internal" "$out"; else
+		has "ocbox allow refuses host.docker.internal" "$out" "ocbox: error: not added: the proxy never connects to this computer itself"
+		has "ocbox allow points to ocbox forward" "$out" "  do: for a port of this computer: ocbox forward 8124"
+	fi
 	out=$tmp/allow-broad.txt
 	if (cd "$p2" && "$OC" allow .com </dev/null) >"$out" 2>&1; then bad "ocbox allow adds no top-level domain without a terminal" "$out"; else has "ocbox allow adds no top-level domain without a terminal" "$out" "every host under .com"; fi
 	# a line `ocbox allow` would not add can still be taken out of the list

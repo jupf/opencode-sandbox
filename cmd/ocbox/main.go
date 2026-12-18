@@ -15,7 +15,7 @@ import (
 func main() {
 	s, warnings, err := oc.LoadSettings(os.LookupEnv)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ocbox: %v\n", err)
+		fmt.Fprintln(os.Stderr, oc.ErrorText(err))
 		os.Exit(1)
 	}
 	// no warnings in completion scripts: shells source the output and show
@@ -32,7 +32,7 @@ func main() {
 		if errors.As(err, &code) {
 			os.Exit(int(code))
 		}
-		fmt.Fprintf(os.Stderr, "ocbox: %v\n", err)
+		fmt.Fprintln(os.Stderr, oc.ErrorText(err))
 		os.Exit(1)
 	}
 }
