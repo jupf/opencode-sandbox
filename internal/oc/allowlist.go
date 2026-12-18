@@ -214,6 +214,47 @@ func AddHosts(path string, hosts []string, now time.Time) ([]string, error) {
 	return added, nil
 }
 
+// addedRe is the note AddHosts leaves behind an entry.
+var addedRe = regexp.MustCompile(`#.*\badded ([0-9]{4}-[0-9]{2}-[0-9]{2})\b`)
+
+// addedDates reads from an allowlist file since when its entries are on
+// the list: the day AddHosts wrote behind each of them. A line somebody
+// wrote by hand has none.
+func addedDates(path string) map[string]string {
+	dates := map[string]string{}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return dates
+	}
+	for _, l := range strings.Split(string(data), "\n") {
+		if m := addedRe.FindStringSubmatch(l); m != nil && entryOf(l) != "" {
+			dates[entryOf(l)] = m[1]
+		}
+	}
+	return dates
+}
+
+// blockedBefore says for an entry `ocbox allow` adds how often the proxy
+// denied what it opens (hits: the denied requests of the last two hours).
+// The name often comes from the agent ("please run ocbox allow …"): this
+// is the one thing ocbox knows about it, whether the sandbox asked for it.
+func blockedBefore(hits []blockedHit, entry string) string {
+	n := 0
+	for _, hit := range hits {
+		// an entry without a port opens 80 and 443, one with a port only that
+		for _, asked := range []string{hit.Host, allowArg(hit.Host)} {
+			if host, err := NormalizeHost(asked); err == nil && coversHost(entry, host) {
+				n++
+				break
+			}
+		}
+	}
+	if n == 0 {
+		return "not blocked in the last 2h: no session asked for it"
+	}
+	return fmt.Sprintf("blocked in the last 2h (%d)", n)
+}
+
 // RemoveHosts drops the given entries from the file. Returns the removed ones.
 func RemoveHosts(path string, hosts []string) ([]string, error) {
 	data, err := os.ReadFile(path)

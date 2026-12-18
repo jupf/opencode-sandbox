@@ -33,6 +33,10 @@ var (
 	dockerDown    = note("Docker Desktop not reachable").do("start Docker Desktop and wait until it is running")
 )
 
+// homesAreDirs: the home of a project is a Docker volume here (sandboxHome),
+// not a folder in the data directory.
+const homesAreDirs = false
+
 // %APPDATA%\opencode-sandbox (roams with the profile, small text files)
 func defaultConfigDir(lookup func(string) (string, bool)) string {
 	return filepath.Join(winDir(lookup, "APPDATA", os.UserConfigDir), "opencode-sandbox")

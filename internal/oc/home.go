@@ -217,6 +217,8 @@ func removeDirHome(dataDir, key string) error {
 	if err := os.RemoveAll(filepath.Join(root, key)); err != nil {
 		return err
 	}
+	// what ocbox knew about the OpenCode config in it (homeconfig.go)
+	_ = os.Remove(homeConfigFile(dataDir, key))
 	return os.Remove(filepath.Join(root, key+".project"))
 }
 

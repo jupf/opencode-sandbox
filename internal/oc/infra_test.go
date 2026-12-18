@@ -123,6 +123,41 @@ func TestUpKeepsRunningInfra(t *testing.T) {
 	}
 }
 
+// A container that Docker started again on its own (after a crash) can have
+// another address in the network of a running session. Every start writes
+// the addresses of the running sessions again, also when ocbox itself
+// started nothing, and the proxy loads them.
+func TestUpRefreshesSessionAddresses(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}}", 0, "true\n").
+		on("network ls --filter label="+SessionNetLabel, 0, "ocbox-app-1-net ocbox-app-1\n").
+		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.31.0.7/16\nocbox-fetch 172.31.0.3/16\nocbox-llm 172.31.0.4/16\n")
+	a, out := f.app()
+	file := filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")
+	writeFile(t, file, "172.31.0.0/16 app-123 172.31.0.2,172.31.0.3,172.31.0.4\n")
+	if err := a.Up(); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.calls("run"); len(c) != 0 {
+		t.Fatalf("a container was started: %v", c)
+	}
+	if data, _ := os.ReadFile(file); !strings.Contains(string(data), "172.31.0.7") || strings.Contains(string(data), "172.31.0.2") ||
+		!strings.HasPrefix(string(data), "172.31.0.0/16 app-123 ") {
+		t.Errorf("session file = %q\n%s", data, out)
+	}
+	if c := f.calls("exec ocbox-proxy reload-allowlist"); len(c) != 1 {
+		t.Errorf("the proxy did not load the new address: %v", c)
+	}
+	// nothing changed at the next start: nothing loaded again
+	f.reset()
+	if err := a.Up(); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.calls("exec ocbox-proxy reload-allowlist"); len(c) != 0 {
+		t.Errorf("proxy reloaded although nothing changed: %v", c)
+	}
+}
+
 func TestUpReportsDockerOutput(t *testing.T) {
 	f := newFakeDocker(t)
 	f.on("run -d", 125, "docker: Error response from daemon: Conflict.\n")

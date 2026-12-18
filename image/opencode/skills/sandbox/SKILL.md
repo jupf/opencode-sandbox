@@ -43,7 +43,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 | `ocbox open <ordner>` | OpenCode in einem anderen Ordner starten (Windows: Kontextmenü „Open OpenCode sandbox here“) |
 | `ocbox allow [-g] <host>[:port]` | Host für dieses Projekt (mit `-g` für alle) freigeben. Ohne Host bietet `ocbox allow` die zuletzt abgewiesenen Hosts des Projekts zur Auswahl an. `.example.com` schließt Subdomains ein, IPs und CIDR gehen auch. `localhost`, `host.docker.internal` und Loopback-Adressen nimmt es nicht an (für einen Port des Rechners gibt es nur `ocbox forward`), bei `.com`, einem großen Netz oder einem Namen ohne Punkt fragt es den Nutzer eigens: Bitte nur um einzelne Hosts, die das Projekt braucht |
 | `ocbox disallow [-g] <host>` | Freigabe entfernen |
-| `ocbox allowlist` | Globale Allowlist und die des Projekts anzeigen |
+| `ocbox allowlist` | Globale Allowlist und die des Projekts anzeigen, eigene Einträge mit dem Tag, an dem sie dazukamen |
 | `ocbox forward <port>` | Einen Port von `localhost` des Rechners in die Sandbox dieses Projekts holen (dort ebenfalls `localhost:<port>`), ab der nächsten Session. Ohne Port: Liste anzeigen |
 | `ocbox unforward <port>` | Einen solchen Port wieder entfernen |
 | `ocbox blocked [-a] [2h]` | Vom Proxy für dieses Projekt abgewiesene Hosts anzeigen (`-a`: alle Projekte), darunter die passenden `ocbox allow`-Zeilen. Erste Anlaufstelle, wenn ein Download hängt oder 403 kommt. Am Ende der Session zeigt `ocbox` dieselbe Liste von selbst |

@@ -86,6 +86,10 @@ var (
 	dockerDown    = note("docker daemon not reachable").do("start it (Docker Desktop, or: sudo systemctl start docker); 'docker info' says more")
 )
 
+// homesAreDirs: the home of a project is a folder in the data directory
+// (dirHome), not a Docker volume.
+const homesAreDirs = true
+
 const exeName = "ocbox"
 
 // installDir: where `ocbox setup` puts ocbox (OCBOX_INSTALL_DIR, else ~/.local/bin).

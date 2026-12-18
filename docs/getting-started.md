@@ -42,7 +42,7 @@ Kurz: `sudo apt install curl zenity xdotool`. Die Pakete heißen unter Arch (`su
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 ```
 
-Das Skript lädt `ocbox` für die CPU-Architektur, prüft die SHA256-Checksumme und ruft dann [`ocbox setup`](#was-ocbox-setup-macht) auf, genau wie unter Windows. Aus einem Repo-Checkout baut es `ocbox` stattdessen selbst. `--no-pull` lässt das Ziehen der Images weg (`curl … | bash -s -- --no-pull`), `OCBOX_INSTALL_DIR` ändert den Zielordner.
+Das Skript lädt `ocbox` für die CPU-Architektur, prüft die SHA256-Checksumme und ruft dann [`ocbox setup`](#was-ocbox-setup-macht) auf, genau wie unter Windows. Die Checksumme liegt auf derselben Ablage wie das Programm: Sie erkennt einen kaputten Download, keinen ausgetauschten. Aus einem Repo-Checkout baut es `ocbox` stattdessen selbst. `--no-pull` lässt das Ziehen der Images weg (`curl … | bash -s -- --no-pull`), `OCBOX_INSTALL_DIR` ändert den Zielordner.
 
 `ocbox setup` fragt im Terminal nach dem API-Key des LLM-Servers (die Eingabe bleibt unsichtbar, Enter überspringt die Frage). Hat es die Images aus der Registry geholt, prüft es die Installation am Ende mit `ocbox doctor`. Steht dort `all good`, im Projekt `ocbox` starten. Was dann passiert, steht unter [Die erste Session](#die-erste-session). Wer die Frage überspringt, trägt den Key später in `~/.config/opencode-sandbox/env` ein (siehe [Konfiguration](#konfiguration)) und ruft `ocbox doctor` selbst auf.
 
@@ -135,7 +135,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 - `env`: `OCBOX_LLM_API_KEY`, der API-Key des LLM-Servers. Er landet nur im LLM-Gateway, nicht in der Sandbox, siehe [LLM-Gateway](konzept.md#llm-gateway). Dazu optional die Websuche für `research_search`: `OCBOX_SEARCH_PROVIDER` (`tavily`, `brave`, `exa` oder `kagi`, Standard `tavily`) und `OCBOX_SEARCH_API_KEY`, der API-Key dieses Anbieters. Beide landen nur im Fetcher-Container, nicht in der Sandbox. Ohne Key (oder mit unbekanntem Anbieter) bietet der Fetcher `research_search` gar nicht an, das Tool steht dann nicht im Kontext des Agenten. `ocbox doctor` zeigt, ob die Suche an ist. Eine Änderung wirkt beim nächsten Start von `ocbox`, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken).
 - `settings` (Format `KEY=value`, Umgebungsvariablen `OCBOX_*` haben Vorrang). Die wichtigsten Schlüssel:
   - `OCBOX_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](#varianten)
-  - `OCBOX_MEMORY`, `OCBOX_CPUS`: Ressourcen der Sandbox
+  - `OCBOX_MEMORY`, `OCBOX_CPUS`, `OCBOX_PIDS`: Ressourcen der Sandbox. `OCBOX_PIDS` ist die Höchstzahl der Prozesse und Threads (Standard `4096`)
   - `OCBOX_TMP_SIZE`: Größe von `/tmp` und von `/var/tmp` in der Sandbox (Standard `4g` je Ordner). Beide liegen im Arbeitsspeicher und zählen zu `OCBOX_MEMORY`
   - `OCBOX_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Umgebungsvariablen (`-e FOO=bar`). Werte mit Leerzeichen in Anführungszeichen: `OCBOX_DOCKER_ARGS='-e "FOO=a b"'`. Die Argumente stehen bei jedem Start in der Statuszeile. Nehmen sie der Sandbox einen Teil weg (`--privileged`, `--cap-add`, `-v`, `--network`, `--security-opt` und ähnliche), warnt `ocbox` beim Start, und `ocbox doctor` prüft mit ihnen
   - `OCBOX_GITCONFIG`: Was die Sandbox von der Git-Konfiguration des Hosts bekommt. `safe` (Standard) Name, E-Mail, Zeilenenden (`core.autocrlf`) und weitere harmlose Einstellungen, `full` die ganze System- und Benutzerkonfiguration, `none` nichts. Warum, steht unter [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte)
@@ -175,7 +175,7 @@ LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. I
    - Hosts, die der Proxy in dieser Session abgewiesen hat, mit den fertigen `ocbox allow`-Zeilen.
    - Web-Anfragen, die abgelehnt wurden oder ohne Antwort blieben.
    - Ein Entwurf der KI in `.sandbox/draft/`, mit dem Hinweis auf `ocbox project apply`.
-   - Warnungen, z.B. zu neuen Git-Repos oder einem liegengelassenen Rebase.
+   - Warnungen, z.B. zu neuen Git-Repos, einem liegengelassenen Rebase oder neuen Dateien in der OpenCode-Konfiguration des Projekt-Homes.
 
 **Was die KI lesen kann:** alles im eingehängten Ordner, auch `.env`-Dateien, lokale Konfiguration und die Git-Historie. `ocbox` sucht nicht nach Geheimnissen und warnt nicht davor. Zugangsdaten, die die KI nicht sehen soll, gehören nicht in den Projektordner. Nach außen kommt sie damit nur über die Allowlist und über Web-Anfragen, die man freigibt.
 
@@ -220,6 +220,7 @@ Eine Meldung, die nichts davon braucht, ist eine Zeile. Die Tabelle nennt die er
 | `warning: project Dockerfile has no build steps yet: using the base image` | `.sandbox/Dockerfile` ist noch die leere Vorlage | Nichts, es läuft das Image der Variante |
 | `warning: new git repositories … (2)` | Während einer Session ist ein neues Git-Repo im Ordner entstanden. Git auf dem Host führt aus, was dessen `config` und Hooks sagen | Hat man es nicht selbst angelegt: `config` und `hooks` darin ansehen oder das Repo löschen, bevor man dort Git benutzt |
 | `warning: rebase, cherry-pick or revert still in progress` | Die KI hat einen Rebase liegen lassen. `ocbox` zeigt die `exec`-Zeilen, die ein `--continue` auf dem Host ausführen würde | `git rebase --abort`, oder die Zeilen prüfen, bevor man fortsetzt |
+| `warning: OpenCode config in the sandbox home changed … (2)` | Im Home des Projekts liegen unter `.config/opencode` neue oder geänderte Dateien (Agents, Commands, Plugins, Skills, `AGENTS.md`). OpenCode lädt sie in jeder weiteren Session dieses Projekts. Hat man sie nicht selbst dort abgelegt, war es die KI. Nur Linux und WSL, siehe [Home pro Projekt](konzept.md#home-pro-projekt) | Die genannten Dateien ansehen (der Ordner steht in der Meldung). Im Zweifel `ocbox homes rm <name>`: Das setzt das Home zurück, Verläufe und Caches des Projekts gehen dabei verloren |
 | `error: git include missing: the file does not exist` | Eine Git-Konfiguration bindet eine Datei im Projektordner ein (`include.path`), die es nicht gibt. Die KI könnte sie anlegen, und Git auf dem Host würde ausführen, was darin steht | Die Datei anlegen (sie darf leer sein) oder die `include`-Zeile entfernen |
 | `error: proxy did not load the allowlists` | Der Proxy hat die Listen der neuen Session nicht geladen, die Session startet deshalb nicht. Darunter steht, was er dazu gesagt hat | `ocbox restart`, danach noch einmal starten |
 | `warning: entries of the project file not taken (2)` | Die Datei des Projekts fragt nach einem Eintrag, der mehr öffnet als einen Host, oder nach einem Ziel, zu dem der Proxy nie verbindet. `ocbox` übernimmt ihn nicht und nennt zu jedem Eintrag den Grund | Braucht das Projekt ihn wirklich: `ocbox allow <eintrag>` und die Rückfrage lesen. Sonst die Zeile aus der Datei löschen |
@@ -272,10 +273,10 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
 | `ocbox open <ordner> [-- <argumente>]` | OpenCode in einem anderen Ordner starten (nutzt das Kontextmenü unter Windows). Was hinter `--` steht, geht an OpenCode |
 | `ocbox allow` | Ohne Host: zeigt die Hosts, die der Proxy in den letzten 2 Stunden für das Projekt abgewiesen hat, als nummerierte Liste und fragt, welche freigegeben werden sollen. Enter gibt keinen frei |
-| `ocbox allow <host>[:port]` | Host für das aktuelle Projekt freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch). Ohne Port gelten nur 80 und 443, mit Port (`host:4000`) nur dieser Port. Eine URL geht auch, ihr Port wird übernommen. Mit `-g` für alle Projekte, siehe [Allowlist pro Projekt](#allowlist-pro-projekt). Öffnet ein Eintrag mehr als einen Host (`.com`, ein Netz größer als /16, ein Name ohne Punkt), fragt `ocbox` vorher nach. `localhost`, `host.docker.internal`, Loopback- und Link-Local-Adressen nimmt es nicht an: Dorthin verbindet der Proxy nie, für einen Port des Rechners gibt es `ocbox forward` |
+| `ocbox allow <host>[:port]` | Host für das aktuelle Projekt freigeben (`.example.com` = inkl. Subdomains, IP/CIDR geht auch). Ohne Port gelten nur 80 und 443, mit Port (`host:4000`) nur dieser Port. Eine URL geht auch, ihr Port wird übernommen. Mit `-g` für alle Projekte, siehe [Allowlist pro Projekt](#allowlist-pro-projekt). Unter dem Eintrag steht, wie oft der Proxy ihn in den letzten 2 Stunden abgewiesen hat (`blocked in the last 2h (14)`). Öffnet ein Eintrag mehr als einen Host (`.com`, ein Netz größer als /16, ein Name ohne Punkt), fragt `ocbox` vorher nach. `localhost`, `host.docker.internal`, Loopback- und Link-Local-Adressen nimmt es nicht an: Dorthin verbindet der Proxy nie, für einen Port des Rechners gibt es `ocbox forward` |
 | `ocbox disallow [-g] <host>` | Freigabe wieder entfernen (Projekt bzw. global) |
 | `ocbox blocked [-a] [2h]` | Welche Hosts (mit Port und letztem Zeitpunkt) hat der Proxy für das aktuelle Projekt abgewiesen? Erste Anlaufstelle, wenn z.B. ein Build hängt. Darunter stehen die passenden `ocbox allow`-Zeilen zum Kopieren. `-a` zeigt alle Projekte, nach Projekt gruppiert |
-| `ocbox allowlist` | globale Allowlist und die des aktuellen Projekts anzeigen |
+| `ocbox allowlist` | globale Allowlist und die des aktuellen Projekts anzeigen. Hinter jedem eigenen Eintrag steht der Tag, an dem er dazukam (`# added 2026-12-10`) |
 | `ocbox forward <port>...` | Ports von `localhost` dieses Rechners in die Sandbox des aktuellen Projekts holen, siehe [Ports des Rechners in der Sandbox](#ports-des-rechners-in-der-sandbox). Ohne Port: Liste anzeigen |
 | `ocbox unforward <port>...` | solche Ports wieder entfernen |
 | `ocbox log [10m]` / `ocbox fetchlog [1h]` | Das Log des Proxys bzw. der Web-Tools live mitlesen, ab dem genannten Zeitraum |
@@ -373,6 +374,17 @@ Mit `browser` testet die KI Web-Apps selbst in einem headless Chromium, auch Dev
 `ocbox allow <host>` im Projektordner (oder einem Unterordner) gibt den Host nur für Sessions dieses Projekts frei. Projekt ist die Git-Wurzel, sonst der Ordner. `ocbox allow -g <host>` gilt für alle Projekte, z.B. für einen Repository-Manager. `ocbox allowlist` zeigt beide Listen, `ocbox project` die des Projekts.
 
 Ein Eintrag wirkt sofort: Den abgewiesenen Befehl in der Sandbox einfach wiederholen, ein Neustart ist nicht nötig. `ocbox blocked` zeigt, was gefehlt hat, samt den passenden `ocbox allow`-Zeilen. Die Namen dort stammen aus der Sandbox. Freigeben sollte man nur Hosts, die man kennt und die das Projekt braucht.
+
+Oft bittet der Agent um eine Freigabe ("bitte `ocbox allow cdn.example.com` ausführen"). `ocbox allow <host>` sagt deshalb unter jedem Eintrag, was der Proxy dazu gesehen hat:
+
+```
+ocbox: allowed for project shop: cdn.example.com
+  blocked in the last 2h (14)
+```
+
+Steht dort `not blocked in the last 2h: no session asked for it`, hat in dieser Zeit keine Session des Projekts nach dem Namen gefragt (mit `-g`: keine Session überhaupt). Das ist normal, wenn man einen Host im Voraus freigibt. Kam der Name vom Agenten, lohnt ein zweiter Blick: ein Tippfehler, oder ein Name, den er nur vermutet. Läuft der Proxy nicht, fehlt die Zeile.
+
+Eine Freigabe läuft nicht ab. `ocbox allowlist` zeigt hinter jedem eigenen Eintrag den Tag, an dem er dazukam (`# added 2026-12-10`), `ocbox disallow <host>` nimmt ihn wieder heraus.
 
 **Paket-Registries** (npm, PyPI, Maven Central, Gradle, NuGet) sind von Haus aus nicht freigegeben. `ocbox project init <variante>` trägt die Registries der Variante in `.sandbox/allowlist.txt` ein, die der anderen Varianten stehen auskommentiert daneben. Was das Projekt nicht nutzt, löscht man vor dem ersten Start. Ohne `.sandbox/` gibt man sie einzeln frei, z.B. `ocbox allow registry.npmjs.org`. Gibt es im Team einen Repository-Manager (Nexus, Artifactory, …), ist er der bessere Weg: Er steht einmal in `proxy/allowlist.d/` des Team-Builds, kein Projekt fragt mehr nach öffentlichen Registries, und er bietet nur Lesen an, siehe [Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
 
