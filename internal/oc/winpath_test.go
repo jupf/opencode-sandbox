@@ -78,7 +78,7 @@ func TestPlainDialogText(t *testing.T) {
 			t.Errorf("text contains %q: %q", bad, txt)
 		}
 	}
-	for _, want := range []string{"READ A WEB PAGE?", "from proj", `C:\Users\me\proj`, "https://evil.example/gpj.exe[2J", "Allow = Yes / Ja,  Deny = No / Nein"} {
+	for _, want := range []string{"READ A WEB PAGE?", "from proj", `C:\Users\me\proj`, `https://evil.example/\u202egpj.exe\x00\x1b[2J`, "Allow = Yes / Ja,  Deny = No / Nein"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q in %q", want, txt)
 		}
@@ -148,7 +148,7 @@ func TestTaskDialogText(t *testing.T) {
 	if ins != "Read a web page?  –  shop" {
 		t.Errorf("instruction %q", ins)
 	}
-	if !strings.HasPrefix(content, "Host:\n      pkg.go.dev\n\nURL:\n      https://pkg.go.dev/time\n\nProject:\n      C:\\Users\\me\\shop") || strings.Contains(content, "\u202e") {
+	if !strings.HasPrefix(content, "Host:\n      pkg.go.dev\n\nURL:\n      https://pkg.go.dev/time\\u202e\n\nProject:\n      C:\\Users\\me\\shop") || strings.Contains(content, "\u202e") {
 		t.Errorf("content %q", content)
 	}
 	if !strings.HasPrefix(footer, "2 more from this project waiting.") {

@@ -180,7 +180,8 @@ func TestSymlinkedProjectDirRefusedBeforeReading(t *testing.T) {
 }
 
 func TestVisibleShowsInvisibleCharacters(t *testing.T) {
-	for _, r := range []rune{0x2028, 0x2029, 0x2060, 0x200c, 0x200d, 0xfe0f, 0xe0041, 0xe0100, 0x202e} {
+	for _, r := range []rune{0x2028, 0x2029, 0x2060, 0x200c, 0x200d, 0xfe0f, 0xe0041, 0xe0100, 0x202e,
+		0x00ad, 0x034f, 0x00a0, 0x2003, 0x3164, 0x2800, 0x180e, 0xe000, 0x0085} {
 		if got := visible("a" + string(r) + "b"); strings.ContainsRune(got, r) || !strings.Contains(got, `\`) {
 			t.Errorf("visible left U+%04X as it is: %q", r, got)
 		}

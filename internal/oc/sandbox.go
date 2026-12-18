@@ -139,6 +139,11 @@ func ProjectRoot(dir string, git GitRunner) string {
 // so a .git/hooks that points to ~/.ssh would bring that directory into the
 // session.
 //
+// A config can include further files (include.path, includeIf.*.path), and
+// git reads them like the config itself. Those inside wd are mounted
+// read-only too, whether a protected config, the user's own git config or
+// the config of a repository above wd names them (gitinclude.go).
+//
 // nested: also protect the repositories below wd (FindGitDirs): those in
 // subdirectories, the submodules in .git/modules and the .git files of
 // submodule and worktree checkouts. The directories on the way to them
@@ -160,6 +165,16 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 	}
 	rw := func(p string) { mount(p, "") }
 	ro := func(p string) { mount(p, ":ro") }
+	// pin makes the directories between wd and p mount points: the sandbox
+	// could otherwise rename one of them (a mount moves along with its
+	// directory) and put a directory with its own p in its place
+	pin := func(p string) {
+		for q := filepath.Dir(p); !samePath(q, wd) && hasPathPrefix(q, wd); q = filepath.Dir(q) {
+			rw(q)
+		}
+	}
+	// files that a config includes (gitinclude.go)
+	includes := &includeWalk{seen: map[string]bool{}}
 	// gitDir protects a .git directory inside the mount
 	gitDir := func(gd string) error {
 		if mounted[gd] {
@@ -191,15 +206,10 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 			}
 			ro(config)
 		}
-		return protectGitDirFiles(gd, rw, ro)
-	}
-	// pin makes the directories between wd and p mount points: the sandbox
-	// could otherwise rename one of them (a mount moves along with its
-	// directory) and put a directory with its own p in its place
-	pin := func(p string) {
-		for q := filepath.Dir(p); !samePath(q, wd) && hasPathPrefix(q, wd); q = filepath.Dir(q) {
-			rw(q)
+		if err := protectGitDirFiles(gd, rw, ro); err != nil {
+			return err
 		}
+		return includes.protect(wd, gitDirConfigs(gd), git, ro, pin)
 	}
 	isMounted := func(p string) bool {
 		for m := range mounted {
@@ -228,6 +238,10 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 	}
 	// the other repositories below wd; called on every way out
 	others := func() ([]string, error) {
+		// the user's own git config can include a file in the project too
+		if err := includes.protect(wd, gitGlobalConfigs(), git, ro, pin); err != nil {
+			return nil, err
+		}
 		if !nested {
 			return args, nil
 		}
@@ -266,6 +280,18 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 	top = filepath.Clean(top) // Git for Windows prints C:/x/y
 	gd, err := git(wd, "rev-parse", "--absolute-git-dir")
 	if err != nil || !samePath(filepath.Clean(gd), filepath.Join(top, ".git")) {
+		// the checkout of a linked worktree or a submodule: its git
+		// directory is elsewhere. What that config includes may still lie
+		// in the mounted directory.
+		if err == nil && gd != "" {
+			configs := gitDirConfigs(filepath.Clean(gd))
+			if cd, err := git(wd, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil && cd != "" {
+				configs = append(configs, gitDirConfigs(filepath.Clean(cd))...)
+			}
+			if err := includes.protect(wd, configs, git, ro, pin); err != nil {
+				return nil, err
+			}
+		}
 		return others()
 	}
 	// use the spelling of wd (drive letter case on Windows)
@@ -280,11 +306,14 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 	if fi, err := os.Stat(gd); err != nil || !fi.IsDir() {
 		return others()
 	}
-	// only relevant if the git dir is inside the mount
+	// only relevant if the git dir is inside the mount; one outside (ocbox
+	// started in a subdirectory) may still include a file in the mount
 	if hasPathPrefix(gd, wd) {
 		if err := gitDir(gd); err != nil {
 			return nil, err
 		}
+	} else if err := includes.protect(wd, gitDirConfigs(gd), git, ro, pin); err != nil {
+		return nil, err
 	}
 	if hp, err := git(top, "config", "--get", "core.hooksPath"); err == nil && hp != "" {
 		hp = filepath.Clean(hp)

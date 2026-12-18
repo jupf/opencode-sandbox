@@ -283,7 +283,7 @@ func (a *App) warnCaseLost(watch []string) bool {
 	if len(lost) == 0 {
 		return false
 	}
-	fmt.Fprint(a.Stderr, "\noc: warning: these folders are no longer case-sensitive:\n")
+	fmt.Fprint(a.Stderr, "\nocbox: warning: these folders are no longer case-sensitive:\n")
 	for i, d := range lost {
 		if i == 8 {
 			fmt.Fprintf(a.Stderr, "  ... and %d more\n", len(lost)-i)

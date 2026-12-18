@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	templates "github.com/jupf/opencode-sandbox/config"
 )
@@ -320,27 +321,41 @@ func DescribeChanges(old []ContextFile, cur []ContextFile) string {
 
 const maxShownLines = 200
 
-// visible makes text from the project safe to print in the terminal:
-// control characters (ESC, carriage return, backspace, ...) and Unicode
-// direction overrides are shown as \x1b / \u202e instead of being sent.
-// With them a file could overwrite or hide lines of the very diff the user
-// is asked to approve. Tabs stay.
+// invisibleRune reports whether a reader does not see r, or sees something
+// other than a character: control and format characters (direction
+// overrides, zero-width joiners, soft hyphen, tag characters), private-use
+// and unassigned code points, line and paragraph separators, spaces other
+// than U+0020, variation selectors, fillers, and the replacement character
+// that stands for invalid UTF-8.
+func invisibleRune(r rune) bool {
+	switch {
+	case r == ' ':
+		return false
+	case r == 0xfffd, r == 0x2800:
+		return true
+	case !unicode.IsGraphic(r), unicode.Is(unicode.Zs, r):
+		return true
+	}
+	return unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+}
+
+// visible makes text from the project safe to print in the terminal: what
+// a reader would not see (invisibleRune: ESC, carriage return, backspace,
+// direction overrides, zero-width characters, ...) is shown as \x1b, \u202e
+// or \U000e0041 instead of being sent. With them a file could overwrite or
+// hide lines of the very diff the user is asked to approve. Tabs stay.
 func visible(s string) string {
 	var b strings.Builder
 	for _, r := range s {
 		switch {
-		case r == '\t':
+		case r == '\t' || !invisibleRune(r):
 			b.WriteRune(r)
 		case r < 0x20 || r == 0x7f:
 			fmt.Fprintf(&b, `\x%02x`, r)
-		case (r >= 0x80 && r < 0xa0) || r == 0x061c || (r >= 0x200b && r <= 0x200f) || r == 0xfeff ||
-			r == 0x2028 || r == 0x2029 || (r >= 0x202a && r <= 0x202e) || (r >= 0x2060 && r <= 0x2069) ||
-			(r >= 0xfe00 && r <= 0xfe0f) || r == 0xfffd:
+		case r < 0x10000:
 			fmt.Fprintf(&b, `\u%04x`, r)
-		case (r >= 0xe0000 && r <= 0xe007f) || (r >= 0xe0100 && r <= 0xe01ef):
-			fmt.Fprintf(&b, `\U%08x`, r)
 		default:
-			b.WriteRune(r)
+			fmt.Fprintf(&b, `\U%08x`, r)
 		}
 	}
 	return b.String()

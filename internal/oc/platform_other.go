@@ -76,6 +76,10 @@ func execDocker(string, []string) error { return errUnsupported }
 
 func isTerminal(*os.File) bool { return false }
 
+func termWrite(*os.File, string) {}
+
+func flushInput(*os.File) {}
+
 func DialogAsk(string) (AskFunc, string) { return nil, "not supported on this platform" }
 
 func DialogInfo(string) string {

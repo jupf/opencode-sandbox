@@ -122,7 +122,13 @@ func (a *App) registerSession(d *Docker, container, net, key string) (func(), er
 	}
 	hasList := len(ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))) > 0
 	if hasList || len(infra) > 0 {
-		a.reloadProxyQuiet()
+		// a proxy that did not load this file knows neither the session's
+		// project nor the addresses it must not serve in this network
+		// (infra): no session then
+		if _, err := a.reloadProxyErr(); err != nil {
+			_ = os.Remove(p)
+			return nil, fmt.Errorf("%w – 'ocbox restart' starts the proxy again", err)
+		}
 	}
 	return func() {
 		_ = os.Remove(p)

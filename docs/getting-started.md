@@ -201,6 +201,8 @@ Die Einzelheiten (Suchtreffer, Warteschlange, Weiterleitungen, Logs) stehen im K
 | `warning: … has no build steps yet` | `.sandbox/Dockerfile` ist noch die leere Vorlage | Nichts, es läuft das Image der Variante |
 | `warning: new git repositories appeared …` | Während einer Session ist ein neues Git-Repo im Ordner entstanden. Git auf dem Host führt aus, was dessen `config` und Hooks sagen | Hat man es nicht selbst angelegt: `config` und `hooks` darin ansehen oder das Repo löschen, bevor man dort Git benutzt |
 | `warning: a rebase, cherry-pick or revert is still in progress` | Die KI hat einen Rebase liegen lassen. `ocbox` zeigt die `exec`-Zeilen, die ein `--continue` auf dem Host ausführen würde | `git rebase --abort`, oder die Zeilen prüfen, bevor man fortsetzt |
+| `refusing to start: … includes …, which does not exist` | Eine Git-Konfiguration bindet eine Datei im Projektordner ein (`include.path`), die es nicht gibt. Die KI könnte sie anlegen, und Git auf dem Host würde ausführen, was darin steht | Die Datei anlegen (sie darf leer sein) oder die `include`-Zeile entfernen |
+| `session network: proxy reload failed: …` | Der Proxy hat die Listen der neuen Session nicht geladen, die Session startet deshalb nicht | `ocbox restart`, danach noch einmal starten |
 | `warning: this drive ignores letter case …` | Projekt auf einem Windows-Laufwerk: Der Schutz von Git und `.sandbox` ist lückenhaft | Projekt in die WSL legen oder einmal `ocbox casedir`, siehe [Windows](#windows-docker-desktop) |
 | `warning: these folders are no longer case-sensitive` | Ein Ordner hat während der Session sein Flag verloren | `config` und `hooks` der Repos darin und `.sandbox` ansehen, bevor man Git benutzt oder das Projekt-Image baut |
 | `warning: … is on the Windows filesystem` | Projekt unter `/mnt/c` in der WSL: langsam | Projekt ins WSL-Dateisystem legen |
@@ -211,7 +213,7 @@ Die Einzelheiten (Suchtreffer, Warteschlange, Weiterleitungen, Logs) stehen im K
 
 Sicherheitswarnungen vor dem Start warten auf Enter, wenn ein Ordner sie zum ersten Mal zeigt oder sie sich geändert haben. Dieselbe Warnung erscheint danach weiter, hält den Start aber nicht mehr an. Die Warnung zu neuen Git-Repos wartet immer.
 
-Die KI bekommt von den Web-Tools `DENIED` (abgelehnt, nicht erneut versuchen), `NO_ANSWER` (niemand hat geantwortet, später noch einmal) oder `BLOCKED` (URL nicht zulässig oder zu viele wartende Anfragen).
+Die KI bekommt von den Web-Tools `DENIED` (abgelehnt, nicht erneut versuchen), `NO_ANSWER` (niemand hat geantwortet, später noch einmal) oder `BLOCKED` (URL nicht zulässig oder zu viele wartende Anfragen). Nicht zulässig ist auch eine URL mit Zeichen außerhalb von ASCII: Die KI schreibt sie prozentkodiert (`%C3%B6` für ö), damit der Dialog genau das zeigt, was gesendet wird.
 
 ### Wenn etwas nicht geht
 

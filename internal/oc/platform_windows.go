@@ -272,7 +272,36 @@ func ownConsoleWindow() bool { return ownConsole }
 // startedByDoubleClick: ocbox.exe without arguments in its own window.
 func startedByDoubleClick() bool { return ownConsole }
 
-var procSetConsoleMode = syscall.NewLazyDLL("kernel32.dll").NewProc("SetConsoleMode")
+var (
+	procSetConsoleMode          = kernel32.NewProc("SetConsoleMode")
+	procFlushConsoleInputBuffer = kernel32.NewProc("FlushConsoleInputBuffer")
+)
+
+// termWrite writes control sequences to the console f. The console only
+// reads them as such with ENABLE_VIRTUAL_TERMINAL_PROCESSING; docker turns
+// that on for the session and puts the old mode back at its end. A console
+// that does not know the mode would print the sequences, so it gets none.
+func termWrite(f *os.File, s string) {
+	h := syscall.Handle(f.Fd())
+	var mode uint32
+	if syscall.GetConsoleMode(h, &mode) != nil {
+		return
+	}
+	const virtualTerminal = 0x0004
+	if mode&virtualTerminal == 0 {
+		if r, _, _ := procSetConsoleMode.Call(uintptr(h), uintptr(mode|virtualTerminal)); r == 0 {
+			return
+		}
+		defer procSetConsoleMode.Call(uintptr(h), uintptr(mode))
+	}
+	_, _ = f.WriteString(s)
+}
+
+// flushInput discards what was typed (or answered by the terminal) on the
+// console f and not read yet.
+func flushInput(f *os.File) {
+	_, _, _ = procFlushConsoleInputBuffer.Call(f.Fd())
+}
 
 // readSecret reads a line from the console f without showing it.
 func readSecret(f *os.File) string {

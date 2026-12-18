@@ -253,7 +253,7 @@ func taskDialogAsk(ctx context.Context, req ApprovalRequest) Answer {
 	instruction, content, footer := TaskDialogText(req)
 	strs := make([]*uint16, 0, 6)
 	u := func(s string) uintptr {
-		p, err := syscall.UTF16PtrFromString(s) // stripInvisible removed NULs
+		p, err := syscall.UTF16PtrFromString(s) // showInvisible left no NUL
 		if err != nil {
 			p, _ = syscall.UTF16PtrFromString("?")
 		}

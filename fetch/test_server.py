@@ -59,9 +59,46 @@ class CheckURL(unittest.TestCase):
         finally:
             s.getaddrinfo = orig
 
-    def test_idna_shown_as_punycode(self):
-        t = server.check_url("https://bücher.example/", fake_resolve({"xn--bcher-kva.example": ["93.184.216.34"]}))
-        self.assertEqual(t.host, "xn--bcher-kva.example")
+    def test_only_what_the_user_can_read(self):
+        # The URL in the dialog is the URL that is sent. A character outside
+        # printable ASCII would go out percent-encoded, and some of them show
+        # as nothing: 17 tag characters after a short path carry a key.
+        r = fake_resolve({"docs.example.com": ["93.184.216.34"], "xn--bcher-kva.example": ["93.184.216.34"]})
+        tags = "".join(chr(0xE0000 + ord(c)) for c in "API_KEY=sk-123456")
+        for url in ["https://docs.example.com/guide" + tags, "https://docs.example.com/a\u200bb",
+                    "https://docs.example.com/\u202egpj", "https://docs.example.com/?q=\u00ad",
+                    "https://docs.example.com/x\ufe0f", "https://docs.example.com/\x85",
+                    "https://docs.example.com/K\u00f6ln", "https://b\u00fccher.example/"]:
+            with self.assertRaises(server.Blocked, msg=ascii(url)):
+                server.check_url(url, r)
+        # written out, the same pages are fine and shown as sent
+        self.assertEqual(server.check_url("https://docs.example.com/K%C3%B6ln", r).url,
+                         "https://docs.example.com/K%C3%B6ln")
+        self.assertEqual(server.check_url("https://xn--bcher-kva.example/", r).host, "xn--bcher-kva.example")
+
+    def test_host_name_characters(self):
+        # the host is the line of the dialog that counts
+        for url in ["https://trusted.example.com\\.evil.example/x", "https://a%2eb.example/",
+                    "https://a_b.example/", "https://a!b.example/", "https://a$b.example/",
+                    "https://a'b.example/", "https://a..b.example/", "https://.example/"]:
+            with self.assertRaises(server.Blocked, msg=url):
+                server.parse_url(url)
+        for url, host in [("https://Docs.Example.com/", "docs.example.com"),
+                          ("http://a-b.example.:8080/", "a-b.example."),
+                          ("https://[2606:4700::1111]/", "2606:4700::1111"), ("https://1.1.1.1/", "1.1.1.1")]:
+            self.assertEqual(server.parse_url(url).host, host)
+
+    def test_url_from_a_server_in_ascii(self):
+        # a search result or a redirect target: converted, then held to the
+        # same rule as a URL of the agent
+        for url, want in [
+            ("https://docs.example.com/a?b=1#c", "https://docs.example.com/a?b=1#c"),
+            ("https://de.example.org/wiki/K\u00f6ln?q=\u00fc#\u00e4", "https://de.example.org/wiki/K%C3%B6ln?q=%C3%BC#%C3%A4"),
+            ("https://b\u00fccher.example:8443/x", "https://xn--bcher-kva.example:8443/x"),
+            ("https://docs.example.com/a%20b/\u200b", "https://docs.example.com/a%20b/%E2%80%8B"),
+        ]:
+            self.assertEqual(server.ascii_url(url), want)
+            self.assertEqual(server.parse_url(server.ascii_url(url)).url, want)
 
 
 class Pinning(unittest.TestCase):
@@ -432,6 +469,12 @@ class LogRedaction(unittest.TestCase):
         self.assertNotIn("SECRET", server.log_url("https://x.example/?SECRET"))
         self.assertNotIn("secret", server.log_query("my secret"))
 
+    def test_logged_url_cannot_steer_a_terminal(self):
+        # a refused URL is logged as the agent wrote it
+        out = server.log_url("https://x.example/a\x1b[2J\u202e\x9b0m\\b?k\x07=1")
+        self.assertTrue(out.startswith("https://x.example/a\\x1b[2J\\u202e\\x9b0m\\\\b?k\\x07=… #"), out)
+        self.assertTrue(all(0x20 <= ord(c) < 0x7F or c == "…" for c in out), ascii(out))
+
 
 class Search(unittest.IsolatedAsyncioTestCase):
     """research_search end to end against a local fake search API."""
@@ -594,10 +637,27 @@ class Search(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("search tool off", logs.output[0])
 
     async def test_bad_query(self):
-        for bad in ["", "   ", "a" * 500]:
+        # empty, too long, or with characters the user would not see in the
+        # dialog (they would reach the search provider all the same)
+        for bad in ["", "   ", "a" * 500, "go generics\u200b", "x\U000e0041\U000e0042", "soft\u00adhyphen",
+                    "a\ufe0fb", "rtl \u202e", "join\u200d", "private \ue000", "filler \u3164"]:
             out = await server.search(bad, self.ctx)
-            self.assertTrue(out.startswith("BLOCKED:"), out)
+            self.assertTrue(out.startswith("BLOCKED:"), ascii(bad) + ": " + out)
         self.assertEqual(self.questions, [])
+        self.assertIn("U+200B", await server.search("go generics\u200b", self.ctx))
+        # visible writing of any script stays, odd spaces become plain ones
+        self.assertEqual(server.check_query("Gr\u00fc\u00dfe \u65e5\u672c\u8a9e na\u00efve \u0645\u0631\u062d\u0628\u0627"),
+                         "Gr\u00fc\u00dfe \u65e5\u672c\u8a9e na\u00efve \u0645\u0631\u062d\u0628\u0627")
+        self.assertEqual(server.check_query("a\u00a0b\u2003c\u3000d"), "a b c d")
+
+    async def test_result_urls_are_shown_as_they_are_sent(self):
+        server._results.clear()
+        self.response = {"results": [{"title": "K\u00f6ln", "url": "https://de.example.org/wiki/K\u00f6ln", "content": "x"}]}
+        out = await server.search("cathedral", self.ctx)
+        self.assertIn("https://de.example.org/wiki/K%C3%B6ln", out)
+        self.assertNotIn("wiki/K\u00f6ln", out)
+        # ... and that form is the one that is free
+        self.assertTrue(server.is_result("172.18.0.9", server.parse_url("https://de.example.org/wiki/K%C3%B6ln")))
 
 
 class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
@@ -639,7 +699,9 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
                     "/meta": "http://169.254.169.254/latest/meta-data",
                     "/loop": "/loop",
                     "/ftp": "ftp://docs.test/file",
+                    "/umlaut": "/p\u00e4ge",
                 }
+                routes["/p%C3%A4ge"] = (200, "text/plain", b"umlaut page")
                 if self.path in redirects:
                     self.reply(302, "text/plain", b"", [("Location", redirects[self.path])])
                 elif self.path in routes:
@@ -703,6 +765,14 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([q["host"] for q in self.questions], ["docs.test", "other.test"])
         self.assertEqual(self.requests[1][1], f"other.test:{self.port}")
 
+    async def test_redirect_target_outside_ascii(self):
+        # a server may name a target with other characters; it is requested
+        # and shown percent-encoded
+        out = await server.fetch(self.url("/umlaut"), self.ctx)
+        self.assertIn(f"URL: {self.url('/p%C3%A4ge')}\n", out)
+        self.assertIn("umlaut page", out)
+        self.assertEqual([r[2] for r in self.requests], ["/umlaut", "/p%C3%A4ge"])
+
     async def test_redirect_to_another_host_denied(self):
         self.deny_hosts.add("other.test")
         out = await server.fetch(self.url("/other"), self.ctx)
@@ -765,7 +835,11 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([q["url"] for q in self.questions],
                          [self.url("/text?token=abc"), self.url("/json", host="other.test")])
         # the label for the dialog: how often this session read from the host
-        self.assertEqual([q["host_seen"] for q in self.questions], [1, 0])
+        # (answers of the user only: the result read without a question is none)
+        self.assertEqual([q["host_seen"] for q in self.questions], [0, 0])
+        await server.fetch(self.url("/text?token=abc"), self.ctx)
+        self.assertEqual(self.questions[-1]["host_seen"], 1)
+        del self.questions[2:]
         # a result that redirects to another origin asks for that origin
         self.questions.clear()
         await server.fetch(self.url("/other"), self.ctx)
@@ -875,14 +949,23 @@ class ParserIsolation(unittest.IsolatedAsyncioTestCase):
             "        print(name, 'refused')\n"
             "attempt('exec', lambda: subprocess.run(['/bin/true']))\n"
             "attempt('kill', lambda: os.kill(os.getppid(), 0))\n"
+            "import ctypes, signal\n"
+            "libc = ctypes.CDLL(None, use_errno=True)\n"
+            "def queue():\n"
+            "    class V(ctypes.Union):\n"
+            "        _fields_ = [('i', ctypes.c_int), ('p', ctypes.c_void_p)]\n"
+            "    libc.sigqueue.argtypes = [ctypes.c_int, ctypes.c_int, V]\n"
+            "    if libc.sigqueue(os.getppid(), 0, V(i=0)) != 0:\n"
+            "        raise OSError(ctypes.get_errno(), 'sigqueue')\n"
+            "attempt('sigqueue', queue)\n"
             "attempt('unlink', lambda: os.unlink(victim))\n"
             "attempt('rename', lambda: os.rename(victim, victim + '2'))\n"
             "def write():\n"
             "    with open(victim + '.new', 'w') as f:\n"
             "        f.write('x')\n"
             "attempt('write', write)\n")
-        self.assertEqual(out.splitlines(), ["exec refused", "kill refused", "unlink refused", "rename refused",
-                                            "write refused"], out)
+        self.assertEqual(out.splitlines(), ["exec refused", "kill refused", "sigqueue refused", "unlink refused",
+                                            "rename refused", "write refused"], out)
         self.assertTrue(os.path.exists(victim))
 
     def test_filter_for_both_image_architectures(self):
@@ -891,7 +974,8 @@ class ParserIsolation(unittest.IsolatedAsyncioTestCase):
             prog = extract_worker.seccomp_program(machine)
             self.assertEqual(len(prog) % 8, 0)
             calls = extract_worker.SYSCALLS[machine][1]
-            for name in ("socket", "connect", "execve", "ptrace", "kill", "unlinkat", "io_uring_setup"):
+            for name in ("socket", "connect", "execve", "ptrace", "kill", "rt_sigqueueinfo", "rt_tgsigqueueinfo",
+                         "unlinkat", "io_uring_setup"):
                 self.assertIn(name, calls, machine)
         with self.assertRaises(KeyError):
             extract_worker.seccomp_program("riscv64")
