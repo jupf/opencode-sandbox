@@ -128,7 +128,7 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 | Tool-Images: `golang` (Build-Container für `ocbox`), gitleaks | `tools/Dockerfile` | `tag@sha256:…` |
 | GitHub Actions | `.github/workflows/ci.yml` | Commit-SHA, Version als Kommentar |
 | OpenCode, `sqlcmd` | `image/Dockerfile` | Version + SHA256 je Architektur |
-| Python-Pakete des Fetchers | `fetch/requirements.txt` | Versionsbereiche |
+| Python-Pakete des Fetchers | `fetch/requirements.txt` (Lockfile zu `fetch/requirements.in`) | exakte Version mit SHA256-Hashes, auch der indirekten Pakete |
 | Go | `go.mod` | Go-Version (keine Module außer der Standardbibliothek) |
 
 `tools/Dockerfile` wird nie gebaut. Es sammelt die Images, die außerhalb der Image-Builds laufen, damit Dependabot sie wie die Basis-Images findet. `Makefile` (`GO_IMAGE`), `install.cmd`, die CI und der Pre-Commit-Hook lesen das Image dort per Name aus (`FROM <image> AS go` bzw. `AS gitleaks`). Ein neues Tool-Image kommt als weitere `FROM`-Zeile dazu.
@@ -139,7 +139,11 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 - **Cooldown 3 Tage:** Ein Update erscheint erst, wenn die neue Version seit drei Tagen veröffentlicht ist. Ein kompromittierter Tag fällt in der Regel vorher auf und wird zurückgezogen. Sicherheitsupdates von Dependabot kommen ohne Wartezeit.
 - **Gruppiert:** Ein Pull Request je Ökosystem und Verzeichnis (Actions, Docker je Dockerfile, pip, npm), nicht je Paket.
 - **Keine Major-Sprünge der Toolchains:** Node, Temurin und .NET bleiben auf ihrer LTS-Linie; Dependabot würde sonst auch Zwischenversionen vorschlagen (Node 25, Java 24, .NET 11). Der Wechsel auf die nächste LTS geht von Hand (Tag und Digest in `image/Dockerfile`). Ebenso `mcp` 2.x, das eine Migration des Fetchers braucht (`FastMCP` heißt dort `MCPServer`).
-- **pip nur bei Bedarf:** `requirements.txt` enthält Bereiche, das Image installiert ohnehin die neueste Version darin. Dependabot meldet sich nur, wenn eine Version außerhalb eines Bereichs erscheint.
+- **Python-Pakete des Fetchers:** `fetch/requirements.in` nennt die direkten Pakete als Bereiche, `fetch/requirements.txt` ist das Lockfile dazu (von `pip-compile`): jedes Paket mit exakter Version und Hashes, auch die indirekten.
+  - Das Image installiert nur aus dem Lockfile (`pip install --require-hashes --only-binary :all:`). Ein Paket mit anderem Inhalt, eines ohne Hash und eines, das im Lockfile fehlt, brechen den Build ab. Erlaubt sind nur fertige Wheels, beim Build läuft also kein Setup-Skript eines Pakets.
+  - Dependabot aktualisiert das Lockfile, auch die indirekten Pakete (`allow: dependency-type: all`). Einen Bereich in `requirements.in` ändert es nur, wenn eine Version außerhalb erscheint.
+  - Nach einer Änderung an `requirements.in` von Hand: `make fetch-lock`. Das läuft im Python-Image des Fetchers (braucht also Docker), nimmt wie Dependabot nur Versionen, die seit drei Tagen veröffentlicht sind, und lässt Versionen stehen, die noch passen. Die CI installiert wie das Image und prüft, dass das Lockfile zu `requirements.in` passt.
+  - Die Python-Version steht an drei Stellen, die zusammenpassen müssen: Basis-Image in `fetch/Dockerfile`, Kopf des Lockfiles, `python-version` in `.github/workflows/ci.yml`. Nach einem Wechsel `make fetch-lock`.
 - **Playwright:** Chromium kommt aus `mcr.microsoft.com/playwright` (`playwright-src` in `image/Dockerfile`), der MCP-Server aus `image/browser/package-lock.json`. Beide sollten dieselbe Playwright-Version haben (der MCP-Server hängt an einer Alpha-Version, deren Chromium-Revision meist gleich ist). Dependabot schlägt sie getrennt vor, also beide zusammen mergen. Passen die Revisionen nicht, warnt der Build (`image/browser/link-browsers.sh`) und nimmt den vorhandenen Chromium.
 - OpenCode und `sqlcmd` aktualisiert Dependabot nicht, weil zur neuen Version die SHA256-Hashes von der Release-Seite gehören. Das geht von Hand: `OPENCODE_VERSION` bzw. `SQLCMD_VERSION` und die Hashes im Dockerfile ändern. Dasselbe gilt für die `# syntax=`-Zeile in `image/Dockerfile`.
 

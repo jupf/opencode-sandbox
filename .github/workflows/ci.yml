@@ -26,7 +26,13 @@ jobs:
         with:
           python-version: "3.13"
       - name: fetcher unit tests
-        run: pip install -r fetch/requirements.txt && cd fetch && python -m unittest -v test_server
+        # installed like in the image (fetch/Dockerfile); the second pip call
+        # has no index, so it fails when the lock file does not satisfy
+        # requirements.in (a range or a package changed there, lock file not)
+        run: |
+          pip install --require-hashes --only-binary :all: -r fetch/requirements.txt
+          pip install --no-index -r fetch/requirements.in
+          cd fetch && python -m unittest -v test_server
       - name: shellcheck
         run: shellcheck -S warning install.sh scripts/git-hooks/pre-commit scripts/*.sh image/*.sh image/browser/*.sh image/java/*.sh image/opencode/*.sh proxy/*.sh
       - name: proxy allowlist with a real Squid

@@ -9,7 +9,7 @@ PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 # golang image for the docker-* targets, pinned in tools/Dockerfile
 GO_IMAGE  ?= $(shell awk '$$1=="FROM" && $$4=="go" {print $$2}' tools/Dockerfile)
 
-.PHONY: hooks leaks build build-windows test vet dist installers clean docker-build docker-test docker-dist
+.PHONY: hooks leaks build build-windows test vet dist installers clean docker-build docker-test docker-dist fetch-lock
 
 build:            ## bin/ocbox for this machine
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/ocbox ./cmd/ocbox
@@ -56,6 +56,18 @@ docker-test:
 
 docker-dist:
 	$(DOCKER_GO) make dist VERSION=$(VERSION) OCBOX_DEFAULT_REGISTRY=$(OCBOX_DEFAULT_REGISTRY)
+
+# fetch/requirements.txt, the lock file with hashes of the fetcher's Python
+# packages, from fetch/requirements.in. Runs in the Python image of the
+# fetcher (first FROM of fetch/Dockerfile) and, like Dependabot, only takes
+# releases that are at least three days old. Versions already in the lock file
+# stay when they still fit.
+FETCH_PYTHON ?= $(shell awk '$$1=="FROM" {print $$2; exit}' fetch/Dockerfile)
+
+fetch-lock:
+	docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp -e PIP_UPLOADED_PRIOR_TO=P3D -e PIP_DISABLE_PIP_VERSION_CHECK=1 \
+	  -v "$(CURDIR)/fetch":/fetch -w /fetch $(FETCH_PYTHON) sh -c \
+	  'pip install -q --user --no-warn-script-location pip-tools && python -m piptools compile -q --strip-extras --generate-hashes --output-file=requirements.txt requirements.in'
 
 # enable the versioned git hooks (gitleaks secret scan before each commit)
 hooks:

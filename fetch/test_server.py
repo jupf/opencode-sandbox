@@ -1,6 +1,6 @@
 """Unit tests for the research fetcher (no network needed).
 
-    pip install -r fetch/requirements.txt && python -m unittest discover -s fetch
+    pip install --require-hashes -r fetch/requirements.txt && python -m unittest discover -s fetch
 """
 
 import asyncio
