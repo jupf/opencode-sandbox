@@ -41,7 +41,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 | `ocbox help <befehl>` | Einen Befehl im Einzelnen erklären, auch als `ocbox <befehl> --help` |
 | `ocbox shell` | Bash in derselben Sandbox, z.B. zum Ausprobieren |
 | `ocbox open <ordner>` | OpenCode in einem anderen Ordner starten (Windows: Kontextmenü „Open OpenCode sandbox here“) |
-| `ocbox allow [-g] <host>[:port]` | Host für dieses Projekt (mit `-g` für alle) freigeben. Ohne Host bietet `ocbox allow` die zuletzt abgewiesenen Hosts des Projekts zur Auswahl an. `.example.com` schließt Subdomains ein, IPs und CIDR gehen auch |
+| `ocbox allow [-g] <host>[:port]` | Host für dieses Projekt (mit `-g` für alle) freigeben. Ohne Host bietet `ocbox allow` die zuletzt abgewiesenen Hosts des Projekts zur Auswahl an. `.example.com` schließt Subdomains ein, IPs und CIDR gehen auch. `localhost` und Loopback-Adressen nimmt es nicht an (dafür `ocbox forward`), bei `.com`, einem großen Netz, einem Namen ohne Punkt oder `host.docker.internal` fragt es den Nutzer eigens: Bitte nur um einzelne Hosts, die das Projekt braucht |
 | `ocbox disallow [-g] <host>` | Freigabe entfernen |
 | `ocbox allowlist` | Globale Allowlist und die des Projekts anzeigen |
 | `ocbox forward <port>` | Einen Port von `localhost` des Rechners in die Sandbox dieses Projekts holen (dort ebenfalls `localhost:<port>`), ab der nächsten Session. Ohne Port: Liste anzeigen |

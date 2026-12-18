@@ -369,13 +369,11 @@ func (a *App) missingRequested(root string, raw []byte) []string {
 // applyRequest allows the hosts of an applied allowlist.txt: the yes to
 // the changes was the yes to them, so the next start does not ask again.
 func (a *App) applyRequest(root, key string) error {
-	hosts, invalid, raw := ProjectRequest(root)
+	hosts, skipped, raw := ProjectRequest(root)
 	if raw == nil {
 		return nil
 	}
-	for _, e := range invalid {
-		a.info("warning: %s: not a host, ignored: %s", projectRequestName, visible(e))
-	}
+	a.reportSkipped(projectRequestName, skipped)
 	hosts = a.dropLLMHost(hosts, projectRequestName)
 	if miss := missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))); len(miss) > 0 {
 		added, err := addProjectHosts(a.S.ConfigDir, key, root, miss, time.Now())

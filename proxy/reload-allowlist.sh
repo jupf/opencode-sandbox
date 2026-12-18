@@ -30,12 +30,28 @@ normalize() {
   sed -e 's/#.*//' -e 's/[[:space:]]//g' | tr 'A-Z' 'a-z' | grep -v '^$' | sort -u || true
 }
 
+# valid_ips: what Squid can read as an address or network. An entry made of
+# digits and dots that is none ("999.1.1.1", "10.0.0.0/99") is dropped:
+# Squid ends itself over such a line, for every session. IPv6 entries pass
+# as they are (the check before the reconfigure below catches a bad one).
+valid_ips() {
+  awk '
+    /:/ { print; next }
+    {
+      n = split($0, parts, "/")
+      if (n > 2 || (n == 2 && (parts[2] !~ /^[0-9]+$/ || parts[2] + 0 > 32))) next
+      if (split(parts[1], o, ".") != 4) next
+      for (i = 1; i <= 4; i++) if (o[i] !~ /^[0-9]+$/ || length(o[i]) > 3 || o[i] + 0 > 255) next
+      print
+    }'
+}
+
 # split <list> <prefix>: <prefix>-domains.txt, -ips.txt, -ports.txt
 split_list() {
   # host:port / ipv4:port (IPv6 entries contain several ':' and stay IPs)
   hp='^[^:]+:[0-9]+$'
   grep -E "$hp" "$1" > "$2-ports.txt" || true
-  grep -vE "$hp" "$1" | grep -E '^[0-9.]+(/[0-9]+)?$|:' > "$2-ips.txt" || true
+  grep -vE "$hp" "$1" | grep -E '^[0-9.]+(/[0-9]+)?$|:' | valid_ips > "$2-ips.txt" || true
   # drop "a.example.com" when ".example.com" is present (Squid complains)
   grep -vE "$hp" "$1" | grep -vE '^[0-9.]+(/[0-9]+)?$|:' | awk '
     { d[NR]=$0; if (substr($0,1,1)==".") wild[$0]=1 }
@@ -53,6 +69,9 @@ split_list() {
 # see squid.conf). Every dst ACL only after the port and ip_literal: for a
 # URL with a host name a dst ACL makes Squid resolve that name, also when the
 # request is then denied (DNS exfiltration, see squid.conf).
+# Every allow rule also asks for the address it would connect to
+# (blocked_dst, blocked_http in squid.conf), as its last condition before
+# the mark: only a name that passed the list is resolved.
 # Every http_access rule marks the transaction (mark_allowed) and has an
 # ssl_bump twin with the same ACLs for the name in the TLS handshake of a
 # CONNECT, see "TLS name" in squid.conf.
@@ -60,8 +79,15 @@ split_list() {
 # per host:port entry; entries that are no valid host/IP or port are skipped
 port_acls() {
   awk -F: -v p="$2" -v src="${3:-}" '
+    function ok4(s,    n, parts, o, i) {
+      n = split(s, parts, "/")
+      if (n > 2 || (n == 2 && (parts[2] !~ /^[0-9]+$/ || parts[2] + 0 > 32))) return 0
+      if (split(parts[1], o, ".") != 4) return 0
+      for (i = 1; i <= 4; i++) if (o[i] !~ /^[0-9]+$/ || length(o[i]) > 3 || o[i] + 0 > 255) return 0
+      return 1
+    }
     $2 + 0 < 1 || $2 + 0 > 65535 { next }
-    $1 ~ /^[0-9.]+(\/[0-9]+)?$/ { ip = 1 }
+    $1 ~ /^[0-9.]+(\/[0-9]+)?$/ { if (!ok4($1)) next; ip = 1 }
     $1 !~ /^[0-9.]+(\/[0-9]+)?$/ { if ($1 !~ /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/) next; ip = 0 }
     {
       n++
@@ -70,12 +96,12 @@ port_acls() {
       printf "acl %s_port port %d\n", a, $2 + 0
       if (ip) {
         printf "acl %s dst %s\n", a, $1
-        printf "http_access allow %s ip_literal %s mark_allowed\n", when, a
+        printf "http_access allow %s ip_literal %s !blocked_dst mark_allowed\n", when, a
         printf "ssl_bump splice tls_step2 %s ip_literal %s\n", when, a
       } else {
         printf "acl %s dstdomain -n %s\nacl %s_name ssl::server_name --client-requested %s\n", a, $1, a, $1
-        printf "http_access allow %s %s mark_allowed\n", when, a
-        printf "ssl_bump splice tls_step2 %s %s_name tls_named\n", when, a
+        printf "http_access allow %s %s !blocked_http mark_allowed\n", when, a
+        printf "ssl_bump splice tls_step2 %s %s_name tls_named !blocked_dst\n", when, a
       }
     }
   ' "$1"
@@ -118,14 +144,14 @@ for s in "$sessions"/*.txt; do
     {
       printf 'acl p%d_dom dstdomain -n "%s"\n' "$n" "$p-domains.txt"
       printf 'acl p%d_name ssl::server_name --client-requested "%s"\n' "$n" "$p-domains.txt"
-      printf 'http_access allow p%d_src Safe_ports p%d_dom mark_allowed\n' "$n" "$n"
-      printf 'ssl_bump splice tls_step2 p%d_src Safe_ports p%d_name tls_named\n' "$n" "$n"
+      printf 'http_access allow p%d_src Safe_ports p%d_dom !blocked_http mark_allowed\n' "$n" "$n"
+      printf 'ssl_bump splice tls_step2 p%d_src Safe_ports p%d_name tls_named !blocked_dst\n' "$n" "$n"
     } >> "$out/projects.conf"
   fi
   if [ -s "$p-ips.txt" ]; then
     {
       printf 'acl p%d_ip dst "%s"\n' "$n" "$p-ips.txt"
-      printf 'http_access allow p%d_src Safe_ports ip_literal p%d_ip mark_allowed\n' "$n" "$n"
+      printf 'http_access allow p%d_src Safe_ports ip_literal p%d_ip !blocked_dst mark_allowed\n' "$n" "$n"
       printf 'ssl_bump splice tls_step2 p%d_src Safe_ports ip_literal p%d_ip\n' "$n" "$n"
     } >> "$out/projects.conf"
   fi
@@ -136,7 +162,41 @@ rm -f "$tmp"
 sort -u "$out/infra-ips.new" > "$out/infra-ips.txt"
 rm -f "$out/infra-ips.new"
 
+# --- addresses the proxy never connects to ----------------------------------------
+# Loopback, "this host" and link-local, and every network this container is
+# attached to right now: the session networks and ocbox-egress (squid.conf,
+# blocked_dst). ocbox connects the proxy to a session network before it
+# calls this script, so the route is there. Routes through a gateway
+# (default) and those of the loopback device are not such networks.
+# OWN_NETS (a list, may be empty) stands in for the routes in tests.
+own_nets() {
+  if [ -n "${OWN_NETS+set}" ]; then
+    # shellcheck disable=SC2086
+    [ -z "$OWN_NETS" ] || printf '%s\n' $OWN_NETS
+    return
+  fi
+  command -v ip >/dev/null 2>&1 || { echo "reload-allowlist: the command 'ip' is missing, cannot tell which networks this container is attached to" >&2; return 1; }
+  { ip -4 route show; ip -6 route show 2>/dev/null || true; } | awk '
+    $1 == "default" || / via / || / dev lo( |$)/ || $1 ~ /^fe80:/ { next }
+    $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?$/ || $1 ~ /^[0-9a-f:]*:[0-9a-f:]*(\/[0-9]+)?$/ { print $1 }'
+}
+nets=$(own_nets)
+{
+  printf '%s\n' 127.0.0.0/8 0.0.0.0/8 169.254.0.0/16 ::1/128 ::/128 fe80::/10
+  [ -z "$nets" ] || printf '%s\n' "$nets"
+} | sort -u > "$out/blocked-dst.new"
+mv "$out/blocked-dst.new" "$out/blocked-dst.txt"
+
 echo "allowlist: $(wc -l < "$out/allow-domains.txt") domains, $(grep -vc '^192.0.2.255/32$' "$out/allow-ips.txt" || true) ip rules, $(grep -c '^acl allow_hp[0-9]* ' "$out/allow-ports.conf" || true) host:port rules, $n project session(s)"
 if [ -f "$out/squid.pid" ] && kill -0 "$(cat "$out/squid.pid")" 2>/dev/null; then
-  squid -k reconfigure
+  # A list Squid cannot read must not reach the running Squid: it would end
+  # itself, and with it the network of every session. It keeps what it has.
+  # SQUID_CONF: the config of the Squid under test (scripts/test-proxy.sh).
+  conf=${SQUID_CONF:-/etc/squid/squid.conf}
+  if ! problem=$(squid -f "$conf" -k parse 2>&1); then
+    echo "reload-allowlist: Squid cannot read the new lists, nothing changed:" >&2
+    echo "$problem" | grep -iE 'error|fatal|bungled' >&2 || true
+    exit 1
+  fi
+  squid -f "$conf" -k reconfigure
 fi

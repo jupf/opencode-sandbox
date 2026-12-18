@@ -355,7 +355,7 @@ for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null -m 2 --noproxy "*" http:/
 curl -s -o /dev/null -m 2 --noproxy "*" http://127.0.0.1:8123/ && echo "self=ok"
 echo "token=$OCBOX_LLM_API_KEY"
 echo "ip=$(hostname -i)"
-for i in $(seq 120); do [ -e .other-session-done ] && break; sleep 0.5; done
+for i in $(seq 360); do [ -e .other-session-done ] && break; sleep 0.5; done
 ') >"$outa" 2>&1 &
 apid=$!
 ip=
@@ -397,6 +397,37 @@ except OSError as e:
     print("proxy from the fetcher: error", e)
 PY
 	has "proxy: nothing for the fetcher in a session network" "$out" "proxy from the fetcher: HTTP/1.1 403"
+	# Not through the proxy either. It is in the network of every session
+	# and in ocbox-egress, whose gateway is this computer (the mock LLM
+	# listens there on all addresses). With the address of session A, that
+	# gateway and the fetcher on the list of project B, the proxy still
+	# connects to none of them.
+	gw=$(docker network inspect ocbox-egress -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+	out=$tmp/allow-own.txt
+	(cd "$p2" && "$OC" allow "$ip:8123" "$gw:$mock_port") >"$out" 2>&1
+	has "ocbox allow: a private address is an ordinary entry" "$out" "allowed for project p2: $ip:8123"
+	# `ocbox allow` refuses this one, as a line from an older list would be
+	for list in "$OCBOX_CONFIG_DIR"/allowlist.d/projects/p2-*.txt; do echo "ocbox-fetch:8000" >>"$list"; done
+	out=$tmp/session7e.txt
+	session "$p2" "$out" "
+	via() { curl -s -o /dev/null -w '%{http_code}' -m 15 --noproxy '' -x http://ocbox-proxy:3128 \"\$1\"; }
+	echo \"via_proxy_session=\$(via http://$ip:8123/)\"
+	echo \"via_proxy_host=\$(via http://$gw:$mock_port/v1/models)\"
+	echo \"via_proxy_fetcher=\$(via http://ocbox-fetch:8000/mcp)\"
+	"
+	has "proxy: no connection to session A although its address is on the list of B" "$out" "via_proxy_session=403"
+	has "proxy: no connection to this computer through the gateway of its network" "$out" "via_proxy_host=403"
+	has "proxy: no connection to the fetcher by its name" "$out" "via_proxy_fetcher=403"
+	docker logs ocbox-proxy >"$tmp/proxylog.txt" 2>&1
+	has "proxy: it refused the fetcher's name itself (no answer of the fetcher)" "$tmp/proxylog.txt" "TCP_DENIED/403 GET http://ocbox-fetch:8000/mcp"
+	out=$tmp/allow-local.txt
+	if (cd "$p2" && "$OC" allow localhost:8123) >"$out" 2>&1; then bad "ocbox allow refuses localhost" "$out"; else has "ocbox allow refuses localhost" "$out" "the proxy never connects there"; fi
+	out=$tmp/allow-broad.txt
+	if (cd "$p2" && "$OC" allow .com </dev/null) >"$out" 2>&1; then bad "ocbox allow adds no top-level domain without a terminal" "$out"; else has "ocbox allow adds no top-level domain without a terminal" "$out" "every host under .com"; fi
+	# a line `ocbox allow` would not add can still be taken out of the list
+	out=$tmp/disallow-own.txt
+	(cd "$p2" && "$OC" disallow "$ip:8123" "$gw:$mock_port" ocbox-fetch:8000) >"$out" 2>&1
+	has "ocbox disallow removes the line ocbox allow would refuse" "$out" "removed for project p2: ocbox-fetch:8000"
 else
 	bad "session A reports its address" "$outa"
 fi

@@ -2,6 +2,7 @@ package oc
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -83,7 +84,7 @@ func infraAddrs(d *Docker, net string) ([]string, error) {
 	for _, line := range strings.Split(out, "\n") {
 		if f := strings.Fields(line); len(f) == 2 {
 			addr, _, _ := strings.Cut(f[1], "/")
-			if ipRe.MatchString(addr) {
+			if a, err := netip.ParseAddr(addr); err == nil && a.Is4() {
 				found[f[0]] = addr
 			}
 		}

@@ -2,9 +2,11 @@ package oc
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,7 +14,8 @@ import (
 
 var (
 	hostRe = regexp.MustCompile(`^\.?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
-	ipRe   = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$`)
+	// digits and dots, optionally "/n": meant as an IPv4 address or network
+	numericRe = regexp.MustCompile(`^[0-9.]+(/[0-9]+)?$`)
 	// CIDR, optionally with port: the "/" is no URL path there
 	cidrPortRe = regexp.MustCompile(`^[0-9.]+/[0-9]{1,2}(:[0-9]+)?$`)
 )
@@ -23,6 +26,10 @@ var (
 // "llm.example.com:4000" -> "llm.example.com:4000" (that port only).
 // ".example.com" means the domain plus all subdomains; IPv4 addresses and
 // CIDRs are accepted too.
+//
+// What is made of digits and dots has to be an IPv4 address or network:
+// the proxy hands such an entry to Squid as an address, and Squid ends
+// itself over one it cannot read ("999.1.1.1", "10.0.0.0/99").
 func NormalizeHost(in string) (string, error) {
 	h := strings.TrimSpace(in)
 	h = strings.TrimPrefix(h, "http://")
@@ -39,13 +46,112 @@ func NormalizeHost(in string) (string, error) {
 		}
 	}
 	h = strings.ToLower(h)
-	if !hostRe.MatchString(h) && !ipRe.MatchString(h) {
+	if numericRe.MatchString(h) {
+		if _, ok := entryPrefix(h); !ok {
+			return "", fmt.Errorf("not an IP address or network: %s", in)
+		}
+	} else if !hostRe.MatchString(h) {
 		return "", fmt.Errorf("not a host name / IP: %s", in)
 	}
 	if port != "" {
 		h += ":" + port
 	}
 	return h, nil
+}
+
+// entryPrefix reads the host part of an entry as an IPv4 address ("/32")
+// or network.
+func entryPrefix(h string) (netip.Prefix, bool) {
+	if !strings.Contains(h, "/") {
+		h += "/32"
+	}
+	p, err := netip.ParsePrefix(h)
+	return p, err == nil && p.Addr().Is4()
+}
+
+// Entries that are more than "this one host on the internet" ---------------------
+
+// Where the proxy never connects to, whatever the lists say (blocked_dst
+// in proxy/squid.conf; its own networks are only known there).
+var neverNets = []struct {
+	net  netip.Prefix
+	what string
+}{
+	{netip.MustParsePrefix("127.0.0.0/8"), "a loopback address"},
+	{netip.MustParsePrefix("0.0.0.0/8"), "an address of \"this host\""},
+	{netip.MustParsePrefix("169.254.0.0/16"), "a link-local address"},
+}
+
+// names that mean the computer ocbox runs on, seen from a container
+var hostNames = []string{"host.docker.internal", "gateway.docker.internal", "host.containers.internal", "kubernetes.docker.internal"}
+
+// EntryRisk looks at an allowlist entry (a NormalizeHost result) for what
+// makes it more than one host on the internet.
+//
+// never: the proxy does not connect there at all, so the entry would
+// promise something that does not work (loopback, link-local, a container
+// of ocbox itself).
+//
+// broad: the entry opens much more than it looks like, or something local:
+// every host of a top-level domain, a large network, a name without a dot
+// (a host of the local network or a container next to the proxy), the
+// computer itself. Such an entry is never taken from a file of the project,
+// and `ocbox allow` asks before it adds one.
+func EntryRisk(entry string) (never, broad string) {
+	h := entry
+	if i := strings.LastIndexByte(h, ':'); i >= 0 {
+		h = h[:i]
+	}
+	if numericRe.MatchString(h) {
+		p, ok := entryPrefix(h)
+		if !ok {
+			return "", ""
+		}
+		for _, n := range neverNets {
+			if n.net.Contains(p.Addr()) && p.Bits() >= n.net.Bits() {
+				return n.what + ": the proxy never connects there", ""
+			}
+		}
+		switch {
+		case p.Bits() == 0:
+			return "", "every IPv4 address"
+		case p.Bits() < 16:
+			return "", fmt.Sprintf("a network of %d addresses", uint64(1)<<(32-p.Bits()))
+		}
+		return "", ""
+	}
+	name := strings.TrimPrefix(h, ".")
+	switch {
+	case name == "localhost" || strings.HasSuffix(name, ".localhost"):
+		return "the proxy's own loopback: the proxy never connects there", ""
+	case slices.Contains(allInfra, name):
+		return "a container of ocbox itself: the proxy never connects to the networks it is in", ""
+	case slices.Contains(hostNames, name):
+		return "", "this computer itself: the sandbox reaches whatever listens there on that port"
+	case !strings.Contains(name, ".") && strings.HasPrefix(h, "."):
+		return "", "every host under " + h
+	case !strings.Contains(name, "."):
+		return "", "a name without a dot: a host of the local network or a container, not a host on the internet"
+	}
+	return "", ""
+}
+
+// forwardHint points to `ocbox forward` where an entry was meant to reach
+// a port of the computer itself.
+func forwardHint(entry string) string {
+	h, port, ok := strings.Cut(entry, ":")
+	h = strings.TrimPrefix(h, ".")
+	local := h == "localhost" || strings.HasSuffix(h, ".localhost") || slices.Contains(hostNames, h)
+	if p, isIP := entryPrefix(h); !local && numericRe.MatchString(h) && isIP {
+		local = neverNets[0].net.Contains(p.Addr())
+	}
+	if !local {
+		return ""
+	}
+	if !ok {
+		port = "<port>"
+	}
+	return " – for a port of this computer: ocbox forward " + port
 }
 
 // UserAllowlist is the personal allowlist file (mounted read-only into the proxy).

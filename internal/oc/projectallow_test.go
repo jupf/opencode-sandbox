@@ -112,7 +112,7 @@ func TestReloadAllowlistProjects(t *testing.T) {
 	writeFile(t, filepath.Join(sess, "bad2.txt"), "all shop-abc\n")
 	reload := func() ([]byte, error) {
 		cmd := exec.Command(sh, filepath.Join("..", "..", "proxy", "reload-allowlist.sh"))
-		cmd.Env = append(os.Environ(), "ALLOWLIST_DIRS="+g+" "+u, "PROJECT_DIR="+proj, "SESSION_DIR="+sess, "ALLOWLIST_OUT="+out)
+		cmd.Env = append(os.Environ(), "ALLOWLIST_DIRS="+g+" "+u, "PROJECT_DIR="+proj, "SESSION_DIR="+sess, "ALLOWLIST_OUT="+out, "OWN_NETS=")
 		return cmd.CombinedOutput()
 	}
 	msg, err := reload()
@@ -130,7 +130,7 @@ func TestReloadAllowlistProjects(t *testing.T) {
 	for _, want := range []string{
 		"acl p1_src src 172.20.0.0/16\n",
 		"acl p1_hp1_port port 8443\nacl p1_hp1 dstdomain -n api.baz\nacl p1_hp1_name ssl::server_name --client-requested api.baz\n" +
-			"http_access allow p1_src p1_hp1_port p1_hp1 mark_allowed\nssl_bump splice tls_step2 p1_src p1_hp1_port p1_hp1_name tls_named\n",
+			"http_access allow p1_src p1_hp1_port p1_hp1 !blocked_http mark_allowed\nssl_bump splice tls_step2 p1_src p1_hp1_port p1_hp1_name tls_named !blocked_dst\n",
 	} {
 		if !strings.Contains(ports, want) {
 			t.Errorf("project-ports.conf lacks %q:\n%s", want, ports)
@@ -143,9 +143,9 @@ func TestReloadAllowlistProjects(t *testing.T) {
 	for _, want := range []string{
 		`acl p1_dom dstdomain -n "` + filepath.Join(out, "p1-domains.txt") + `"` + "\n" +
 			`acl p1_name ssl::server_name --client-requested "` + filepath.Join(out, "p1-domains.txt") + `"` + "\n" +
-			"http_access allow p1_src Safe_ports p1_dom mark_allowed\nssl_bump splice tls_step2 p1_src Safe_ports p1_name tls_named\n",
+			"http_access allow p1_src Safe_ports p1_dom !blocked_http mark_allowed\nssl_bump splice tls_step2 p1_src Safe_ports p1_name tls_named !blocked_dst\n",
 		`acl p1_ip dst "` + filepath.Join(out, "p1-ips.txt") + `"` + "\n" +
-			"http_access allow p1_src Safe_ports ip_literal p1_ip mark_allowed\nssl_bump splice tls_step2 p1_src Safe_ports ip_literal p1_ip\n",
+			"http_access allow p1_src Safe_ports ip_literal p1_ip !blocked_dst mark_allowed\nssl_bump splice tls_step2 p1_src Safe_ports ip_literal p1_ip\n",
 	} {
 		if !strings.Contains(projects, want) {
 			t.Errorf("projects.conf lacks %q:\n%s", want, projects)
