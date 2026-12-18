@@ -52,6 +52,11 @@ func runFakeDocker(dir string, args []string) int {
 	call := fakeCall{Args: args}
 	joined := strings.Join(args, " ")
 	rule := fakeRule{}
+	if len(args) == 2 && args[0] == "logs" && strings.HasSuffix(args[1], "-probe") {
+		// the helper of doctor's host check listens and saw no connection
+		// (hostProbe); a rule of the test wins
+		rule.Out = "listening 4711\n"
+	}
 	for _, r := range rules {
 		if strings.HasPrefix(joined, r.Prefix) {
 			rule = r

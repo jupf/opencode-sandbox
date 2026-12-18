@@ -29,6 +29,13 @@ type sessionRecord struct {
 	Root      string    `json:"root"` // the project directory
 	Start     time.Time `json:"start"`
 	End       time.Time `json:"end"` // zero: still running, or it ended without cleanup
+	// What the checks after the session need, for a start that has to
+	// catch up on them (catchUp): the mounted directory, the folders ocbox
+	// made case-sensitive, the editor folders that were not there.
+	Dir           string   `json:"dir,omitempty"`
+	CaseDirs      []string `json:"case_dirs,omitempty"`
+	EditorMissing []string `json:"editor_missing,omitempty"`
+	Checked       bool     `json:"checked,omitempty"` // the checks after the session ran
 }
 
 // sessionHistoryKeep: older records are dropped; the logs of proxy and
@@ -37,24 +44,63 @@ const sessionHistoryKeep = 7 * 24 * time.Hour
 
 func sessionHistoryDir(dataDir string) string { return filepath.Join(dataDir, "session-history") }
 
-// recordSession notes the session; the returned func notes its end.
-func (a *App) recordSession(container, subnet, key, root string) func() {
-	dir := sessionHistoryDir(a.S.DataDir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return func() {}
-	}
-	rec := sessionRecord{Container: container, Subnet: subnet, Key: key, Root: root, Start: time.Now()}
-	p := filepath.Join(dir, container+".json")
-	write := func() {
-		if data, err := json.Marshal(rec); err == nil {
-			_ = os.WriteFile(p, append(data, '\n'), 0o600)
-		}
-	}
+// recordSession notes the session (Start is set here). ended notes its end,
+// checked that the checks after it ran.
+func (a *App) recordSession(rec sessionRecord) (ended, checked func()) {
+	rec.Start = time.Now()
+	write := func() { writeSessionRecord(a.S.DataDir, rec) }
 	write()
 	return func() {
-		rec.End = time.Now()
-		write()
+			if rec.End.IsZero() {
+				rec.End = time.Now()
+				write()
+			}
+		}, func() {
+			rec.Checked = true
+			write()
+		}
+}
+
+func writeSessionRecord(dataDir string, rec sessionRecord) {
+	dir := sessionHistoryDir(dataDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
 	}
+	if data, err := json.Marshal(rec); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, rec.Container+".json"), append(data, '\n'), 0o600)
+	}
+}
+
+// catchUpGrace: a record this young may be a session that is just starting
+// in another terminal, whose container is not there yet.
+const catchUpGrace = 30 * time.Second
+
+// catchUp runs the checks of a session end for earlier sessions in this
+// directory that never got to them: ocbox was killed, the terminal was
+// closed, the computer went down. The container of such a session ran on
+// without ocbox, and what the checks would have said (a rebase left open
+// with commands of the sandbox in its todo list, folders that lost their
+// case-sensitivity, new editor settings) was never said. New git
+// repositories are found by the scan of every start anyway. Reports whether
+// it warned.
+func (a *App) catchUp(d *Docker, dir string) bool {
+	warned := false
+	for _, rec := range loadSessionRecords(a.S.DataDir) {
+		if rec.Dir == "" || rec.Checked || !samePath(rec.Dir, dir) {
+			continue
+		}
+		if rec.End.IsZero() && (time.Since(rec.Start) < catchUpGrace || d.Running(rec.Container)) {
+			continue // running, here or in another terminal
+		}
+		a.info("session ended without its end checks (started %s): checking now what it left – what the proxy blocked: ocbox blocked", rec.Start.Format("2006-01-02 15:04"))
+		git := a.warnUnfinishedGit(sessionGitDirs(dir, a.S.GitScan))
+		lost := a.warnCaseLost(rec.CaseDirs)
+		editor := a.warnEditorDirs(rec.EditorMissing)
+		warned = warned || git || lost || editor
+		rec.Checked = true
+		writeSessionRecord(a.S.DataDir, rec)
+	}
+	return warned
 }
 
 // loadSessionRecords reads the records and removes those that are too old.

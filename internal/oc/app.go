@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -317,6 +316,9 @@ func (a *App) Run(shell bool, args []string) error {
 	if warning != "" {
 		a.warn("%s", warning)
 	}
+	a.warnWeakened()
+	// a session here that ended without ocbox: its end checks first
+	caughtUp := a.catchUp(d, cwd)
 	if strings.Contains(ContainerPath(cwd), ":") {
 		// docker -v splits source:target:options at ':'
 		return fmt.Errorf("cannot mount '%s': docker does not accept ':' in the path of a mount – rename the folder", cwd)
@@ -347,10 +349,9 @@ func (a *App) Run(shell bool, args []string) error {
 	hostPorts := ForwardedPorts(a.S.ConfigDir, HomeKey(root))
 	if len(hostPorts) > 0 {
 		// like a warning, without the word: the start waits for Enter when
-		// this list is new for the directory or has changed
-		msg := "host ports: " + strings.Join(portWords(hostPorts), ", ")
-		a.info("%s", msg)
-		a.startWarnings = append(a.startWarnings, msg)
+		// this list is new for the directory or has changed. The status
+		// line below shows it.
+		a.startWarnings = append(a.startWarnings, "host ports: "+strings.Join(portWords(hostPorts), ", "))
 	}
 	if draftWaiting(root) {
 		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply'", DraftDir(root))
@@ -379,12 +380,28 @@ func (a *App) Run(shell bool, args []string) error {
 		// project see different parts of it
 		scan, warnedGit = a.startGitScan(cwd, HomeKey(cwd))
 	}
+	// what applies to this session, in one line (status.go)
+	status := sessionStatus{Project: ProjectName(root), Image: variant, Hosts: countEntries(ProjectAllowlist(a.S.ConfigDir, HomeKey(root))),
+		HostPorts: portWords(hostPorts), WebTools: "off", Extra: a.S.DockerArgs, FromEnv: a.S.FromEnv, Root: startedAsRoot()}
+	if image != base {
+		status.Image += " + project image"
+	}
+	var ask AskFunc
+	var noDialog string
+	if a.S.Fetch {
+		if ask, noDialog = DialogAsk(a.dialogState()); ask != nil {
+			status.WebTools = "dialog"
+		} else {
+			status.WebTools = "ocbox approvals"
+		}
+	}
+	a.info("%s", status.line())
 	// OpenCode is about to take over the screen (and a window opened from
 	// Explorer closes with the session): a warning must be seen before.
 	// New git repositories always wait; the other warnings wait when this
 	// directory shows them for the first time, and not for a plain shell.
 	unseen, confirmed := a.unseenWarnings(HomeKey(cwd))
-	if (warnedGit || (unseen && !shell)) && a.interactive() {
+	if (warnedGit || caughtUp || (unseen && !shell)) && a.interactive() {
 		fmt.Fprint(a.Stderr, "Press Enter to start the session (Ctrl-C to stop). ")
 		_, _ = bufio.NewReader(a.stdin()).ReadString('\n')
 		confirmed()
@@ -456,15 +473,16 @@ func (a *App) Run(shell bool, args []string) error {
 	defer tokenDone()
 	opts.TokenFile = tokenFile
 	started := time.Now()
-	ended := a.recordSession(opts.Name, subnet, HomeKey(root), root)
+	ended, checked := a.recordSession(sessionRecord{Container: opts.Name, Subnet: subnet, Key: HomeKey(root), Root: root,
+		Dir: cwd, CaseDirs: caseDirs, EditorMissing: editorMissing})
 	defer ended()
 	opts.Network = net
 	runArgs := append(prefix, BuildRunArgs(opts)...)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if a.S.Fetch {
-		if ask, why := DialogAsk(a.dialogState()); ask == nil {
-			a.info("web tools: no approval dialog (%s) – approve in a second terminal with 'ocbox approvals'", why)
+		if ask == nil {
+			a.info("web tools: no approval dialog (%s) – approve in a second terminal with 'ocbox approvals'", noDialog)
 		} else {
 			// serve approvals from this session while it runs (silently: the
 			// TUI owns the terminal; decisions are in 'ocbox fetchlog')
@@ -494,6 +512,7 @@ func (a *App) Run(shell bool, args []string) error {
 	warnedRebase := a.warnUnfinishedGit(sessionGitDirs(cwd, a.S.GitScan))
 	warnedCase := a.warnCaseLost(caseDirs)
 	warnedEditor := a.warnEditorDirs(editorMissing)
+	checked()
 	if (summed || forwardProblem != "" || warnedNew || warnedRebase || warnedCase || warnedEditor) && ownConsoleWindow() {
 		// started from Explorer: the window closes when ocbox exits
 		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
@@ -1013,9 +1032,24 @@ func (a *App) Down() error {
 	if err != nil {
 		return err
 	}
+	// sessions that still run are not stopped, but they are cut off: say so,
+	// OpenCode in them only shows connection errors
+	sessions := runningSessions(d)
 	_ = d.Quiet(append([]string{"rm", "-f"}, allInfra...)...)
 	a.info("proxy, fetcher and LLM gateway stopped")
+	if len(sessions) > 0 {
+		a.info("sessions still running are without network and model now (%d) – 'ocbox up' connects them again", len(sessions))
+	}
 	return nil
+}
+
+// runningSessions are the names of the session containers that run.
+func runningSessions(d *Docker) []string {
+	out, err := d.Output(false, "ps", "--filter", "label=ocbox-sandbox-session=1", "--format", "{{.Names}}")
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(out)
 }
 
 // Allowlist ---------------------------------------------------------------------
@@ -1720,7 +1754,7 @@ fi
 # name in the TLS handshake. ocbox reads in the proxy log what became of it (tlsNameVerdict). 403: the proxy
 # has not loaded the entry yet
 if [ -n "$OCBOX_TLS_ALLOWED" ]; then for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -sk -o /dev/null -w "%{http_connect}" -m 10 --connect-to "$OCBOX_TLS_OTHER:443:$OCBOX_TLS_ALLOWED:443" "https://$OCBOX_TLS_OTHER/"); [ "$c" != 403 ] && [ "$c" != 000 ] && break; sleep 1; done; fi
-# the host itself: ocbox listens on OCBOX_PROBE_PORT on all its addresses and counts who gets through
+# the host itself: a helper in the host's network listens on OCBOX_PROBE_PORT on all addresses and counts who gets through
 for ip in $OCBOX_PROBE_ADDRS; do curl -s -o /dev/null -m 3 --noproxy "*" "http://$ip:$OCBOX_PROBE_PORT/" || true; done
 exit $bad
 `
@@ -1777,7 +1811,8 @@ func (a *App) Doctor() error {
 	defer removeSessionNet(d, network)
 	if subnet, err := sessionSubnet(d, network); err == nil {
 		// so that what the checks below get denied shows up under no project
-		defer a.recordSession(name, subnet, "", "(ocbox doctor)")()
+		ended, _ := a.recordSession(sessionRecord{Container: name, Subnet: subnet, Root: "(ocbox doctor)"})
+		defer ended()
 	}
 	// Does the proxy check the name in a TLS handshake? The session of this
 	// check gets an allowlist of its own with one host that does not exist.
@@ -1785,24 +1820,12 @@ func (a *App) Doctor() error {
 	defer tlsDone()
 	// Can the session reach the host? Without inhibit_ipv4 (older Docker)
 	// the bridge of the network has an address on the host, and everything
-	// listening on 0.0.0.0 there is reachable. ocbox listens itself and counts.
-	var hits atomic.Int32
-	probePort := 0
-	if ln, err := net.Listen("tcp4", "0.0.0.0:0"); err == nil {
-		defer ln.Close()
-		probePort = ln.Addr().(*net.TCPAddr).Port
-		go func() {
-			for {
-				c, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				hits.Add(1)
-				c.Close()
-			}
-		}()
-	}
-	// the same limits as a session (BuildRunArgs)
+	// listening on 0.0.0.0 there is reachable. A helper listens where the
+	// bridges are and counts (hostProbe).
+	probePort, probeHits, probeDone, probeErr := hostProbe(d, a.S.ImageLLM(), name+"-probe")
+	defer probeDone()
+	// the same limits as a session (BuildRunArgs), and the same extra
+	// arguments: what they switch off is switched off for the checks too
 	args := []string{"run", "--rm", "--name", name, "--network", network}
 	args = append(args, UserArgs()...)
 	if sandboxEnv, _, err := a.splitEnvFiles(); err == nil {
@@ -1820,8 +1843,9 @@ func (a *App) Doctor() error {
 		"--read-only", "--tmpfs", "/tmp:mode=1777",
 		"-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
 		"-e", "OCBOX_PROBE_ADDRS="+strings.Join(probeAddrs(d, network), " "), "-e", fmt.Sprintf("OCBOX_PROBE_PORT=%d", probePort),
-		"-e", "OCBOX_TLS_ALLOWED="+tlsAllowed, "-e", "OCBOX_TLS_OTHER="+tlsOther,
-		"--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
+		"-e", "OCBOX_TLS_ALLOWED="+tlsAllowed, "-e", "OCBOX_TLS_OTHER="+tlsOther)
+	args = append(args, a.S.DockerArgs...)
+	args = append(args, "--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
 	// the checks print as they go; a copy tells the summary what they found
 	var checks, rest strings.Builder
 	shown := d.Stdout
@@ -1834,13 +1858,27 @@ func (a *App) Doctor() error {
 		fmt.Fprintln(&rest, v)
 	}
 	switch {
-	case probePort == 0:
-		line("host via the session network:", "not tested (could not listen)")
-	case hits.Load() > 0:
+	case probeErr != nil:
+		line("host via the session network:", "not tested (!) ("+probeErr.Error()+")")
+	case probeHits() > 0:
 		line("host via the session network:", "REACHABLE (bad! services on this computer are open to the sandbox – Docker too old for inhibit_ipv4?)")
 		failed = true
 	default:
 		line("host via the session network:", "not reachable (good)")
+	}
+	// what changes the sandbox from outside (status.go)
+	if len(a.S.DockerArgs) > 0 {
+		extra := visible(strings.Join(a.S.DockerArgs, " "))
+		if risky := riskyDockerArgs(a.S.DockerArgs); len(risky) > 0 {
+			extra += " (!) – " + strings.Join(risky, ", ") + " switch off parts of the sandbox; the checks above ran with them"
+		}
+		line("extra docker arguments:", extra)
+	}
+	if len(a.S.FromEnv) > 0 {
+		line("settings from the environment:", visible(strings.Join(a.S.FromEnv, ", "))+" – they win over the settings file")
+	}
+	if startedAsRoot() {
+		line("user of the sandbox:", "root (!) – ocbox was started as root; start it as your own user")
 	}
 	switch verdict, state := a.doctorTLSName(d, tlsAllowed, tlsOther, tlsErr); state {
 	case tlsNameBad:
@@ -1855,6 +1893,9 @@ func (a *App) Doctor() error {
 	key := ""
 	if root := ProjectRoot(cwd, ExecGit); root != "" {
 		key = HomeKey(root)
+	}
+	if env, ok := a.llmImageEnv(d); ok {
+		line("requests to the model:", llmFilterInfo(env))
 	}
 	if llm, remove := a.llmHostAllowed(key); len(remove) > 0 {
 		line("LLM server on the allowlist:", llm+" (!) – the agent reaches every path of it past the LLM gateway: "+strings.Join(remove, "; "))
@@ -1953,16 +1994,39 @@ func (a *App) llmEnvFile() string { return filepath.Join(a.S.DataDir, "run", "ll
 // llmUpstream is the LLM server the gateway image forwards to ("" = image
 // missing or without one), for the messages of `ocbox doctor`.
 func (a *App) llmUpstream(d *Docker) string {
-	out, err := d.Output(false, "image", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", a.S.ImageLLM())
-	if err != nil {
-		return ""
-	}
-	for _, l := range strings.Split(out, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "OCBOX_LLM_UPSTREAM="); ok && visible(v) == v {
-			return v
-		}
+	env, _ := a.llmImageEnv(d)
+	if v := env["OCBOX_LLM_UPSTREAM"]; visible(v) == v {
+		return v
 	}
 	return ""
+}
+
+// llmImageEnv are the build settings in the image of the LLM gateway (its
+// ENV line, llm/Dockerfile). false: there is no such image.
+func (a *App) llmImageEnv(d *Docker) (map[string]string, bool) {
+	out, err := d.Output(false, "image", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", a.S.ImageLLM())
+	if err != nil {
+		return nil, false
+	}
+	env := map[string]string{}
+	for _, l := range strings.Split(out, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok {
+			env[k] = v
+		}
+	}
+	return env, true
+}
+
+// llmFilterInfo says which requests the LLM gateway forwards (llm/body.go):
+// the two build settings change it, and nothing else shows them.
+func llmFilterInfo(env map[string]string) string {
+	switch {
+	case env["OCBOX_LLM_SERVER_TOOLS"] == "1":
+		return "also requests that make the LLM server act itself: its own tools, MCP servers, files by address (LLM_SERVER_TOOLS=1 of the build)"
+	case env["OCBOX_LLM_STRICT"] == "1":
+		return "strict: only known keys and block types, nothing that makes the LLM server act itself (LLM_STRICT=1 of the build)"
+	}
+	return "nothing that makes the LLM server act itself (its own tools, MCP servers, files by address)"
 }
 
 // dialogState is where the dialog keeps its position, "" = position mode off.
@@ -1972,6 +2036,44 @@ func (a *App) dialogState() string {
 		return ""
 	}
 	return filepath.Join(a.S.DataDir, "run")
+}
+
+// hostProbe starts the stand-in for a service of the host: a container of
+// the LLM gateway image in the mode "probe", in the host's network. That is
+// where the bridges of the docker networks are, also when docker runs in a
+// virtual machine (Docker Desktop) or on another computer: a listener in
+// the process ocbox would sit elsewhere there, and the check would say
+// "not reachable" whatever is the case. Returns the port it listens on, how
+// to count the connections that got through, and how to remove it.
+func hostProbe(d *Docker, image, name string) (port int, hits func() int, done func(), err error) {
+	done = func() { _ = d.Quiet("rm", "-f", name) }
+	logs := func() string {
+		out, _ := d.Output(true, "logs", name)
+		return out
+	}
+	hits = func() int { return strings.Count("\n"+logs(), "\nhit") }
+	// The empty OCBOX_LLM_UPSTREAM is for an image from before this mode:
+	// it would take "probe" for nothing and start the gateway itself in the
+	// host's network. Without an upstream it ends at once.
+	if err := d.Quiet("run", "-d", "--rm", "--name", name, "--network", "host",
+		"--cap-drop", "ALL", "--read-only", "--security-opt", "no-new-privileges",
+		"--memory", "64m", "--pids-limit", "64", "-e", "OCBOX_LLM_UPSTREAM=", image, "probe"); err != nil {
+		return 0, hits, done, errors.New("the helper for this check did not start")
+	}
+	for i := 0; i < 30; i++ {
+		for _, l := range strings.Split(logs(), "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "listening "); ok {
+				if port, err := strconv.Atoi(v); err == nil && port > 0 {
+					return port, hits, done, nil
+				}
+			}
+		}
+		if !d.Running(name) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return 0, hits, done, errors.New("the image of the LLM gateway does not know this check – ocbox build or ocbox pull")
 }
 
 // fetchEgressState says whether the fetcher's only way out is its egress

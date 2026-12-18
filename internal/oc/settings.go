@@ -63,6 +63,31 @@ type Settings struct {
 	// returned are read without another question. 0 = every fetch asks.
 	// The fetcher reads it when it starts (ocbox down, ocbox up).
 	FetchSearchResults bool
+
+	// FromEnv names the settings that protect the host (guardSettings) and
+	// that the environment sets to something else than the settings file
+	// or the default, as "OCBOX_GIT_SCAN=0", and the folders of ocbox
+	// (OCBOX_CONFIG_DIR, OCBOX_DATA_DIR) when the environment moves them. A session start shows them: a
+	// variable can come from a file of the project (the terminal settings
+	// of an editor), and it wins over the settings file without a word.
+	FromEnv []string
+}
+
+// guardSettings are the settings that decide what protects the host, or
+// which images run, with their value as text.
+var guardSettings = []struct {
+	key string
+	get func(*Settings) string
+}{
+	{"OCBOX_DOCKER_ARGS", func(s *Settings) string { return strings.Join(s.DockerArgs, " ") }},
+	{"OCBOX_GIT_SCAN", func(s *Settings) string { return fmt.Sprint(s.GitScan) }},
+	{"OCBOX_CASE_SENSITIVE", func(s *Settings) string { return fmt.Sprint(s.CaseSensitive) }},
+	{"OCBOX_EDITOR_READONLY", func(s *Settings) string { return fmt.Sprint(s.EditorReadOnly) }},
+	{"OCBOX_GITCONFIG", func(s *Settings) string { return s.GitConfig }},
+	{"OCBOX_DIALOG_KEYBOARD", func(s *Settings) string { return fmt.Sprint(s.DialogKeyboard) }},
+	{"OCBOX_FETCH_SEARCH_RESULTS", func(s *Settings) string { return fmt.Sprint(s.FetchSearchResults) }},
+	{"OCBOX_REGISTRY", func(s *Settings) string { return s.Registry }},
+	{"OCBOX_VERSION", func(s *Settings) string { return s.Version }},
 }
 
 // settingKeys are the keys accepted in the settings file and environment.
@@ -222,9 +247,25 @@ func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, erro
 		return nil, nil, err
 	}
 
+	fromFile := *s
 	for k, set := range settingKeys {
 		if v, ok := lookup(k); ok {
 			set(s, v)
+		}
+	}
+	// the folders themselves: settings file, allowlists, keys and forwarded
+	// ports are read from where the environment points
+	for _, dir := range []struct{ key, is, def string }{
+		{"OCBOX_CONFIG_DIR", s.ConfigDir, defaultConfigDir(lookup)},
+		{"OCBOX_DATA_DIR", s.DataDir, defaultDataDir(lookup)},
+	} {
+		if dir.is != dir.def {
+			s.FromEnv = append(s.FromEnv, dir.key+"="+dir.is)
+		}
+	}
+	for _, g := range guardSettings {
+		if v, ok := lookup(g.key); ok && g.get(s) != g.get(&fromFile) {
+			s.FromEnv = append(s.FromEnv, g.key+"="+v)
 		}
 	}
 	return s, warnings, nil

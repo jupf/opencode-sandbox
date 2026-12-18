@@ -332,17 +332,34 @@ func DialogInfo(stateDir string) string {
 	if ask == nil {
 		return "none (" + why + ") – use 'ocbox approvals'"
 	}
+	_, toolErr := exec.LookPath("xdotool")
+	return dialogInfo(toolErr == nil, os.Getenv("DISPLAY") != "", stateDir != "", dialogKeyboard.Load())
+}
+
+// dialogInfo: the line for a dialog that is there. Without the X11 mode
+// (xdotool, an X11 server, OCBOX_DIALOG_POSITION not 0) zenity is an
+// ordinary window and nothing keeps the keyboard away from it: Enter and
+// Esc deny, but Tab moves to "Allow", and Tab and Enter are keys typed into
+// OpenCode all the time. That is marked, with what is missing.
+func dialogInfo(xdotool, display, position, keyboard bool) string {
 	keys := "answered with the mouse only"
-	if dialogKeyboard.Load() {
+	if keyboard {
 		keys = "keyboard works, Enter = Deny (OCBOX_DIALOG_KEYBOARD=1)"
 	}
-	if _, err := exec.LookPath("xdotool"); err == nil && os.Getenv("DISPLAY") != "" && stateDir != "" {
+	if xdotool && display && position {
 		return "zenity (X11, reopens at its last position, " + keys + ")"
 	}
-	if !dialogKeyboard.Load() {
-		keys = "Enter and Esc can deny it: keeping the keyboard away needs xdotool"
+	if keyboard {
+		return "zenity (placed by the desktop, " + keys + ")"
 	}
-	return "zenity (Wayland; xdotool + OCBOX_DIALOG_POSITION=1 keep its position; " + keys + ")"
+	missing := "xdotool: " + installHint("xdotool")
+	switch {
+	case !display:
+		missing = "an X11 server (XWayland), DISPLAY is empty"
+	case xdotool:
+		missing = "OCBOX_DIALOG_POSITION=1, it is 0"
+	}
+	return "zenity (placed by the desktop) (!) – the keyboard answers it too (Enter and Esc deny, Tab and Enter allow); keeping the keyboard away needs " + missing
 }
 
 // keepDialogPosition moves the dialog window of pid to the saved position,

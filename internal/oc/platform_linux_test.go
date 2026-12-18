@@ -5,6 +5,7 @@ package oc
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -98,6 +99,31 @@ func TestDialogEnv(t *testing.T) {
 		got := DialogEnv(append([]string(nil), tc.env...))
 		if added := len(got) > len(tc.env) && got[len(got)-1] == "LC_ALL=C.UTF-8"; added != tc.want {
 			t.Errorf("%v: got %v", tc.env, got)
+		}
+	}
+}
+
+// Without the X11 mode nothing keeps the keyboard away from the dialog:
+// doctor marks that and says what is missing.
+func TestDialogInfoWithoutKeyboardGuard(t *testing.T) {
+	if got := dialogInfo(true, true, true, false); got != "zenity (X11, reopens at its last position, answered with the mouse only)" {
+		t.Errorf("X11: %q", got)
+	}
+	for _, c := range []struct {
+		xdotool, display, position bool
+		want                       string
+	}{
+		{false, true, true, "needs xdotool: "},
+		{true, false, true, "needs an X11 server"},
+		{true, true, false, "needs OCBOX_DIALOG_POSITION=1"},
+	} {
+		got := dialogInfo(c.xdotool, c.display, c.position, false)
+		if !strings.Contains(got, "(!)") || !strings.Contains(got, "Tab and Enter allow") || !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %q", c, got)
+		}
+		// wanted that way: no problem
+		if got := dialogInfo(c.xdotool, c.display, c.position, true); strings.Contains(got, "(!)") || !strings.Contains(got, "OCBOX_DIALOG_KEYBOARD=1") {
+			t.Errorf("%+v with the keyboard switched on: %q", c, got)
 		}
 	}
 }
