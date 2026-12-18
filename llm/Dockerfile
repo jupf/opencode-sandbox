@@ -27,7 +27,10 @@ ARG LLM_BASE_URL=https://llm.example.internal/v1
 # 1: also forward requests that make the server act itself (its own tools,
 # MCP servers, files by address), see body.go
 ARG LLM_SERVER_TOOLS=0
-ENV OCBOX_LLM_UPSTREAM=$LLM_BASE_URL OCBOX_LLM_SERVER_TOOLS=$LLM_SERVER_TOOLS
+# 1: forward only requests whose top-level keys and block types are on the
+# lists of body.go
+ARG LLM_STRICT=0
+ENV OCBOX_LLM_UPSTREAM=$LLM_BASE_URL OCBOX_LLM_SERVER_TOOLS=$LLM_SERVER_TOOLS OCBOX_LLM_STRICT=$LLM_STRICT
 USER 65534:65534
 EXPOSE 8080
 ENTRYPOINT ["/ocbox-llm"]

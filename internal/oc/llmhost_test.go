@@ -158,4 +158,23 @@ func TestBuildWarnsAboutLLMServerInTeamAllowlist(t *testing.T) {
 	if err := a.Build([]string{"node"}); err == nil || !strings.Contains(err.Error(), "LLM_SERVER_TOOLS") {
 		t.Errorf("want a refusal, got %v", err)
 	}
+	// the strict list of the gateway: into its image only, 0 or 1, not together with the switch that turns the check off
+	f = newFakeDocker(t)
+	a, _ = f.app()
+	a.S.Repo = buildRepo(t, "LLM_BASE_URL=http://llm.example.internal:4000/v1\nLLM_STRICT=1\n")
+	if err := a.Build([]string{"node"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range f.calls("build") {
+		gateway := strings.HasSuffix(b.String(), filepath.Join(a.S.Repo, "llm"))
+		if has := hasArgs(b.Args, "--build-arg", "LLM_STRICT=1"); has != gateway {
+			t.Errorf("build args: %v", b)
+		}
+	}
+	for conf, want := range map[string]string{"LLM_STRICT=on\n": "LLM_STRICT must be 0 or 1", "LLM_STRICT=1\nLLM_SERVER_TOOLS=1\n": "has no effect"} {
+		a.S.Repo = buildRepo(t, conf)
+		if err := a.Build([]string{"node"}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: want a refusal with %q, got %v", conf, want, err)
+		}
+	}
 }

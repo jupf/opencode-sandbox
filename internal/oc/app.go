@@ -1491,8 +1491,13 @@ func (a *App) Build(variants []string) error {
 	if err := checkLLMAPI(conf["LLM_API"]); err != nil {
 		return err
 	}
-	if v := conf["LLM_SERVER_TOOLS"]; v != "" && v != "0" && v != "1" {
-		return fmt.Errorf("build.conf: LLM_SERVER_TOOLS must be 0 or 1 (got %q)", visible(v))
+	for _, k := range []string{"LLM_SERVER_TOOLS", "LLM_STRICT"} {
+		if v := conf[k]; v != "" && v != "0" && v != "1" {
+			return fmt.Errorf("build.conf: %s must be 0 or 1 (got %q)", k, visible(v))
+		}
+	}
+	if conf["LLM_SERVER_TOOLS"] == "1" && conf["LLM_STRICT"] == "1" {
+		return errors.New("build.conf: LLM_STRICT=1 has no effect with LLM_SERVER_TOOLS=1, which turns the check of requests off – set one of them")
 	}
 	// fetcher and LLM gateway need the corporate CA too
 	certs, _ := filepath.Glob(filepath.Join(repo, "image", "certs", "*.crt"))
