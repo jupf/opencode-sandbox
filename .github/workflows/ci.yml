@@ -21,7 +21,10 @@ jobs:
           go-version-file: go.mod
       - name: shells for the completion tests
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends fish zsh
-      - run: make vet test
+      - name: vet and the tests with the race detector
+        # -race finds data races between goroutines at run time, on the code
+        # paths the tests reach; the Windows job runs the tests without it
+        run: make vet test-race
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
