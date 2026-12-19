@@ -1,7 +1,6 @@
 package oc
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -53,16 +52,12 @@ func editorDirsCreated(missing []string) []string {
 }
 
 // warnEditorDirs warns after a session about editor folders it created.
-func (a *App) warnEditorDirs(missing []string) bool {
+func (a *App) warnEditorDirs(wd string, missing []string) bool {
 	created := editorDirsCreated(missing)
 	if len(created) == 0 {
 		return false
 	}
-	fmt.Fprint(a.Stderr, "\nocbox: warning: the session created editor settings that were not there before:\n")
-	for _, p := range created {
-		fmt.Fprintf(a.Stderr, "  %s\n", visible(p))
-	}
-	fmt.Fprint(a.Stderr, "Your editor runs what it finds there (tasks, launch and run configurations, tool paths).\n"+
-		"Look at the files before you open the project in it. From the next start they are read-only in the sandbox.\n")
+	a.caution(note("editor settings created by the session").at(shown(wd, created)...).
+		do("look at the files before you open the project in the editor").why("warnings"))
 	return true
 }

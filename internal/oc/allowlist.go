@@ -127,29 +127,29 @@ func EntryRisk(entry string) (never, broad string) {
 		}
 		for _, n := range neverNets {
 			if n.net.Contains(p.Addr()) && p.Bits() >= n.net.Bits() {
-				return n.what + ": the proxy never connects there", ""
+				return n.what, ""
 			}
 		}
 		switch {
 		case p.Bits() == 0:
-			return "", "every IPv4 address"
+			return "", "opens every IPv4 address"
 		case p.Bits() < 16:
-			return "", fmt.Sprintf("a network of %d addresses", uint64(1)<<(32-p.Bits()))
+			return "", fmt.Sprintf("opens a network of %d addresses", uint64(1)<<(32-p.Bits()))
 		}
 		return "", ""
 	}
 	name := strings.TrimPrefix(h, ".")
 	switch {
 	case name == "localhost" || strings.HasSuffix(name, ".localhost"):
-		return "the proxy's own loopback: the proxy never connects there", ""
+		return "its own loopback", ""
 	case slices.Contains(allInfra, name):
-		return "a container of ocbox itself: the proxy never connects to the networks it is in", ""
+		return "a container of ocbox itself", ""
 	case meansHost(h):
-		return "this computer itself: the proxy never connects there", ""
+		return "this computer itself", ""
 	case !strings.Contains(name, ".") && strings.HasPrefix(h, "."):
-		return "", "every host under " + h
+		return "", "opens every host under " + h
 	case !strings.Contains(name, "."):
-		return "", "a name without a dot: a host of the local network or a container, not a host on the internet"
+		return "", "has no dot: a host of the local network or a container"
 	}
 	return "", ""
 }
@@ -169,7 +169,7 @@ func forwardHint(entry string) string {
 	if !ok {
 		port = "<port>"
 	}
-	return " – for a port of this computer: ocbox forward " + port
+	return "for a port of this computer: ocbox forward " + port
 }
 
 // UserAllowlist is the personal allowlist file (mounted read-only into the proxy).

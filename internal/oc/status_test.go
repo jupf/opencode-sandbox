@@ -141,8 +141,8 @@ func TestRunShowsWhatApplies(t *testing.T) {
 	})
 	startedAsRoot = func() bool { return false }
 	for _, want := range []string{
-		"warning: extra docker arguments switch off parts of the sandbox (--privileged): OCBOX_DOCKER_ARGS=--privileged -e X=1",
-		"warning: settings from the environment win over the settings file: OCBOX_DOCKER_ARGS=--privileged -e X=1",
+		"warning: extra docker arguments switch off parts of the sandbox\n  risky: --privileged\n  OCBOX_DOCKER_ARGS=--privileged -e X=1\n",
+		"warning: settings from the environment win over the settings file\n  OCBOX_DOCKER_ARGS=--privileged -e X=1\n",
 		"warning: the sandbox runs as root",
 		" · docker arguments: --privileged -e X=1 · from the environment: OCBOX_DOCKER_ARGS · runs as root\n",
 	} {
@@ -206,7 +206,7 @@ func TestRunCatchesUpOnEndChecks(t *testing.T) {
 	if err := a.Run(true, nil); err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(out.String(), "session ended without its end checks (started "+started.Format("2006-01-02 15:04")+")"); n != 1 {
+	if n := strings.Count(out.String(), "session ended without its end checks: checking now what it left\n  started "+started.Format("2006-01-02 15:04")+"\n"); n != 1 {
 		t.Errorf("%d lines about a session without end checks, want 1:\n%s", n, out)
 	}
 	if !strings.Contains(out.String(), ".vscode") {
@@ -236,7 +236,7 @@ func TestDownNamesRunningSessions(t *testing.T) {
 	if err := a.Down(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "sessions still running are without network and model now (2) – 'ocbox up' connects them again") {
+	if !strings.Contains(out.String(), "ocbox: running sessions are without network and model now (2)\n  do: 'ocbox up' connects them again\n") {
 		t.Errorf("out: %s", out)
 	}
 }
@@ -269,7 +269,7 @@ func TestDoctorShowsWhatApplies(t *testing.T) {
 		"host via the session network:           not reachable (good)",
 		"extra docker arguments:                 --cap-add SYS_ADMIN (!) – --cap-add switch off parts of the sandbox",
 		"settings from the environment:          OCBOX_GIT_SCAN=0",
-		"1 problem(s)",
+		"ocbox: problems found (1)\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor lacks %q:\n%s", want, out)
@@ -310,7 +310,7 @@ func TestDoctorShowsWhatApplies(t *testing.T) {
 	// an image from before the helper: not tested, and said so
 	f = newFakeDocker(t).on("logs ocbox-doctor-", 1, "")
 	out, err = run(f, func(*App) {})
-	if err != nil || !strings.Contains(out, "host via the session network:           not tested (!) (the image of the LLM gateway does not know this check") {
+	if err != nil || !strings.Contains(out, "host via the session network:           not tested (!) (the LLM gateway image is too old (ocbox build or ocbox pull))") {
 		t.Errorf("old gateway image: %v\n%s", err, out)
 	}
 }

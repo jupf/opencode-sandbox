@@ -74,7 +74,7 @@ func TestCaseSensitiveFolderOnNTFS(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(wd, ".git", "config")); err != nil {
 		t.Errorf("the real name must work: %v", err)
 	}
-	if a.warnCaseLost(watch) {
+	if a.warnCaseLost(wd, watch) {
 		t.Errorf("flags lost: %s", errOut)
 	}
 }

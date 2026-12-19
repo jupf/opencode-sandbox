@@ -47,7 +47,7 @@ func TestCheckWorkdir(t *testing.T) {
 			t.Errorf("%s should be allowed: %v", d, err)
 		}
 	}
-	if w, err := CheckWorkdir("/mnt/c/Users/u/proj", home); err != nil || w == "" {
+	if w, err := CheckWorkdir("/mnt/c/Users/u/proj", home); err != nil || w == nil {
 		t.Errorf("windows path: want warning, got %q %v", w, err)
 	}
 	// system directories, and everything below them: /run and /var/run

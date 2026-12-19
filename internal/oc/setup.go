@@ -2,7 +2,6 @@ package oc
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,7 +31,7 @@ func (a *App) Setup(args []string) error {
 		case "--no-pull":
 			noPull = true
 		default:
-			return fmt.Errorf("unknown option %q (ocbox setup [--no-pull])", arg)
+			return usageError("setup", "unknown option %q", arg)
 		}
 	}
 	dir := installDir()
@@ -59,17 +58,17 @@ func (a *App) Setup(args []string) error {
 	}
 	pulled := false
 	if _, err := a.dockerCLI(); err != nil {
-		a.info("warning: %v", err)
+		a.caution(messageOf(err))
 	} else if a.S.Registry != "" && repo == "" && !noPull {
 		a.info("pulling the sandbox images (first time: a few GB) …")
 		if err := a.Pull(""); err != nil {
-			a.info("warning: pulling the images failed (%v) – maybe 'docker login <registry>' is needed; retry with: ocbox pull", err)
+			a.caution(note("pulling the images failed").at(err.Error()).do("ocbox pull (maybe after 'docker login <registry>')"))
 		} else {
 			pulled = true
 		}
 	}
 	for _, hint := range dialogHints() {
-		a.info("%s", hint)
+		a.tell(hint)
 	}
 	a.askLLMKey()
 	// The check belongs behind the last step. Only when setup itself has just
@@ -179,12 +178,12 @@ func (a *App) askLLMKey() {
 		return
 	}
 	if strings.ContainsAny(key, " \t\r\n\"'") {
-		a.info("that does not look like a key (spaces or quotes) – not saved, put it into %s", env)
+		a.tell(note("key not saved: it has spaces or quotes").do("put it into %s", env))
 		return
 	}
 	data, err := os.ReadFile(env)
 	if err != nil {
-		a.info("warning: %v", err)
+		a.caution(note("unreadable env file: the key is not saved").at(err.Error()))
 		return
 	}
 	lines := strings.Split(string(data), "\n")
@@ -194,7 +193,7 @@ func (a *App) askLLMKey() {
 		}
 	}
 	if err := os.WriteFile(env, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
-		a.info("warning: %v", err)
+		a.caution(note("env file not written: the key is not saved").at(err.Error()))
 		return
 	}
 	a.info("saved the key in %s", env)
@@ -219,7 +218,7 @@ func (a *App) setupDoctor() bool {
 	}
 	fmt.Fprint(a.Stderr, "\nChecking the installation (ocbox doctor):\n")
 	if err := a.Doctor(); err != nil {
-		a.info("%v", err)
+		a.caution(messageOf(err))
 	}
 	return true
 }
@@ -233,14 +232,14 @@ func (a *App) removeEverything() (ok bool, err error) {
 		return false, err
 	}
 	if !a.interactive() {
-		return false, errors.New("ocbox uninstall --all asks before it removes anything – run it in a terminal")
+		return false, note("'ocbox uninstall --all' asks before it removes anything").do("run it in a terminal")
 	}
 	ids := func(args ...string) []string {
 		out, _ := d.Output(false, args...)
 		return strings.Fields(out)
 	}
 	if len(ids("ps", "-q", "--filter", "label=ocbox-sandbox-session=1")) > 0 {
-		return false, errors.New("sessions are still running (ocbox status) – end them first")
+		return false, note("sessions are still running").do("end them first ('ocbox status' lists them)")
 	}
 	containers := ids("ps", "-aq", "--filter", "label=ocbox-sandbox")
 	networks := ids("network", "ls", "-q", "--filter", "label=ocbox-sandbox")
@@ -262,18 +261,19 @@ func (a *App) removeEverything() (ok bool, err error) {
 	}
 	homes, _ := a.listHomes(d)
 	sizes := a.homeSizes(d, homes)
-	fmt.Fprint(a.Stderr, "ocbox: this removes everything the sandbox keeps on this computer:\n\n")
-	fmt.Fprintf(a.Stderr, "  %d container(s) and %d network(s) (proxy, fetcher, LLM gateway, leftovers)\n", len(containers), len(networks))
-	fmt.Fprintf(a.Stderr, "  %d image(s)\n", len(images))
+	// what it is comes first in every line, the count behind it
+	a.info("this removes everything the sandbox keeps on this computer")
+	fmt.Fprintf(a.Stderr, "\n  containers (%d) and networks (%d): proxy, fetcher, LLM gateway, leftovers\n", len(containers), len(networks))
+	fmt.Fprintf(a.Stderr, "  images (%d)\n", len(images))
 	for _, l := range imageLines {
 		fmt.Fprintf(a.Stderr, "      %s\n", l)
 	}
-	fmt.Fprintf(a.Stderr, "  %d project home(s): OpenCode history and package caches\n", len(homes))
+	fmt.Fprintf(a.Stderr, "  project homes (%d): OpenCode history and package caches\n", len(homes))
 	for _, h := range homes {
 		fmt.Fprintf(a.Stderr, "      %s  %s\n", visible(h.Project), sizes[h.Key])
 	}
-	fmt.Fprintf(a.Stderr, "  config  %s  (your API keys, allowlists, settings)\n", a.S.ConfigDir)
-	fmt.Fprintf(a.Stderr, "  data    %s\n", a.S.DataDir)
+	fmt.Fprintf(a.Stderr, "  config: %s  (your API keys, allowlists, settings)\n", a.S.ConfigDir)
+	fmt.Fprintf(a.Stderr, "  data:   %s\n", a.S.DataDir)
 	fmt.Fprint(a.Stderr, "\nYour projects themselves are not touched. This cannot be undone. Remove all of it? [y/N] ")
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 	if !isYes(strings.TrimSpace(line)) {
@@ -310,7 +310,7 @@ func (a *App) Uninstall(args []string) error {
 	all := false
 	for _, arg := range args {
 		if arg != "--all" {
-			return fmt.Errorf("unknown option %q (ocbox uninstall [--all])", arg)
+			return usageError("uninstall", "unknown option %q", arg)
 		}
 		all = true
 	}
@@ -334,8 +334,9 @@ func (a *App) Uninstall(args []string) error {
 		a.info("left to delete by hand: %s (%v)", dst, err)
 	}
 	if !all {
-		a.info("left in place: config %s, data %s, and in Docker the containers, images and project homes", a.S.ConfigDir, a.S.DataDir)
-		a.info("to remove those too, install ocbox again and run: ocbox uninstall --all")
+		a.tell(note("config, data and what Docker holds are left in place").
+			at("config: "+a.S.ConfigDir, "data: "+a.S.DataDir, "Docker: containers, images, project homes").do("to remove those too, install ocbox again and run: ocbox uninstall --all"))
+
 	}
 	return nil
 }

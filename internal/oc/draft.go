@@ -81,11 +81,11 @@ func readTree(dir string, skip func(rel string, isDir bool) bool) ([]ContextFile
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s: only regular files allowed (no symlinks)", p)
+			return note("only regular files are allowed here (no symlinks)").at(p)
 		}
 		total += int(info.Size())
 		if total > maxContextBytes || len(files) >= maxContextFiles {
-			return fmt.Errorf("%s is too large (max %d MiB, %d files)", dir, maxContextBytes>>20, maxContextFiles)
+			return note("folder is too large (max %d MiB, %d files)", maxContextBytes>>20, maxContextFiles).at(dir)
 		}
 		f, err := root.OpenFile(rel, os.O_RDONLY, 0)
 		if err != nil {
@@ -99,7 +99,7 @@ func readTree(dir string, skip func(rel string, isDir bool) bool) ([]ContextFile
 			return err
 		}
 		if !fi.Mode().IsRegular() {
-			return fmt.Errorf("%s: only regular files allowed (no symlinks)", p)
+			return note("only regular files are allowed here (no symlinks)").at(p)
 		}
 		data, err := io.ReadAll(io.LimitReader(f, int64(maxContextBytes-total+int(info.Size())+1)))
 		if err != nil {
@@ -107,7 +107,7 @@ func readTree(dir string, skip func(rel string, isDir bool) bool) ([]ContextFile
 		}
 		total += len(data) - int(info.Size())
 		if total > maxContextBytes {
-			return fmt.Errorf("%s is too large (max %d MiB, %d files)", dir, maxContextBytes>>20, maxContextFiles)
+			return note("folder is too large (max %d MiB, %d files)", maxContextBytes>>20, maxContextFiles).at(dir)
 		}
 		files = append(files, ContextFile{Path: rel, Exec: fi.Mode()&0o111 != 0, Data: data})
 		return nil
@@ -128,7 +128,7 @@ func LoadDraft(root string) ([]ContextFile, error) {
 		return nil, err
 	}
 	if !fi.IsDir() {
-		return nil, fmt.Errorf("%s must be a directory", dir)
+		return nil, note("not a directory").at(dir)
 	}
 	files, err := readTree(dir, func(rel string, isDir bool) bool {
 		return !isDir && draftOwnFile(rel)
@@ -138,7 +138,7 @@ func LoadDraft(root string) ([]ContextFile, error) {
 	}
 	for _, f := range files {
 		if f.Path == draftDirName || strings.HasPrefix(f.Path, draftDirName+"/") {
-			return nil, fmt.Errorf("%s: a draft cannot contain %s/", dir, draftDirName)
+			return nil, note("a draft cannot contain %s/", draftDirName).at(dir)
 		}
 	}
 	return files, nil
@@ -178,7 +178,7 @@ func mergeDraft(cur, draft []ContextFile) []ContextFile {
 func checkProjectDir(root string) error {
 	d := filepath.Join(root, ProjectDir)
 	if fi, err := os.Lstat(d); err == nil && !fi.IsDir() {
-		return fmt.Errorf("%s must be a directory (no symlink)", d)
+		return note("must be a directory, not a symlink").at(d)
 	}
 	return nil
 }
@@ -196,7 +196,7 @@ func ensureDraftDir(root string) error {
 		case err != nil:
 			return err
 		case !fi.IsDir():
-			return fmt.Errorf("%s must be a directory (no symlink)", d)
+			return note("must be a directory, not a symlink").at(d)
 		}
 	}
 	gi := filepath.Join(DraftDir(root), draftGitignore)
@@ -291,7 +291,7 @@ func (a *App) ProjectApply(root string) error {
 	}
 	dd := DraftDir(root)
 	if len(draft) == 0 {
-		a.info("nothing to apply: %s has no files (the agent writes drafts there)", dd)
+		a.tell(note("nothing to apply: the draft folder has no files").at(dd))
 		return nil
 	}
 	cur, err := loadSandboxFiles(root)
@@ -301,21 +301,22 @@ func (a *App) ProjectApply(root string) error {
 	next := mergeDraft(cur, draft)
 	changes := DescribeChanges(cur, next)
 	if changes == "" {
-		a.info("the draft equals %s – removed it", filepath.Join(root, ProjectDir))
+		a.tell(note("draft removed: it equals the project files").at(filepath.Join(root, ProjectDir)))
 		clearDraft(root, draft)
 		return nil
 	}
 	if !a.interactive() {
 		return errors.New("'ocbox project apply' needs a terminal to ask you")
 	}
-	fmt.Fprintf(a.Stderr, "ocbox: changes from %s:\n\n%s\n", dd, changes)
+	a.tell(note("changes of the draft").at(dd))
+	fmt.Fprintf(a.Stderr, "\n%s\n", changes)
 	if _, ok := fileByPath(draft, "Dockerfile"); ok {
-		fmt.Fprintf(a.Stderr, "ocbox: the build runs on your Docker engine with full network access (not through the allowlist).\n")
+		a.info("%s", buildNetworkNote)
 	}
 	fmt.Fprintf(a.Stderr, "Apply these changes%s? [y/N] ", a.applyWhat(root, draft))
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 	if !isYes(strings.TrimSpace(line)) {
-		a.info("nothing applied – the draft stays in %s", dd)
+		a.tell(note("nothing applied: the draft stays").at(dd))
 		return nil
 	}
 	if err := writeSandboxFiles(root, draft); err != nil {

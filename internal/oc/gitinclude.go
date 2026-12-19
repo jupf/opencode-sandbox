@@ -61,7 +61,8 @@ func gitIncludes(f string, git GitRunner) ([]string, error) {
 	// --file: this file only, without following its includes
 	out, err := git(filepath.Dir(f), "config", "--file", f, "--null", "--list")
 	if err != nil {
-		return nil, fmt.Errorf("refusing to start: %s has include lines, and ocbox needs git on this computer to read them (%v) – without it ocbox cannot tell which files git takes settings from; install git or remove the include", f, err)
+		return nil, note("git config has include lines, and ocbox needs git to read them").at(f, fmt.Sprint(err)).
+			do("install git or remove the include").why("warnings")
 	}
 	var paths []string
 	for _, entry := range strings.Split(out, "\x00") {
@@ -139,7 +140,8 @@ func followPath(p, wd string) (string, error) {
 			continue
 		}
 		if hasPathPrefix(next, wd) {
-			return "", fmt.Errorf("refusing to start: %s is a symlink on the way to a file that git takes settings from – the sandbox could point it elsewhere; replace the symlink or correct the include", next)
+			return "", note("symlink on the way to a file that git takes settings from").at(next).
+				do("replace the symlink or correct the include").why("warnings")
 		}
 		dest, err := os.Readlink(next)
 		if links++; err != nil || links > maxIncludeLinks {
@@ -202,7 +204,7 @@ func (w *includeWalk) protect(wd string, start []string, git GitRunner, ro, pin 
 				continue
 			}
 			if w.included++; w.included > maxIncludeFiles {
-				return fmt.Errorf("refusing to start: the git config includes more than %d files (last: %s in %s)", maxIncludeFiles, v, f)
+				return note("git includes too many files (more than %d)", maxIncludeFiles).at("last: " + v + " in " + f)
 			}
 			// the file this names on disk: a symlink outside the mount may
 			// lead into it
@@ -248,16 +250,18 @@ func protectIncluded(wd, from, target string) error {
 		last := i == len(parts)-1
 		fi, err := os.Lstat(p)
 		if os.IsNotExist(err) {
-			return fmt.Errorf("refusing to start: %s includes %s, which does not exist – the sandbox could create it, and git on this computer would run what it sets; create the file (it may be empty) or remove the include", from, target)
+			return note("git include missing: the file does not exist").at("config: "+from, "include: "+target).
+				do("create the file (it may be empty) or remove the include").why("warnings")
 		}
 		if err != nil {
 			return err
 		}
 		if err := noSymlink(p, !last); err != nil {
-			return fmt.Errorf("git config %s includes %s: %w", from, target, err)
+			return messageOf(err).at("config: "+from, "include: "+target)
 		}
 		if !exactName(filepath.Dir(p), fi.Name()) {
-			return fmt.Errorf("refusing to start: %s includes %s, but the file system knows %s under another spelling – ocbox can only protect the name as it is on disk; correct the include", from, target, p)
+			return note("git include under another spelling than the file on disk").
+				at("config: "+from, "include: "+target, "on disk: "+p).do("correct the include").why("warnings")
 		}
 	}
 	return nil

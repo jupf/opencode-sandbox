@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -88,7 +87,7 @@ func LoadProjectContext(root string) (*ProjectContext, error) {
 		}
 		return nil, err
 	} else if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: Dockerfile must be a regular file", dir)
+		return nil, note("Dockerfile must be a regular file").at(dir)
 	}
 	files, err := readTree(dir, func(rel string, isDir bool) bool {
 		if isDir {
@@ -472,11 +471,11 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 	}
 	df := filepath.Join(root, ProjectDir, "Dockerfile")
 	if DockerfileIsEmpty(pc.Dockerfile()) {
-		a.info("warning: %s has no build steps yet – using %s", df, base)
+		a.caution(note("project Dockerfile has no build steps yet: using the base image").at(df, "base: "+base))
 		return base, nil
 	}
 	if !usesBase(pc.Dockerfile()) {
-		a.info("warning: %s does not build on ${OCBOX_BASE} – the image may lack what the sandbox needs", df)
+		a.caution(note("project Dockerfile does not build on ${OCBOX_BASE}").at(df, "the image may lack what the sandbox needs"))
 	}
 	baseID, err := d.Output(false, "image", "inspect", "-f", "{{.Id}}", base)
 	if err != nil {
@@ -500,7 +499,7 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 			return "", err
 		}
 		if !ok {
-			return "", errors.New("project image not approved – nothing started")
+			return "", note("nothing started: project image not approved")
 		}
 		if err := saveApproval(a.S.DataDir, key, root, pc, time.Now()); err != nil {
 			return "", err
@@ -543,20 +542,19 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 // the same question ("i" builds the image without allowing them).
 func (a *App) confirmProjectImage(df, changes string, hosts []string) (ok, withHosts bool, err error) {
 	if !a.interactive() {
-		return false, false, fmt.Errorf("%s is new or changed and needs your approval – run 'ocbox build --project' in a terminal", df)
+		return false, false, note("project image needs your approval: it is new or changed").at(df).do("run 'ocbox build --project' in a terminal")
 	}
-	fmt.Fprintf(a.Stderr, "ocbox: %s is new or changed since you last approved it:\n\n%s\n", df, changes)
-	fmt.Fprint(a.Stderr, "ocbox: the build runs on your Docker engine with full network access (not through the allowlist).\n")
+	a.tell(note("project image is new or changed since you approved it").at(df))
+	fmt.Fprintf(a.Stderr, "\n%s\n", changes)
+	a.info("%s", buildNetworkNote)
 	if len(hosts) == 0 {
 		fmt.Fprint(a.Stderr, "Build this image? [y/N] ")
 		line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 		return isYes(strings.TrimSpace(line)), false, nil
 	}
-	fmt.Fprintf(a.Stderr, "ocbox: %s also asks for network access to:\n\n", filepath.Join(filepath.Dir(df), projectRequestName))
-	for _, h := range hosts {
-		fmt.Fprintf(a.Stderr, "  %s\n", h)
-	}
-	fmt.Fprint(a.Stderr, "\nBuild this image and allow these hosts for this project? [y/N/i] (i = image only) ")
+	a.tell(note("the project file asks for network access (%s)", counted(len(hosts), "host")).
+		at("file: " + filepath.Join(filepath.Dir(df), projectRequestName)).at(hosts...))
+	fmt.Fprint(a.Stderr, "Build this image and allow these hosts for this project? [y/N/i] (i = image only) ")
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 	answer := strings.ToLower(strings.TrimSpace(line))
 	if answer == "i" {
@@ -620,13 +618,13 @@ func (a *App) Project(args []string) error {
 		return a.ProjectApply(root)
 	}
 	if args[0] != "init" || len(args) > 2 {
-		return errors.New("usage: ocbox project [init [variant] | apply]")
+		return usageError("project", "unknown words: %s", strings.Join(args, " "))
 	}
 	variant := ""
 	if len(args) == 2 {
 		variant = args[1]
 		if !validVariant(variant) {
-			return fmt.Errorf("unknown variant %q (one of: %s)", variant, strings.Join(Variants, " "))
+			return unknownVariant(variant)
 		}
 	}
 	return a.projectInit(root, variant)
@@ -665,7 +663,9 @@ func (a *App) projectInit(root, variant string) error {
 		}
 		a.info("created %s", p)
 	}
-	a.info("add build steps to the Dockerfile; allowlist.txt asks for the package registries of the variant – remove what the project does not use. ocbox asks you on the next start")
+	a.tell(note("templates are ready: add build steps to the Dockerfile").
+		at("allowlist.txt asks for the package registries of the variant; ocbox asks you at the next start").
+		do("remove the registries the project does not use"))
 	return nil
 }
 

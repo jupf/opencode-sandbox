@@ -52,7 +52,7 @@ func (a *App) Pull(variant string) error {
 		return err
 	}
 	if a.S.Registry == "" {
-		return errors.New("OCBOX_REGISTRY not set (settings file)")
+		return note("no registry to pull from").do("set OCBOX_REGISTRY in the settings file")
 	}
 	variants := []string{variant}
 	if variant == "" {
@@ -63,7 +63,7 @@ func (a *App) Pull(variant string) error {
 	images := []string{a.S.ImageProxy(), a.S.ImageFetch(), a.S.ImageLLM()}
 	for _, v := range variants {
 		if !validVariant(v) {
-			return fmt.Errorf("unknown variant %q", v)
+			return unknownVariant(v)
 		}
 		images = append(images, a.S.ImageMain(v))
 	}
@@ -96,12 +96,13 @@ func (a *App) restartStaleInfra(d *Docker) {
 		return
 	}
 	if out, _ := d.Output(false, "ps", "-q", "--filter", "label=ocbox-sandbox-session=1"); strings.TrimSpace(out) != "" {
-		a.info("proxy, fetcher or LLM gateway still run the old images because sessions are running – restart them when those are done: ocbox restart")
+		a.tell(note("old images still running: sessions are running").at("proxy, fetcher or LLM gateway").
+			do("ocbox restart, when the sessions are done"))
 		return
 	}
 	_ = d.Quiet(append([]string{"rm", "-f"}, allInfra...)...)
 	if err := a.Up(); err != nil {
-		a.info("warning: restarting proxy, fetcher and LLM gateway failed (%v) – try: ocbox up", err)
+		a.caution(note("restarting proxy, fetcher and LLM gateway failed").at(err.Error()).do("ocbox up"))
 		return
 	}
 	a.info("proxy, fetcher and LLM gateway restarted with the new images")
@@ -176,7 +177,9 @@ func (a *App) offerUpdate(d *Docker, variant string) {
 			return
 		}
 	}
-	outdated, err := a.outdatedImages(d, variant)
+	var outdated []string
+	var err error
+	a.slow("asking the registry for newer images", func() { outdated, err = a.outdatedImages(d, variant) })
 	next := now.Add(updateCheckEvery)
 	if err != nil {
 		next = now.Add(updateCheckRetry)
@@ -187,17 +190,14 @@ func (a *App) offerUpdate(d *Docker, variant string) {
 	if len(outdated) == 0 {
 		return
 	}
-	fmt.Fprintf(a.Stderr, "ocbox: the registry has newer images:\n")
-	for _, img := range outdated {
-		fmt.Fprintf(a.Stderr, "  %s\n", img)
-	}
+	a.tell(note("newer images in the registry (%d)", len(outdated)).at(outdated...))
 	fmt.Fprint(a.Stderr, "Pull now (all variants you have, proxy, fetcher and LLM gateway)? [y/N] ")
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 	if !isYes(strings.TrimSpace(line)) {
-		a.info("not pulled – ocbox asks again tomorrow; any time: ocbox pull")
+		a.info("not pulled: ocbox asks again tomorrow (any time: ocbox pull)")
 		return
 	}
 	if err := a.Pull(""); err != nil {
-		a.info("warning: pull failed (%v) – starting with the images you have", err)
+		a.caution(note("pull failed: starting with the images you have").at(err.Error()))
 	}
 }

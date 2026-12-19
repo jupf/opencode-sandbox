@@ -3,7 +3,6 @@ package oc
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,7 +58,7 @@ type HomeEntry struct {
 // Homes lists the project homes, or removes some (`ocbox homes rm <key|dir>...`).
 func (a *App) Homes(args []string) error {
 	if len(args) > 0 && args[0] != "rm" {
-		return errors.New("usage: ocbox homes [rm <name|project dir>... | rm --gone]")
+		return usageError("homes", "unknown word %q", args[0])
 	}
 	d, err := a.dockerCLI()
 	if err != nil {
@@ -81,15 +80,15 @@ func (a *App) Homes(args []string) error {
 			fmt.Fprintf(a.Stdout, "%-45s %8s  %s%s\n", h.Key, sizes[h.Key], h.Project, gone)
 		}
 		if len(homes) == 0 {
-			a.info("no project homes yet")
+			a.say("no project homes yet")
 		}
 		if anyGone {
-			a.info("remove the homes of projects that are gone with: ocbox homes rm --gone")
+			a.report(note("some project directories are gone").do("ocbox homes rm --gone"))
 		}
 		return nil
 	}
 	if len(args) == 1 {
-		return errors.New("usage: ocbox homes rm <name|project dir>... | rm --gone")
+		return usageError("homes", "ocbox homes rm needs a home or --gone")
 	}
 	if len(args) == 2 && args[1] == "--gone" {
 		n := 0
@@ -124,7 +123,7 @@ func (a *App) Homes(args []string) error {
 			}
 		}
 		if !found {
-			return fmt.Errorf("no home %q (see ocbox homes)", want)
+			return note("no home %q", want).do("'ocbox homes' lists them")
 		}
 	}
 	return nil
@@ -176,7 +175,8 @@ func dirHome(dataDir, project string) (string, error) {
 			case err != nil:
 				return "", err
 			case !fi.IsDir():
-				return "", fmt.Errorf("%s in the sandbox home is not a directory (a symlink?) – remove it, or reset the home with 'ocbox homes rm %s'", p, key)
+				return "", note("sandbox home: directory replaced by something else (a symlink?)").at(p).
+					do("remove it, or reset the home with 'ocbox homes rm %s'", key)
 			}
 		}
 	}
@@ -186,7 +186,8 @@ func dirHome(dataDir, project string) (string, error) {
 	// managed config in /etc/opencode.
 	uc := filepath.Join(home, ".config", "opencode", "opencode.jsonc")
 	if fi, err := os.Lstat(uc); err == nil && !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("%s in the sandbox home is not a regular file (a symlink?) – remove it, or reset the home with 'ocbox homes rm %s'", uc, key)
+		return "", note("sandbox home: opencode.jsonc is no regular file (a symlink?)").at(uc).
+			do("remove it, or reset the home with 'ocbox homes rm %s'", key)
 	}
 	if err := os.WriteFile(filepath.Join(root, key+".project"), []byte(project+"\n"), 0o644); err != nil {
 		return "", err

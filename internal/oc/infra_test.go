@@ -267,7 +267,7 @@ func TestSessionNamesInfraAddresses(t *testing.T) {
 		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.31.0.2/16\n").
 		on("inspect -f {{.State.Running}}", 0, "true\n")
 	a, _ = f.app()
-	if _, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123"); err == nil || !strings.Contains(err.Error(), "ocbox-fetch has no address") {
+	if _, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123"); err == nil || !strings.Contains(err.Error(), "container has no address in its network\n  ocbox-fetch in ") {
 		t.Errorf("want a refusal, got %v", err)
 	}
 	if fileExists(filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")) {

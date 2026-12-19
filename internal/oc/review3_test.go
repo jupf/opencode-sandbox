@@ -19,7 +19,8 @@ func TestSessionStopsWhenProxyReloadFails(t *testing.T) {
 		on("exec ocbox-proxy reload-allowlist", 1, "squid: ERROR: no running copy\n")
 	a, _ := f.app()
 	_, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123")
-	if err == nil || !strings.Contains(err.Error(), "proxy reload failed") || !strings.Contains(err.Error(), "no running copy") {
+	if err == nil || !strings.HasPrefix(err.Error(), "proxy did not load the allowlists\n") || !strings.Contains(err.Error(), "\n  squid: ERROR: no running copy\n") ||
+		!strings.HasSuffix(err.Error(), "\n  do: 'ocbox restart' starts the proxy again") {
 		t.Fatalf("want the reload error, got %v", err)
 	}
 	if fileExists(filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")) {

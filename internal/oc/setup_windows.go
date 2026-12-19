@@ -49,7 +49,7 @@ func (a *App) setupPlatform(dir, exe string) error {
 		return fmt.Errorf("adding to PATH: %w", err)
 	}
 	if added {
-		a.info("added %s to your PATH – open a new terminal to use 'ocbox'", dir)
+		a.tell(note("added to your PATH").at(dir).do("open a new terminal to use 'ocbox'"))
 	}
 	for _, k := range menuKeys {
 		if err := regSetString(k, "", menuLabel); err != nil {
@@ -59,7 +59,7 @@ func (a *App) setupPlatform(dir, exe string) error {
 			return fmt.Errorf("context menu: %w", err)
 		}
 	}
-	a.info("Explorer: right-click a folder → %q (Windows 11: under \"Show more options\")", menuLabel)
+	a.tell(note("Explorer menu added: right-click a folder → %q", menuLabel).at("Windows 11: under \"Show more options\""))
 	return nil
 }
 
@@ -90,7 +90,7 @@ func (a *App) uninstallPlatform() error {
 }
 
 // dialogHints: the Windows dialog needs nothing extra.
-func dialogHints() []string { return nil }
+func dialogHints() []*Message { return nil }
 
 func userPathAdd(dir string) (bool, error) {
 	return userPathEdit(func(cur string) (string, bool) { return PathListAdd(cur, dir) })

@@ -4,7 +4,6 @@ package oc
 
 import (
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -82,7 +81,8 @@ func caseErr(e error) error {
 	if errors.Is(e, syscall.Errno(145)) { // ERROR_DIR_NOT_EMPTY
 		return errors.New("Windows makes only an empty folder case-sensitive")
 	}
-	return fmt.Errorf("%w (needs an NTFS drive and the Windows feature 'Windows Subsystem for Linux')", e)
+	return note("Windows did not make the folder case-sensitive").
+		at(e.Error(), "needs an NTFS drive and the Windows feature 'Windows Subsystem for Linux'")
 }
 
 // platformShortName asks Windows for the 8.3 short name of p ("" if none).

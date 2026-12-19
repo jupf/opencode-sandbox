@@ -1,10 +1,10 @@
 package oc
 
 import (
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -110,15 +110,36 @@ type gitScan struct {
 	known []string // directories and .git files
 }
 
+// gitWalk looks for the git directories below a folder once and keeps the
+// answer. A start asks twice (to protect them, to remember them) and the end
+// of a session twice more (new ones, unfinished operations); in a large
+// folder on a Windows drive every walk takes seconds. again forgets the
+// answer: the session lies between the two pairs.
+type gitWalk struct {
+	a           *App
+	done        bool
+	dirs, files []string
+}
+
+func (w *gitWalk) find(wd string) (dirs, files []string) {
+	if !w.done {
+		w.a.slow("looking for git repositories in this folder", func() { w.dirs, w.files = FindGitDirs(wd) })
+		w.done = true
+	}
+	return w.dirs, w.files
+}
+
+func (w *gitWalk) again() { w.done = false }
+
 // startGitScan lists the git directories below wd, warns about those that
 // were not there at the start of the previous session (the sandbox may have
 // created them) and remembers the list.
-func (a *App) startGitScan(wd, key string) (scan *gitScan, warned bool) {
-	dirs, files := FindGitDirs(wd)
+func (a *App) startGitScan(wd, key string, find func(string) (dirs, files []string)) (scan *gitScan, warned bool) {
+	dirs, files := find(wd)
 	now := append(dirs, files...)
 	p := gitSeenPath(a.S.DataDir, key)
 	if data, err := os.ReadFile(p); err == nil {
-		warned = a.warnNewGit(newSince(now, strings.Split(strings.TrimSpace(string(data)), "\n")), "since the last session started")
+		warned = a.warnNewGit(wd, newSince(now, strings.Split(strings.TrimSpace(string(data)), "\n")), "since the last session started")
 	}
 	// the list also holds wd's own .git (not compared above: it is no new
 	// repository of the session) for concurrentGitCheck
@@ -134,29 +155,20 @@ func (a *App) startGitScan(wd, key string) (scan *gitScan, warned bool) {
 
 // end warns about git directories that appeared during the session and
 // reports whether it did.
-func (g *gitScan) end(a *App) bool {
+func (g *gitScan) end(a *App, find func(string) (dirs, files []string)) bool {
 	if g == nil {
 		return false
 	}
-	dirs, files := FindGitDirs(g.wd)
-	return a.warnNewGit(newSince(append(dirs, files...), g.known), "during this session")
+	dirs, files := find(g.wd)
+	return a.warnNewGit(g.wd, newSince(append(dirs, files...), g.known), "during this session")
 }
 
-func (a *App) warnNewGit(paths []string, when string) bool {
+func (a *App) warnNewGit(wd string, paths []string, when string) bool {
 	if len(paths) == 0 {
 		return false
 	}
-	fmt.Fprintf(a.Stderr, "\nocbox: warning: new git repositories appeared %s:\n", when)
-	for i, p := range paths {
-		if i == 20 {
-			fmt.Fprintf(a.Stderr, "  ... and %d more\n", len(paths)-i)
-			break
-		}
-		fmt.Fprintf(a.Stderr, "  %s\n", visible(p))
-	}
-	fmt.Fprint(a.Stderr, "If you did not create them yourself, the sandbox did. Git on this computer runs what their\n"+
-		"config and hooks say (a 'git status' is enough, also the one of a shell prompt or an editor).\n"+
-		"Look at 'config' and 'hooks' in there, or delete them, before you use git in that folder.\n\n")
+	a.caution(note("new git repositories %s (%d)", when, len(paths)).at(most(shown(wd, paths), 20)...).
+		do("check config and hooks there before using git, or delete them").why("warnings"))
 	return true
 }
 
@@ -195,40 +207,36 @@ func unfinishedGit(gitDirs []string) (found []string, execs []string) {
 
 // warnUnfinishedGit warns about a rebase, cherry-pick or revert that is
 // still in progress when the session ends and reports whether it did.
-func (a *App) warnUnfinishedGit(gitDirs []string) bool {
+func (a *App) warnUnfinishedGit(wd string, gitDirs []string) bool {
 	found, execs := unfinishedGit(gitDirs)
 	if len(found) == 0 {
 		return false
 	}
-	fmt.Fprint(a.Stderr, "\nocbox: warning: a rebase, cherry-pick or revert is still in progress:\n")
-	for _, p := range found {
-		fmt.Fprintf(a.Stderr, "  %s\n", visible(p))
-	}
+	m := note("rebase, cherry-pick or revert still in progress").at(shown(wd, found)...).why("warnings")
 	if len(execs) > 0 {
-		fmt.Fprint(a.Stderr, "Its todo list runs these commands ON THIS COMPUTER at the next '--continue':\n")
-		for i, e := range execs {
-			if i == 10 {
-				fmt.Fprintf(a.Stderr, "  ... and %d more\n", len(execs)-i)
-				break
-			}
-			fmt.Fprintf(a.Stderr, "  %s\n", visible(e))
+		m.at("its todo list runs ON THIS COMPUTER at the next '--continue':")
+		for _, e := range most(execs, 10) {
+			m.at("  " + visible(e))
 		}
 	}
-	fmt.Fprint(a.Stderr, "The sandbox can write its todo list. Look at it before 'git rebase --continue' (or\n"+
-		"'cherry-pick --continue'), or end it with 'git rebase --abort' (or 'cherry-pick --abort').\n\n")
+	a.caution(m.do("read the todo list before 'git rebase --continue', or 'git rebase --abort'"))
 	return true
 }
 
 // sessionGitDirs are the git directories in the mounted directory wd: its
 // own .git and, with the scan, those below it.
-func sessionGitDirs(wd string, scan bool) []string {
+func sessionGitDirs(wd string, scan bool, find func(string) (dirs, files []string)) []string {
 	var dirs []string
 	if fi, err := os.Lstat(filepath.Join(wd, ".git")); err == nil && fi.IsDir() {
 		dirs = append(dirs, filepath.Join(wd, ".git"))
 	}
 	if scan {
-		found, _ := FindGitDirs(wd)
-		dirs = append(dirs, found...)
+		found, _ := find(wd)
+		for _, d := range found {
+			if !slices.Contains(dirs, d) { // the walk finds wd's own .git too
+				dirs = append(dirs, d)
+			}
+		}
 	}
 	return dirs
 }
@@ -283,6 +291,7 @@ func (a *App) concurrentGitCheck(d *Docker, wd string) func(string) error {
 		if seen[gd] {
 			return nil
 		}
-		return fmt.Errorf("refusing to start: %s is new and a session runs in %s – start again once that session has ended (if the sandbox created this repository, look at its config and hooks first)", visible(gd), visible(busy))
+		return note("new git repository while another session runs in this folder").at(visible(gd), "session: "+visible(busy)).
+			do("start again once that session has ended; look at config and hooks of the repository first").why("warnings")
 	}
 }

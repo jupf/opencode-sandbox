@@ -35,7 +35,7 @@ const LLMSessionsMount = "/run/ocbox-llm/sessions"
 // file that gives it to the container. done ends it.
 func (a *App) llmSession(container, subnet string) (tokenFile string, done func(), err error) {
 	if !subnetRe.MatchString(subnet) {
-		return "", nil, errors.New("the session network has no subnet to bind the token of the LLM gateway to")
+		return "", nil, errors.New("session network has no subnet to bind the LLM gateway token to")
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {

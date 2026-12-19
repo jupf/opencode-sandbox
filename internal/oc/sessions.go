@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -92,10 +93,11 @@ func (a *App) catchUp(d *Docker, dir string) bool {
 		if rec.End.IsZero() && (time.Since(rec.Start) < catchUpGrace || d.Running(rec.Container)) {
 			continue // running, here or in another terminal
 		}
-		a.info("session ended without its end checks (started %s): checking now what it left – what the proxy blocked: ocbox blocked", rec.Start.Format("2006-01-02 15:04"))
-		git := a.warnUnfinishedGit(sessionGitDirs(dir, a.S.GitScan))
-		lost := a.warnCaseLost(rec.CaseDirs)
-		editor := a.warnEditorDirs(rec.EditorMissing)
+		a.tell(note("session ended without its end checks: checking now what it left").
+			at("started " + rec.Start.Format("2006-01-02 15:04")).do("what the proxy blocked: ocbox blocked"))
+		git := a.warnUnfinishedGit(dir, sessionGitDirs(dir, a.S.GitScan, FindGitDirs))
+		lost := a.warnCaseLost(dir, rec.CaseDirs)
+		editor := a.warnEditorDirs(dir, rec.EditorMissing)
 		warned = warned || git || lost || editor
 		rec.Checked = true
 		writeSessionRecord(a.S.DataDir, rec)
@@ -269,16 +271,16 @@ func blockedHits(d *Docker, since string) []blockedHit {
 }
 
 // printBlocked lists hosts the proxy denied.
-func (a *App) printBlocked(hosts []HostCount) {
+func (a *App) printBlocked(w io.Writer, hosts []HostCount) {
 	for _, hc := range hosts {
-		fmt.Fprintf(a.Stdout, "%7d  %s  (last %s)\n", hc.Count, visible(hc.Host), strings.Replace(hc.Last, "T", " ", 1))
+		fmt.Fprintf(w, "%7d  %s  (last %s)\n", hc.Count, visible(hc.Host), strings.Replace(hc.Last, "T", " ", 1))
 	}
 }
 
 // printAllowHints prints the commands that would allow the hosts. The names
 // come from the sandbox: allow only what the project needs.
-func (a *App) printAllowHints(hosts []HostCount) {
-	fmt.Fprintln(a.Stdout, "\nTo allow one for this project (-g: for all projects), if you know the host and the project needs it:")
+func (a *App) printAllowHints(w io.Writer, hosts []HostCount) {
+	fmt.Fprintln(w, "\nTo allow one for this project (-g: for all projects), if you know the host and the project needs it:")
 	for i, hc := range hosts {
 		if i == 10 {
 			break
@@ -289,10 +291,10 @@ func (a *App) printAllowHints(hosts []HostCount) {
 		}
 		// no line for what `ocbox allow` refuses (loopback, ocbox's own containers)
 		if never, _ := EntryRisk(n); never == "" {
-			fmt.Fprintf(a.Stdout, "  ocbox allow %s\n", n)
+			fmt.Fprintf(w, "  ocbox allow %s\n", n)
 		}
 	}
-	fmt.Fprintln(a.Stdout, "It works at once: repeat the command in the sandbox, no restart needed.")
+	fmt.Fprintln(w, "It works at once: repeat the command in the sandbox, no restart needed.")
 }
 
 // webOutcomes counts what became of the web requests of one session in the
@@ -334,8 +336,8 @@ func (a *App) sessionSummary(d *Docker, root, subnet string, start time.Time) bo
 		}
 		if hosts := countHits(mine); len(hosts) > 0 {
 			a.info("the proxy blocked these hosts in this session:")
-			a.printBlocked(hosts)
-			a.printAllowHints(hosts)
+			a.printBlocked(a.Stderr, hosts)
+			a.printAllowHints(a.Stderr, hosts)
 			said = true
 		}
 	}
@@ -349,12 +351,13 @@ func (a *App) sessionSummary(d *Docker, root, subnet string, start time.Time) bo
 			if noAnswer > 0 {
 				parts = append(parts, fmt.Sprintf("%d without an answer", noAnswer))
 			}
-			a.info("web requests of this session: %s (details: ocbox fetchlog)", strings.Join(parts, ", "))
+			a.tell(note("web tools were refused in this session: %s", strings.Join(parts, ", ")).do("details: ocbox fetchlog"))
 			said = true
 		}
 	}
 	if draftWaiting(root) {
-		a.info("a draft is waiting in %s – review and apply it with 'ocbox project apply', then continue with 'ocbox -- -c'", DraftDir(root))
+		a.tell(note("a draft of the agent is waiting").at(DraftDir(root)).
+			do("review and apply it with 'ocbox project apply', then continue with 'ocbox -- -c'"))
 		said = true
 	}
 	return said
@@ -424,7 +427,7 @@ func (a *App) Status() error {
 				state += " (" + age + ")"
 			}
 			if c.name == FetchName && !d.Running(FetchEgressName) {
-				state += ", but its way out (" + FetchEgressName + ") is not – web requests fail: ocbox restart"
+				state += ", but its way out (" + FetchEgressName + ") is not – the web tools fail: ocbox restart"
 			}
 		}
 		fmt.Fprintf(a.Stdout, "%-9s%s\n", c.label, state)
@@ -446,7 +449,7 @@ func (a *App) Status() error {
 	}
 	waiting := waitingWebRequests(d)
 	recs := loadSessionRecords(a.S.DataDir)
-	fmt.Fprintf(a.Stdout, "\n%d session(s):\n", len(rows))
+	fmt.Fprintf(a.Stdout, "\nsessions (%d):\n", len(rows))
 	for _, f := range rows {
 		name, dir, image, running := f[0], f[1], f[2], f[3]
 		line := fmt.Sprintf("  %s  (%s, started %s)", visible(dir), image, running)
@@ -461,7 +464,7 @@ func (a *App) Status() error {
 				}
 			}
 			if n > 0 {
-				line += fmt.Sprintf("  –  %d web request(s) waiting for your answer", n)
+				line += fmt.Sprintf("  –  web tools waiting for your answer (%d)", n)
 			}
 		}
 		fmt.Fprintln(a.Stdout, line)
