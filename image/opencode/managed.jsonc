@@ -128,7 +128,9 @@
   // /tmp/opencode and the agent its scratch files; /tmp is a tmpfs of the
   // session that the shell tool writes to anyway. This rule comes after the
   // ones of the user config, so an "ask" for external_directory there still
-  // holds for every other directory.
+  // holds for every other directory. The mounted directory is allowed by
+  // ocbox at start (OPENCODE_CONFIG_CONTENT, see MountedDirConfig): its path
+  // is not known when the image is built.
   "permissions": [
     { "action": "research_*", "resource": "*", "effect": "allow" },
     { "action": "skill",      "resource": "sandbox*", "effect": "allow" },

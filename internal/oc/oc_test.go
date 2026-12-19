@@ -210,6 +210,7 @@ func TestBuildRunArgs(t *testing.T) {
 		"-v /home/u/app:/home/u/app -w /home/u/app",
 		"-e HTTPS_PROXY=http://ocbox-proxy:3128",
 		"--env-file /c/env",
+		`-e OPENCODE_CONFIG_CONTENT={"permissions":[{"action":"external_directory","effect":"allow","resource":"/home/u/app/*"}]}`,
 		"/home/u/app/.git/hooks:/home/u/app/.git/hooks:ro",
 		"-p 127.0.0.1:3000:3000 opencode-sandbox:full opencode --standalone",
 	} {
@@ -229,6 +230,24 @@ func TestBuildRunArgs(t *testing.T) {
 	}
 	if img == -1 || !reflect.DeepEqual(args[img+1:], o.Command) {
 		t.Errorf("image/command order wrong: %v", args)
+	}
+}
+
+func TestMountedDirConfig(t *testing.T) {
+	for dir, want := range map[string]string{
+		"/home/u/app":         `"resource":"/home/u/app/*"`,
+		`/home/u/my "app"`:    `"resource":"/home/u/my \"app\"/*"`,
+		"/c/Users/me/work/":   `"resource":"/c/Users/me/work/*"`,
+		"/home/u/what?":       "",
+		"/home/u/*star*/proj": "",
+	} {
+		got := MountedDirConfig(dir)
+		if want == "" && got != "" || !strings.Contains(got, want) {
+			t.Errorf("MountedDirConfig(%q) = %s, want it to contain %s", dir, got, want)
+		}
+	}
+	if args := strings.Join(BuildRunArgs(RunOptions{HostDir: "/home/u/a?b", Image: "i"}), " "); strings.Contains(args, "OPENCODE_CONFIG_CONTENT") {
+		t.Errorf("a wildcard in the path must give no rule: %s", args)
 	}
 }
 

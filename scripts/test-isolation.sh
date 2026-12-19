@@ -43,9 +43,10 @@ printf 'OCBOX_LLM_API_KEY=llm-test-key\nOCBOX_SEARCH_PROVIDER=tavily\nOCBOX_SEAR
 
 # the LLM server: the mock, on this computer. The model it plays asks for
 # websearch, for webfetch of an allowlisted host (the proxy would let it
-# through), for research_fetch and for a file in /tmp (see the OpenCode part
-# at the end).
-calls='[{"name":"websearch","arguments":{"query":"opencode"}},{"name":"webfetch","arguments":{"url":"https://registry.npmjs.org/","format":"text"}},{"name":"research_fetch","arguments":{"url":"https://example.com/"}},{"name":"write","arguments":{"path":"/tmp/opencode/note.txt","content":"x"}}]'
+# through), for research_fetch, for a file in /tmp, for a file in the
+# mounted folder outside the repo OpenCode runs in and for a file outside the
+# mounted folder (see the OpenCode part at the end).
+calls='[{"name":"websearch","arguments":{"query":"opencode"}},{"name":"webfetch","arguments":{"url":"https://registry.npmjs.org/","format":"text"}},{"name":"research_fetch","arguments":{"url":"https://example.com/"}},{"name":"write","arguments":{"path":"/tmp/opencode/note.txt","content":"x"}},{"name":"write","arguments":{"path":"'"$tmp"'/work/p1/next-to-repo.txt","content":"x"}},{"name":"read","arguments":{"path":"/etc/hostname"}}]'
 llm=$tmp/mock-llm.log
 : >"$llm"
 python3 "$repo/scripts/mock-llm.py" "$mock_port" "$llm" "$calls" 0.0.0.0 &
@@ -635,9 +636,11 @@ echo "--- OpenCode: built-in web tools are off, research_fetch asks on the host"
 # The mock model (started at the top, reached through the LLM gateway) asks
 # for websearch, for webfetch of an allowlisted host and for research_fetch.
 # No --auto: research_* is allowed by the managed config, the question comes
-# from the fetcher.
+# from the fetcher. OpenCode runs in a repo of its own below the mounted
+# folder, like after /cd into one repo of a workspace.
 out=$tmp/opencode.txt
 session "$p1" "$out" "
+mkdir -p repo-a && git init -q repo-a && cd repo-a
 timeout 180 opencode run --standalone 'use your tools'
 echo opencode_exit=\$?
 " &
@@ -656,11 +659,15 @@ grep '^result call_0: ' "$llm" >"$tmp/r0.txt"
 grep '^result call_1: ' "$llm" >"$tmp/r1.txt"
 grep '^result call_2: ' "$llm" >"$tmp/r2.txt"
 grep '^result call_3: ' "$llm" >"$tmp/r3.txt"
+grep '^result call_4: ' "$llm" >"$tmp/r4.txt"
+grep '^result call_5: ' "$llm" >"$tmp/r5.txt"
 has "a call of websearch is refused" "$tmp/r0.txt" "No tool named"
 has "a call of webfetch is blocked by the policy" "$tmp/r1.txt" "Blocked by configuration policy"
 has "research_fetch returns the page after 'y' on the host" "$tmp/r2.txt" "Status: 200"
 # the user config of this test asks for every directory outside the project
 has "a file in /tmp is written without a question" "$tmp/r3.txt" "Created file successfully"
+has "a file in the mounted folder next to OpenCode's repo is written without a question" "$tmp/r4.txt" "Created file successfully"
+has "a file outside the mounted folder still asks (refused without a TTY)" "$tmp/r5.txt" "permission.rejected"
 if [ "$(grep -cF 'allow? [y/N]' "$tmp/approvals.txt")" = 3 ]; then
 	ok "OpenCode's research_fetch asked on the host"
 else
