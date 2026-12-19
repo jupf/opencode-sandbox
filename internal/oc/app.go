@@ -1079,6 +1079,9 @@ func (a *App) Allow(args []string) error {
 			}
 		}
 	}
+	if err := a.confirmEntries(norm, key, root); err != nil {
+		return err
+	}
 	if key == "" {
 		if _, err := AddHosts(path, norm, time.Now()); err != nil {
 			return err
@@ -1096,6 +1099,53 @@ func (a *App) Allow(args []string) error {
 	}
 	a.reloadProxy()
 	return nil
+}
+
+// confirmEntries looks at the entries `ocbox allow` is about to add
+// (EntryRisk). One the proxy never connects to is refused: it would look
+// allowed and not work. One that opens more than a host on the internet is
+// added only after a yes in the terminal that names what it opens: the
+// request often comes from the agent ("please run ocbox allow …").
+func (a *App) confirmEntries(entries []string, key, root string) error {
+	for _, h := range entries {
+		if never, _ := EntryRisk(h); never != "" {
+			return fmt.Errorf("not added: %s is %s%s", h, never, forwardHint(h))
+		}
+	}
+	for _, h := range entries {
+		_, broad := EntryRisk(h)
+		if broad == "" {
+			continue
+		}
+		if !a.interactive() {
+			return fmt.Errorf("not added without a terminal: %s is %s%s", h, broad, forwardHint(h))
+		}
+		fmt.Fprintf(a.Stderr, "ocbox: %s is %s%s\nAllow it %s? [y/N] ", visible(h), broad, forwardHint(h), scopeName(key, root))
+		if !isYes(readLine(a.stdin())) {
+			return errors.New("nothing allowed")
+		}
+	}
+	return nil
+}
+
+// readLine reads one line without reading ahead, so that the next question
+// finds the rest of the input.
+func readLine(r io.Reader) string {
+	var line []byte
+	b := make([]byte, 1)
+	for {
+		n, err := r.Read(b)
+		if n == 1 && b[0] == '\n' {
+			break
+		}
+		if n == 1 {
+			line = append(line, b[0])
+		}
+		if err != nil {
+			break
+		}
+	}
+	return strings.TrimSpace(string(line))
 }
 
 // pickBlocked is `ocbox allow` without a host: it lists what the proxy denied
@@ -1118,7 +1168,12 @@ func (a *App) pickBlocked(key, root string) ([]string, error) {
 	}
 	var hosts []string
 	for _, hc := range countHits(hits) {
-		if n, err := NormalizeHost(allowArg(hc.Host)); err == nil && !slices.Contains(hosts, n) && len(hosts) < 20 {
+		n, err := NormalizeHost(allowArg(hc.Host))
+		if err != nil || slices.Contains(hosts, n) || len(hosts) >= 20 {
+			continue
+		}
+		// not what `ocbox allow` refuses anyway (loopback, ocbox's own containers)
+		if never, _ := EntryRisk(n); never == "" {
 			hosts = append(hosts, n)
 		}
 	}
@@ -1130,7 +1185,7 @@ func (a *App) pickBlocked(key, root string) ([]string, error) {
 		fmt.Fprintf(a.Stderr, "  %2d  %s\n", i+1, visible(h))
 	}
 	fmt.Fprint(a.Stderr, "\nThe names come from the sandbox: allow only hosts you know and the project needs.\nAllow which? (numbers like 1 3, a = all, Enter = none) ")
-	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
+	line := readLine(a.stdin())
 	var picked []string
 	for _, f := range strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\r' || r == '\n' }) {
 		if f == "a" || f == "all" {
@@ -1163,7 +1218,9 @@ func (a *App) Disallow(args []string) error {
 	for _, h := range hosts {
 		n, err := NormalizeHost(h)
 		if err != nil {
-			return err
+			// whatever stands in the file can be taken out of it, also a
+			// line from before the entries were checked this strictly
+			n = strings.ToLower(strings.TrimSpace(h))
 		}
 		norm = append(norm, n)
 	}

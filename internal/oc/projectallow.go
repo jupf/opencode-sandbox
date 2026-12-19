@@ -155,18 +155,27 @@ func pruneSessionFiles(d *Docker, dataDir string) {
 
 // Requests ------------------------------------------------------------------------
 
-// ProjectRequest reads .sandbox/allowlist.txt: valid entries, invalid lines.
-func ProjectRequest(root string) (hosts, invalid []string, raw []byte) {
+// ProjectRequest reads .sandbox/allowlist.txt: the hosts it may ask for
+// and the lines that are not taken.
+func ProjectRequest(root string) (hosts []string, skipped []skippedEntry, raw []byte) {
 	raw, err := os.ReadFile(filepath.Join(root, ProjectDir, projectRequestName))
 	if err != nil {
 		return nil, nil, nil
 	}
-	hosts, invalid = parseRequest(raw)
-	return hosts, invalid, raw
+	hosts, skipped = parseRequest(raw)
+	return hosts, skipped, raw
 }
 
-// parseRequest splits an allowlist.txt into valid hosts and invalid lines.
-func parseRequest(raw []byte) (hosts, invalid []string) {
+// skippedEntry is a line of a request that is not taken, and why.
+type skippedEntry struct{ Entry, Why string }
+
+// parseRequest splits an allowlist.txt into the hosts it may ask for and
+// the lines that are not taken: those that are no host, and entries that a
+// file of the project must not bring (EntryRisk). The agent can write that
+// file, and between ten registries one line that opens a whole top-level
+// domain or the computer itself is easily overlooked in a yes/no question.
+// Who needs such an entry adds it with `ocbox allow`.
+func parseRequest(raw []byte) (hosts []string, skipped []skippedEntry) {
 	seen := map[string]bool{}
 	for _, l := range strings.Split(string(raw), "\n") {
 		e := entryOf(l)
@@ -175,15 +184,30 @@ func parseRequest(raw []byte) (hosts, invalid []string) {
 		}
 		h, err := NormalizeHost(e)
 		if err != nil {
-			invalid = append(invalid, e)
+			skipped = append(skipped, skippedEntry{e, "not a host"})
 			continue
 		}
-		if !seen[h] {
-			seen[h] = true
+		if seen[h] {
+			continue
+		}
+		seen[h] = true
+		switch never, broad := EntryRisk(h); {
+		case never != "":
+			skipped = append(skipped, skippedEntry{h, never})
+		case broad != "":
+			skipped = append(skipped, skippedEntry{h, broad + " – if the project needs it: ocbox allow " + h})
+		default:
 			hosts = append(hosts, h)
 		}
 	}
-	return hosts, invalid
+	return hosts, skipped
+}
+
+// reportSkipped names the lines of a request that were not taken.
+func (a *App) reportSkipped(file string, skipped []skippedEntry) {
+	for _, s := range skipped {
+		a.info("warning: %s: not taken: %s (%s)", file, visible(s.Entry), s.Why)
+	}
 }
 
 // missingHosts are the requested hosts that the list does not have yet.
@@ -214,7 +238,7 @@ func hashOf(data []byte) string {
 // the project list does not have and that were not asked about yet (once
 // per version of the file), with the content of the file for the record.
 func (a *App) pendingProjectHosts(root, key string) (miss []string, raw []byte) {
-	hosts, invalid, raw := ProjectRequest(root)
+	hosts, skipped, raw := ProjectRequest(root)
 	if raw == nil {
 		return nil, nil
 	}
@@ -223,9 +247,7 @@ func (a *App) pendingProjectHosts(root, key string) (miss []string, raw []byte) 
 		return nil, raw
 	}
 	file := filepath.Join(root, ProjectDir, projectRequestName)
-	for _, e := range invalid {
-		a.info("warning: %s: not a host, ignored: %s", file, visible(e))
-	}
+	a.reportSkipped(file, skipped)
 	hosts = a.dropLLMHost(hosts, file)
 	return missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))), raw
 }

@@ -1,5 +1,8 @@
 #!/bin/sh
 set -eu
+# the addresses of the computer itself are looked up anew at every start
+# (reload-allowlist, host_addrs)
+rm -f /run/squid/host-addrs.txt
 /usr/local/bin/reload-allowlist
 # The ssl-bump port (squid.conf) needs a certificate to read TLS names, and
 # without one Squid would tunnel every CONNECT unchecked. It is never sent to

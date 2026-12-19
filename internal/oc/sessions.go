@@ -237,7 +237,12 @@ func (a *App) printAllowHints(hosts []HostCount) {
 		if i == 10 {
 			break
 		}
-		if n, err := NormalizeHost(allowArg(hc.Host)); err == nil {
+		n, err := NormalizeHost(allowArg(hc.Host))
+		if err != nil {
+			continue
+		}
+		// no line for what `ocbox allow` refuses (loopback, ocbox's own containers)
+		if never, _ := EntryRisk(n); never == "" {
 			fmt.Fprintf(a.Stdout, "  ocbox allow %s\n", n)
 		}
 	}

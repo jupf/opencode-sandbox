@@ -3,9 +3,13 @@
 # proxy/squid.conf and proxy/reload-allowlist.sh against a local DNS server
 # and checks what gets through.
 #
-# Needs root (ports 53, 80 and 443 on loopback addresses), a squid built with
-# OpenSSL (Debian/Ubuntu: package squid-openssl), dnsmasq, curl, openssl and
-# python3:  sudo scripts/test-proxy.sh
+# Needs root (ports 53, 80 and 443, and test addresses on the loopback
+# device), a squid built with OpenSSL (Debian/Ubuntu: package squid-openssl),
+# dnsmasq, curl, openssl, ip (iproute2) and python3:  sudo scripts/test-proxy.sh
+#
+# The web servers listen on addresses of 198.51.100.0/24 (reserved for
+# documentation, never routed), which the script adds to the loopback device
+# and removes again: the proxy refuses real loopback addresses as a target.
 #
 # What it checks:
 #   - an allowlisted name is allowed, another name is denied
@@ -27,42 +31,72 @@
 #   - a request from the address that proxy, fetcher or LLM gateway have in
 #     a session network gets nothing, not even what every session may reach:
 #     the proxy serves the sandbox, not the containers next to it
+#   - an allowlisted name that points to a loopback or link-local address
+#     or into a network this machine is attached to gets nothing, over HTTP
+#     and in a tunnel, and neither does such an address on a list. A name
+#     with one good and one such address gets nothing either. A name whose
+#     DNS answers differently the second time (TTL 0) is connected to at the
+#     address that was checked.
+#   - the computer itself by its names in a container (host.docker.internal
+#     and relatives): refused although the name is on a list, without a DNS
+#     question for it, and so is another allowlisted name that points at
+#     the address behind such a name, and that address itself
 #   - the check `ocbox doctor` makes: a CONNECT to an allowlisted name that
 #     does not exist, with another name in the handshake, is cut off before
 #     the proxy looks for the host, and the proxy log says "terminate" and
 #     the name (doctor reads that line)
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
-for tool in squid dnsmasq curl openssl python3; do
+for tool in squid dnsmasq curl openssl python3 ip; do
   command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 2; }
 done
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo $0)" >&2; exit 2; }
 squid -v | grep -q -e '--with-openssl' || { echo "this squid is built without OpenSSL (Debian/Ubuntu: apt install squid-openssl)" >&2; exit 2; }
 
-dns=127.0.0.2      # test DNS server
-web=127.0.0.3      # "allowed.test"; its PTR says allowed.test too
-ptr=127.0.0.4      # PTR allowed.test, PTR-only: no name on any list points here
-ptrhp=127.0.0.5    # PTR hostport.test (host:port entry)
-ptrproj=127.0.0.6  # PTR project.test (project allowlist)
-ipent=127.0.0.7    # IP entry of the global allowlist
-iphp=127.0.0.8     # IP:port entry (port 80)
-ipproj=127.0.0.9   # IP entry of the project allowlist
-infra=127.0.0.20   # address of the fetcher in the session network
-port=3199          # the proxy under test
+dns=127.0.0.2         # test DNS server
+net=198.51.100        # the "internet" of this test, on the loopback device
+web=$net.3            # "allowed.test"; its PTR says allowed.test too
+ptr=$net.4            # PTR allowed.test, PTR-only: no name on any list points here
+ptrhp=$net.5          # PTR hostport.test (host:port entry)
+ptrproj=$net.6        # PTR project.test (project allowlist)
+ipent=$net.7          # IP entry of the global allowlist
+iphp=$net.8           # IP:port entry (port 80)
+ipproj=$net.9         # IP entry of the project allowlist
+infra=127.0.0.20      # address of the fetcher in the session network
+loop=127.0.0.30       # a service on a loopback address; local*.test point here
+loopent=127.0.0.31    # a loopback address that is on the allowlist itself
+linklocal=169.254.169.254
+hostaddr=$net.10      # what host.docker.internal is for the proxy container (HOST_ADDRS of the reload)
+port=3199             # the proxy under test
+# an address of this machine in a network it is attached to (not loopback):
+# what the network of another session is for the proxy container
+own=$(ip -4 -o addr show scope global | awk '$2 != "lo" { sub(/\/.*/, "", $4); print $4; exit }')
 
 tmp=$(mktemp -d)
 chmod 755 "$tmp"
 pids=""
+added=""
 cleanup() {
   for p in $pids; do kill "$p" 2>/dev/null || true; done
+  for a in $added; do ip addr del "$a/32" dev lo 2>/dev/null || true; done
   rm -r -f -- "$tmp"
 }
 trap cleanup EXIT
+for a in $web $ptr $ptrhp $ptrproj $ipent $iphp $ipproj $hostaddr; do
+  ip addr add "$a/32" dev lo || { echo "cannot add the test address $a to the loopback device (needs root with CAP_NET_ADMIN)" >&2; exit 2; }
+  added="$added $a"
+done
 
 mkdir "$tmp/www" "$tmp/allow" "$tmp/projects" "$tmp/sessions" "$tmp/out"
 echo ok > "$tmp/www/index.html"
 printf 'allowed.test\nhostport.test:80\ntlsport.test:8443\nallowed-1.ocbox-doctor.invalid\n%s\n%s:80\n' $ipent $iphp > "$tmp/allow/test.txt"
-printf 'project.test\n%s\n' $ipproj > "$tmp/projects/proj-1.txt"
+# names and addresses the proxy must refuse although they are on a list
+printf 'local.test\nlocal-port.test:80\nlinklocal.test\nmixed.test\nown.test\n.rebind.test\n%s\n%s:80\n%s\n' $loopent $loopent "${own:-$loopent}" > "$tmp/allow/local.txt"
+# the computer itself: its names (they point to the good web server here, so
+# only the rule for the names can refuse them), a name that points at its
+# address, and that address
+printf 'host.docker.internal\n.containers.internal\nhostalias.test\n%s\n' $hostaddr > "$tmp/allow/host.txt"
+printf 'project.test\nlocal-project.test\n%s\n' $ipproj > "$tmp/projects/proj-1.txt"
 echo "127.0.0.0/8 proj-1 $infra,not-an-address" > "$tmp/sessions/s1.txt"
 # a session without a project list: its addresses count as well
 echo "127.0.0.0/8 no-list 127.0.0.21" > "$tmp/sessions/s2.txt"
@@ -70,16 +104,57 @@ echo "127.0.0.0/8 no-list 127.0.0.21" > "$tmp/sessions/s2.txt"
 dnsmasq --keep-in-foreground --no-resolv --no-hosts --listen-address=$dns --bind-interfaces \
   --log-queries --log-facility="$tmp/dns.log" \
   --address=/allowed.test/$web --address=/hostport.test/$web --address=/project.test/$web \
-  --address=/tlsport.test/$web \
-  --ptr-record=3.0.0.127.in-addr.arpa,allowed.test \
-  --ptr-record=4.0.0.127.in-addr.arpa,allowed.test \
-  --ptr-record=5.0.0.127.in-addr.arpa,hostport.test \
-  --ptr-record=6.0.0.127.in-addr.arpa,project.test >"$tmp/dnsmasq.log" 2>&1 &
+  --address=/tlsport.test/$web --address=/later.test/$web \
+  --address=/local.test/$loop --address=/local-port.test/$loop --address=/local-project.test/$loop \
+  --address=/linklocal.test/$linklocal --address=/own.test/"${own:-$loop}" \
+  --address=/host.docker.internal/$web --address=/host.containers.internal/$web --address=/hostalias.test/$hostaddr \
+  --host-record=mixed.test,$web --host-record=mixed.test,$loop \
+  --server=/rebind.test/$dns#5354 \
+  --ptr-record=3.100.51.198.in-addr.arpa,allowed.test \
+  --ptr-record=4.100.51.198.in-addr.arpa,allowed.test \
+  --ptr-record=5.100.51.198.in-addr.arpa,hostport.test \
+  --ptr-record=6.100.51.198.in-addr.arpa,project.test >"$tmp/dnsmasq.log" 2>&1 &
 pids="$pids $!"
 for ip in $web $ptr $ptrhp $ptrproj $ipent $iphp $ipproj; do
   (cd "$tmp/www" && exec python3 -m http.server 80 --bind "$ip") >/dev/null 2>&1 &
   pids="$pids $!"
 done
+# the services the proxy must not reach write down every request
+: > "$tmp/local.log"
+for ip in $loop $loopent $own $hostaddr; do
+  (cd "$tmp/www" && exec python3 -m http.server 80 --bind "$ip") >>"$tmp/local.log" 2>&1 &
+  pids="$pids $!"
+done
+
+# DNS for *.rebind.test: the first question for a name gets the address of
+# the web server, every later one a loopback address, with a TTL of 0. What
+# an attacker's DNS server does to get past a check of the address.
+cat > "$tmp/rebind.py" <<'EOF'
+import socket, struct, sys
+
+first, later, log = sys.argv[2], sys.argv[3], sys.argv[4]
+asked = {}
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind((sys.argv[1], 5354))
+while True:
+    q, peer = s.recvfrom(512)
+    end = 12
+    while q[end]:
+        end += q[end] + 1
+    name, qtype = q[12:end + 1], struct.unpack(">H", q[end + 1:end + 3])[0]
+    question = q[12:end + 5]
+    answer = b""
+    if qtype == 1:
+        n = asked[name] = asked.get(name, 0) + 1
+        addr = first if n == 1 else later
+        with open(log, "a") as f:
+            f.write("A #%d -> %s\n" % (n, addr))
+        answer = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 0, 4) + socket.inet_aton(addr)
+    s.sendto(q[:2] + struct.pack(">HHHHH", 0x8580, 1, 1 if answer else 0, 0, 0) + question + answer, peer)
+EOF
+: > "$tmp/rebind.log"
+python3 "$tmp/rebind.py" $dns $web $loop "$tmp/rebind.log" >/dev/null 2>&1 &
+pids="$pids $!"
 
 # TLS server that answers for every name and writes down the names it was
 # asked for (one certificate for all: the checks below run curl with -k)
@@ -118,9 +193,18 @@ for addr in "$web 443" "$web 8443" "$ipent 443"; do
   python3 "$tmp/tls.py" $addr "$tmp/web.pem" "$tmp/sni.log" >/dev/null 2>&1 &
   pids="$pids $!"
 done
+# TLS on the addresses the proxy must not reach, with a log of its own
+: > "$tmp/local-sni.log"
+for ip in $loop $loopent $own $hostaddr; do
+  python3 "$tmp/tls.py" "$ip" 443 "$tmp/web.pem" "$tmp/local-sni.log" >/dev/null 2>&1 &
+  pids="$pids $!"
+done
 
-ALLOWLIST_DIRS="$tmp/allow" PROJECT_DIR="$tmp/projects" SESSION_DIR="$tmp/sessions" ALLOWLIST_OUT="$tmp/out" \
-  sh "$repo/proxy/reload-allowlist.sh" >/dev/null
+reload() {
+  ALLOWLIST_DIRS="$tmp/allow" PROJECT_DIR="$tmp/projects" SESSION_DIR="$tmp/sessions" ALLOWLIST_OUT="$tmp/out" \
+    SQUID_CONF="$tmp/squid.conf" HOST_ADDRS="$hostaddr" sh "$repo/proxy/reload-allowlist.sh"
+}
+reload >/dev/null
 cp "$repo/proxy/tls-name.sh" "$tmp/tls-name"
 sed -e "s#/run/squid#$tmp/out#g" -e "s#/usr/local/bin/tls-name#$tmp/tls-name#" -e "s#^http_port 3128 #http_port 127.0.0.1:$port #" \
     -e "s#stdio:/dev/stdout#stdio:$tmp/squid.log#" "$repo/proxy/squid.conf" > "$tmp/squid.conf"
@@ -280,9 +364,88 @@ for name in allowed.test project.test tlsport.test sni-ip.other.test None; do
   grep -qx "sni=$name" "$tmp/sni.log" || { echo "FAIL  the web server did not see the TLS name $name"; fail=1; }
 done
 
+# Addresses the proxy never connects to, whatever is on the lists.
+check 403 "http://local.test/"          "allowlisted name that points to a loopback address"
+check 403 "http://local-port.test/"     "host:port entry that points to a loopback address"
+check 403 "http://local-project.test/"  "project host that points to a loopback address"
+check 403 "http://linklocal.test/"      "allowlisted name that points to a link-local address"
+# on a cloud machine something answers at that address, possibly with a 403
+# of its own: the refusal has to be the proxy's
+if grep -q ' TCP_DENIED/403 GET http://linklocal\.test/ ' "$tmp/squid.log"; then
+  echo "ok    the proxy itself refused the link-local address"
+else
+  echo "FAIL  the 403 for the link-local address did not come from the proxy"; fail=1
+fi
+check 403 "http://mixed.test/"          "allowlisted name with a good and a loopback address"
+check 403 "http://$loopent/"            "loopback address that is on the list itself"
+check 403 "http://$loopent:80/"         "loopback address with port that is on the list itself"
+connect 403 "https://$loopent/"         "loopback address that is on the list itself (CONNECT)"
+tls cut "TLS to an allowlisted name that points to a loopback address"      "https://local.test/"
+tls cut "TLS to a project host that points to a loopback address"           "https://local-project.test/"
+tls cut "TLS to an allowlisted name with a good and a loopback address"     "https://mixed.test/"
+if [ -n "$own" ]; then
+  check 403 "http://own.test/"    "allowlisted name that points into a network of this machine ($own)"
+  check 403 "http://$own/"        "address in a network of this machine that is on the list itself"
+  tls cut "TLS to an allowlisted name that points into a network of this machine" "https://own.test/"
+else
+  echo "skip        no network besides loopback here: the check of the proxy's own networks did not run"
+fi
+# The computer itself, as a container sees it: its names are refused, and
+# so is the address behind them, by whatever name.
+check 403 "http://host.docker.internal/"       "host.docker.internal although it is on the list"
+check 403 "http://host.containers.internal/"   "a name of the computer under an allowlisted wildcard"
+connect 403 "https://host.docker.internal/"    "host.docker.internal although it is on the list (CONNECT)"
+check 403 "http://hostalias.test/"             "allowlisted name that points at the address of host.docker.internal"
+check 403 "http://$hostaddr/"                  "the address of host.docker.internal that is on the list itself"
+tls cut "TLS to an allowlisted name that points at the address of host.docker.internal" "https://hostalias.test/"
+# DNS that answers differently the second time: the proxy connects to the
+# address it checked, also for the next request within the minute
+check 200 "http://http.rebind.test/"  "name whose DNS changes its answer after the check (first request)"
+check 200 "http://http.rebind.test/"  "the same name again: still the address that was checked"
+tls pass  "TLS to a name whose DNS changes its answer after the check" "https://tls.rebind.test/"
+if [ "$(grep -c '^A #1 ' "$tmp/rebind.log")" = 2 ] && ! grep -q -v '^A #1 ' "$tmp/rebind.log"; then
+  echo "ok    one DNS question per name: the answer that was checked is the one used"
+else
+  echo "FAIL  the proxy asked again for a name it had checked:"; cat "$tmp/rebind.log"; fail=1
+fi
+if grep -q '"GET ' "$tmp/local.log" || [ -s "$tmp/local-sni.log" ]; then
+  echo "FAIL  a request reached a service on an address the proxy must not connect to:"
+  cat "$tmp/local.log" "$tmp/local-sni.log"
+  fail=1
+else
+  echo "ok    nothing reached the services on loopback, own addresses and the address of the computer itself"
+fi
+
+# A reload while Squid runs (what `ocbox allow` and every session start do):
+# a new entry counts at once.
+check 403 "http://later.test/" "name that is not on the list yet"
+echo "later.test" >> "$tmp/allow/test.txt"
+reload >/dev/null 2>&1
+i=0
+until [ "$(curl -s -o /dev/null -m 5 --noproxy '' -x "http://127.0.0.1:$port" -w '%{http_code}' "http://later.test/")" = 200 ] || [ "$i" -ge 10 ]; do
+  i=$((i + 1))
+  sleep 1
+done
+check 200 "http://later.test/" "the same name after it was added and the lists were loaded again"
+check 403 "http://local.test/" "after the reload: allowlisted name that points to a loopback address"
+# A config Squid cannot read: Squid would end itself over it, for every
+# session. The reload refuses, and Squid keeps running with what it has.
+cp "$tmp/squid.conf" "$tmp/squid.conf.good"
+echo "acl broken dst 999.9.9.9" >> "$tmp/squid.conf"
+if reload >"$tmp/reload.out" 2>&1; then
+  echo "FAIL  a reload with a config Squid cannot read went through"; fail=1
+elif grep -q 'nothing changed' "$tmp/reload.out"; then
+  echo "ok    a reload with a config Squid cannot read is refused"
+else
+  echo "FAIL  the reload failed without saying why:"; cat "$tmp/reload.out"; fail=1
+fi
+cat "$tmp/squid.conf.good" > "$tmp/squid.conf"
+sleep 1
+check 200 "http://allowed.test/" "the proxy still serves after the refused reload"
+
 # no DNS query for any denied name (the start loop above asked for one too)
 sleep 1
-if grep -i -e 'query\[.*denied\.test' -e 'query\[.*ocbox-doctor' "$tmp/dns.log"; then
+if grep -i -e 'query\[.*denied\.test' -e 'query\[.*ocbox-doctor' -e 'query\[.*docker\.internal' -e 'query\[.*containers\.internal' "$tmp/dns.log"; then
   echo "FAIL  the proxy resolved denied names (DNS exfiltration), see above"
   fail=1
 else
