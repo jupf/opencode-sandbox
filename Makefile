@@ -9,7 +9,7 @@ PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 # golang image for the docker-* targets, pinned in tools/Dockerfile
 GO_IMAGE  ?= $(shell awk '$$1=="FROM" && $$4=="go" {print $$2}' tools/Dockerfile)
 
-.PHONY: hooks leaks build build-windows test vet dist installers clean docker-build docker-test docker-dist fetch-lock
+.PHONY: hooks leaks build build-windows test test-race vet dist installers clean docker-build docker-test docker-dist fetch-lock
 
 build:            ## bin/ocbox for this machine
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/ocbox ./cmd/ocbox
@@ -20,6 +20,10 @@ build-windows:    ## bin/ocbox.exe for Windows (x64, Docker Desktop)
 test:
 	$(GO) test -count=1 ./...
 	cd llm && $(GO) test -count=1 ./...
+
+test-race:        ## the tests with the race detector (needs cgo, a C compiler)
+	CGO_ENABLED=1 $(GO) test -race -count=1 ./...
+	cd llm && CGO_ENABLED=1 $(GO) test -race -count=1 ./...
 
 vet:
 	test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
