@@ -130,7 +130,9 @@ manager. It works at once, sessions need no restart.
   10.1.2.3, 10.0.0.0/8, https://host:8443/x (host and port are taken)
 
 Without a host, ocbox lists what the proxy denied for the project in the
-last 2 hours and asks which of them to allow.
+last 2 hours and asks which of them to allow. With a host, it says below
+the entry how often the proxy denied it in that time: a name no session
+asked for may be a typo, or a guess of the agent.
 
   ocbox allow registry.example.com
   ocbox allow -g nexus.example.internal:8443`,
@@ -143,7 +145,8 @@ global list). Hosts built into the proxy image stay.
 	"allowlist": `ocbox allowlist
 
 Shows the global allowlist (built into the proxy image plus yours) and the
-list of the current project.`,
+list of the current project. "# added 2026-12-10" behind an entry is the
+day 'ocbox allow' put it on your list. Entries do not expire.`,
 	"forward": `ocbox forward <port>...
 ocbox forward
 
@@ -351,6 +354,16 @@ Editor
       An editor runs what it finds in .vscode and .idea (tasks, launch
       configurations, tool paths). From the next start on these folders
       are read-only in the sandbox.
+
+Home of the project
+  OpenCode config in the sandbox home changed
+      Every project has a home of its own that the sandbox writes. From
+      its folder .config/opencode OpenCode loads agents, commands,
+      plugins and an AGENTS.md in every later session of the project.
+      What a web page or a file talked the agent into leaving there is
+      still at work next time. ocbox names files that are new or changed
+      there; 'ocbox homes rm' starts the home again from nothing
+      (history and caches of the project go with it).
 
 LLM server
   the LLM server is on the allowlist

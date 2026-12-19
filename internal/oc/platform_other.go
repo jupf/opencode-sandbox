@@ -57,6 +57,10 @@ var (
 	dockerDown    = note("docker daemon not reachable")
 )
 
+// homesAreDirs: the home of a project is a folder in the data directory
+// (dirHome), not a Docker volume.
+const homesAreDirs = true
+
 const exeName = "ocbox"
 
 func installDir() string {

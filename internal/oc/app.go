@@ -44,8 +44,6 @@ type App struct {
 	// proxy or fetcher run with an older image or older settings and could
 	// not be restarted because sessions are running (see startInfra)
 	infraStale []string
-	// one of them was started and connected to the running sessions again
-	infraReconnected bool
 	// the LLM server of the gateway image, asked once (llmHost)
 	llmHostKnown bool
 	llmHostValue string
@@ -385,6 +383,9 @@ func (a *App) Run(shell bool, args []string) error {
 		return note("docker cannot mount a path with ':' in it").at(cwd).do("rename the folder")
 	}
 	root := ProjectRoot(cwd, ExecGit)
+	// what a session left in the home that OpenCode loads again now: said
+	// before this start when the end of that session could not say it
+	a.warnHomeConfig(root, "since the last session", true)
 	if !samePath(root, cwd) {
 		a.tell(note("only a subfolder is mounted: no .git and no %s here", ProjectDir+"/draft").
 			at("mounted: "+cwd, "project: "+root).do("start ocbox in the project folder to use git in the sandbox"))
@@ -558,6 +559,12 @@ func (a *App) Run(shell bool, args []string) error {
 		}
 	}
 	stopForwards := a.startForwards(ctx, d, opts.Name, hostPorts)
+	// the last thing before Docker mounts the folders
+	if err := mountsUnchanged(cwd, root, projectMounts, editorMounts, a.S.EditorReadOnly); err != nil {
+		stopForwards()
+		checked() // no session ran: nothing a later start has to catch up on
+		return err
+	}
 	code, err := runDocker(dockerPath, runArgs)
 	cancel() // no dialog or bell after the session
 	// what follows is ocbox speaking again: not in the colours, on the screen
@@ -578,8 +585,9 @@ func (a *App) Run(shell bool, args []string) error {
 	warnedRebase := a.warnUnfinishedGit(cwd, sessionGitDirs(cwd, a.S.GitScan, walk.find))
 	warnedCase := a.warnCaseLost(cwd, caseDirs)
 	warnedEditor := a.warnEditorDirs(cwd, editorMissing)
+	warnedHome := a.warnHomeConfig(root, "during this session", false)
 	checked()
-	if (summed || forwardProblem != "" || warnedNew || warnedRebase || warnedCase || warnedEditor) && ownConsoleWindow() {
+	if (summed || forwardProblem != "" || warnedNew || warnedRebase || warnedCase || warnedEditor || warnedHome) && ownConsoleWindow() {
 		// started from Explorer: the window closes when ocbox exits
 		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
@@ -953,7 +961,6 @@ func (a *App) startInfraOn(d *Docker, network string, command []string, name, im
 	}
 	if slices.Contains(infraNames, name) {
 		connectInfra(d, name) // sessions that kept running across ocbox down / ocbox up
-		a.infraReconnected = true
 	}
 	return nil
 }
@@ -995,11 +1002,13 @@ func (a *App) Up() error {
 	if err := a.ensureNetworks(d); err != nil {
 		return err
 	}
-	a.infraStale, a.infraReconnected = nil, false
+	a.infraStale = nil
 	defer func() {
-		if a.infraReconnected {
-			a.refreshSessionInfra(d)
-		}
+		// Every time, not only after ocbox started a container again itself:
+		// Docker does that too after a crash (restart policy), and the
+		// container can come back with another address in the network of a
+		// session. The list of the proxy would then keep the old one.
+		a.refreshSessionInfra(d)
 		if len(a.infraStale) > 0 {
 			a.tell(note("old image or settings still running (%s)", counted(len(a.infraStale), "container")).
 				at(strings.Join(a.infraStale, ", ") + " (sessions are running)").do("ocbox restart"))
@@ -1160,7 +1169,8 @@ func (a *App) Allow(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(hosts) == 0 {
+	named := len(hosts) > 0
+	if !named {
 		if hosts, err = a.pickBlocked(key, root); err != nil || len(hosts) == 0 {
 			return err
 		}
@@ -1190,8 +1200,21 @@ func (a *App) Allow(args []string) error {
 	} else if _, err := addProjectHosts(a.S.ConfigDir, key, root, norm, time.Now()); err != nil {
 		return err
 	}
+	// what the proxy saw of a host the user named: the list offered by
+	// pickBlocked holds nothing else
+	var hits []blockedHit
+	seen := false
+	if d, err := a.dockerCLI(); named && err == nil && d.Running(ProxyName) {
+		if hits, seen = blockedHits(d, "2h"), true; key != "" {
+			hits, _ = a.projectHits(hits, key)
+		}
+	}
 	for _, h := range norm {
-		a.info("allowed %s: %s", scopeName(key, root), h)
+		m := note("allowed %s: %s", scopeName(key, root), h)
+		if seen {
+			m.at(blockedBefore(hits, h))
+		}
+		a.tell(m)
 	}
 	if key != "" {
 		if _, err := ExecGit(root, "rev-parse", "--git-dir"); err != nil {
@@ -1369,25 +1392,37 @@ func (a *App) Allowlist() error {
 	if err != nil {
 		return err
 	}
+	// an entry `ocbox allow` wrote shows since when it is on the list
+	list := func(entries []string, path string) {
+		dates := addedDates(path)
+		for _, e := range entries {
+			if day := dates[e]; day != "" {
+				e += "  # added " + day
+			}
+			fmt.Fprintln(a.Stdout, e)
+		}
+	}
+	user := UserAllowlist(a.S.ConfigDir)
 	fmt.Fprintln(a.Stdout, "# global (all projects)")
 	if !d.Running(ProxyName) {
 		// the proxy merges its built-in list with the user's: show at least that one
 		fmt.Fprintln(a.Stdout, "# (proxy not running: only your own entries, without the list built into the proxy image – ocbox up)")
-		for _, e := range ReadAllowlist(UserAllowlist(a.S.ConfigDir)) {
-			fmt.Fprintln(a.Stdout, e)
+		list(ReadAllowlist(user), user)
+	} else {
+		out, err := d.Output(false, "exec", ProxyName, "sh", "-c",
+			`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt; cat /run/squid/allow-ports.txt 2>/dev/null; true`)
+		if err != nil {
+			return err
 		}
-	} else if err := d.Run("exec", ProxyName, "sh", "-c",
-		`cat /run/squid/allow-domains.txt; grep -v "^192.0.2.255/32$" /run/squid/allow-ips.txt; cat /run/squid/allow-ports.txt 2>/dev/null; true`); err != nil {
-		return err
+		list(strings.Fields(out), user)
 	}
 	_, key, root, _, err := a.allowScope(nil)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(a.Stdout, "\n# project %s (%s)\n", ProjectName(root), root)
-	for _, e := range ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)) {
-		fmt.Fprintln(a.Stdout, e)
-	}
+	project := ProjectAllowlist(a.S.ConfigDir, key)
+	list(ReadAllowlist(project), project)
 	return nil
 }
 

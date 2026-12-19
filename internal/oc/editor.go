@@ -3,6 +3,7 @@ package oc
 import (
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // EditorDirs are the folders of a project that an editor or IDE on the host
@@ -60,4 +61,28 @@ func (a *App) warnEditorDirs(wd string, missing []string) bool {
 	a.caution(note("editor settings created by the session").at(shown(wd, created)...).
 		do("look at the files before you open the project in the editor").why("warnings"))
 	return true
+}
+
+// mountsUnchanged repeats the checks of .sandbox and the editor folders
+// right before Docker mounts them. They were made before the questions of a
+// start, before proxy, fetcher and LLM gateway were started and the network
+// of the session was made: seconds in which a session that already runs in
+// this project could put a symlink where a folder was, and Docker follows a
+// symlink in the source of a mount. What is left is the moment between
+// this check and the mount.
+func mountsUnchanged(wd, root string, project, editor []string, editorOn bool) error {
+	now, err := ProjectMounts(wd, root)
+	if err != nil {
+		return err
+	}
+	var nowEditor []string
+	if editorOn {
+		if nowEditor, _, err = EditorMounts(wd); err != nil {
+			return err
+		}
+	}
+	if !slices.Equal(now, project) || !slices.Equal(nowEditor, editor) {
+		return note("folders that ocbox mounts changed while it was starting").at(wd).do("start ocbox again")
+	}
+	return nil
 }

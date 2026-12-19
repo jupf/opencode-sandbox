@@ -27,6 +27,8 @@ OCBOX_DEFAULT_VARIANT=full
 # Resource limits for the OpenCode container
 OCBOX_MEMORY=8g
 #OCBOX_CPUS=4
+# Most processes and threads in the sandbox at once (docker --pids-limit)
+#OCBOX_PIDS=4096
 # Size of /tmp and of /var/tmp in the sandbox (each; both are kept in memory
 # and count towards OCBOX_MEMORY)
 #OCBOX_TMP_SIZE=4g

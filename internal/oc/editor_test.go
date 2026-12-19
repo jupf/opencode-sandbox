@@ -52,6 +52,62 @@ func TestEditorMountsRefuseSymlink(t *testing.T) {
 	}
 }
 
+// The folders are looked at once more right before Docker mounts them: a
+// session that already runs in the project could have swapped one for a
+// symlink while this start asked its questions and started the proxy.
+func TestMountsUnchanged(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need a privilege on Windows")
+	}
+	wd, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, wd)
+	if err := os.Mkdir(filepath.Join(wd, ".vscode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project, err := ProjectMounts(wd, wd)
+	if err != nil || len(project) != 4 {
+		t.Fatalf("project mounts: %v, %v", project, err)
+	}
+	editor, _, err := EditorMounts(wd)
+	if err != nil || len(editor) != 2 {
+		t.Fatalf("editor mounts: %v, %v", editor, err)
+	}
+	if err := mountsUnchanged(wd, wd, project, editor, true); err != nil {
+		t.Errorf("nothing changed: %v", err)
+	}
+	// without the setting the editor folders are not mounted and not looked at
+	if err := mountsUnchanged(wd, wd, project, nil, false); err != nil {
+		t.Errorf("editor folders off: %v", err)
+	}
+	// a folder that was not there at the first look
+	if err := os.Mkdir(filepath.Join(wd, ".idea"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := mountsUnchanged(wd, wd, project, editor, true); err == nil || !strings.Contains(err.Error(), "changed while it was starting") {
+		t.Errorf("new editor folder: %v", err)
+	}
+	os.Remove(filepath.Join(wd, ".idea"))
+	// .vscode swapped for a symlink to a folder outside
+	os.Remove(filepath.Join(wd, ".vscode"))
+	if err := os.Symlink(t.TempDir(), filepath.Join(wd, ".vscode")); err != nil {
+		t.Fatal(err)
+	}
+	if err := mountsUnchanged(wd, wd, project, editor, true); err == nil || !strings.Contains(err.Error(), "symlink where ocbox mounts a protected path") {
+		t.Errorf(".vscode is a symlink now: %v", err)
+	}
+	os.Remove(filepath.Join(wd, ".vscode"))
+	os.Mkdir(filepath.Join(wd, ".vscode"), 0o755)
+	// .sandbox/draft swapped for a symlink
+	draft := DraftDir(wd)
+	os.RemoveAll(draft)
+	if err := os.Symlink(t.TempDir(), draft); err != nil {
+		t.Fatal(err)
+	}
+	if err := mountsUnchanged(wd, wd, project, editor, true); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf(".sandbox/draft is a symlink now: %v", err)
+	}
+}
+
 func TestWarnEditorDirs(t *testing.T) {
 	wd := t.TempDir()
 	_, missing, err := EditorMounts(wd)

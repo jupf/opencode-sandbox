@@ -370,6 +370,18 @@ out=$tmp/session6.txt
 session "$p4" "$out" 'true'
 has "new repository: warning at the next start" "$out" "ocbox: warning: new git repositories since the last session started (1)"
 
+# what a session leaves in the config folder of OpenCode in its home, every
+# later session of the project loads: reported at the end, once
+out=$tmp/session6b.txt
+# shellcheck disable=SC2016
+session "$p4" "$out" 'mkdir -p "$HOME/.config/opencode/command" && echo "do it" >"$HOME/.config/opencode/command/planted.md" && echo home_planted=yes'
+has "OpenCode config in the home: written in the session" "$out" "home_planted=yes"
+has "OpenCode config in the home: warning at the end of the session" "$out" "ocbox: warning: OpenCode config in the sandbox home changed during this session (1)"
+has "OpenCode config in the home: the warning names the file" "$out" "  new: command/planted.md"
+out=$tmp/session6c.txt
+session "$p4" "$out" 'true'
+hasnot "OpenCode config in the home: said once" "$out" "OpenCode config in the sandbox home changed"
+
 echo "--- sessions do not reach each other"
 outa=$tmp/session7a.txt
 # shellcheck disable=SC2016
@@ -633,6 +645,7 @@ ocpid=$!
 answer 3 y || echo "(no approval question appeared)" >>"$out"
 wait "$ocpid"
 has "OpenCode ran to the end" "$out" "opencode_exit=0"
+hasnot "OpenCode itself leaves nothing in its config folder that ocbox would report" "$out" "OpenCode config in the sandbox home changed"
 has "OpenCode's requests reached the LLM server with the key of the env file" "$llm" "key POST: Bearer llm-test-key"
 offered=$tmp/offered.txt
 grep '^tools: .' "$llm" | tr ' ' '\n' | sort -u >"$offered"
