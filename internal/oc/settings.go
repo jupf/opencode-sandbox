@@ -405,9 +405,10 @@ func StripJSONC(data []byte) []byte {
 var BuildConfKeys = []string{"LLM_API", "LLM_BASE_URL", "LLM_PROVIDER_NAME", "LLM_DEFAULT_MODEL"}
 
 // GatewayConfKeys are the keys of build.conf that go into the image of the
-// LLM gateway, not into the sandbox images: the server it forwards to, and
-// whether it forwards requests that make the server act itself (llm/body.go).
-var GatewayConfKeys = []string{"LLM_BASE_URL", "LLM_SERVER_TOOLS"}
+// LLM gateway, not into the sandbox images: the server it forwards to,
+// whether it forwards requests that make the server act itself, and whether
+// it forwards only what is on its lists (llm/body.go).
+var GatewayConfKeys = []string{"LLM_BASE_URL", "LLM_SERVER_TOOLS", "LLM_STRICT"}
 
 // LoadBuildConf reads <repo>/build.conf. A missing file is no error: the
 // image then keeps its example values.

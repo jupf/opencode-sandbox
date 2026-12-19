@@ -27,9 +27,25 @@ func TestCheckBody(t *testing.T) {
 		`{"messages":[{"role":"assistant","tool_calls":[{"type":"function","function":{"name":"x","arguments":"{\"image_url\":\"https://example.com/\"}"}}]}]}`,
 		`{"system":[{"type":"text","text":"s","cache_control":{"type":"ephemeral"}}],"messages":[]}`,
 		`{"input":["a","b"],"model":"embed"}`,
+		// files as data or by the id of an upload
+		`{"messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"file-abc123"}},{"type":"file","file":{"file_data":"data:application/pdf;base64,AAAA","filename":"a.pdf"}}]}]}`,
+		`{"input":[{"role":"user","content":[{"type":"input_file","file_id":"file_011CNha8iCJcU1wXNR6q4V8w"},{"type":"input_file","file_data":"AAAA","filename":"a.pdf"}]}]}`,
+		`{"file_ids":["file-1","file-2"]}`,
+		// a document made of blocks, with an image as data in it
+		`{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"content","content":[{"type":"text","text":"see https://example.com/"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}}]}]}`,
+		// a search result of a client tool names where it is from; the server fetches nothing
+		`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"search_result","source":"https://example.com/doc","title":"t","content":[{"type":"text","text":"x"}]}]}]}]}`,
+		`{"messages":[{"role":"assistant","content":[{"type":"text","text":"x","citations":[{"type":"char_location","cited_text":"x","document_index":0,"file_id":null}]}]}]}`,
+		// arguments of a call as an object (Ollama), a call and its result in "input" (responses)
+		`{"messages":[{"role":"assistant","tool_calls":[{"type":"function","function":{"name":"research_fetch","arguments":{"url":"https://example.com/"}}}]}]}`,
+		`{"input":[{"type":"function_call","call_id":"c1","name":"research_fetch","arguments":"{\"url\":\"https://example.com/\"}"},{"type":"function_call_output","call_id":"c1","output":"https://example.com/"}]}`,
+		// a JSON schema describes a property "url"
+		`{"response_format":{"type":"json_schema","json_schema":{"name":"x","schema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"url":{"type":"string","format":"uri"},"image":{"type":"string"},"file_id":{"type":["string","null"]}},"required":["url"]}}}}`,
+		// settings of single providers that are switched off, a model variant that only picks a price
+		`{"plugins":[],"enable_search":false,"extra_body":{},"api_key":"","model":"vendor/model:free"}`,
 	}
 	for _, body := range good {
-		if err := checkBody([]byte(body)); err != nil {
+		if err := checkBody("chat/completions", []byte(body), false); err != nil {
 			t.Errorf("refused (%v): %s", err, body)
 		}
 	}
@@ -58,6 +74,34 @@ func TestCheckBody(t *testing.T) {
 		`{"messages":[{"role":"user","content":[{"type":"document","source":{"url":"https://example.com/a.pdf"}}]}]}`:       "source",
 		`{"input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]}`:            "input[0].content[0].image_url",
 		`{"input":[{"role":"user","content":[{"type":"input_file","file_url":"https://example.com/a.pdf"}]}]}`:              "file_url",
+		// settings of single providers
+		`{"plugins":[{"id":"web"}]}`:          "plugins",
+		`{"model":"openai/gpt-4o:online"}`:    ":online",
+		`{"model":"openai/gpt-4o:ONLINE "}`:   ":online",
+		`{"search_parameters":{"mode":"on"}}`: "search_parameters",
+		`{"enable_search":true}`:              "enable_search",
+		`{"data_sources":[{"type":"azure_search","parameters":{"endpoint":"https://search.example.com"}}]}`:                "data_sources",
+		`{"user_config":{"model_list":[{"model_name":"m","litellm_params":{"api_base":"https://elsewhere.example/v1"}}]}}`: "user_config",
+		`{"api_key":"sk-of-another-account"}`:                        "api_key",
+		`{"extra_body":{"api_base":"https://elsewhere.example/v1"}}`: "extra_body",
+		// addresses at places the APIs do not put a block, or under other keys
+		`{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"content","content":[{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]}}]}]}`: "messages[0].content[0].source.content[0].source",
+		`{"messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"https://example.com/a.pdf"}}]}]}`:                                                                         "messages[0].content[0].file.file_id",
+		`{"messages":[{"role":"user","content":[{"type":"file","file":{"file_data":"https://example.com/a.pdf"}}]}]}`:                                                                       "file_data",
+		`{"input":[{"role":"user","content":[{"type":"input_file","file_id":"gs://bucket/a.pdf"}]}]}`:                                                                                       "file_id",
+		`{"file_ids":["file-1","s3://bucket/key"]}`: "file_ids",
+		`{"messages":[{"role":"user","content":{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}}]}`:         "messages[0].content.image_url",
+		`{"messages":[{"role":"user","content":"hi","attachments":[{"type":"image_url","image_url":"https://example.com/"}]}]}`: "messages[0].attachments[0].image_url",
+		`{"context":[{"image_url":"https://example.com/"}]}`:                                                                    "context[0].image_url",
+		`{"messages":[{"role":"user","content":[{"type":"document_url","document_url":"https://example.com/a.pdf"}]}]}`:         "document_url",
+		`{"messages":[{"role":"user","content":[{"type":"image","image":"https://example.com/a.png"}]}]}`:                       "messages[0].content[0].image",
+		`{"messages":[{"role":"user","content":[{"type":"video","video":["https://example.com/1.jpg"]}]}]}`:                     "video",
+		`{"model":"embed","input":[{"image":"https://example.com/a.png"}]}`:                                                     "input[0].image",
+		`{"metadata":{"x":{"url":"http://169.254.169.254/latest/meta-data/"}}}`:                                                 "metadata.x.url",
+		// what is left out for a tool call counts only where a server reads a tool call
+		`{"type":"tool_use","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/"}]}]}`: "input[0].content[0].image_url",
+		`{"arguments":{"image_url":"https://example.com/"}}`:                                                                  "arguments.image_url",
+		`{"messages":[{"role":"user","content":[{"type":"text","input":{"image_url":"https://example.com/"}}]}]}`:             "input.image_url",
 		// inside the result of a tool
 		`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"url","url":"https://example.com/"}}]}]}]}`: "content[0].content[0].source",
 		// not one JSON object, or one that two parsers may read differently
@@ -74,11 +118,64 @@ func TestCheckBody(t *testing.T) {
 		"\x1f\x8b\x08\x00 gzip":   "not JSON",
 	}
 	for body, want := range bad {
-		err := checkBody([]byte(body))
+		err := checkBody("chat/completions", []byte(body), false)
 		if err == nil {
 			t.Errorf("forwarded: %s", body)
 		} else if !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", body, err, want)
+		}
+	}
+}
+
+// LLM_STRICT=1: only keys and block types from the lists.
+func TestCheckBodyStrict(t *testing.T) {
+	good := map[string]string{
+		`{"model":"m","messages":[{"role":"system","content":"s"},{"role":"user","content":[{"type":"text","text":"hi"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]},{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"ok"}],"tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object"}}}],"tool_choice":"auto","stream":true,"stream_options":{"include_usage":true},"temperature":0.2,"max_tokens":100}`: "chat/completions",
+		`{"model":"m","messages":[],"response_format":{"type":"json_schema","json_schema":{"name":"x","schema":{"anyOf":[{"type":"string"},{"type":["integer","null"]}]}}}}`: "chat/completions",
+		`{"model":"m","max_tokens":100,"stream":true,"system":[{"type":"text","text":"s","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]},{"role":"assistant","content":[{"type":"thinking","thinking":"t","signature":"s"},{"type":"tool_use","id":"1","name":"research_fetch","input":{"url":"https://example.com/"},"caller":{"type":"direct"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"text","text":"ok"}]}]}],"tools":[{"name":"research_fetch","input_schema":{"type":"object"}}],"thinking":{"type":"enabled","budget_tokens":1024},"metadata":{"user_id":"u"}}`: "messages",
+		`{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[]}`: "messages/count_tokens",
+		`{"model":"m","input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]},{"type":"function_call","call_id":"c","name":"x","arguments":"{}"},{"type":"function_call_output","call_id":"c","output":"ok"}],"reasoning":{"effort":"low"},"store":false}`: "responses",
+		`{"model":"embed","input":["a","b"],"encoding_format":"float"}`: "embeddings",
+		`{"model":"m","prompt":"complete this","max_tokens":10}`:        "completions",
+	}
+	for body, endpoint := range good {
+		if err := checkBody(endpoint, []byte(body), true); err != nil {
+			t.Errorf("%s refused (%v): %s", endpoint, err, body)
+		}
+	}
+	bad := []struct{ endpoint, body, want string }{
+		{"chat/completions", `{"model":"m","messages":[],"search_mode":"web"}`, `"search_mode" is not on the list of keys for chat/completions`},
+		{"responses", `{"model":"m","input":"hi","prompt":{"id":"pmpt_1"}}`, `"prompt" is not on the list`},
+		{"responses", `{"model":"m","input":"hi","background":true}`, `"background"`},
+		{"messages", `{"model":"m","messages":[],"container":{"skills":[]}}`, `"container"`},
+		{"embeddings", `{"model":"m","input":"a","messages":[]}`, `"messages" is not on the list of keys for embeddings`},
+		{"chat/completions", `{"model":"m","messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"data:video/mp4;base64,AAAA"}}]}]}`, `messages[0].content[0] of the type "video_url"`},
+		{"messages", `{"model":"m","messages":[{"role":"assistant","content":[{"type":"server_tool_use","id":"1","name":"web_search","input":{}}]}]}`, `of the type "server_tool_use"`},
+		{"messages", `{"model":"m","messages":[{"role":"user","content":{"type":"container_upload","file_id":"file_1"}}]}`, `messages[0].content of the type "container_upload"`},
+		{"responses", `{"model":"m","input":[{"type":"mcp_approval_response","approve":true}]}`, `input[0] of the type "mcp_approval_response"`},
+		{"audio/speech", `{"model":"m"}`, `no list of keys`},
+		// what is refused without the switch stays refused
+		{"chat/completions", `{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/"}}]}]}`, `image_url`},
+		{"chat/completions", `{"model":"m","messages":[],"tools":[{"type":"web_search"}]}`, `tools[0]`},
+	}
+	for _, c := range bad {
+		err := checkBody(c.endpoint, []byte(c.body), true)
+		if err == nil {
+			t.Errorf("forwarded: %s", c.body)
+		} else if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.body, err, c.want)
+		}
+		// keys and types alone are no reason without the switch
+		if err != nil && strings.Contains(err.Error(), "LLM_STRICT=1") {
+			if err := checkBody(c.endpoint, []byte(c.body), false); err != nil {
+				t.Errorf("without the switch refused (%v): %s", err, c.body)
+			}
+		}
+	}
+	// every endpoint the gateway takes a POST for has a list
+	for endpoint := range post {
+		if strictKeys[endpoint] == nil {
+			t.Errorf("no list of keys for %s", endpoint)
 		}
 	}
 }
@@ -122,7 +219,7 @@ func TestServerToolsRefused(t *testing.T) {
 		arrived = string(b)
 	}))
 	t.Cleanup(up.Close)
-	open, err := newGateway(up.URL+"/v1", "k", fixed{}, true)
+	open, err := newGateway(up.URL+"/v1", "k", fixed{}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +227,22 @@ func TestServerToolsRefused(t *testing.T) {
 	t.Cleanup(srv.Close)
 	if resp := post(srv.URL, search); resp.StatusCode != 200 || arrived != search {
 		t.Errorf("with the switch: status %d, the server got %q", resp.StatusCode, arrived)
+	}
+	// a gateway that forwards only what is on its lists
+	arrived = ""
+	strict, err := newGateway(up.URL+"/v1", "k", fixed{}, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv = httptest.NewServer(strict)
+	t.Cleanup(srv.Close)
+	resp = post(srv.URL, `{"model":"m","max_tokens":1,"messages":[],"search_mode":"web"}`)
+	answer, _ = io.ReadAll(resp.Body)
+	if resp.StatusCode != 403 || resp.Header.Get(reasonHeader) != "body" || !strings.Contains(string(answer), "search_mode") || !strings.Contains(string(answer), "LLM_STRICT=1") || arrived != "" {
+		t.Errorf("strict: status %d, reason %q, the server got %q: %s", resp.StatusCode, resp.Header.Get(reasonHeader), arrived, answer)
+	}
+	if resp := post(srv.URL, own); resp.StatusCode != 200 || arrived != own {
+		t.Errorf("strict: status %d, the server got %q", resp.StatusCode, arrived)
 	}
 }
 

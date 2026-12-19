@@ -78,7 +78,7 @@ func TestTokenOfTheSession(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	t.Cleanup(up.Close)
 	dir := t.TempDir()
-	gw, err := newGateway(up.URL+"/v1", "real-key", sessionDir(dir), false)
+	gw, err := newGateway(up.URL+"/v1", "real-key", sessionDir(dir), false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

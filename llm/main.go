@@ -20,6 +20,10 @@
 //	                    (its own tools, MCP servers, files by address) are
 //	                    forwarded too (set when the image is built: build
 //	                    arg LLM_SERVER_TOOLS). See body.go.
+//	OCBOX_LLM_STRICT    1: only requests whose top-level keys and block
+//	                    types are on the lists of body.go are forwarded
+//	                    (set when the image is built: build arg LLM_STRICT).
+//	                    Without effect with OCBOX_LLM_SERVER_TOOLS=1.
 //
 // Only the paths an LLM client needs are forwarded (allowed below), to
 // exactly one server: the agent cannot reach other endpoints of that server
@@ -116,9 +120,10 @@ func allowed(method, rest string) bool {
 
 // newGateway returns the handler: it checks token and path, then forwards
 // to upstream with key.
-// serverTools: also forward requests that make the server act itself
+// serverTools: also forward requests that make the server act itself;
+// strict: only requests whose keys and block types are on the lists
 // (body.go).
-func newGateway(upstream, key string, known sessions, serverTools bool) (http.Handler, error) {
+func newGateway(upstream, key string, known sessions, serverTools, strict bool) (http.Handler, error) {
 	up, err := url.Parse(upstream)
 	if err != nil || (up.Scheme != "http" && up.Scheme != "https") || up.Host == "" || up.User != nil || up.RawQuery != "" || up.Fragment != "" {
 		// the URL itself stays out of the message: it may hold a password
@@ -224,7 +229,7 @@ func newGateway(upstream, key string, known sessions, serverTools bool) (http.Ha
 				return // the client went away
 			}
 			_ = rc.SetReadDeadline(time.Time{})
-			if err := checkBody(body); err != nil {
+			if err := checkBody(rest, body, strict); err != nil {
 				refuse(w, http.StatusForbidden, "body", "the LLM gateway does not forward this request: "+err.Error()+
 					". It forwards prompts with tools the client runs itself, not what makes the LLM server fetch something or act on its own")
 				return
@@ -347,7 +352,8 @@ func main() {
 	if dir == "" {
 		dir = "/run/ocbox-llm/sessions"
 	}
-	gw, err := newGateway(os.Getenv("OCBOX_LLM_UPSTREAM"), strings.TrimSpace(os.Getenv("OCBOX_LLM_API_KEY")), sessionDir(dir), os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1")
+	serverTools, strict := os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1", os.Getenv("OCBOX_LLM_STRICT") == "1"
+	gw, err := newGateway(os.Getenv("OCBOX_LLM_UPSTREAM"), strings.TrimSpace(os.Getenv("OCBOX_LLM_API_KEY")), sessionDir(dir), serverTools, strict)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -356,8 +362,11 @@ func main() {
 	srv := &http.Server{Addr: ":8080", Handler: logged(limited(gw)), ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 	log.Printf("LLM gateway for %s", os.Getenv("OCBOX_LLM_UPSTREAM"))
-	if os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1" {
+	switch {
+	case serverTools:
 		log.Print("requests that use tools of the LLM server itself are forwarded (LLM_SERVER_TOOLS=1 of the build)")
+	case strict:
+		log.Print("only requests with known keys and block types are forwarded (LLM_STRICT=1 of the build)")
 	}
 	log.Fatal(srv.ListenAndServe())
 }

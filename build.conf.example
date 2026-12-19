@@ -25,6 +25,14 @@ LLM_BASE_URL=https://llm.example.internal/v1
 # the web without the approval on the host. 1 forwards them as well.
 #LLM_SERVER_TOOLS=0
 
+# The check above knows the settings and address fields of the OpenAI and
+# the Anthropic API and of some providers. A server can have more. With 1
+# the gateway forwards only requests whose top-level keys and block types
+# are on its lists (llm/body.go), and names what it refused. For a server in
+# front of the model that does a lot (LiteLLM, OpenRouter). Try it with your
+# models first: a "body" setting in models.jsonc has to be on the list too.
+#LLM_STRICT=0
+
 # Name of that provider in OpenCode (model list, status line)
 #LLM_PROVIDER_NAME=Self-hosted LLM
 
