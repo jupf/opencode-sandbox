@@ -348,6 +348,10 @@ func main() {
 		// the port forwarders of a session, see ports.go
 		log.Fatal(runPorts(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "probe" {
+		// the listener of `ocbox doctor`, see probe.go
+		log.Fatal(runProbe(os.Stdout))
+	}
 	dir := os.Getenv("OCBOX_LLM_SESSIONS")
 	if dir == "" {
 		dir = "/run/ocbox-llm/sessions"

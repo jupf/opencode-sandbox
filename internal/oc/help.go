@@ -259,7 +259,9 @@ Checks that the sandbox cannot get out (direct access, DNS, the host, another
 name in the TLS handshake of a tunnel to an allowlisted host), that
 proxy, fetcher and LLM gateway work, that the LLM server is reachable and accepts the
 key, whether the registry has newer images and how web requests are
-approved. Lines marked (!) need attention; the last line sums it up.
+approved. The checks run with your extra docker arguments
+(OCBOX_DOCKER_ARGS); doctor names them and the settings that come from
+the environment. Lines marked (!) need attention; the last line sums it up.
 It fails only when the isolation does not hold.`,
 	"version": "ocbox version\n\nVersion of ocbox, and the OpenCode version and age of the image of your default variant.",
 	"completion": `ocbox completion bash|zsh|fish|powershell

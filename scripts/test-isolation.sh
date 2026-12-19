@@ -109,6 +109,14 @@ has "doctor: the proxy checks the name in the TLS handshake" "$out" "active (goo
 hasnot "doctor: its own test names are not listed as blocked" "$out" "ocbox-doctor.invalid"
 has "doctor: LLM server reached through the gateway" "$out" "http://host.docker.internal:$mock_port/v1 ok (HTTP 200, key accepted)"
 has "doctor: the gateway put in the key of the env file" "$llm" "key GET: Bearer llm-test-key"
+has "doctor: says which requests the LLM gateway forwards" "$out" "requests to the model:                  nothing that makes the LLM server act itself"
+has "doctor: names the folders the environment of this test moves" "$out" "settings from the environment:          OCBOX_CONFIG_DIR=$tmp/config"
+# extra docker arguments: doctor runs its checks with them and marks those
+# that take a part of the sandbox away
+out=$tmp/doctor-args.txt
+(cd "$tmp" && OCBOX_DOCKER_ARGS="--cap-add NET_RAW" "$OC" doctor) >"$out" 2>&1 || true
+has "doctor: extra docker arguments that weaken the sandbox are marked" "$out" "--cap-add NET_RAW (!) – --cap-add switch off parts of the sandbox"
+has "doctor: the host check ran with them too" "$out" "not reachable (good)"
 
 echo "--- network and container limits of a session"
 p1=$tmp/work/p1
@@ -186,6 +194,14 @@ has "LLM gateway: no file by address, wherever the block is" "$out" "gw_fileurl=
 has "LLM gateway: no web search plugin of a provider" "$out" "gw_plugin=403"
 has "the LLM server itself is not reachable from the sandbox" "$out" "llm_direct=403"
 hasnot "the LLM server never saw the token" "$llm" "ocbox-"
+has "start: one line says what applies to the session" "$out" "ocbox: p1 · image: base · project allowlist ("
+has "start: settings that come from the environment are named" "$out" "warning: settings from the environment win over the settings file: OCBOX_CONFIG_DIR=$tmp/config"
+# extra docker arguments that take a part of the sandbox away: a warning,
+# and they are in the line of what applies
+out=$tmp/session1-args.txt
+(cd "$p1" && OCBOX_DOCKER_ARGS="--cap-add NET_RAW" "$OC" shell -c true) >"$out" 2>&1 || true
+has "start: extra docker arguments that weaken the sandbox get a warning" "$out" "warning: extra docker arguments switch off parts of the sandbox (--cap-add): OCBOX_DOCKER_ARGS=--cap-add NET_RAW"
+has "start: they are in the line of what applies" "$out" " · docker arguments: --cap-add NET_RAW · "
 
 echo "--- git on the host is protected"
 echo "# a hook file to link to" >"$p1/.git/hooks/sample"
@@ -473,7 +489,7 @@ has "host port: the forwarded port answers on localhost of the sandbox" "$out" "
 has "host port: also as 127.0.0.1" "$out" "by_ip=from-the-host"
 has "host port: another port of the host stays closed" "$out" "other_port=closed"
 has "host port: the host itself stays unreachable" "$out" "host_name=closed"
-has "host port: the start names the port" "$out" "ocbox: host ports: 8124"
+has "host port: the start names the port" "$out" " · host ports: 8124 · "
 hasnot "host port: no problem reported" "$out" "host ports not forwarded"
 has "host port: the end names what went through the port" "$out" "ocbox: host ports used: 8124 ("
 out=$tmp/session8c.txt
