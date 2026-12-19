@@ -101,7 +101,7 @@ func readTree(dir string, skip func(rel string, isDir bool) bool) ([]ContextFile
 		if !fi.Mode().IsRegular() {
 			return note("only regular files are allowed here (no symlinks)").at(p)
 		}
-		data, err := io.ReadAll(io.LimitReader(f, int64(maxContextBytes-total+int(info.Size())+1)))
+		data, err := readAllSized(f, fi.Size(), int64(maxContextBytes-total+int(info.Size())+1))
 		if err != nil {
 			return err
 		}
@@ -114,6 +114,31 @@ func readTree(dir string, skip func(rel string, isDir bool) bool) ([]ContextFile
 	})
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, err
+}
+
+// readAllSized reads at most limit bytes of r like io.ReadAll, but starts
+// with a buffer of the size the file had when it was opened. io.ReadAll
+// starts small and grows the buffer again and again, which takes several
+// times the file's size (a draft or .sandbox may hold up to 64 MiB). The
+// size only sets the first buffer: a file that grows meanwhile is read on,
+// up to limit.
+func readAllSized(r io.Reader, size, limit int64) ([]byte, error) {
+	size = max(0, min(size, limit))
+	b := make([]byte, 0, size+1) // +1: the read that finds the end needs room
+	lr := io.LimitReader(r, limit)
+	for {
+		n, err := lr.Read(b[len(b):cap(b)])
+		b = b[:len(b)+n]
+		if err != nil {
+			if err == io.EOF {
+				err = nil
+			}
+			return b, err
+		}
+		if len(b) == cap(b) {
+			b = append(b, 0)[:len(b)]
+		}
+	}
 }
 
 // LoadDraft reads the files of .sandbox/draft that are to be applied (nil
@@ -266,10 +291,31 @@ func writeSandboxFiles(root string, files []ContextFile) error {
 	return nil
 }
 
-// draftWaiting reports whether .sandbox/draft holds files to apply.
+// draftWaiting reports whether .sandbox/draft holds files to apply. It runs
+// at every start and end of a session, and the agent can fill the draft up
+// to the limit of LoadDraft, so it looks at the names only and reads no
+// content. Any entry that is not a directory and not the draft's own counts,
+// also one that `ocbox project apply` refuses (a symlink, a draft/ inside):
+// the user hears of the draft and apply says what is wrong with it.
 func draftWaiting(root string) bool {
-	files, err := LoadDraft(root)
-	return err == nil && len(files) > 0
+	dir := DraftDir(root)
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return false
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	found := false
+	_ = fs.WalkDir(r.FS(), ".", func(rel string, e fs.DirEntry, err error) error {
+		if err != nil || rel == "." || e.IsDir() || draftOwnFile(rel) {
+			return nil
+		}
+		found = true
+		return fs.SkipAll
+	})
+	return found
 }
 
 // interactive reports whether the user can answer in the terminal.
