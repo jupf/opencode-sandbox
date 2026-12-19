@@ -1,6 +1,7 @@
 package oc
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -577,6 +578,9 @@ func BuildRunArgs(o RunOptions) []string {
 	if o.TokenFile != "" {
 		args = append(args, "--env-file", o.TokenFile)
 	}
+	if c := MountedDirConfig(cdir); c != "" {
+		args = append(args, "-e", "OPENCODE_CONFIG_CONTENT="+c)
+	}
 	if o.GitConfig != "" {
 		args = append(args, "-v", o.GitConfig+":/home/dev/.gitconfig:ro")
 	}
@@ -584,6 +588,28 @@ func BuildRunArgs(o RunOptions) []string {
 	args = append(args, o.Extra...)
 	args = append(args, o.Image)
 	return append(args, o.Command...)
+}
+
+// MountedDirConfig is an OpenCode config for the session (passed as
+// OPENCODE_CONFIG_CONTENT, which OpenCode applies after the user and the
+// project config): files anywhere under the mounted directory need no
+// external_directory question. OpenCode counts as "external" everything
+// outside the directory it was started in or moved to with /cd, so without
+// this a move into one repo of a mounted workspace asks for every
+// neighbouring repo. Everything else outside keeps what the user config
+// says. A path with * or ? gets no rule: OpenCode reads them as wildcards
+// and the rule would also free other directories.
+func MountedDirConfig(cdir string) string {
+	if strings.ContainsAny(cdir, "*?") {
+		return ""
+	}
+	b, err := json.Marshal(map[string]any{"permissions": []map[string]string{
+		{"action": "external_directory", "resource": strings.TrimSuffix(cdir, "/") + "/*", "effect": "allow"},
+	}})
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // ContainerCommand picks what runs inside the container. Without a
