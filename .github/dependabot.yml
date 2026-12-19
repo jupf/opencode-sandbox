@@ -1,10 +1,10 @@
 # Dependabot keeps the pinned dependencies up to date (see docs/entwicklung.md):
 # base and tool images (tag@sha256), GitHub Actions (commit SHA), the Python
-# packages of the fetcher, the Playwright MCP of the browser variant (npm)
-# and Go. Updates come as pull requests that run through CI; nothing is
-# merged automatically. A new release is only
-# proposed once it is 3 days old (cooldown), so a compromised tag that is
-# noticed and withdrawn upstream in that time never shows up here.
+# packages of the fetcher (lock file with hashes), the Playwright MCP of the
+# browser variant (npm) and Go. Updates come as pull requests that run through
+# CI; nothing is merged automatically. A new release is only proposed once it
+# is 3 days old (cooldown), so a compromised tag that is noticed and withdrawn
+# upstream in that time never shows up here.
 #
 # To keep the number of pull requests small, updates are grouped (one PR per
 # ecosystem and directory). Major versions of the toolchains (Node, Temurin,
@@ -46,9 +46,13 @@ updates:
       interval: daily
     cooldown:
       default-days: 3
-    # requirements.txt holds ranges and the image installs the newest version
-    # inside them anyway, so only propose a change when a release falls
-    # outside a range (no PRs that just raise the lower bound).
+    # requirements.txt is the lock file (pip-compile, with hashes) of
+    # requirements.in. The indirect packages only appear in the lock file and
+    # get updates like the direct ones.
+    allow:
+      - dependency-type: all
+    # A range in requirements.in only changes when a release falls outside of
+    # it (no PRs that just raise the lower bound); the lock file follows.
     versioning-strategy: increase-if-necessary
     groups:
       pip:

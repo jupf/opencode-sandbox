@@ -10,8 +10,11 @@ COPY certs/ /usr/local/share/ca-certificates/corp/
 RUN find /usr/local/share/ca-certificates/corp -type f ! -name '*.crt' -delete; update-ca-certificates
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# requirements.txt is the lock file of requirements.in: exact versions with
+# hashes, the indirect packages too. Wheels only, so nothing is built and no
+# setup script of a package runs here.
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r /app/requirements.txt
 COPY server.py approve_bridge.py extract_worker.py egress.py /app/
 USER 65534:65534
 EXPOSE 8000
