@@ -364,16 +364,15 @@ func gitProtectMounts(wd string, git GitRunner, nested bool, check func(gitDir s
 //     the git directory itself (".") and mounts it read-only. One that
 //     names anything else stops the start: the sandbox may have written it.
 //   - config.worktree: read when the config sets extensions.worktreeConfig.
-//     Then it is created (empty) if missing and mounted read-only.
+//     It is created (empty) if missing and mounted read-only, also while the
+//     config does not set it: a file the sandbox planted would take effect
+//     the day the host turns the extension on (git sparse-checkout does that
+//     by itself). See unusedWorktreeConfigs.
 //   - worktrees/<name>: the git directories of linked worktrees (outside
 //     the mount, e.g. ../proj-feature). Their commondir and config.worktree
 //     work the same way for git in that worktree; the directories become
 //     mount points so that none of them can be renamed and replaced.
 func protectGitDirFiles(gd string, rw, ro func(string)) error {
-	worktreeConfig := false
-	if data, err := os.ReadFile(filepath.Join(gd, "config")); err == nil {
-		worktreeConfig = strings.Contains(strings.ToLower(string(data)), "worktreeconfig")
-	}
 	// file protects gd/name: refuses a symlink, creates it with content if
 	// missing (create=false: leaves it missing) and mounts it read-only
 	file := func(dir, name, content string, create bool) error {
@@ -423,7 +422,7 @@ func protectGitDirFiles(gd string, rw, ro func(string)) error {
 	if err := file(gd, "commondir", ".\n", true); err != nil {
 		return err
 	}
-	if err := file(gd, "config.worktree", "", worktreeConfig); err != nil {
+	if err := file(gd, "config.worktree", "", true); err != nil {
 		return err
 	}
 	wt := filepath.Join(gd, "worktrees")
@@ -453,11 +452,40 @@ func protectGitDirFiles(gd string, rw, ro func(string)) error {
 		if err := file(w, "commondir", "../..\n", true); err != nil {
 			return err
 		}
-		if err := file(w, "config.worktree", "", worktreeConfig); err != nil {
+		if err := file(w, "config.worktree", "", true); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// unusedWorktreeConfigs returns the config.worktree files among the mount
+// sources that have content although the config of their repository does
+// not set extensions.worktreeConfig. Git ignores them today. Turned on
+// later, the extension would make git on the host read what is in them,
+// core.fsmonitor included, and the sandbox could have written them before
+// they were protected.
+func unusedWorktreeConfigs(sources []string) []string {
+	var out []string
+	for _, p := range sources {
+		if filepath.Base(p) != "config.worktree" {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil || strings.TrimSpace(string(data)) == "" {
+			continue
+		}
+		gd := filepath.Dir(p)
+		if wt := filepath.Dir(gd); filepath.Base(wt) == "worktrees" {
+			gd = filepath.Dir(wt) // a linked worktree: the config is the main one
+		}
+		if cfg, err := os.ReadFile(filepath.Join(gd, "config")); err == nil &&
+			strings.Contains(strings.ToLower(string(cfg)), "worktreeconfig") {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // gitFileTarget returns the git directory a .git file names ("gitdir:

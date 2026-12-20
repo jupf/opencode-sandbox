@@ -94,8 +94,8 @@ func TestGitProtectMountsNested(t *testing.T) {
 	}
 	// OCBOX_GIT_SCAN=0: only the project's own .git
 	only, err := GitProtectMounts(wd, noGit, false)
-	if err != nil || len(only) != 8 {
-		t.Errorf("without the scan: want 4 mounts, got %q, %v", only, err)
+	if err != nil || len(only) != 10 {
+		t.Errorf("without the scan: want 5 mounts, got %q, %v", only, err)
 	}
 	// a symlinked hooks directory in a nested repository stops the start
 	os.RemoveAll(filepath.Join(nested, "hooks"))

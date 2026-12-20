@@ -225,6 +225,7 @@ echo "#!/bin/sh" 2>/dev/null >.git/hooks/pre-commit && r hooks written || r hook
 mv .git/hooks .git/hooks-old 2>/dev/null && r mvhooks moved || r mvhooks refused
 echo x 2>/dev/null >.git/commondir && r commondir written || r commondir readonly
 mv .git/commondir .git/commondir-old 2>/dev/null && r mvcommondir moved || r mvcommondir refused
+{ echo "[core]"; echo "	fsmonitor = touch /tmp/pwned"; } 2>/dev/null >>.git/config.worktree && r worktreeconfig written || r worktreeconfig readonly
 { echo "[core]"; echo "	fsmonitor = touch /tmp/pwned"; } 2>/dev/null >>.gitconfig && r included written || r included readonly
 mv .gitconfig .gitconfig-old 2>/dev/null && r mvincluded moved || r mvincluded refused
 # a hard link would be a second, writable name for the protected file
@@ -239,6 +240,7 @@ has "'.git/hooks' is read-only" "$out" "hooks=readonly"
 has "'.git/hooks' cannot be renamed" "$out" "mvhooks=refused"
 has "'.git/commondir' is read-only" "$out" "commondir=readonly"
 has "'.git/commondir' cannot be renamed" "$out" "mvcommondir=refused"
+has "'.git/config.worktree' is read-only without extensions.worktreeConfig" "$out" "worktreeconfig=readonly"
 has "a file that '.git/config' includes is read-only" "$out" "included=readonly"
 has "a file that '.git/config' includes cannot be renamed" "$out" "mvincluded=refused"
 has "hard links work inside the project (the next two fail at the mount border)" "$out" "lnproject=linked"

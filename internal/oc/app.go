@@ -445,6 +445,10 @@ func (a *App) Run(shell bool, args []string) error {
 			return err
 		}
 	}
+	if unused := unusedWorktreeConfigs(mountSources(gitMounts)); len(unused) > 0 {
+		a.warn(note("unused config.worktree with content (%s)", counted(len(unused), "file")).
+			at(unused...).do("look at it, and empty it if you did not write it").why("warnings"))
+	}
 	protect := append(append(append([]string{}, gitMounts...), projectMounts...), editorMounts...)
 	// other spellings of the protected names (.GIT, GIT~1), see caseguard.go
 	aliasMounts, caseDirs := a.guardCase(cwd, mountSources(protect))
