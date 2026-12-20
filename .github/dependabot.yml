@@ -4,7 +4,9 @@
 # browser variant (npm) and Go. Updates come as pull requests that run through
 # CI; nothing is merged automatically. A new release is only proposed once it
 # is 3 days old (cooldown), so a compromised tag that is noticed and withdrawn
-# upstream in that time never shows up here.
+# upstream in that time never shows up here. What Dependabot cannot do
+# (OpenCode and sqlcmd with their hashes, the go line) is done by the
+# update-pins workflow with the same rules.
 #
 # To keep the number of pull requests small, updates are grouped (one PR per
 # ecosystem and directory). Major versions of the toolchains (Node, Temurin,

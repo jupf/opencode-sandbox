@@ -129,7 +129,7 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 | GitHub Actions | `.github/workflows/ci.yml` | Commit-SHA, Version als Kommentar |
 | OpenCode, `sqlcmd` | `image/Dockerfile` | Version + SHA256 je Architektur |
 | Python-Pakete des Fetchers | `fetch/requirements.txt` (Lockfile zu `fetch/requirements.in`) | exakte Version mit SHA256-Hashes, auch der indirekten Pakete |
-| Go | `go.mod` | Go-Version (keine Module außer der Standardbibliothek) |
+| Go | `go.mod`, `llm/go.mod` | Go-Version (keine Module außer der Standardbibliothek) |
 
 `tools/Dockerfile` wird nie gebaut. Es sammelt die Images, die außerhalb der Image-Builds laufen, damit Dependabot sie wie die Basis-Images findet. `Makefile` (`GO_IMAGE`), `install.cmd`, die CI und der Pre-Commit-Hook lesen das Image dort per Name aus (`FROM <image> AS go` bzw. `AS gitleaks`). Ein neues Tool-Image kommt als weitere `FROM`-Zeile dazu.
 
@@ -145,7 +145,14 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
   - Nach einer Änderung an `requirements.in` von Hand: `make fetch-lock`. Das läuft im Python-Image des Fetchers (braucht also Docker), nimmt wie Dependabot nur Versionen, die seit drei Tagen veröffentlicht sind, und lässt Versionen stehen, die noch passen. Die CI installiert wie das Image und prüft, dass das Lockfile zu `requirements.in` passt.
   - Die Python-Version steht an drei Stellen, die zusammenpassen müssen: Basis-Image in `fetch/Dockerfile`, Kopf des Lockfiles, `python-version` in `.github/workflows/ci.yml`. Nach einem Wechsel `make fetch-lock`.
 - **Playwright:** Chromium kommt aus `mcr.microsoft.com/playwright` (`playwright-src` in `image/Dockerfile`), der MCP-Server aus `image/browser/package-lock.json`. Beide sollten dieselbe Playwright-Version haben (der MCP-Server hängt an einer Alpha-Version, deren Chromium-Revision meist gleich ist). Dependabot schlägt sie getrennt vor, also beide zusammen mergen. Passen die Revisionen nicht, warnt der Build (`image/browser/link-browsers.sh`) und nimmt den vorhandenen Chromium.
-- OpenCode und `sqlcmd` aktualisiert Dependabot nicht, weil zur neuen Version die SHA256-Hashes von der Release-Seite gehören. Das geht von Hand: `OPENCODE_VERSION` bzw. `SQLCMD_VERSION` und die Hashes im Dockerfile ändern. Dasselbe gilt für die `# syntax=`-Zeile in `image/Dockerfile`.
+- **OpenCode, `sqlcmd` und die Go-Version:** Das kann Dependabot nicht, weil zur Version im Dockerfile die SHA256-Hashes der Downloads gehören und Dependabot die `go`-Zeile nicht anhebt. Das übernimmt der Workflow `update-pins` (`.github/workflows/update-pins.yml`) mit `scripts/update-pins.sh`, jeden Montag oder von Hand (Actions › update-pins › Run workflow):
+  - Er nimmt das neueste Release, das seit drei Tagen veröffentlicht ist, kein Pre-Release ist und die Archive für amd64 und arm64 hat, nur innerhalb der aktuellen Major-Version und nie eine ältere. Eine neue Major-Version nennt er nur (im Pull Request bzw. in der Zusammenfassung des Laufs), der Wechsel geht von Hand.
+  - Die Hashes berechnet er aus den heruntergeladenen Archiven, nicht aus einer Prüfsummendatei desselben Releases. Die Version in den CI-Beispielen und in `config/settings.example` zieht er mit.
+  - Die `go`-Zeile beider Module wird die älteste Go-Version, die noch Sicherheitsupdates bekommt (Go unterstützt die zwei neuesten Minor-Versionen). Die CI testet mit genau dieser Version.
+  - Änderungen kommen als ein Pull Request vom Branch `pins/update`, ein offener wird aktualisiert, solange niemand anderes auf den Branch gepusht hat. Weil ein Pull Request mit dem Token des Workflows keine anderen Workflows startet, stößt er die CI auf dem Branch selbst an. Vor dem Merge den Changelog von OpenCode auf Änderungen an Config, Policies, Permissions und Netz lesen.
+  - In den Einstellungen des Repos muss dafür unter Actions › General › Workflow permissions „Allow GitHub Actions to create and approve pull requests“ an sein.
+  - Lokal: `scripts/update-pins.sh` im Repo-Root ändert die Dateien und nennt die Änderungen (braucht `curl`, `jq`, GNU `date`).
+- Die `# syntax=`-Zeile in `image/Dockerfile` bleibt Handarbeit.
 
 Was ein Review eines Digest-Updates prüfen kann, ist begrenzt: Der Pull Request zeigt nur alten und neuen Digest. Er stellt sicher, dass der Wechsel bewusst passiert und durch die CI läuft, nicht dass das neue Image sauber ist.
 
@@ -280,4 +287,5 @@ ci/gitlab-ci.example.yml     Tests, Images → Registry, ocbox + Installer → D
 ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
 tools/Dockerfile             gepinnte Tool-Images (golang, gitleaks), nur für Dependabot, wird nicht gebaut
 .github/dependabot.yml       Updates der gepinnten Images, Actions und Pakete
+.github/workflows/update-pins.yml  wöchentlich OpenCode, sqlcmd (mit Hashes) und Go-Version (scripts/update-pins.sh)
 ```

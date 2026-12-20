@@ -1,4 +1,4 @@
-# Build the ocbox wrapper. Needs Go >= 1.25 – or use the docker-* targets.
+# Build the ocbox wrapper. Needs Go >= 1.26 – or use the docker-* targets.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # image registry baked into the binary (CI sets it), e.g. registry.example.internal/ai-tools or ghcr.io/<owner>
 OCBOX_DEFAULT_REGISTRY ?=
