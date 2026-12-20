@@ -24,7 +24,6 @@ type Settings struct {
 	Repo      string // OCBOX_REPO: repo checkout for `ocbox build`
 
 	Registry       string // OCBOX_REGISTRY, e.g. registry.example.internal/ai-tools
-	Version        string // OCBOX_VERSION, image tag prefix, empty = floating
 	Variant        string // OCBOX_VARIANT, forces a variant
 	DefaultVariant string // OCBOX_DEFAULT_VARIANT
 	Memory         string // OCBOX_MEMORY
@@ -87,14 +86,12 @@ var guardSettings = []struct {
 	{"OCBOX_DIALOG_KEYBOARD", func(s *Settings) string { return fmt.Sprint(s.DialogKeyboard) }},
 	{"OCBOX_FETCH_SEARCH_RESULTS", func(s *Settings) string { return fmt.Sprint(s.FetchSearchResults) }},
 	{"OCBOX_REGISTRY", func(s *Settings) string { return s.Registry }},
-	{"OCBOX_VERSION", func(s *Settings) string { return s.Version }},
 }
 
 // settingKeys are the keys accepted in the settings file and environment.
 var settingKeys = map[string]func(*Settings, string){
 	"OCBOX_REPO":                 func(s *Settings, v string) { s.Repo = v },
 	"OCBOX_REGISTRY":             func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
-	"OCBOX_VERSION":              func(s *Settings, v string) { s.Version = v },
 	"OCBOX_VARIANT":              func(s *Settings, v string) { s.Variant = v },
 	"OCBOX_DEFAULT_VARIANT":      func(s *Settings, v string) { s.DefaultVariant = v },
 	"OCBOX_MEMORY":               func(s *Settings, v string) { s.Memory = v },
@@ -269,6 +266,9 @@ func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, erro
 			s.FromEnv = append(s.FromEnv, g.key+"="+v)
 		}
 	}
+	if err := checkRegistry(s.Registry); err != nil {
+		return nil, nil, err
+	}
 	return s, warnings, nil
 }
 
@@ -300,18 +300,63 @@ func (s *Settings) registryPrefix() string {
 	return s.Registry + "/"
 }
 
-// ImageMain is the sandbox image of a variant, e.g. reg/opencode-sandbox:2.6.6-full.
+// checkRegistry: a build with a registry built in pulls only from that one.
+// The images are what isolates a session (the proxy enforces the allowlist,
+// the LLM gateway holds the key), so a setting must not swap them for images
+// from somewhere else. Empty stays possible: images built on this computer
+// (ocbox build).
+func checkRegistry(registry string) error {
+	builtIn := strings.TrimSuffix(DefaultRegistry, "/")
+	if builtIn == "" || registry == "" || registry == builtIn {
+		return nil
+	}
+	return note("registry setting not allowed by this build: %s", visible(registry)).
+		at("built-in registry: " + builtIn).
+		do("remove OCBOX_REGISTRY, or set it empty for images built here (ocbox build)")
+}
+
+// releaseVersion matches the version of a release build (a git tag such as
+// v1.4.0, built exactly at that tag).
+var releaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// imageTag is the tag of the images that belong to this build of ocbox:
+// ImageTag when set at build time, the version of a release build, else
+// empty (floating tags: the newest images, for builds from a checkout).
+func imageTag() string {
+	if ImageTag != "" {
+		return ImageTag
+	}
+	if releaseVersion.MatchString(Version) {
+		return Version
+	}
+	return ""
+}
+
+// ImageMain is the sandbox image of a variant: reg/opencode-sandbox:v1.4.0-full
+// for a release build, reg/opencode-sandbox:full otherwise.
 func (s *Settings) ImageMain(variant string) string {
 	tag := variant
-	if s.Version != "" {
-		tag = s.Version + "-" + variant
+	if t := imageTag(); t != "" {
+		tag = t + "-" + variant
 	}
 	return s.registryPrefix() + "opencode-sandbox:" + tag
 }
 
-func (s *Settings) ImageProxy() string { return s.registryPrefix() + "opencode-sandbox-proxy:latest" }
-func (s *Settings) ImageFetch() string { return s.registryPrefix() + "opencode-sandbox-fetch:latest" }
-func (s *Settings) ImageLLM() string   { return s.registryPrefix() + "opencode-sandbox-llm:latest" }
+// sideTag is the tag of proxy, fetcher and LLM gateway.
+func sideTag() string {
+	if t := imageTag(); t != "" {
+		return t
+	}
+	return "latest"
+}
+
+func (s *Settings) ImageProxy() string {
+	return s.registryPrefix() + "opencode-sandbox-proxy:" + sideTag()
+}
+func (s *Settings) ImageFetch() string {
+	return s.registryPrefix() + "opencode-sandbox-fetch:" + sideTag()
+}
+func (s *Settings) ImageLLM() string { return s.registryPrefix() + "opencode-sandbox-llm:" + sideTag() }
 
 // PickVariant: OCBOX_VARIANT, else the project's .sandbox/config file
 // ("variant=java"), else the default. The project file can only pick one of

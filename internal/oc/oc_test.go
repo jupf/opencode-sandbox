@@ -58,9 +58,50 @@ func TestLoadSettingsEnvWins(t *testing.T) {
 	if got := s.ImageMain("full"); got != "reg.example/x/opencode-sandbox:full" {
 		t.Errorf("ImageMain = %s", got)
 	}
-	s.Version = "2.5.0"
-	if got := s.ImageMain("node"); got != "reg.example/x/opencode-sandbox:2.5.0-node" {
-		t.Errorf("ImageMain with version = %s", got)
+}
+
+// TestImageTags: a release build runs only the images released with it, any
+// other build the floating tags; the setting OCBOX_VERSION is gone.
+func TestImageTags(t *testing.T) {
+	oldV, oldT := Version, ImageTag
+	defer func() { Version, ImageTag = oldV, oldT }()
+	s := &Settings{Registry: "reg.example/x"}
+	for _, c := range []struct{ version, tag, main, proxy string }{
+		{"v1.4.0", "", "reg.example/x/opencode-sandbox:v1.4.0-node", "reg.example/x/opencode-sandbox-proxy:v1.4.0"},
+		{"v12.0.3", "", "reg.example/x/opencode-sandbox:v12.0.3-node", "reg.example/x/opencode-sandbox-proxy:v12.0.3"},
+		// git describe after the tag, dirty checkout, no tag, rc: floating
+		{"v1.4.0-3-gabc1234", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		{"v1.4.0-dirty", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		{"abc1234", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		{"dev", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		{"v1.4", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		// set at build time, wins over the version
+		{"v1.4.0", "isolation-test", "reg.example/x/opencode-sandbox:isolation-test-node", "reg.example/x/opencode-sandbox-proxy:isolation-test"},
+	} {
+		Version, ImageTag = c.version, c.tag
+		if got := s.ImageMain("node"); got != c.main {
+			t.Errorf("%s/%s: ImageMain = %s, want %s", c.version, c.tag, got, c.main)
+		}
+		if got := s.ImageProxy(); got != c.proxy {
+			t.Errorf("%s/%s: ImageProxy = %s, want %s", c.version, c.tag, got, c.proxy)
+		}
+		if s.ImageFetch() != strings.Replace(c.proxy, "-proxy:", "-fetch:", 1) || s.ImageLLM() != strings.Replace(c.proxy, "-proxy:", "-llm:", 1) {
+			t.Errorf("%s/%s: fetch %s, llm %s", c.version, c.tag, s.ImageFetch(), s.ImageLLM())
+		}
+	}
+
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "settings"), []byte("OCBOX_VERSION=2.5.0\n"), 0o644)
+	Version, ImageTag = "v1.4.0", ""
+	s, warnings, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "HOME": "/h", "OCBOX_VERSION": "2.4.0"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ImageMain("full"); !strings.HasSuffix(got, "opencode-sandbox:v1.4.0-full") {
+		t.Errorf("OCBOX_VERSION still changes the image: %s", got)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "unknown setting ignored: OCBOX_VERSION") {
+		t.Errorf("OCBOX_VERSION in the file should be an unknown setting: %q", warnings)
 	}
 }
 
@@ -75,6 +116,25 @@ func TestDefaultRegistry(t *testing.T) {
 	s, _, _ = LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": t.TempDir(), "HOME": "/h", "OCBOX_REGISTRY": ""}))
 	if s.Registry != "" {
 		t.Errorf("OCBOX_REGISTRY= (empty) should switch to local images, got %q", s.Registry)
+	}
+	// the built-in registry itself (also with a slash) is fine
+	if _, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": t.TempDir(), "HOME": "/h", "OCBOX_REGISTRY": "registry.example.internal/ai/"})); err != nil {
+		t.Errorf("built-in registry refused: %v", err)
+	}
+	// another registry: from the environment and from the file
+	_, _, err = LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": t.TempDir(), "HOME": "/h", "OCBOX_REGISTRY": "evil.example/x"}))
+	if err == nil || !strings.Contains(err.Error(), "registry setting not allowed by this build: evil.example/x") || !strings.Contains(err.Error(), "built-in registry: registry.example.internal/ai") {
+		t.Errorf("other registry from the environment: %v", err)
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "settings"), []byte("OCBOX_REGISTRY=evil.example/x\n"), 0o644)
+	if _, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "HOME": "/h"})); err == nil {
+		t.Error("other registry from the settings file accepted")
+	}
+	// a build without a built-in registry takes any
+	DefaultRegistry = ""
+	if s, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "HOME": "/h"})); err != nil || s.Registry != "evil.example/x" {
+		t.Errorf("build without registry: %v %+v", err, s)
 	}
 }
 

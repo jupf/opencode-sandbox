@@ -35,6 +35,11 @@ const (
 	// OpenCodeLabel is the label of the sandbox images that holds the
 	// OpenCode version (image/Dockerfile), for `ocbox version`.
 	OpenCodeLabel = "ocbox-opencode-version"
+	// VersionLabel is the label of all images that holds the ocbox release
+	// they belong to (set by CI), ReleaseTag the tag CI moves to the newest
+	// release: together they tell an older ocbox that there is a newer one.
+	VersionLabel = "ocbox-version"
+	ReleaseTag   = "release"
 	// SessionNetLabel marks the internal network of one session; its value
 	// is the name of the session container.
 	SessionNetLabel = "ocbox-sandbox-session-net"

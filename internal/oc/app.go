@@ -27,8 +27,14 @@ var (
 	Version = "dev"
 	// DefaultRegistry is the registry the images come from (e.g.
 	// registry.example.internal/ai-tools or ghcr.io/<owner>). Team builds set
-	// it, so `ocbox` works without any settings; OCBOX_REGISTRY overrides it.
+	// it, so `ocbox` works without any settings. OCBOX_REGISTRY can then only
+	// be empty (images built on this computer), see checkRegistry.
 	DefaultRegistry = ""
+	// ImageTag overrides the tag of all images (the sandbox images are
+	// <tag>-<variant>). Empty: a release build (Version v1.2.3) uses its
+	// version, so the binary only runs the images released with it; any
+	// other build the floating tags (<variant>, latest). For tests.
+	ImageTag = ""
 )
 
 // App holds what all commands need.

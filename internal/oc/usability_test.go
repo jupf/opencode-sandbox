@@ -166,6 +166,7 @@ func updateFixture(t *testing.T, answer string) (*fakeDocker, *App, *strings.Bui
 	f := newFakeDocker(t)
 	f.on("image inspect -f {{json .RepoDigests}}", 0, `["reg.example/x/opencode-sandbox@sha256:aaa"]`+"\n").
 		on("buildx imagetools inspect reg.example/x/opencode-sandbox:full", 0, `{"mediaType":"x","digest":"sha256:bbb","size":1}`+"\n").
+		on("buildx imagetools inspect reg.example/x/opencode-sandbox-proxy:release --format {{json .Image}}", 0, `{"config":{"Labels":{"ocbox-version":"v1.5.0"}}}`+"\n").
 		on("buildx imagetools inspect", 0, `{"mediaType":"x","digest":"sha256:aaa","size":1}`+"\n")
 	a, out := f.app()
 	a.S.Registry = "reg.example/x"
@@ -322,5 +323,45 @@ func TestFetchSearchResultsSwitch(t *testing.T) {
 	settingKeys["OCBOX_FETCH_SEARCH_RESULTS"](s, "0")
 	if s.FetchSearchResults {
 		t.Error("0 does not switch it off")
+	}
+}
+
+// TestNewerRelease: a release build names a newer ocbox from the version
+// label of the proxy image under the release tag, other builds ask nothing.
+func TestNewerRelease(t *testing.T) {
+	oldV, oldT := Version, ImageTag
+	defer func() { Version, ImageTag = oldV, oldT }()
+	multi := `{"linux/amd64":{"config":{"Labels":{"ocbox-version":"v1.10.0"}}},"linux/arm64":{"config":{"Labels":{"ocbox-version":"v1.10.0"}}}}`
+	for _, c := range []struct {
+		version, tag, answer, want string
+	}{
+		{"v1.4.0", "", `{"config":{"Labels":{"ocbox-version":"v1.5.0"}}}`, "v1.5.0"},
+		{"v1.9.3", "", multi, "v1.10.0"}, // numbers, not text
+		{"v1.10.0", "", multi, ""},       // the same
+		{"v2.0.0", "", multi, ""},        // older
+		{"v1.4.0", "", `{"config":{"Labels":{}}}`, ""},
+		{"v1.4.0", "", `{"config":{"Labels":{"ocbox-version":"latest"}}}`, ""},
+		{"v1.4.0", "", `not json`, ""},
+		{"dev", "", multi, ""},
+		{"v1.4.0", "isolation-test", multi, ""},
+	} {
+		Version, ImageTag = c.version, c.tag
+		f := newFakeDocker(t)
+		f.on("buildx imagetools inspect reg.example/x/opencode-sandbox-proxy:release --format {{json .Image}}", 0, c.answer+"\n")
+		a, _ := f.app()
+		a.S.Registry = "reg.example/x"
+		if got := a.newerRelease(f.d); got != c.want {
+			t.Errorf("%s %s %s: %q, want %q", c.version, c.tag, c.answer, got, c.want)
+		}
+		if (c.version == "dev" || c.tag != "") && len(f.calls("buildx")) != 0 {
+			t.Errorf("%s %s asked the registry", c.version, c.tag)
+		}
+	}
+	// in the daily check, next to the question about images
+	Version, ImageTag = "v1.4.0", ""
+	f, a, out := updateFixture(t, "n\n")
+	a.offerUpdate(f.d, "full")
+	if !strings.Contains(out.String(), "newer ocbox release: v1.5.0") || !strings.Contains(out.String(), "this ocbox: v1.4.0") || !strings.Contains(out.String(), "run the installer again") {
+		t.Errorf("no note about the release: %q", out.String())
 	}
 }

@@ -21,6 +21,16 @@
 #
 # Note: images built here contain your LLM URL and allowlist. For a private
 # setup keep the packages private (ghcr.io visibility) or use your own registry.
+#
+# Releases: push a tag vX.Y.Z (e.g. v1.4.0). The ocbox binary of that release
+# runs only the images of the same tag (opencode-sandbox:v1.4.0-full,
+# opencode-sandbox-proxy:v1.4.0, ...), so binary and images are always the
+# tested pair, and a newer OpenCode or a rebuilt base image reaches your team
+# with the next release. Images carry the label ocbox-version, and the proxy
+# image of the newest release also gets the tag "release", as the last step
+# of a release: from it an older ocbox learns that there is a newer one. A run without such a tag
+# (workflow_dispatch) only pushes the floating tags (<variant>, latest) that
+# builds of ocbox from a checkout use, and publishes no binaries.
 
 name: release
 
@@ -38,6 +48,8 @@ env:
 
 jobs:
   ocbox:
+    # after the images: a release never points to images that are not there
+    needs: images
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,13 +65,29 @@ jobs:
           base="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download"
           make installers OCBOX_DOWNLOAD_URL="$base"
       - name: release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: needs.images.outputs.release != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+      - uses: docker/setup-buildx-action@v3
+        if: needs.images.outputs.release != ''
+      - uses: docker/login-action@v3
+        if: needs.images.outputs.release != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: tell older ocbox versions about this release
+        # last: only a release that has its binaries and all its images
+        if: needs.images.outputs.release != ''
+        run: |
+          p="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/opencode-sandbox-proxy"
+          docker buildx imagetools create -t "$p:release" "$p:$GITHUB_REF_NAME"
 
   images:
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.tags.outputs.release }}
     strategy:
       matrix:
         variant: [base, node, java, dotnet, full, browser]
@@ -86,7 +114,19 @@ jobs:
           password: ${{ github.token }}
       - name: image tags
         id: tags
-        run: echo "prefix=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+        run: |
+          p="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "prefix=$p" >> "$GITHUB_OUTPUT"
+          # a release: the tag vX.Y.Z, exactly the form ocbox pins its images to
+          rel=""
+          if [ "$GITHUB_REF_TYPE" = tag ] && echo "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then rel="$GITHUB_REF_NAME"; fi
+          echo "release=$rel" >> "$GITHUB_OUTPUT"
+          {
+            echo "main<<EOF"
+            echo "$p/opencode-sandbox:${{ matrix.variant }}"
+            [ -z "$rel" ] || echo "$p/opencode-sandbox:$rel-${{ matrix.variant }}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       - name: sandbox image (${{ matrix.variant }})
         uses: docker/build-push-action@v6
         with:
@@ -98,18 +138,26 @@ jobs:
             LLM_API=${{ vars.LLM_API || 'openai' }}
             LLM_PROVIDER_NAME=${{ vars.LLM_PROVIDER_NAME || 'Self-hosted LLM' }}
             LLM_DEFAULT_MODEL=${{ vars.LLM_DEFAULT_MODEL }}
-          tags: |
-            ${{ steps.tags.outputs.prefix }}/opencode-sandbox:${{ matrix.variant }}
-            ${{ steps.tags.outputs.prefix }}/opencode-sandbox:${{ env.OPENCODE_VERSION }}-${{ matrix.variant }}
+          tags: ${{ steps.tags.outputs.main }}
+          labels: ocbox-version=${{ steps.tags.outputs.release }}
       - name: proxy + fetcher + LLM gateway
         if: matrix.variant == 'base'
         env:
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
           LLM_SERVER_TOOLS: ${{ vars.LLM_SERVER_TOOLS || '0' }}
           LLM_STRICT: ${{ vars.LLM_STRICT || '0' }}
+          REL: ${{ steps.tags.outputs.release }}
         run: |
           p="${{ steps.tags.outputs.prefix }}"
-          docker build -t "$p/opencode-sandbox-proxy:latest" proxy && docker push "$p/opencode-sandbox-proxy:latest"
-          docker build -t "$p/opencode-sandbox-fetch:latest" fetch && docker push "$p/opencode-sandbox-fetch:latest"
+          # build NAME DIR [ARGS]: latest, and for a release its tag
+          build() {
+            name=$1 dir=$2; shift 2
+            tags="-t $p/$name:latest"
+            [ -z "$REL" ] || tags="$tags -t $p/$name:$REL"
+            docker build --label "ocbox-version=$REL" $tags "$@" "$dir"
+            docker push --all-tags "$p/$name"
+          }
+          build opencode-sandbox-proxy proxy
+          build opencode-sandbox-fetch fetch
           # the gateway is the only image that knows the URL of the LLM server
-          docker build --build-arg LLM_BASE_URL="$LLM_BASE_URL" --build-arg LLM_SERVER_TOOLS="$LLM_SERVER_TOOLS" --build-arg LLM_STRICT="$LLM_STRICT" -t "$p/opencode-sandbox-llm:latest" llm && docker push "$p/opencode-sandbox-llm:latest"
+          build opencode-sandbox-llm llm --build-arg LLM_BASE_URL="$LLM_BASE_URL" --build-arg LLM_SERVER_TOOLS="$LLM_SERVER_TOOLS" --build-arg LLM_STRICT="$LLM_STRICT"

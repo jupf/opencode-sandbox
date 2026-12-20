@@ -4,28 +4,26 @@
 # and tries from inside what an agent must not be able to do. At the end
 # OpenCode itself runs in a session, with scripts/mock-llm.py as its model.
 #
-#   make build && scripts/test-isolation.sh            # builds the images first
+#   scripts/test-isolation.sh                          # builds the images first
 #   scripts/test-isolation.sh --no-build               # the images of the last run
 #
-# Needs docker, git, a built bin/ocbox (or OC=<path>) and internet access (the
+# Needs docker, git, Go (GO=<path> for another one) and internet access (the
 # proxy must reach registry.npmjs.org, which the test build puts on the
-# allowlist, the fetcher example.com). Uses a
-# config and data directory of its own and a sandbox image of its own
-# (opencode-sandbox:isolation-test-base; your build.conf and models.jsonc are
-# not used). The LLM server is the mock: it runs on this computer, port 8099
+# allowlist, the fetcher example.com). Builds an ocbox of its own whose images
+# have the tag isolation-test (opencode-sandbox:isolation-test-base,
+# opencode-sandbox-proxy:isolation-test, ...), so your own images stay as they
+# are, and uses a config and data directory of its own (your build.conf and
+# models.jsonc are not used). The LLM server is the mock: it runs on this computer, port 8099
 # on all addresses, and the LLM gateway reaches it as host.docker.internal.
-# The images of proxy, fetcher and LLM gateway are rebuilt from this checkout,
-# and the containers ocbox-proxy, ocbox-fetch and ocbox-llm are shared with a
+# The containers ocbox-proxy, ocbox-fetch and ocbox-llm are shared with a
 # normal installation: stop that one first (ocbox down).
 # Runs in the CI job "isolation".
 set -u
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-OC=${OC:-$repo/bin/ocbox}
 build=1
 [ "${1:-}" = "--no-build" ] && build=0
 
-[ -x "$OC" ] || { echo "no $OC – run 'make build' first"; exit 2; }
 for c in ocbox-proxy ocbox-fetch ocbox-fetch-egress ocbox-llm; do
 	if docker inspect "$c" >/dev/null 2>&1; then
 		echo "container $c exists – stop your sandbox first (ocbox down)"; exit 2
@@ -33,7 +31,11 @@ for c in ocbox-proxy ocbox-fetch ocbox-fetch-egress ocbox-llm; do
 done
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/ocbox-isolation.XXXXXX")
-export OCBOX_CONFIG_DIR=$tmp/config OCBOX_DATA_DIR=$tmp/data OCBOX_REPO=$tmp/repo OCBOX_VARIANT=base OCBOX_VERSION=isolation-test
+export OCBOX_CONFIG_DIR=$tmp/config OCBOX_DATA_DIR=$tmp/data OCBOX_REPO=$tmp/repo OCBOX_VARIANT=base
+OC=$tmp/ocbox
+(cd "$repo" && CGO_ENABLED=0 ${GO:-go} build -trimpath -o "$OC" \
+	-ldflags "-X github.com/jupf/opencode-sandbox/internal/oc.ImageTag=isolation-test" ./cmd/ocbox) ||
+	{ echo "FAIL  building ocbox (needs Go)"; exit 2; }
 mock_port=8099
 # no approval dialog, also on a desktop: approvals are answered by `ocbox approvals` below
 unset DISPLAY WAYLAND_DISPLAY

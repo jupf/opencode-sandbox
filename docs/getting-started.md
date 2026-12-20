@@ -46,7 +46,7 @@ Das Skript lädt `ocbox` für die CPU-Architektur, prüft die SHA256-Checksumme 
 
 `ocbox setup` fragt im Terminal nach dem API-Key des LLM-Servers (die Eingabe bleibt unsichtbar, Enter überspringt die Frage). Hat es die Images aus der Registry geholt, prüft es die Installation am Ende mit `ocbox doctor`. Steht dort `all good`, im Projekt `ocbox` starten. Was dann passiert, steht unter [Die erste Session](#die-erste-session). Wer die Frage überspringt, trägt den Key später in `~/.config/opencode-sandbox/env` ein (siehe [Konfiguration](#konfiguration)) und ruft `ocbox doctor` selbst auf.
 
-**Updates:** Ein neues `ocbox` bekommt man, indem man denselben Befehl noch einmal ausführt. Um die Images kümmert sich `ocbox` selbst, siehe [Images aktualisieren](#images-aktualisieren).
+**Updates:** Ein neues `ocbox` bekommt man, indem man denselben Befehl noch einmal ausführt. `ocbox` aktualisiert sich nicht selbst, sagt aber beim Start höchstens einmal am Tag, wenn es ein neueres Release gibt (`newer ocbox release`). Ein Release von `ocbox` startet nur die Images, die mit ihm veröffentlicht wurden: Eine neue OpenCode-Version oder ein neu gebautes Image kommt also mit dem nächsten `ocbox`, siehe [Images aktualisieren](#images-aktualisieren).
 
 Wer Skripte nicht ungelesen ausführen will:
 
@@ -148,8 +148,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
   - `OCBOX_FETCH_SEARCH_RESULTS=0`: Auch die Treffer einer erlaubten Suche fragen einzeln, siehe [Der Freigabe-Dialog](#der-freigabe-dialog)
   - `OCBOX_UPDATE_CHECK=0`: beim Start nicht nach neueren Images fragen, siehe [Images aktualisieren](#images-aktualisieren)
   - `OCBOX_FETCH=0`: die Web-Tools abschalten (kein Fetcher, kein Dialog)
-  - `OCBOX_VERSION`: eine OpenCode-Version festlegen (Präfix des Image-Tags, z.B. `2.6.6`), leer nimmt den laufenden Stand
-  - `OCBOX_REGISTRY`: Registry überschreiben bzw. leer für lokal gebaute Images, siehe [Entwicklung](entwicklung.md)
+  - `OCBOX_REGISTRY`: leer für lokal gebaute Images. Ein `ocbox` mit eingebauter Registry nimmt sonst nur diese, eine andere ist ein Fehler. Siehe [Entwicklung](entwicklung.md#image-tags-und-registry)
 - `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Konzept](konzept.md#managed-config-und-policies).
 
 ### Modelle
@@ -325,7 +324,9 @@ Ein anderer Ordner als der aktuelle geht nur mit `ocbox open <ordner>`.
 
 Die Images gelten für den ganzen Rechner, nicht pro Projekt: Ein Pull reicht für alle Projekte mit derselben Image-Variante.
 
-- **Automatische Prüfung:** Beim Start einer Session fragt `ocbox` höchstens einmal am Tag die Registry, ob es für Proxy, Fetcher oder die gestartete Image-Variante etwas Neueres gibt. Verglichen werden nur Prüfsummen, geladen wird nichts. Gibt es etwas, fragt `ocbox` einmal `Pull now? [y/N]`. Ein „n“ gilt bis zur nächsten Prüfung am folgenden Tag. Ohne Terminal, ohne Registry (lokal gebaute Images) oder ohne Antwort der Registry fragt `ocbox` nicht. `OCBOX_UPDATE_CHECK=0` schaltet die Prüfung ab. Sie braucht das Docker-Plugin `buildx` (bei Docker Desktop und den Docker-Paketen dabei).
+Ein Release von `ocbox` (Version `vX.Y.Z`) startet nur die Images mit seiner Version im Tag (`opencode-sandbox:v1.4.0-full`, `opencode-sandbox-proxy:v1.4.0`, …). Programm und Images passen so immer zusammen. Neuere Images bringt das nächste Release, das man mit dem Installer holt. Unter derselben Version ändern sich die Images nur, wenn die CI sie neu baut.
+
+- **Automatische Prüfung:** Beim Start einer Session fragt `ocbox` höchstens einmal am Tag die Registry, ob es für Proxy, Fetcher oder die gestartete Image-Variante etwas Neueres gibt. Verglichen werden nur Prüfsummen, geladen wird nichts. Gibt es etwas, fragt `ocbox` einmal `Pull now? [y/N]`. Bei derselben Prüfung sieht `ocbox` nach, ob es ein neueres Release gibt, und nennt es dann. Ein „n“ gilt bis zur nächsten Prüfung am folgenden Tag. Ohne Terminal, ohne Registry (lokal gebaute Images) oder ohne Antwort der Registry fragt `ocbox` nicht. `OCBOX_UPDATE_CHECK=0` schaltet die Prüfung ab. Sie braucht das Docker-Plugin `buildx` (bei Docker Desktop und den Docker-Paketen dabei).
 - **Von Hand:** `ocbox pull` holt Proxy, Fetcher, LLM-Gateway und alle Image-Varianten, die lokal schon vorhanden sind. `ocbox pull java` holt eine bestimmte. Eine Variante, die noch fehlt, zieht `ocbox` beim ersten Start eines Projekts, das sie braucht.
 - **Proxy, Fetcher und LLM-Gateway** startet `ocbox` nach einem Pull selbst mit den neuen Images neu, wenn gerade keine Session läuft. Sonst sagt es, dass `ocbox restart` noch aussteht.
 - **Projekt-Images** baut `ocbox` beim nächsten Start neu, weil sich ihr Basis-Image geändert hat.

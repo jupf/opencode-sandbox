@@ -375,7 +375,9 @@ func TestPull(t *testing.T) {
 	if err := a.Pull(""); err == nil {
 		t.Error("pull without registry")
 	}
-	a.S.Registry, a.S.Version = "reg.example/x", "2.5.0"
+	a.S.Registry = "reg.example/x"
+	defer func(v string) { Version = v }(Version)
+	Version = "v1.4.0"
 	if err := a.Pull("java"); err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +385,7 @@ func TestPull(t *testing.T) {
 	for _, c := range f.calls("pull") {
 		got = append(got, c.Args[1])
 	}
-	if strings.Join(got, " ") != "reg.example/x/opencode-sandbox-proxy:latest reg.example/x/opencode-sandbox-fetch:latest reg.example/x/opencode-sandbox-llm:latest reg.example/x/opencode-sandbox:2.5.0-java" {
+	if strings.Join(got, " ") != "reg.example/x/opencode-sandbox-proxy:v1.4.0 reg.example/x/opencode-sandbox-fetch:v1.4.0 reg.example/x/opencode-sandbox-llm:v1.4.0 reg.example/x/opencode-sandbox:v1.4.0-java" {
 		t.Errorf("pulled %v", got)
 	}
 	if err := a.Pull("python"); err == nil {

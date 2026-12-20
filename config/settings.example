@@ -1,11 +1,11 @@
 # ocbox wrapper settings. ~/.config/opencode-sandbox/settings
 # KEY=value lines; OCBOX_* environment variables override them.
 
-# Image registry. Team builds of ocbox have it built in; set it to override.
-# Empty value (OCBOX_REGISTRY=) = use locally built images (ocbox build).
+# Image registry. Team builds of ocbox have it built in and accept only that
+# one or an empty value (OCBOX_REGISTRY=): images you built yourself (ocbox
+# build). Builds without one take any registry. Which images a build runs
+# comes with the build: a release runs the images of its own version.
 #OCBOX_REGISTRY=registry.example.internal/ai-tools
-# Pin an OpenCode version (image tag prefix), empty = floating tags
-#OCBOX_VERSION=2.6.6
 
 # At a session start ocbox asks the registry at most once a day whether it has
 # newer images and offers to pull them. 0 = never ask (then: ocbox pull).
