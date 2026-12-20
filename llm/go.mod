@@ -1,3 +1,3 @@
 module github.com/jupf/opencode-sandbox/llm
 
-go 1.25
+go 1.26

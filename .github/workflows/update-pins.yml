@@ -1,0 +1,78 @@
+# What Dependabot cannot update: the downloads of image/Dockerfile that are
+# pinned by version and SHA256 (OpenCode, sqlcmd) and the go line of the Go
+# modules (scripts/update-pins.sh, same rules as Dependabot: 3 days cooldown,
+# no pre-releases, no new major version). Once a week, or by hand
+# (Actions > update-pins > Run workflow).
+#
+# A change becomes one pull request from the branch pins/update; an open one
+# is updated. Nothing is merged automatically. A pull request opened with the
+# token of the workflow does not start other workflows, so this workflow
+# starts the CI on the branch itself (workflow_dispatch of ci.yml); its
+# results show up in the pull request.
+#
+# Needs in the repository settings: Actions > General > Workflow permissions >
+# "Allow GitHub Actions to create and approve pull requests".
+name: update-pins
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # Monday morning
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency: update-pins
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      BRANCH: pins/update
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: look for new versions
+        run: scripts/update-pins.sh | tee "$RUNNER_TEMP/changes"
+      - name: pull request
+        run: |
+          changes=$RUNNER_TEMP/changes
+          { echo "## update-pins"; echo; sed 's/^/- /' "$changes"; } >> "$GITHUB_STEP_SUMMARY"
+          if git diff --quiet; then
+            echo "nothing to update" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          # someone pushed to the branch of the open pull request: leave it alone
+          if [ -n "$pr" ]; then
+            author=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq '.commit.author.name')
+            if [ "$author" != "github-actions[bot]" ]; then
+              echo "pull request #$pr has commits of $author, not updated" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          title="Pins: $(awk '/ -> / {print $1 " " $4}' "$changes" | paste -sd ',' - | sed 's/,/, /g')"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          { echo "$title"; echo; cat "$changes"; } > "$RUNNER_TEMP/msg"
+          git commit -q -a -F "$RUNNER_TEMP/msg"
+          git push -q -f origin "$BRANCH"
+          {
+            echo "Von \`scripts/update-pins.sh\` (Workflow \`update-pins\`):"
+            echo
+            sed 's/^/- /' "$changes"
+            echo
+            echo "Vor dem Merge (siehe docs/entwicklung.md, Abschnitt Abhängigkeiten):"
+            echo "- OpenCode: Changelog der neuen Version lesen (CHANGELOG.md im Repo anomalyco/opencode), vor allem Breaking Changes zu Config, Policies, Permissions und Netz. Die CI prüft Policies und Isolation mit echten Sessions."
+            echo "- Go: \`make vet test\` mit der neuen Version, die CI tut das."
+          } > "$RUNNER_TEMP/body"
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body"
+          else
+            gh pr create --head "$BRANCH" --base "$GITHUB_REF_NAME" --title "$title" --body-file "$RUNNER_TEMP/body"
+          fi
+          gh workflow run ci.yml --ref "$BRANCH"

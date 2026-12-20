@@ -225,6 +225,6 @@ func TestSessionEndGoesToStderr(t *testing.T) {
 	a.printBlocked(a.Stderr, hosts)
 	a.printAllowHints(a.Stderr, hosts)
 	if out.Len() != 0 || !strings.Contains(errOut.String(), "registry.npmjs.org") {
-		t.Errorf("stdout: %q\nstderr: %q", out, errOut)
+		t.Errorf("stdout: %q\nstderr: %q", out.String(), errOut.String())
 	}
 }

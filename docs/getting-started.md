@@ -34,7 +34,7 @@ Voraussetzungen:
 | `zenity` | Empfohlen: Freigabe-Dialog für die Web-Tools (Abruf und Websuche). Ohne zenity gibt man mit `ocbox approvals` in einem zweiten Terminal frei | `sudo apt install zenity` |
 | `xdotool` | Empfohlen: Der Dialog öffnet sich dort, wo man ihn zuletzt hingeschoben hat, und nimmt keine Tastatureingaben an, siehe [Der Freigabe-Dialog](#der-freigabe-dialog) | `sudo apt install xdotool` |
 | WSLg | Unter WSL für den Dialog. Bei WSL2 unter Windows 11 bzw. mit dem Store-WSL standardmäßig dabei, Test: `echo $WAYLAND_DISPLAY` | `wsl --update` |
-| Go ≥ 1.25 | Nur zum Bauen aus dem Repo, sonst geht es auch per Docker (`make docker-build`) | – |
+| Go ≥ 1.26 | Nur zum Bauen aus dem Repo, sonst geht es auch per Docker (`make docker-build`) | – |
 
 Kurz: `sudo apt install curl zenity xdotool`. Die Pakete heißen unter Arch (`sudo pacman -S curl zenity xdotool`) und Fedora (`sudo dnf install curl zenity xdotool`) genauso.
 
