@@ -107,7 +107,7 @@ Installation:
 
 **Kontextmenü:** Rechtsklick auf einen Ordner oder in einen Ordner hinein → „Open OpenCode sandbox here“. Unter Windows 11 steht der Eintrag unter „Weitere Optionen anzeigen“ (oder Shift+F10). Es öffnet sich ein Terminal mit der Session. Bei einem Fehler bleibt das Fenster offen, bis man Enter drückt.
 
-**Update:** `install.cmd` erneut ausführen (oder eine neue `ocbox-windows-*.exe` mit `setup`). Das ersetzt `ocbox.exe` auch dann, wenn gerade eine Session läuft. Images aktualisiert `ocbox pull`.
+**Update:** `ocbox update`, wie unter Linux (siehe [Installation](#installation)). `install.cmd` erneut auszuführen oder eine neue `ocbox-windows-*.exe` mit `setup` geht weiterhin. Beides ersetzt `ocbox.exe` auch dann, wenn gerade eine Session läuft, und zieht die Images der neuen Version. Beim eigenen Build aus dem Repo gilt der Absatz oben: `git pull`, `ocbox build`, `install.cmd`.
 
 **Deinstallation:** `ocbox uninstall` entfernt Kontextmenü und PATH-Eintrag. Den Ordner `%LOCALAPPDATA%\Programs\opencode-sandbox` löscht man danach von Hand, ein laufendes Programm kann sich nicht selbst löschen. Config, Daten und die Home-Volumes der Projekte (`ocbox homes`) bleiben liegen, `ocbox uninstall --all` entfernt nach einer Rückfrage auch sie samt Containern und Images.
 
@@ -324,7 +324,7 @@ Ein anderer Ordner als der aktuelle geht nur mit `ocbox open <ordner>`.
 
 Die Images gelten für den ganzen Rechner, nicht pro Projekt: Ein Pull reicht für alle Projekte mit derselben Image-Variante.
 
-Ein Release von `ocbox` (Version `vX.Y.Z`) startet nur die Images mit seiner Version im Tag (`opencode-sandbox:v1.4.0-full`, `opencode-sandbox-proxy:v1.4.0`, …). Programm und Images passen so immer zusammen. Neuere Images bringt das nächste Release, das man mit dem Installer holt. Unter derselben Version ändern sich die Images nur, wenn die CI sie neu baut.
+Ein Release von `ocbox` (Version `vX.Y.Z`) startet nur die Images mit seiner Version im Tag (`opencode-sandbox:v1.4.0-full`, `opencode-sandbox-proxy:v1.4.0`, …). Programm und Images passen so immer zusammen. Neuere Images bringt das nächste Release, das man mit `ocbox update` holt. Unter derselben Version ändern sich die Images nur, wenn die CI sie neu baut.
 
 - **Automatische Prüfung:** Beim Start einer Session fragt `ocbox` höchstens einmal am Tag die Registry, ob es für Proxy, Fetcher oder die gestartete Image-Variante etwas Neueres gibt. Verglichen werden nur Prüfsummen, geladen wird nichts. Gibt es etwas, fragt `ocbox` einmal `Pull now? [y/N]`. Bei derselben Prüfung sieht `ocbox` nach, ob es ein neueres Release gibt, und nennt es dann. Ein „n“ gilt bis zur nächsten Prüfung am folgenden Tag. Ohne Terminal, ohne Registry (lokal gebaute Images) oder ohne Antwort der Registry fragt `ocbox` nicht. `OCBOX_UPDATE_CHECK=0` schaltet die Prüfung ab. Sie braucht das Docker-Plugin `buildx` (bei Docker Desktop und den Docker-Paketen dabei).
 - **Von Hand:** `ocbox pull` holt Proxy, Fetcher, LLM-Gateway und alle Image-Varianten, die lokal schon vorhanden sind. `ocbox pull java` holt eine bestimmte. Eine Variante, die noch fehlt, zieht `ocbox` beim ersten Start eines Projekts, das sie braucht.

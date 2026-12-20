@@ -5,22 +5,11 @@
 Noch nicht umgesetzt. Bekannte Grenzen des heutigen Stands stehen im [Konzept](konzept.md#bekannte-grenzen-und-offene-punkte).
 
 
-## `ocbox update` (Selbst-Update)
+## Signierte Releases
 
-Heute aktualisiert man `ocbox`, indem man den Installer erneut ausführt, und die Images mit `ocbox pull`. Ein eingebautes `ocbox update` würde beides zusammenfassen.
+`ocbox update` und die Installer holen Programm und SHA256-Checksumme von derselben Ablage. Die Checksumme erkennt einen kaputten Download, keinen ausgetauschten.
 
-- **Download-URL im Binary:** Wie `OCBOX_DEFAULT_REGISTRY` kommt eine Make-Variable `OCBOX_DEFAULT_DOWNLOAD_URL` dazu, die die CI beim Bauen einsetzt und `OCBOX_DOWNLOAD_URL` überschreiben kann. Die Registry-URL allein reicht nicht, denn das Binary liegt in der Datei-Ablage, nicht in der Docker-Registry.
-- **Ablauf:**
-  1. **Prüfen:** `…/ocbox/latest/SHA256SUMS` holen und mit dem Hash des laufenden Binarys vergleichen. Sind sie gleich, gibt es kein Update. Eine eigene Versionsdatei ist nicht nötig.
-  2. **Binary tauschen:** `ocbox-linux-<arch>` laden, Checksumme prüfen, als temporäre Datei ins Installationsverzeichnis schreiben und per `rename` über das alte Binary legen. Das ist atomar und funktioniert unter Linux auch, während `ocbox` läuft.
-  3. **Images:** `ocbox pull` für die verwendete Variante, dazu Proxy und Fetcher.
-  4. **Infrastruktur:** Proxy und Fetcher nur neu starten, wenn sich ihr Image geändert hat. Laufende Sessions bleiben unberührt.
-- **Optionen:** `ocbox update --check` (nur anzeigen) und `ocbox update --binary-only`.
-- **Tests:** Gegen eine nachgebaute Datei-Ablage wie beim Installer, mit Fehlerfällen: falsche Checksumme, kein Netz, Installationsverzeichnis nicht beschreibbar.
-- **Später möglich:**
-  - Signaturen (minisign/cosign, öffentlicher Schlüssel im Binary). Heute kommen Binary und Checksumme vom selben Server.
-  - Ein stiller Update-Hinweis höchstens einmal am Tag mit kurzem Timeout, damit eine hängende Datei-Ablage den Start nicht blockiert.
-- **Aufwand:** etwa 150 Zeilen plus Tests. Der One-Liner bleibt für Neuinstallation und Reparatur.
+- **Idee:** Releases signieren (minisign oder cosign), der öffentliche Schlüssel steckt im Binary. `ocbox update` prüft die Signatur vor dem Ersetzen, die Installer ebenfalls.
 
 ## Ganzes Repo aus einem Unterordner
 

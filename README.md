@@ -79,4 +79,4 @@ Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, si
 | [Getting Started](docs/getting-started.md) | Begriffe, Voraussetzungen, Installation (Linux/WSL und Windows), Konfiguration, die erste Session, Meldungen und Fehlersuche, Befehle, Image-Varianten, eigenes Image pro Projekt |
 | [Konzept](docs/konzept.md) | Netzwerk und Proxy, Recherche mit Freigabe auf dem Host, Managed Config und Policies, bekannte Grenzen |
 | [Entwicklung](docs/entwicklung.md) | Repo-Checkout und eigene Builds, Veröffentlichen per CI, der Go-Wrapper, was getestet ist, Repo-Struktur |
-| [Ideen](docs/ideen.md) | `ocbox update`, Ports zum Host, Signatur für Windows |
+| [Ideen](docs/ideen.md) | Ports zum Host, signierte Releases, Signatur für Windows |
