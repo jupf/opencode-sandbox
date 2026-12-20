@@ -2233,7 +2233,7 @@ func (a *App) doctorApprovals(d *Docker, line func(k, v string)) {
 	line("fetch approval bridge:", "ok")
 	_, fetchEnv, _ := a.splitEnvFiles()
 	data, _ := os.ReadFile(fetchEnv)
-	hostKey, provider := false, "tavily"
+	hostKey, provider := false, ""
 	for _, l := range strings.Split(string(data), "\n") {
 		k, v, _ := strings.Cut(strings.TrimSpace(l), "=")
 		switch v = strings.TrimSpace(v); {
@@ -2245,6 +2245,10 @@ func (a *App) doctorApprovals(d *Docker, line func(k, v string)) {
 	}
 	fetcherKey := d.Quiet("exec", FetchName, "sh", "-c", `test -n "$OCBOX_SEARCH_API_KEY"`) == nil
 	switch {
+	case provider == "" && hostKey:
+		line("research_search:", "off, tool not offered (no OCBOX_SEARCH_PROVIDER in the env file: "+strings.Join(SearchProviders, ", ")+")")
+	case provider == "":
+		line("research_search:", "off, tool not offered (no search set up: ocbox setup)")
 	case !slices.Contains(SearchProviders, provider):
 		line("research_search:", "off, tool not offered (unknown OCBOX_SEARCH_PROVIDER "+provider+": "+strings.Join(SearchProviders, ", ")+")")
 	case fetcherKey:

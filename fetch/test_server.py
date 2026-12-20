@@ -511,7 +511,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
                       {k: os.environ.get(k) for k in ("OCBOX_SEARCH_API_KEY", "OCBOX_SEARCH_PROVIDER")})
         for name in server.SEARCH_URLS:
             server.SEARCH_URLS[name] = f"http://search.test:{port}/{name}"
-        os.environ.pop("OCBOX_SEARCH_PROVIDER", None)
+        os.environ["OCBOX_SEARCH_PROVIDER"] = "tavily"
 
         async def local_target(p):
             return server.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
@@ -626,7 +626,8 @@ class Search(unittest.IsolatedAsyncioTestCase):
         tools, text = await offered()
         self.assertEqual(tools, ["fetch", "search"])
         self.assertIn("search the web", text)
-        for key, provider in [("", ""), ("  ", "brave"), ("tvly-test", "bing")]:
+        # no default provider: a key alone does not turn the search on
+        for key, provider in [("", ""), ("  ", "brave"), ("tvly-test", "bing"), ("tvly-test", ""), ("tvly-test", " ")]:
             with self.subTest(key=key, provider=provider):
                 os.environ["OCBOX_SEARCH_API_KEY"] = key
                 os.environ["OCBOX_SEARCH_PROVIDER"] = provider

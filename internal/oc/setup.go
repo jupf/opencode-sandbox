@@ -182,11 +182,12 @@ func (a *App) askLLMKey() {
 }
 
 // askSearch offers the web search (research_search) while the env file has
-// no search key: pick a provider, then type its key. Only in a terminal;
+// no search provider or no key: pick a provider, then type its key. Only in a terminal;
 // Enter skips each question, and the search stays off.
 func (a *App) askSearch() {
 	env := filepath.Join(a.S.ConfigDir, "env")
-	if envValue(env, "OCBOX_SEARCH_API_KEY") != "" || !a.interactive() {
+	set := envValue(env, "OCBOX_SEARCH_PROVIDER") != "" && envValue(env, "OCBOX_SEARCH_API_KEY") != ""
+	if set || !a.interactive() {
 		return
 	}
 	var choices []string
