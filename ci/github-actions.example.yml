@@ -34,7 +34,7 @@ permissions:
   packages: write   # push to ghcr.io
 
 env:
-  OPENCODE_VERSION: "2.5.0"
+  OPENCODE_VERSION: "2.6.6"
 
 jobs:
   ocbox:

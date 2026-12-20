@@ -300,7 +300,7 @@ func (s *Settings) registryPrefix() string {
 	return s.Registry + "/"
 }
 
-// ImageMain is the sandbox image of a variant, e.g. reg/opencode-sandbox:2.5.0-full.
+// ImageMain is the sandbox image of a variant, e.g. reg/opencode-sandbox:2.6.6-full.
 func (s *Settings) ImageMain(variant string) string {
 	tag := variant
 	if s.Version != "" {

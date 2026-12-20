@@ -148,7 +148,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
   - `OCBOX_FETCH_SEARCH_RESULTS=0`: Auch die Treffer einer erlaubten Suche fragen einzeln, siehe [Der Freigabe-Dialog](#der-freigabe-dialog)
   - `OCBOX_UPDATE_CHECK=0`: beim Start nicht nach neueren Images fragen, siehe [Images aktualisieren](#images-aktualisieren)
   - `OCBOX_FETCH=0`: die Web-Tools abschalten (kein Fetcher, kein Dialog)
-  - `OCBOX_VERSION`: eine OpenCode-Version festlegen (Präfix des Image-Tags, z.B. `2.5.0`), leer nimmt den laufenden Stand
+  - `OCBOX_VERSION`: eine OpenCode-Version festlegen (Präfix des Image-Tags, z.B. `2.6.6`), leer nimmt den laufenden Stand
   - `OCBOX_REGISTRY`: Registry überschreiben bzw. leer für lokal gebaute Images, siehe [Entwicklung](entwicklung.md)
 - `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Konzept](konzept.md#managed-config-und-policies).
 

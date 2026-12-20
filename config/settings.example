@@ -5,7 +5,7 @@
 # Empty value (OCBOX_REGISTRY=) = use locally built images (ocbox build).
 #OCBOX_REGISTRY=registry.example.internal/ai-tools
 # Pin an OpenCode version (image tag prefix), empty = floating tags
-#OCBOX_VERSION=2.5.0
+#OCBOX_VERSION=2.6.6
 
 # At a session start ocbox asks the registry at most once a day whether it has
 # newer images and offers to pull them. 0 = never ask (then: ocbox pull).
