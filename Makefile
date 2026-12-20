@@ -2,8 +2,11 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # image registry baked into the binary (CI sets it), e.g. registry.example.internal/ai-tools or ghcr.io/<owner>
 OCBOX_DEFAULT_REGISTRY ?=
+# where CI publishes the newest ocbox and SHA256SUMS (for the installers and `ocbox update`)
+OCBOX_DOWNLOAD_URL ?=
 LDFLAGS := -s -w -X github.com/jupf/opencode-sandbox/internal/oc.Version=$(VERSION) \
-	-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=$(OCBOX_DEFAULT_REGISTRY)
+	-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=$(OCBOX_DEFAULT_REGISTRY) \
+	-X github.com/jupf/opencode-sandbox/internal/oc.DownloadURL=$(OCBOX_DOWNLOAD_URL)
 GO      ?= go
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 # golang image for the docker-* targets, pinned in tools/Dockerfile
@@ -59,7 +62,7 @@ docker-test:
 	$(DOCKER_GO) sh -c 'git config --global --add safe.directory "*"; make vet test'
 
 docker-dist:
-	$(DOCKER_GO) make dist VERSION=$(VERSION) OCBOX_DEFAULT_REGISTRY=$(OCBOX_DEFAULT_REGISTRY)
+	$(DOCKER_GO) make dist VERSION=$(VERSION) OCBOX_DEFAULT_REGISTRY=$(OCBOX_DEFAULT_REGISTRY) OCBOX_DOWNLOAD_URL=$(OCBOX_DOWNLOAD_URL)
 
 # fetch/requirements.txt, the lock file with hashes of the fetcher's Python
 # packages, from fetch/requirements.in. Runs in the Python image of the

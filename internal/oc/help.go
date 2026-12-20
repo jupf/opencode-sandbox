@@ -78,6 +78,8 @@ Setup and maintenance
                                you have (or one variant) from the registry;
                                ocbox checks for newer ones once a day at a
                                session start and asks
+  ocbox update [--check]       install the newest release of ocbox and its
+                               images (--check: only say if there is one)
   ocbox build [variant...]     build images locally from the repo checkout
   ocbox up | down | restart    start, stop or restart proxy, fetcher and LLM
                                gateway (ocbox restarts them itself when
@@ -244,6 +246,18 @@ restart with the new images when no session is running.
 
   ocbox pull
   ocbox pull java`,
+	"update": `ocbox update [--no-pull]
+ocbox update --check
+
+Gets the newest release of ocbox from where your team's installer gets it,
+checks its SHA256 checksum and runs its 'ocbox setup': that replaces the
+installed ocbox and pulls the images of the new version (--no-pull: not
+now). A release of ocbox runs only the images released with it, so newer
+images come this way. --check only asks the registry whether there is a
+newer release; ocbox asks that once a day at a session start, too. Builds
+from a checkout have no download address: update the checkout and build.
+
+  ocbox update`,
 	"homes": `ocbox homes
 ocbox homes rm <name|project dir>...
 ocbox homes rm --gone

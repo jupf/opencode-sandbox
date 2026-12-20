@@ -44,6 +44,7 @@ func completionTree() []compCmd {
 			{Name: "apply", Desc: "take over the agent's draft"},
 		}},
 		{Name: "pull", Desc: "pull images from the registry", Words: Variants},
+		{Name: "update", Desc: "install the newest release of ocbox", Words: []string{"--check", "--no-pull"}},
 		{Name: "homes", Desc: "list the project homes",
 			Subs: []compCmd{{Name: "rm", Desc: "remove a project home", Words: []string{"--gone"}}}},
 		{Name: "casedir", Desc: "create a case-sensitive project folder", Dirs: true},

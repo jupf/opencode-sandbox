@@ -35,6 +35,9 @@ var (
 	// version, so the binary only runs the images released with it; any
 	// other build the floating tags (<variant>, latest). For tests.
 	ImageTag = ""
+	// DownloadURL is where the installers get ocbox and SHA256SUMS (the
+	// newest release), for `ocbox update`. Set by CI; empty: no update.
+	DownloadURL = ""
 )
 
 // App holds what all commands need.
@@ -257,6 +260,8 @@ func (a *App) Main(args []string) error {
 		return a.Build(rest)
 	case "pull":
 		return a.Pull(optArg(rest, ""))
+	case "update":
+		return a.Update(rest)
 	case "up":
 		return a.Up()
 	case "down":
@@ -291,12 +296,12 @@ func (a *App) Main(args []string) error {
 // them. One more is an error, like an unknown command; before, 'ocbox doctor
 // --fix' and 'ocbox up extra' ran as if nothing stood behind them.
 var maxArgs = map[string]int{"version": 0, "restart": 0, "allowlist": 0, "up": 0, "down": 0, "status": 0, "doctor": 0,
-	"log": 1, "fetchlog": 1, "pull": 1, "approvals": 1, "help": 1, "completion": 1}
+	"log": 1, "fetchlog": 1, "pull": 1, "update": 2, "approvals": 1, "help": 1, "completion": 1}
 
 // ocCommands are the first words ocbox handles itself.
 var ocCommands = []string{"help", "version", "completion", "shell", "open", "setup", "uninstall", "allow",
 	"disallow", "allowlist", "forward", "unforward", "blocked", "log", "fetchlog", "approvals", "homes", "casedir", "project", "build",
-	"pull", "up", "down", "restart", "status", "doctor"}
+	"pull", "update", "up", "down", "restart", "status", "doctor"}
 
 // openCodeCommands are subcommands of OpenCode: the error for them says
 // how to pass them on, and none of them counts as a typo (stats/status).

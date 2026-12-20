@@ -195,8 +195,7 @@ func (a *App) offerUpdate(d *Docker, variant string) {
 		_ = os.WriteFile(a.updateStamp(), []byte(next.Format(time.RFC3339)+"\n"), 0o600)
 	}
 	if v := a.newerRelease(d); v != "" {
-		a.tell(note("newer ocbox release: %s", v).at("this ocbox: " + Version).
-			do("run the installer again (install.sh or install.cmd), it updates ocbox and pulls its images"))
+		a.tell(note("newer ocbox release: %s", v).at("this ocbox: "+Version).do("%s", updateHint()))
 	}
 	if len(outdated) == 0 {
 		return
@@ -220,18 +219,27 @@ func (a *App) newerRelease(d *Docker) string {
 	if ImageTag != "" || !releaseVersion.MatchString(Version) {
 		return ""
 	}
+	v, err := a.latestRelease(d)
+	if err != nil || !versionLess(Version, v) {
+		return ""
+	}
+	return v
+}
+
+// latestRelease is the version label of the proxy image under ReleaseTag.
+func (a *App) latestRelease(d *Docker) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), updateCheckLimit)
 	defer cancel()
 	image := a.S.registryPrefix() + "opencode-sandbox-proxy:" + ReleaseTag
 	out, err := d.outputTimeout(ctx, "buildx", "imagetools", "inspect", image, "--format", "{{json .Image}}")
 	if err != nil {
-		return ""
+		return "", err
 	}
 	v := releaseLabel([]byte(out))
-	if !releaseVersion.MatchString(v) || !versionLess(Version, v) {
-		return ""
+	if !releaseVersion.MatchString(v) {
+		return "", fmt.Errorf("no release in label %s of %s", VersionLabel, image)
 	}
-	return v
+	return v, nil
 }
 
 // releaseLabel reads VersionLabel from the image config that
@@ -269,4 +277,12 @@ func versionLess(a, b string) bool {
 		}
 	}
 	return false
+}
+
+// updateHint is how to get a newer release with this build.
+func updateHint() string {
+	if DownloadURL != "" {
+		return "ocbox update (gets it and the images that belong to it)"
+	}
+	return "run the installer again (install.sh or install.cmd), it updates ocbox and pulls its images"
 }
