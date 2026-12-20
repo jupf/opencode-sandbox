@@ -15,7 +15,9 @@
 //	                    token the session presents instead of the key, and
 //	                    the network it has to come from. ocbox writes the
 //	                    file when a session starts and removes it at its
-//	                    end. See sessions.go.
+//	                    end. Limits of a session (requests to the model,
+//	                    a time limit) are further fields of that file.
+//	                    See sessions.go and limits.go.
 //	OCBOX_LLM_SERVER_TOOLS  1: requests that make the server act itself
 //	                    (its own tools, MCP servers, files by address) are
 //	                    forwarded too (set when the image is built: build
@@ -56,9 +58,9 @@ const (
 	// upstream is: the managed config of the sandbox image names it.
 	prefix = "/v1/"
 	// reasonHeader marks an answer the gateway made up itself and says why
-	// ("token", "path", "size", "body", "busy", "slow", "upstream"); `ocbox
-	// doctor` reads it. Answers of the
-	// LLM server never carry it.
+	// ("token", "path", "size", "body", "busy", "slow", "limit",
+	// "upstream"); `ocbox doctor` reads it. Answers of the LLM server never
+	// carry it.
 	reasonHeader = "X-Ocbox-Llm"
 )
 
@@ -118,12 +120,14 @@ func allowed(method, rest string) bool {
 	return false
 }
 
-// newGateway returns the handler: it checks token and path, then forwards
-// to upstream with key.
-// serverTools: also forward requests that make the server act itself;
+// newGateway returns the handler: it checks token, path and the limits of
+// the session, then forwards to upstream with key.
+// count: the requests of the sessions (nil: a new one);
+// serverTools: also forward requests that make the server act itself,
+// unless the session says server-tools=0;
 // strict: only requests whose keys and block types are on the lists
 // (body.go).
-func newGateway(upstream, key string, known sessions, serverTools, strict bool) (http.Handler, error) {
+func newGateway(upstream, key string, known sessions, count *counter, serverTools, strict bool) (http.Handler, error) {
 	up, err := url.Parse(upstream)
 	if err != nil || (up.Scheme != "http" && up.Scheme != "https") || up.Host == "" || up.User != nil || up.RawQuery != "" || up.Fragment != "" {
 		// the URL itself stays out of the message: it may hold a password
@@ -131,6 +135,9 @@ func newGateway(upstream, key string, known sessions, serverTools, strict bool) 
 	}
 	if known == nil {
 		return nil, errors.New("no sessions to accept tokens from")
+	}
+	if count == nil {
+		count = newCounter()
 	}
 	base := strings.TrimRight(up.Path, "/")
 	proxy := &httputil.ReverseProxy{
@@ -174,6 +181,11 @@ func newGateway(upstream, key string, known sessions, serverTools, strict bool) 
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+				// the time limit of the session ended before the server answered
+				refuseLimit(w, "the time limit of this session ended")
+				return
+			}
 			if errors.Is(err, context.Canceled) {
 				return // the client went away
 			}
@@ -201,8 +213,13 @@ func newGateway(upstream, key string, known sessions, serverTools, strict bool) 
 			refuse(w, http.StatusForbidden, "path", "the LLM gateway does not forward requests to switch protocols (Upgrade)")
 			return
 		}
-		if !presents(r, known) {
+		s := presents(r, known)
+		if s == nil {
 			refuse(w, http.StatusUnauthorized, "token", "the LLM gateway does not know this key for this network (a session gets its own from ocbox, and it counts only there)")
+			return
+		}
+		if why := count.take(s, time.Now(), false); why != "" {
+			refuseLimit(w, why)
 			return
 		}
 		if r.ContentLength > maxBody {
@@ -210,7 +227,7 @@ func newGateway(upstream, key string, known sessions, serverTools, strict bool) 
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		if r.Method == http.MethodPost && !serverTools {
+		if r.Method == http.MethodPost && (!serverTools || s.noTools) {
 			// the body has to be here before anything goes to the server: a
 			// client that sends it drop by drop holds nothing but its own slot
 			rc := http.NewResponseController(w)
@@ -237,22 +254,36 @@ func newGateway(upstream, key string, known sessions, serverTools, strict bool) 
 			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 			r.TransferEncoding = nil
 		}
+		// counted only now: a request the gateway refused costs nothing
+		if why := count.take(s, time.Now(), r.Method == http.MethodPost); why != "" {
+			refuseLimit(w, why)
+			return
+		}
+		if !s.until.IsZero() {
+			// an answer that is still running when the time is up ends there
+			ctx, cancel := context.WithDeadline(r.Context(), s.until)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		proxy.ServeHTTP(w, r)
 	}), nil
 }
 
-// presents reports whether the request carries the token of the session
-// it comes from, as a bearer token or as x-api-key.
-func presents(r *http.Request, known sessions) bool {
+// presents returns the session whose token the request carries, as a
+// bearer token or as x-api-key, if it comes from the network of that
+// session (nil: none).
+func presents(r *http.Request, known sessions) *session {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return false
+		return nil
 	}
 	from := net.ParseIP(host)
-	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && known.accepts(strings.TrimSpace(v), from) {
-		return true
+	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		if s := known.find(strings.TrimSpace(v), from); s != nil {
+			return s
+		}
 	}
-	return known.accepts(r.Header.Get("X-Api-Key"), from)
+	return known.find(r.Header.Get("X-Api-Key"), from)
 }
 
 // tokenIn reports whether one of the header values lists token
@@ -266,6 +297,11 @@ func tokenIn(values []string, token string) bool {
 		}
 	}
 	return false
+}
+
+// refuseLimit answers a session that is over one of its limits.
+func refuseLimit(w http.ResponseWriter, why string) {
+	refuse(w, http.StatusPaymentRequired, "limit", "the LLM gateway forwards no more requests of this session: "+why)
 }
 
 func refuseTooLarge(w http.ResponseWriter) {
@@ -324,9 +360,13 @@ func logged(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
+		// deferred: an answer cut off on the way (time limit, client gone)
+		// gets its line too
+		defer func() {
+			client, _, _ := net.SplitHostPort(r.RemoteAddr)
+			log.Printf("%s %q %q %d %s", client, r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))
+		}()
 		next.ServeHTTP(rec, r)
-		client, _, _ := net.SplitHostPort(r.RemoteAddr)
-		log.Printf("%s %q %q %d %s", client, r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))
 	})
 }
 
@@ -348,6 +388,13 @@ func main() {
 		// the port forwarders of a session, see ports.go
 		log.Fatal(runPorts(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "usage" {
+		// the counts of the running gateway, for `ocbox status`, see limits.go
+		if err := runUsage(os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "probe" {
 		// the listener of `ocbox doctor`, see probe.go
 		log.Fatal(runProbe(os.Stdout))
@@ -357,10 +404,12 @@ func main() {
 		dir = "/run/ocbox-llm/sessions"
 	}
 	serverTools, strict := os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1", os.Getenv("OCBOX_LLM_STRICT") == "1"
-	gw, err := newGateway(os.Getenv("OCBOX_LLM_UPSTREAM"), strings.TrimSpace(os.Getenv("OCBOX_LLM_API_KEY")), sessionDir(dir), serverTools, strict)
+	count := newCounter()
+	gw, err := newGateway(os.Getenv("OCBOX_LLM_UPSTREAM"), strings.TrimSpace(os.Getenv("OCBOX_LLM_API_KEY")), sessionDir(dir), count, serverTools, strict)
 	if err != nil {
 		log.Fatal(err)
 	}
+	go func() { log.Fatal(serveUsage(count, dir)) }()
 	// IdleTimeout: a connection without a request does not stay forever. No
 	// timeout for the answer: a model may think for minutes and stream for longer.
 	srv := &http.Server{Addr: ":8080", Handler: logged(limited(gw)), ReadHeaderTimeout: 30 * time.Second,

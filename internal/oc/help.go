@@ -295,8 +295,10 @@ settings or images changed and no session is running.`,
 	"status": `ocbox status
 
 Shows whether proxy, fetcher and LLM gateway run, and every running session
-with its project folder, image and how many requests of the web tools wait
-for your answer.`,
+with its project folder, image, how many requests it sent to the model (and
+its limits, if it has any) and how many requests of the web tools wait for
+your answer. The LLM gateway counts in memory: after a restart of it the
+counts start at 0.`,
 	"doctor": `ocbox doctor
 
 Checks that the sandbox cannot get out (direct access, DNS, the host,

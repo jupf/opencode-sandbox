@@ -4,8 +4,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,7 +23,8 @@ import (
 // token with it. A token that an agent wrote into a project, sent to a web
 // page or passed to another session is worth nothing there.
 
-// llmSessionDir holds "<container>.txt" with "<token> <subnet>" per session.
+// llmSessionDir holds "<container>.txt" with "<token> <subnet>" per session,
+// followed by the limits of the session, if it has any (LLMLimits).
 func llmSessionDir(dataDir string) string { return filepath.Join(dataDir, "run", "llm-sessions") }
 
 // llmTokenDir holds "<container>.env", the token as an env file for the
@@ -31,9 +34,60 @@ func llmTokenDir(dataDir string) string { return filepath.Join(dataDir, "run", "
 // LLMSessionsMount is where the gateway finds llmSessionDir (llm/main.go).
 const LLMSessionsMount = "/run/ocbox-llm/sessions"
 
+// LLMLimits are the limits of a session at the LLM gateway, for a session
+// that runs without anyone watching. The zero value has none: an
+// interactive session. The gateway reads them from the file of the session
+// (llm/sessions.go) and refuses a field it does not know.
+type LLMLimits struct {
+	Requests      int       // requests to the model; 0: no limit
+	Until         time.Time // nothing after this moment; zero: no time limit
+	NoServerTools bool      // never the tools of the LLM server, whatever the build says
+}
+
+// fields is the part of the session line after "<token> <subnet>".
+func (l LLMLimits) fields() string {
+	var f []string
+	if l.Requests > 0 {
+		f = append(f, fmt.Sprintf("requests=%d", l.Requests))
+	}
+	if !l.Until.IsZero() {
+		f = append(f, "until="+l.Until.UTC().Format(time.RFC3339))
+	}
+	if l.NoServerTools {
+		f = append(f, "server-tools=0")
+	}
+	return strings.Join(f, " ")
+}
+
+// readLLMLimits reads the limits from the session file of a container (none
+// when it has none or the file is gone).
+func readLLMLimits(dataDir, container string) LLMLimits {
+	data, err := os.ReadFile(filepath.Join(llmSessionDir(dataDir), container+".txt"))
+	if err != nil {
+		return LLMLimits{}
+	}
+	var l LLMLimits
+	fields := strings.Fields(string(data))
+	for i, f := range fields {
+		if i < 2 {
+			continue
+		}
+		key, value, _ := strings.Cut(f, "=")
+		switch key {
+		case "requests":
+			l.Requests, _ = strconv.Atoi(value)
+		case "until":
+			l.Until, _ = time.Parse(time.RFC3339, value)
+		case "server-tools":
+			l.NoServerTools = value == "0"
+		}
+	}
+	return l
+}
+
 // llmSession makes up the token of a session in subnet and returns the env
 // file that gives it to the container. done ends it.
-func (a *App) llmSession(container, subnet string) (tokenFile string, done func(), err error) {
+func (a *App) llmSession(container, subnet string, limits LLMLimits) (tokenFile string, done func(), err error) {
 	if !subnetRe.MatchString(subnet) {
 		return "", nil, errors.New("session network has no subnet to bind the LLM gateway token to")
 	}
@@ -49,7 +103,7 @@ func (a *App) llmSession(container, subnet string) (tokenFile string, done func(
 		_ = os.Remove(tokenFile)
 	}
 	for p, content := range map[string]string{
-		session:   token + " " + subnet + "\n",
+		session:   strings.TrimSpace(token+" "+subnet+" "+limits.fields()) + "\n",
 		tokenFile: "OCBOX_LLM_API_KEY=" + token + "\n",
 	} {
 		if err := writePrivate(p, content); err != nil {

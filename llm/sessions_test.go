@@ -16,8 +16,12 @@ const testToken = "ocbox-0123456789abcdef0123456789abcdef"
 // fixed knows that one session.
 type fixed struct{}
 
-func (fixed) accepts(token string, from net.IP) bool {
-	return token == testToken && from.IsLoopback()
+func (fixed) find(token string, from net.IP) *session {
+	if token != testToken || !from.IsLoopback() {
+		return nil
+	}
+	_, lo, _ := net.ParseCIDR("127.0.0.0/8")
+	return &session{name: "test", token: token, subnet: lo}
 }
 
 func TestSessionDir(t *testing.T) {
@@ -55,19 +59,19 @@ func TestSessionDir(t *testing.T) {
 		{"ocbox-" + strings.Repeat("e", 64), "172.23.0.5", false},
 		{a + "x", "172.20.0.5", false},
 	} {
-		if got := known.accepts(c.token, net.ParseIP(c.from)); got != c.want {
+		if got := known.find(c.token, net.ParseIP(c.from)) != nil; got != c.want {
 			t.Errorf("accepts(%.12s…, %s) = %v", c.token, c.from, got)
 		}
 	}
-	if known.accepts(a, nil) {
+	if known.find(a, nil) != nil {
 		t.Error("accepted without an address")
 	}
 	// the session ends: its file goes, and with it the token
 	os.Remove(filepath.Join(dir, "ocbox-app-1.txt"))
-	if known.accepts(a, net.ParseIP("172.20.0.5")) {
+	if known.find(a, net.ParseIP("172.20.0.5")) != nil {
 		t.Error("the token outlived its session")
 	}
-	if sessionDir(filepath.Join(dir, "missing")).accepts(a, net.ParseIP("172.20.0.5")) {
+	if sessionDir(filepath.Join(dir, "missing")).find(a, net.ParseIP("172.20.0.5")) != nil {
 		t.Error("accepted without a directory")
 	}
 }
@@ -78,7 +82,7 @@ func TestTokenOfTheSession(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	t.Cleanup(up.Close)
 	dir := t.TempDir()
-	gw, err := newGateway(up.URL+"/v1", "real-key", sessionDir(dir), false, false)
+	gw, err := newGateway(up.URL+"/v1", "real-key", sessionDir(dir), nil, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

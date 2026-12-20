@@ -380,6 +380,43 @@ func waitingWebRequests(d *Docker) map[string]int {
 	return m
 }
 
+// llmUsage asks the LLM gateway how many requests to the model every
+// session sent, by container (nil: unknown, e.g. an older gateway image).
+// The counts live in the gateway's memory and start at 0 when it restarts.
+func llmUsage(d *Docker) map[string]int {
+	out, err := d.Output(false, "exec", LLMName, "/ocbox-llm", "usage")
+	if err != nil {
+		return nil
+	}
+	var m map[string]int
+	if json.Unmarshal([]byte(out), &m) != nil {
+		return nil
+	}
+	return m
+}
+
+// usageText: "12 requests to the model", with limits "12 of 500 requests
+// to the model, until 21:30".
+func usageText(n int, l LLMLimits, now time.Time) string {
+	s := fmt.Sprintf("%d requests to the model", n)
+	if l.Requests > 0 {
+		s = fmt.Sprintf("%d of %d requests to the model", n, l.Requests)
+	}
+	if !l.Until.IsZero() {
+		until := l.Until.Local()
+		layout := "15:04"
+		if y, m, d := until.Date(); y != now.Local().Year() || m != now.Local().Month() || d != now.Local().Day() {
+			layout = "2006-01-02 15:04"
+		}
+		if now.Before(l.Until) {
+			s += ", until " + until.Format(layout)
+		} else {
+			s += ", time limit ended " + until.Format(layout)
+		}
+	}
+	return s
+}
+
 // imageAge describes how old the image of a running container is ("" =
 // unknown).
 func imageAge(d *Docker, container string) string {
@@ -448,11 +485,15 @@ func (a *App) Status() error {
 		return nil
 	}
 	waiting := waitingWebRequests(d)
+	usage := llmUsage(d)
 	recs := loadSessionRecords(a.S.DataDir)
 	fmt.Fprintf(a.Stdout, "\nsessions (%d):\n", len(rows))
 	for _, f := range rows {
 		name, dir, image, running := f[0], f[1], f[2], f[3]
 		line := fmt.Sprintf("  %s  (%s, started %s)", visible(dir), image, running)
+		if n, ok := usage[name]; ok {
+			line += "  –  " + usageText(n, readLLMLimits(a.S.DataDir, name), time.Now())
+		}
 		for _, r := range recs {
 			if r.Container != name || !r.End.IsZero() {
 				continue

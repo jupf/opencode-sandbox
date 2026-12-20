@@ -436,15 +436,19 @@ func TestStatusNamesTheProjects(t *testing.T) {
 	f := newFakeDocker(t)
 	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
 		on("ps --filter label=ocbox-sandbox-session=1", 0, "s1\t/p/shop\topencode-sandbox:node\t5 minutes ago\ns2\t/p/blog\topencode-sandbox:full\t2 hours ago\n").
-		on("exec ocbox-fetch cat", 0, `{"172.19.0.4": 2}`)
+		on("exec ocbox-fetch cat", 0, `{"172.19.0.4": 2}`).
+		on("exec ocbox-llm /ocbox-llm usage", 0, `{"s1": 12, "s2": 480, "gone": 1}`+"\n")
 	a, out, _ := twoProjects(t, f)
+	// s2 runs with limits (a job), s1 without
+	writeFile(t, filepath.Join(llmSessionDir(a.S.DataDir), "s2.txt"),
+		"ocbox-x 172.20.0.0/16 requests=500 until="+time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339)+"\n")
 	if err := a.Status(); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
 	for _, want := range []string{"proxy    running", "fetcher  not running", "sessions (2):",
-		"  /p/shop  (opencode-sandbox:node, started 5 minutes ago)  –  web tools waiting for your answer (2)\n",
-		"  /p/blog  (opencode-sandbox:full, started 2 hours ago)\n"} {
+		"  /p/shop  (opencode-sandbox:node, started 5 minutes ago)  –  12 requests to the model  –  web tools waiting for your answer (2)\n",
+		"  /p/blog  (opencode-sandbox:full, started 2 hours ago)  –  480 of 500 requests to the model, until "} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in\n%s", want, got)
 		}
