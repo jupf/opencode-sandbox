@@ -24,6 +24,17 @@
 //   REPO_HOST      repository manager host for package mirrors (proxy allowlist)
 //   FILES_URL      static file hosting that accepts HTTP PUT uploads, e.g. a
 //                  Nexus raw / Artifactory generic repository
+//
+// Releases: build a tag vX.Y.Z (e.g. v1.4.0; Multibranch Pipeline with tag
+// discovery). The ocbox binary of that release runs only the images of the
+// same tag (opencode-sandbox:v1.4.0-full, opencode-sandbox-proxy:v1.4.0, ...),
+// so binary and images are always the tested pair, and a newer OpenCode or a
+// rebuilt base image reaches your team with the next release. Images carry
+// the label ocbox-version, and the proxy image of the newest release also gets
+// the tag "release", as the last step: from it an older ocbox learns that
+// there is a newer one. The default branch only pushes the floating tags
+// (<variant>, latest) that builds of ocbox from a checkout use, and publishes
+// no binaries.
 
 pipeline {
   agent { label 'docker' }
@@ -65,6 +76,10 @@ pipeline {
             printf '%s\\n' "$REPO_HOST" > proxy/allowlist.d/10-team.txt
           '''
         }
+        script {
+          // a release: the tag vX.Y.Z, exactly the form ocbox pins its images to
+          env.REL = (env.TAG_NAME ?: '') ==~ /v[0-9]+\.[0-9]+\.[0-9]+/ ? env.TAG_NAME : ''
+        }
       }
     }
 
@@ -87,7 +102,7 @@ pipeline {
               set -eu
               docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOFLAGS=-buildvcs=false \
                 -v "$PWD:/src" -w /src "$GO_IMAGE" \
-                make dist VERSION="$(echo "$GIT_COMMIT" | cut -c1-8)" OCBOX_DEFAULT_REGISTRY="$IMAGE_PREFIX"
+                make dist VERSION="${REL:-$(echo "$GIT_COMMIT" | cut -c1-8)}" OCBOX_DEFAULT_REGISTRY="$IMAGE_PREFIX"
             '''
           }
         }
@@ -95,10 +110,17 @@ pipeline {
           steps {
             sh '''
               set -eu
-              docker build --pull -t "$IMAGE_PREFIX/opencode-sandbox-proxy:latest" proxy
-              docker build --pull -t "$IMAGE_PREFIX/opencode-sandbox-fetch:latest" fetch
+              # build NAME DIR [ARGS]: latest, and for a release its tag
+              build() {
+                name=$1 dir=$2; shift 2
+                tags="-t $IMAGE_PREFIX/$name:latest"
+                [ -z "$REL" ] || tags="$tags -t $IMAGE_PREFIX/$name:$REL"
+                docker build --pull --label "ocbox-version=$REL" $tags "$@" "$dir"
+              }
+              build opencode-sandbox-proxy proxy
+              build opencode-sandbox-fetch fetch
               # the gateway is the only image that knows the URL of the LLM server
-              docker build --pull --build-arg LLM_BASE_URL="$LLM_BASE_URL" --build-arg LLM_SERVER_TOOLS="${LLM_SERVER_TOOLS:-0}" --build-arg LLM_STRICT="${LLM_STRICT:-0}" -t "$IMAGE_PREFIX/opencode-sandbox-llm:latest" llm
+              build opencode-sandbox-llm llm --build-arg LLM_BASE_URL="$LLM_BASE_URL" --build-arg LLM_SERVER_TOOLS="${LLM_SERVER_TOOLS:-0}" --build-arg LLM_STRICT="${LLM_STRICT:-0}"
             '''
           }
         }
@@ -115,8 +137,9 @@ pipeline {
                       --build-arg LLM_API="${LLM_API:-openai}" \
                       --build-arg LLM_PROVIDER_NAME="${LLM_PROVIDER_NAME:-Self-hosted LLM}" \
                       --build-arg LLM_DEFAULT_MODEL="${LLM_DEFAULT_MODEL:-}" \
+                      --label "ocbox-version=$REL" \
                       -t "$IMAGE_PREFIX/opencode-sandbox:$VARIANT" \
-                      -t "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$VARIANT" \
+                      ${REL:+-t "$IMAGE_PREFIX/opencode-sandbox:$REL-$VARIANT"} \
                       image
                   '''
                 }
@@ -146,7 +169,7 @@ pipeline {
       when {
         allOf {
           expression { params.PUSH }
-          anyOf { branch 'main'; branch 'master' }
+          anyOf { branch 'main'; branch 'master'; expression { env.REL } }
         }
       }
       steps {
@@ -154,16 +177,19 @@ pipeline {
           sh '''
             set -eu
             echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
-            docker push "$IMAGE_PREFIX/opencode-sandbox-proxy:latest"
-            docker push "$IMAGE_PREFIX/opencode-sandbox-fetch:latest"
-            docker push "$IMAGE_PREFIX/opencode-sandbox-llm:latest"
+            for name in opencode-sandbox-proxy opencode-sandbox-fetch opencode-sandbox-llm; do
+              docker push "$IMAGE_PREFIX/$name:latest"
+              [ -z "$REL" ] || docker push "$IMAGE_PREFIX/$name:$REL"
+            done
             for v in base node java dotnet full browser; do
               docker push "$IMAGE_PREFIX/opencode-sandbox:$v"
-              docker push "$IMAGE_PREFIX/opencode-sandbox:$OPENCODE_VERSION-$v"
+              [ -z "$REL" ] || docker push "$IMAGE_PREFIX/opencode-sandbox:$REL-$v"
             done
+            # binaries only for a release: they run the images of their tag
+            [ -n "$REL" ] || exit 0
             # ocbox wrapper binaries + installer -> $FILES_URL
             # colleagues: curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash (Windows: install.cmd)
-            for dir in "$(echo "$GIT_COMMIT" | cut -c1-8)" latest; do
+            for dir in "$REL" latest; do
               for f in dist/*; do
                 curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "$f" \
                   "$FILES_URL/opencode-sandbox/ocbox/$dir/$(basename "$f")"
@@ -173,6 +199,9 @@ pipeline {
               sed "s#__OCBOX_DOWNLOAD_URL__#$FILES_URL/opencode-sandbox/ocbox/latest#" "$f" > "dist/$f"
               curl -fsS -u "$REGISTRY_USER:$REGISTRY_PASSWORD" --upload-file "dist/$f" "$FILES_URL/opencode-sandbox/$f"
             done
+            # last: only a release that has its binaries and all its images
+            docker tag "$IMAGE_PREFIX/opencode-sandbox-proxy:$REL" "$IMAGE_PREFIX/opencode-sandbox-proxy:release"
+            docker push "$IMAGE_PREFIX/opencode-sandbox-proxy:release"
           '''
         }
       }

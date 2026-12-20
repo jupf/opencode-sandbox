@@ -95,11 +95,9 @@ if [ -n "$new" ]; then
   set_arg OPENCODE_VERSION "$new"
   set_arg OPENCODE_SHA256_AMD64 "$amd"
   set_arg OPENCODE_SHA256_ARM64 "$arm"
-  # the version in the templates (CI examples, settings, docs example)
+  # the version in the CI examples
   sed -i "s/OPENCODE_VERSION: \"$cur\"/OPENCODE_VERSION: \"$new\"/" ci/github-actions.example.yml ci/gitlab-ci.example.yml
   sed -i "s/defaultValue: '$cur'/defaultValue: '$new'/" ci/Jenkinsfile.example
-  sed -i "s/^#OCBOX_VERSION=$cur\$/#OCBOX_VERSION=$new/" config/settings.example
-  sed -i "s/z\.B\. \`$cur\`/z.B. \`$new\`/" docs/getting-started.md
   echo "OpenCode $cur -> $new"
 fi
 if [ -s "$tmp/major" ]; then echo "OpenCode $(cat "$tmp/major") (new major version, not taken)"; fi

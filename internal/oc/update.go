@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,6 +25,12 @@ import (
 // most once a day whether it has something newer for the images this start
 // uses, and offers to pull. Only digests are compared, nothing is downloaded
 // without a yes.
+//
+// A release build of ocbox runs only the images released with it (see
+// imageTag), so newer images come with a newer ocbox. The same check reads
+// the version label of the proxy image under the tag ReleaseTag, which CI
+// moves to every new release, and names a newer ocbox: the installer updates
+// the binary, ocbox itself does not.
 
 const (
 	updateCheckEvery = 24 * time.Hour
@@ -187,6 +194,10 @@ func (a *App) offerUpdate(d *Docker, variant string) {
 	if e := os.MkdirAll(a.S.DataDir, 0o700); e == nil {
 		_ = os.WriteFile(a.updateStamp(), []byte(next.Format(time.RFC3339)+"\n"), 0o600)
 	}
+	if v := a.newerRelease(d); v != "" {
+		a.tell(note("newer ocbox release: %s", v).at("this ocbox: " + Version).
+			do("run the installer again (install.sh or install.cmd), it updates ocbox and pulls its images"))
+	}
 	if len(outdated) == 0 {
 		return
 	}
@@ -200,4 +211,62 @@ func (a *App) offerUpdate(d *Docker, variant string) {
 	if err := a.Pull(""); err != nil {
 		a.caution(note("pull failed: starting with the images you have").at(err.Error()))
 	}
+}
+
+// newerRelease is the version of the newest ocbox release in the registry when
+// it is newer than this one, else empty (not a release build, no answer,
+// no label).
+func (a *App) newerRelease(d *Docker) string {
+	if ImageTag != "" || !releaseVersion.MatchString(Version) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), updateCheckLimit)
+	defer cancel()
+	image := a.S.registryPrefix() + "opencode-sandbox-proxy:" + ReleaseTag
+	out, err := d.outputTimeout(ctx, "buildx", "imagetools", "inspect", image, "--format", "{{json .Image}}")
+	if err != nil {
+		return ""
+	}
+	v := releaseLabel([]byte(out))
+	if !releaseVersion.MatchString(v) || !versionLess(Version, v) {
+		return ""
+	}
+	return v
+}
+
+// releaseLabel reads VersionLabel from the image config that
+// `buildx imagetools inspect --format '{{json .Image}}'` prints: one config,
+// or for an image of several platforms one per platform.
+func releaseLabel(data []byte) string {
+	type config struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"config"`
+	}
+	var one config
+	if json.Unmarshal(data, &one) == nil && one.Config.Labels[VersionLabel] != "" {
+		return one.Config.Labels[VersionLabel]
+	}
+	var many map[string]config
+	if json.Unmarshal(data, &many) == nil {
+		for _, c := range many {
+			if v := c.Config.Labels[VersionLabel]; v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+// versionLess compares two release versions (vX.Y.Z).
+func versionLess(a, b string) bool {
+	pa, pb := strings.Split(a[1:], "."), strings.Split(b[1:], ".")
+	for i := 0; i < 3; i++ {
+		x, _ := strconv.Atoi(pa[i])
+		y, _ := strconv.Atoi(pb[i])
+		if x != y {
+			return x < y
+		}
+	}
+	return false
 }

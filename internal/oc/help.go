@@ -75,7 +75,7 @@ Setup and maintenance
   ocbox doctor                 check isolation, LLM server and key, images and
                                the approval dialog; says what is left to do
   ocbox pull [variant]         pull proxy, fetcher, LLM gateway and the variants
-                               you have (or one variant) from OCBOX_REGISTRY;
+                               you have (or one variant) from the registry;
                                ocbox checks for newer ones once a day at a
                                session start and asks
   ocbox build [variant...]     build images locally from the repo checkout

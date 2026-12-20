@@ -60,7 +60,7 @@ func TestMergeDraft(t *testing.T) {
 func applyFixture(t *testing.T, answer string) (*fakeDocker, *App, *strings.Builder, string) {
 	f := newFakeDocker(t)
 	a, out := f.app()
-	a.S.Registry, a.S.Version, a.S.DefaultVariant = "", "", "full"
+	a.S.Registry, a.S.DefaultVariant = "", "full"
 	f.on("image inspect -f {{.Id}} opencode-sandbox:full", 0, "sha256:base\n").
 		on("image inspect opencode-sandbox-project", 1, "").
 		on("inspect -f {{.State.Running}}", 0, "false\n")
