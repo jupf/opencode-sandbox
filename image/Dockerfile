@@ -21,7 +21,7 @@
 # The OpenCode release. Declared before the first FROM so that both the
 # download stage and the label of the image (ocbox version) see it; its
 # hashes are in the download stage.
-ARG OPENCODE_VERSION=2.5.0
+ARG OPENCODE_VERSION=2.6.6
 
 # --- toolchain sources (only used to COPY binaries from) --------------------
 FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS node-src
@@ -40,8 +40,8 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # downloads, not a replaced release). Changing a version means changing its
 # hashes: sha256sum of the files from the release page.
 ARG OPENCODE_VERSION
-ARG OPENCODE_SHA256_AMD64=2f98ccdfaeb230b02cefc2088cf550bd35bc4e25118d1e4def4da953acd3e128
-ARG OPENCODE_SHA256_ARM64=23ca0076a63c187405eb16a659cb4de319200b16d022915baa84fda5f759836c
+ARG OPENCODE_SHA256_AMD64=66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e
+ARG OPENCODE_SHA256_ARM64=503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2
 ARG SQLCMD_VERSION=1.11.0
 ARG SQLCMD_SHA256_AMD64=2e41111d2e00782d50b9f8887bf603890af1e85e308708703e4ce27dc3c410e7
 ARG SQLCMD_SHA256_ARM64=9e8540e7d8e6d9941a73846b7cf9bbbe20d20b2abb9b0f0fa43fdc35ea9f157f

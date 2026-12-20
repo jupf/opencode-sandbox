@@ -23,7 +23,7 @@
 #                       (for GitLab generic packages or S3 adapt the upload commands)
 
 variables:
-  OPENCODE_VERSION: "2.5.0"
+  OPENCODE_VERSION: "2.6.6"
   IMAGE_PREFIX: "$REGISTRY/$REGISTRY_PATH"
 
 stages: [test, build]
