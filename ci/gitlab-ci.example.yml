@@ -59,7 +59,7 @@ ocbox-binary:
   stage: release
   script:
     - VERSION="$CI_COMMIT_TAG"
-    - make dist VERSION="$VERSION" OCBOX_DEFAULT_REGISTRY="$IMAGE_PREFIX"
+    - make dist VERSION="$VERSION" OCBOX_DEFAULT_REGISTRY="$IMAGE_PREFIX" OCBOX_DOWNLOAD_URL="$FILES_URL/opencode-sandbox/ocbox/latest"
     - |
       for dir in "$VERSION" latest; do
         for f in dist/*; do

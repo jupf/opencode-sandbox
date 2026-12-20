@@ -55,6 +55,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 | `ocbox project apply` | Deinen Entwurf aus `.sandbox/draft/` übernehmen: zeigt die Änderungen, fragt einmal, baut das Image |
 | `ocbox build --project` | Das Projekt-Image ohne Cache neu bauen |
 | `ocbox build [variante…]` / `ocbox pull [variante]` | Sandbox-Images aus dem Repo bauen bzw. aus der Registry holen. `ocbox pull` ohne Variante holt Proxy, Fetcher, LLM-Gateway und alle lokal vorhandenen Varianten. `ocbox` fragt beim Start höchstens einmal am Tag selbst, ob es neuere Images holen soll |
+| `ocbox update [--check]` | Das neueste Release von `ocbox` mit seinen Images installieren (`--check`: nur sagen, ob es eins gibt). Ein Release startet nur die Images seiner eigenen Version |
 | `ocbox homes` / `ocbox homes rm <name>` | Die Homes der Projekte mit Größe anzeigen bzw. eins löschen (z.B. bei kaputten Caches), `ocbox homes rm --gone` löscht die Homes nicht mehr vorhandener Projekte |
 | `ocbox casedir <ordner>` | Auf Windows-Laufwerken: leeren case-sensitiven Ordner anlegen, in den das Projekt geklont oder kopiert wird (dann führt `.GIT` nicht am Git-Schutz vorbei) |
 | `ocbox doctor` | Prüfen, ob Isolation, Proxy, LLM-Server (erreichbar, Key angenommen) und Web-Tools funktionieren und ob es neuere Images gibt |
