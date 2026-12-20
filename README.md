@@ -62,7 +62,7 @@ Voraussetzungen unter Linux bzw. WSL: Docker und `sudo apt install curl zenity x
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 ```
 
-Der Installer fragt nach dem API-Key des LLM-Servers und prüft am Ende Isolation, LLM-Server und Key. Steht dort `all good`:
+Der Installer fragt nach dem API-Key des LLM-Servers, bietet die Websuche an und prüft am Ende Isolation, LLM-Server und Key. Steht dort `all good`:
 
 ```bash
 cd ~/projekte/mein-projekt && ocbox

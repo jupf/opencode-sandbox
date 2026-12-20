@@ -651,3 +651,52 @@ func TestSetupNamesTheCertsFolder(t *testing.T) {
 		t.Errorf("a certificate is there: %q", s)
 	}
 }
+
+func TestSetupOffersTheSearch(t *testing.T) {
+	a, out := newFakeDocker(t).app()
+	env := filepath.Join(a.S.ConfigDir, "env")
+	writeFile(t, env, "OCBOX_LLM_API_KEY=changeme\nOCBOX_SEARCH_PROVIDER=tavily\nOCBOX_SEARCH_API_KEY=\n")
+	a.tty = true
+	// both questions from one reader: the first must not eat the second line
+	a.Stdin = strings.NewReader("sk-1\n2\nbr-1\n")
+	a.askLLMKey()
+	a.askSearch()
+	data, _ := os.ReadFile(env)
+	if string(data) != "OCBOX_LLM_API_KEY=sk-1\nOCBOX_SEARCH_PROVIDER=brave\nOCBOX_SEARCH_API_KEY=br-1\n" {
+		t.Errorf("env = %q", data)
+	}
+	out.Reset()
+	a.Stdin = strings.NewReader("exa\nx\n")
+	a.askSearch() // a key is set: no question
+	if out.Len() != 0 {
+		t.Errorf("asked again: %q", out.String())
+	}
+
+	writeFile(t, env, "OCBOX_LLM_API_KEY=k\n") // an env file without the search lines
+	a.Stdin = strings.NewReader("Kagi\nkg-1\n")
+	a.askSearch()
+	data, _ = os.ReadFile(env)
+	if string(data) != "OCBOX_LLM_API_KEY=k\nOCBOX_SEARCH_API_KEY=kg-1\nOCBOX_SEARCH_PROVIDER=kagi\n" {
+		t.Errorf("env = %q", data)
+	}
+
+	for _, in := range []string{"\n", "tavily\n\n", "bing\n", "exa\nk 1\n"} {
+		writeFile(t, env, "OCBOX_SEARCH_API_KEY=\n")
+		out.Reset()
+		a.Stdin = strings.NewReader(in)
+		a.askSearch()
+		if envValue(env, "OCBOX_SEARCH_API_KEY") != "" {
+			t.Errorf("%q saved a key", in)
+		}
+		if in == "bing\n" && !strings.Contains(out.String(), "unknown search provider") {
+			t.Errorf("no word on the unknown provider: %q", out.String())
+		}
+	}
+
+	a.tty = false
+	out.Reset()
+	a.askSearch() // no terminal: no question
+	if out.Len() != 0 {
+		t.Errorf("asked without a terminal: %q", out.String())
+	}
+}

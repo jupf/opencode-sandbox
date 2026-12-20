@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -71,6 +72,7 @@ func (a *App) Setup(args []string) error {
 		a.tell(hint)
 	}
 	a.askLLMKey()
+	a.askSearch()
 	// The check belongs behind the last step. Only when setup itself has just
 	// pulled the images is nothing left: images that are merely there may be
 	// older than this ocbox, and the steps below would follow a verdict
@@ -166,37 +168,143 @@ func (a *App) askLLMKey() {
 		return
 	}
 	fmt.Fprintf(a.Stderr, "\nAPI key of your LLM server (hidden while you type; Enter = later, in %s): ", env)
-	var key string
-	if a.Stdin != nil {
-		line, _ := bufio.NewReader(a.Stdin).ReadString('\n')
-		key = strings.TrimSpace(line)
-	} else {
-		key = readSecret(os.Stdin)
-		fmt.Fprintln(a.Stderr)
-	}
+	key := a.readAnswer(true)
 	if key == "" {
 		return
 	}
-	if strings.ContainsAny(key, " \t\r\n\"'") {
+	if !plainValue(key) {
 		a.tell(note("key not saved: it has spaces or quotes").do("put it into %s", env))
 		return
 	}
+	if a.setEnvValues(map[string]string{"OCBOX_LLM_API_KEY": key}) {
+		a.info("saved the key in %s", env)
+	}
+}
+
+// askSearch offers the web search (research_search) while the env file has
+// no search key: pick a provider, then type its key. Only in a terminal;
+// Enter skips each question, and the search stays off.
+func (a *App) askSearch() {
+	env := filepath.Join(a.S.ConfigDir, "env")
+	if envValue(env, "OCBOX_SEARCH_API_KEY") != "" || !a.interactive() {
+		return
+	}
+	var choices []string
+	for i, p := range SearchProviders {
+		choices = append(choices, fmt.Sprintf("%d %s", i+1, p))
+	}
+	fmt.Fprintf(a.Stderr, "\nWeb search for the agent (research_search), provider?\n  %s (Enter = none): ", strings.Join(choices, ", "))
+	provider := ""
+	answer := strings.ToLower(a.readAnswer(false))
+	for i, p := range SearchProviders {
+		if answer == p || answer == fmt.Sprint(i+1) {
+			provider = p
+		}
+	}
+	switch {
+	case answer == "":
+		return
+	case provider == "":
+		a.tell(note("unknown search provider: %s", visible(answer)).
+			at("known: "+strings.Join(SearchProviders, ", ")).
+			do("put OCBOX_SEARCH_PROVIDER and OCBOX_SEARCH_API_KEY into %s", env))
+		return
+	}
+	fmt.Fprintf(a.Stderr, "API key of %s (hidden while you type; Enter = later, in %s): ", provider, env)
+	key := a.readAnswer(true)
+	if key == "" {
+		return
+	}
+	if !plainValue(key) {
+		a.tell(note("search key not saved: it has spaces or quotes").do("put it into %s", env))
+		return
+	}
+	if a.setEnvValues(map[string]string{"OCBOX_SEARCH_PROVIDER": provider, "OCBOX_SEARCH_API_KEY": key}) {
+		a.info("saved %s and its key in %s", provider, env)
+	}
+}
+
+// readAnswer reads one line of the user's answer, hidden for a secret. It
+// reads byte by byte, so that the next question still gets its own line.
+func (a *App) readAnswer(secret bool) string {
+	if a.Stdin == nil && secret {
+		key := readSecret(os.Stdin)
+		fmt.Fprintln(a.Stderr)
+		return strings.TrimSpace(key)
+	}
+	r := a.Stdin
+	if r == nil {
+		r = os.Stdin
+	}
+	var line []byte
+	b := make([]byte, 1)
+	for {
+		n, err := r.Read(b)
+		if n == 1 {
+			if b[0] == '\n' {
+				break
+			}
+			line = append(line, b[0])
+		}
+		if err != nil {
+			break
+		}
+	}
+	return strings.TrimSpace(string(line))
+}
+
+// plainValue: a value the env file can hold as it is (KEY=value, no quotes).
+func plainValue(v string) bool { return !strings.ContainsAny(v, " \t\r\n\"'") }
+
+// envValue is the value of key in the env file ("" = not there or empty).
+func envValue(env, key string) string {
+	data, _ := os.ReadFile(env)
+	for _, l := range strings.Split(string(data), "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok && strings.TrimSpace(strings.TrimPrefix(k, "export ")) == key {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// setEnvValues writes values into the env file: over the line of each key,
+// at the end for a key the file does not have yet.
+func (a *App) setEnvValues(values map[string]string) bool {
+	env := filepath.Join(a.S.ConfigDir, "env")
 	data, err := os.ReadFile(env)
 	if err != nil {
 		a.caution(note("unreadable env file: the key is not saved").at(err.Error()))
-		return
+		return false
 	}
 	lines := strings.Split(string(data), "\n")
+	done := map[string]bool{}
 	for i, l := range lines {
-		if k, _, ok := strings.Cut(strings.TrimSpace(l), "="); ok && strings.TrimSpace(strings.TrimPrefix(k, "export ")) == "OCBOX_LLM_API_KEY" {
-			lines[i] = "OCBOX_LLM_API_KEY=" + key
+		k, _, ok := strings.Cut(strings.TrimSpace(l), "=")
+		k = strings.TrimSpace(strings.TrimPrefix(k, "export "))
+		if v, want := values[k]; ok && want {
+			lines[i] = k + "=" + v
+			done[k] = true
 		}
 	}
-	if err := os.WriteFile(env, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
-		a.caution(note("env file not written: the key is not saved").at(err.Error()))
-		return
+	text := strings.Join(lines, "\n")
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
 	}
-	a.info("saved the key in %s", env)
+	slices.Sort(keys)
+	for _, k := range keys {
+		if !done[k] {
+			if text != "" && !strings.HasSuffix(text, "\n") {
+				text += "\n"
+			}
+			text += k + "=" + values[k] + "\n"
+		}
+	}
+	if err := os.WriteFile(env, []byte(text), 0o600); err != nil {
+		a.caution(note("env file not written: the key is not saved").at(err.Error()))
+		return false
+	}
+	return true
 }
 
 // setupDoctor runs `ocbox doctor` at the end of a setup that pulled the
