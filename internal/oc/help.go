@@ -70,7 +70,7 @@ Project
 
 Setup and maintenance
   ocbox setup [--no-pull]      install ocbox for this user, create missing
-                               config, ask for the API key, pull the images
+                               config, ask for the API keys, pull the images
                                (Windows: also PATH entry and Explorer menu)
   ocbox doctor                 check isolation, LLM server and key, images and
                                the approval dialog; says what is left to do
@@ -201,7 +201,8 @@ test shows a sample dialog and prints the answer. Nothing is fetched.`,
 	"setup": `ocbox setup [--no-pull]
 
 Installs the running ocbox for this user (no admin rights), creates missing
-config files and asks for the LLM API key if none is set. With a registry
+config files and asks for the LLM API key if none is set, then offers the
+web search (provider and its key). With a registry
 it pulls the images and then runs 'ocbox doctor'; from a repo checkout it
 names the steps that are left (ocbox build, ocbox doctor). Running it again
 with a newer ocbox updates it; nothing is overwritten.
