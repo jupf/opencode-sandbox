@@ -1013,12 +1013,15 @@ def _text(value) -> str:
 
 
 def search_provider() -> str:
-    return os.environ.get("OCBOX_SEARCH_PROVIDER", "").strip().lower() or "tavily"
+    return os.environ.get("OCBOX_SEARCH_PROVIDER", "").strip().lower()
 
 
 def search_unavailable() -> str:
     """Why web search cannot work with the current environment ("" = it can)."""
     provider = search_provider()
+    if not provider:
+        return ("web search is not configured (OCBOX_SEARCH_PROVIDER and OCBOX_SEARCH_API_KEY in "
+                "~/.config/opencode-sandbox/env on the host, or `ocbox setup`)")
     if provider not in SEARCH_URLS:
         return (f"unknown search provider {provider!r} (OCBOX_SEARCH_PROVIDER on the host: "
                 f"{', '.join(SEARCH_URLS)})")

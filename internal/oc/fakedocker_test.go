@@ -197,10 +197,12 @@ func TestDoctorSearchTool(t *testing.T) {
 		fetcherKey int // exit code of the key check in the fetcher
 		want       string
 	}{
-		{"OCBOX_SEARCH_API_KEY=k\n", 0, "ok (provider tavily"},
+		{"OCBOX_SEARCH_API_KEY=k\nOCBOX_SEARCH_PROVIDER=tavily\n", 0, "ok (provider tavily"},
 		{"OCBOX_SEARCH_API_KEY=k\nOCBOX_SEARCH_PROVIDER=Brave\n", 0, "ok (provider brave"},
-		{"OCBOX_SEARCH_API_KEY=k\n", 1, "not in the running fetcher"},
-		{"OCBOX_LLM_API_KEY=x\n", 1, "off, tool not offered (no OCBOX_SEARCH_API_KEY"},
+		{"OCBOX_SEARCH_API_KEY=k\nOCBOX_SEARCH_PROVIDER=exa\n", 1, "not in the running fetcher"},
+		{"OCBOX_SEARCH_PROVIDER=exa\n", 1, "off, tool not offered (no OCBOX_SEARCH_API_KEY"},
+		{"OCBOX_SEARCH_API_KEY=k\nOCBOX_SEARCH_PROVIDER=\n", 0, "off, tool not offered (no OCBOX_SEARCH_PROVIDER"},
+		{"OCBOX_LLM_API_KEY=x\n", 1, "off, tool not offered (no search set up"},
 		{"OCBOX_SEARCH_API_KEY=k\nOCBOX_SEARCH_PROVIDER=bing\n", 0, "off, tool not offered (unknown OCBOX_SEARCH_PROVIDER bing"},
 	}
 	for _, c := range cases {

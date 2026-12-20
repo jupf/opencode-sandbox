@@ -667,7 +667,7 @@ func TestSetupOffersTheSearch(t *testing.T) {
 	}
 	out.Reset()
 	a.Stdin = strings.NewReader("exa\nx\n")
-	a.askSearch() // a key is set: no question
+	a.askSearch() // provider and key are set: no question
 	if out.Len() != 0 {
 		t.Errorf("asked again: %q", out.String())
 	}
