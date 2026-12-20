@@ -2,7 +2,7 @@
 
 [← zurück zum README](../README.md)
 
-Wie die Sandbox den Agenten einschränkt: Netz, LLM-Gateway, Recherche mit Freigabe auf dem Host, die Vorgaben in der Managed Config und was (noch) nicht abgedeckt ist.
+Wie die Sandbox den Agenten einschränkt: Netz, LLM-Gateway, Recherche mit Freigabe auf dem Host, die Vorgaben in der Managed Config und was (noch) nicht abgedeckt ist. Eine Übersicht als Tabelle steht in [Garantien und Nicht-Garantien](garantien.md).
 
 ## Bedrohungsmodell
 
