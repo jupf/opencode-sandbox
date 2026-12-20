@@ -344,7 +344,7 @@ func TestGitProtectMounts(t *testing.T) {
 	// .git and .husky are mount points of their own (writable): a mount
 	// point cannot be renamed and replaced
 	want := []string{mnt("", ".git"), mnt(":ro", ".git", "hooks"), mnt(":ro", ".git", "config"),
-		mnt(":ro", ".git", "commondir"), mnt("", ".husky"), mnt(":ro", ".husky", "_")}
+		mnt(":ro", ".git", "commondir"), mnt(":ro", ".git", "config.worktree"), mnt("", ".husky"), mnt(":ro", ".husky", "_")}
 	for _, w := range want {
 		if !slices.Contains(got, w) {
 			t.Errorf("missing %q in %q", w, got)
@@ -356,8 +356,8 @@ func TestGitProtectMounts(t *testing.T) {
 
 	// core.hooksPath = .git/hooks: no second mount at the same path
 	exec.Command("git", "-C", repo, "config", "core.hooksPath", ".git/hooks").Run()
-	if got := gitMounts(t, repo, ExecGit); len(got) != 8 {
-		t.Errorf("hooksPath .git/hooks: want 4 mounts, got %q", got)
+	if got := gitMounts(t, repo, ExecGit); len(got) != 10 {
+		t.Errorf("hooksPath .git/hooks: want 5 mounts, got %q", got)
 	}
 	exec.Command("git", "-C", repo, "config", "--unset", "core.hooksPath").Run()
 

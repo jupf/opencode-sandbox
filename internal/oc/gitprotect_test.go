@@ -127,20 +127,53 @@ func TestGitProtectMountsWorktrees(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(w, "commondir"), []byte("../..\n"), 0o644)
 
-	// extensions.worktreeConfig: config.worktree is created and read-only,
-	// for the main worktree and the linked one
-	exec.Command("git", "-C", repo, "config", "extensions.worktreeConfig", "true").Run()
-	got = gitMounts(t, repo, ExecGit)
-	for _, p := range []string{filepath.Join(gd, "config.worktree"), filepath.Join(w, "config.worktree")} {
-		if !slices.Contains(got, roMount(p)) {
-			t.Errorf("missing read-only %s in %q", p, got)
+	// config.worktree is created and read-only, for the main worktree and
+	// the linked one, with extensions.worktreeConfig and also without it:
+	// a file planted while git ignores it would count once the host turns
+	// the extension on
+	wtConfigs := []string{filepath.Join(gd, "config.worktree"), filepath.Join(w, "config.worktree")}
+	for _, on := range []bool{false, true} {
+		if on {
+			exec.Command("git", "-C", repo, "config", "extensions.worktreeConfig", "true").Run()
 		}
-		if _, err := os.Stat(p); err != nil {
-			t.Errorf("%s not created: %v", p, err)
+		got = gitMounts(t, repo, ExecGit)
+		for _, p := range wtConfigs {
+			if !slices.Contains(got, roMount(p)) {
+				t.Errorf("extension %v: missing read-only %s in %q", on, p, got)
+			}
+			if _, err := os.Stat(p); err != nil {
+				t.Errorf("extension %v: %s not created: %v", on, p, err)
+			}
+		}
+		if out, err := exec.Command("git", "-C", repo, "status").CombinedOutput(); err != nil {
+			t.Errorf("extension %v: git status with config.worktree: %v %s", on, err, out)
 		}
 	}
-	if out, err := exec.Command("git", "-C", repo, "status").CombinedOutput(); err != nil {
-		t.Errorf("git status with config.worktree: %v %s", err, out)
+}
+
+// A config.worktree with content while the repository does not turn
+// extensions.worktreeConfig on: git ignores it until the extension comes,
+// so the start warns about it.
+func TestUnusedWorktreeConfigs(t *testing.T) {
+	repo, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, repo)
+	gd := filepath.Join(repo, ".git")
+	w := filepath.Join(gd, "worktrees", "feature")
+	os.MkdirAll(w, 0o755)
+	main, linked := filepath.Join(gd, "config.worktree"), filepath.Join(w, "config.worktree")
+	os.WriteFile(main, []byte("\n"), 0o644)
+	os.WriteFile(linked, []byte("[core]\n\tfsmonitor = ./x.sh\n"), 0o644)
+	sources := []string{gd, filepath.Join(gd, "config"), main, linked}
+	if got := unusedWorktreeConfigs(sources); !slices.Equal(got, []string{linked}) {
+		t.Errorf("without the extension: got %q, want only %s", got, linked)
+	}
+	os.WriteFile(main, []byte("[core]\n\tsparseCheckout = true\n"), 0o644)
+	if got := unusedWorktreeConfigs(sources); len(got) != 2 {
+		t.Errorf("both with content: got %q", got)
+	}
+	exec.Command("git", "-C", repo, "config", "extensions.worktreeConfig", "true").Run()
+	if got := unusedWorktreeConfigs(sources); len(got) != 0 {
+		t.Errorf("with the extension git reads them anyway: got %q", got)
 	}
 }
 

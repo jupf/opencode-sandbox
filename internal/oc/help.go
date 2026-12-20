@@ -354,6 +354,11 @@ Git on this computer
       fsutil file setCaseSensitiveInfo <folder> disable. If the setting
       is gone after a session, the sandbox may have written config or
       hooks through another spelling.
+  unused config.worktree with content
+      Git reads .git/config.worktree only once the repository turns
+      extensions.worktreeConfig on ('git sparse-checkout' does that by
+      itself). ocbox mounts the file read-only in every session, but one
+      the sandbox wrote before could set core.fsmonitor or hooksPath.
   symlink on the way to a file ..., symlink where ocbox mounts ...
   a .git file points ..., a file points git at another folder
   git include missing, git include under another spelling
