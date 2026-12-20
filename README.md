@@ -5,6 +5,8 @@
 **Benutzen:** Dein Team hat die Sandbox schon eingerichtet? Dann reicht der [Schnellstart](#schnellstart), danach [Die erste Session](docs/getting-started.md#die-erste-session).
 **Fürs Team einrichten:** LLM-Server eintragen, Images bauen und veröffentlichen, siehe [Entwicklung](docs/entwicklung.md).
 
+Was die Sandbox zusagt und was nicht, steht kurz in [Garantien und Nicht-Garantien](docs/garantien.md).
+
 Status: Prototyp. Getestet unter Linux mit Docker 29 und unter Windows 11 mit Docker Desktop, siehe [Was getestet ist](docs/entwicklung.md#was-getestet-ist).
 
 ```
@@ -77,6 +79,7 @@ Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, si
 | Dokument | Inhalt |
 |---|---|
 | [Getting Started](docs/getting-started.md) | Begriffe, Voraussetzungen, Installation (Linux/WSL und Windows), Konfiguration, die erste Session, Meldungen und Fehlersuche, Befehle, Image-Varianten, eigenes Image pro Projekt |
+| [Garantien](docs/garantien.md) | Was die Sandbox zusagt und was ausdrücklich nicht, als Tabelle mit Verweisen ins Konzept |
 | [Konzept](docs/konzept.md) | Netzwerk und Proxy, Recherche mit Freigabe auf dem Host, Managed Config und Policies, bekannte Grenzen |
 | [Entwicklung](docs/entwicklung.md) | Repo-Checkout und eigene Builds, Veröffentlichen per CI, der Go-Wrapper, was getestet ist, Repo-Struktur |
 | [Ideen](docs/ideen.md) | Ports zum Host, signierte Releases, Signatur für Windows |
