@@ -2,6 +2,7 @@ package oc
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -383,6 +384,26 @@ func (a *App) removeEverything() (ok bool, err error) {
 	}
 	fmt.Fprintf(a.Stderr, "  config: %s  (your API keys, allowlists, settings)\n", a.S.ConfigDir)
 	fmt.Fprintf(a.Stderr, "  data:   %s\n", a.S.DataDir)
+	var stays []string
+	for _, dir := range slices.Compact([]string{a.S.ConfigDir, a.S.DataDir}) {
+		for _, name := range notOwn(dir, slices.Concat(configEntries, dataEntries)) {
+			// one of the two folders can lie inside the other
+			p := filepath.Join(dir, name)
+			if !slices.ContainsFunc([]string{a.S.ConfigDir, a.S.DataDir}, func(d string) bool { return samePath(d, p) || hasPathPrefix(d, p) }) {
+				stays = append(stays, p)
+			}
+		}
+	}
+	if len(stays) > 0 {
+		slices.Sort(stays)
+		fmt.Fprintf(a.Stderr, "\nNot from ocbox, stays (%d):\n", len(stays))
+		for _, p := range stays[:min(len(stays), 10)] {
+			fmt.Fprintf(a.Stderr, "      %s\n", visible(p))
+		}
+		if len(stays) > 10 {
+			fmt.Fprintln(a.Stderr, "      ...")
+		}
+	}
 	fmt.Fprint(a.Stderr, "\nYour projects themselves are not touched. This cannot be undone. Remove all of it? [y/N] ")
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')
 	if !isYes(strings.TrimSpace(line)) {
@@ -406,15 +427,16 @@ func (a *App) removeEverything() (ok bool, err error) {
 	if len(images) > 0 {
 		left("images", d.Quiet(append([]string{"rmi", "-f"}, images...)...))
 	}
-	left(a.S.DataDir, os.RemoveAll(a.S.DataDir))
-	left(a.S.ConfigDir, os.RemoveAll(a.S.ConfigDir))
+	left(a.S.DataDir, removeOwn(a.S.DataDir, dataEntries))
+	left(a.S.ConfigDir, removeOwn(a.S.ConfigDir, configEntries))
 	a.info("removed containers, networks, images, project homes, config and data")
 	return true, nil
 }
 
 // Uninstall undoes setup: the platform part (Windows: context menu and PATH
-// entry), then the installed binary where the system allows it. Config,
-// data, images and project homes stay, unless --all removes them too.
+// entry), then the installed binary where the system allows it. Proxy,
+// fetcher and LLM gateway end too. Config, data, images and project homes
+// stay, unless --all removes them.
 func (a *App) Uninstall(args []string) error {
 	all := false
 	for _, arg := range args {
@@ -427,6 +449,8 @@ func (a *App) Uninstall(args []string) error {
 		if ok, err := a.removeEverything(); err != nil || !ok {
 			return err
 		}
+	} else {
+		a.removeInfra()
 	}
 	if err := a.uninstallPlatform(); err != nil {
 		return err
@@ -444,8 +468,70 @@ func (a *App) Uninstall(args []string) error {
 	}
 	if !all {
 		a.tell(note("config, data and what Docker holds are left in place").
-			at("config: "+a.S.ConfigDir, "data: "+a.S.DataDir, "Docker: containers, images, project homes").do("to remove those too, install ocbox again and run: ocbox uninstall --all"))
+			at("config: "+a.S.ConfigDir, "data: "+a.S.DataDir, "Docker: images, project homes").do("to remove those too, install ocbox again and run: ocbox uninstall --all"))
+	}
+	return nil
+}
 
+// removeInfra ends proxy, fetcher and LLM gateway, which would start again
+// with Docker, and removes the copies of the keys they got (splitEnvFiles,
+// the next start writes them again).
+func (a *App) removeInfra() {
+	byHand := "docker rm -f " + strings.Join(allInfra, " ")
+	d, err := a.dockerCLI()
+	if err != nil {
+		a.caution(note("Docker does not answer: ocbox containers may still be there").at(err.Error()).do("when Docker runs: %s", byHand))
+		return
+	}
+	if len(runningSessions(d)) > 0 {
+		a.caution(note("a session is running: proxy, fetcher and LLM gateway stay").do("when it is over: %s", byHand))
+		return
+	}
+	_ = d.Quiet(append([]string{"rm", "-f"}, allInfra...)...)
+	a.info("removed proxy, fetcher and LLM gateway")
+	for _, name := range []string{"sandbox.env", "fetch.env", "llm.env"} {
+		p := filepath.Join(a.S.DataDir, "run", name)
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			a.info("left to remove by hand: %s (%v)", p, err)
+		}
+	}
+}
+
+// What ocbox keeps in its two folders. OCBOX_CONFIG_DIR and OCBOX_DATA_DIR
+// can name a folder that holds other things too: --all removes only these.
+var (
+	configEntries = []string{"settings", "env", "opencode.jsonc", "allowlist.d", "forward"}
+	dataEntries   = []string{"homes", "run", "git-dirs", "project-allowlist", "project-images",
+		"session-history", "update-check", "warnings-seen"}
+)
+
+// notOwn names what else is in one of the folders.
+func notOwn(dir string, own []string) []string {
+	var names []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !slices.Contains(own, e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+// removeOwn removes the entries of ocbox from one of the folders, and the
+// folder itself when nothing else is in it.
+func removeOwn(dir string, own []string) error {
+	var errs []error
+	for _, name := range own {
+		errs = append(errs, os.RemoveAll(filepath.Join(dir, name)))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	if len(notOwn(dir, own)) > 0 {
+		return nil
+	}
+	if err := os.Remove(dir); !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }

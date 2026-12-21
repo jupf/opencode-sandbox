@@ -154,6 +154,40 @@ func TestDirHomeRefusesSymlinkedUserConfig(t *testing.T) {
 	if _, err := dirHome(data, "/work/app"); err == nil || !strings.Contains(err.Error(), "opencode.jsonc") {
 		t.Errorf("want an error, got %v", err)
 	}
+	// the same for the git config
+	if err := homeMountPoint(home, "k", ".gitconfig"); err != nil {
+		t.Errorf("no file yet: %v", err)
+	}
+	symlinkOrSkip(t, "/etc/opencode/opencode.jsonc", filepath.Join(home, ".gitconfig"))
+	if err := homeMountPoint(home, "k", ".gitconfig"); err == nil || !strings.Contains(err.Error(), "ocbox homes rm k") {
+		t.Errorf("symlink: %v", err)
+	}
+}
+
+// `ocbox project init` writes nothing through a symlink that a session left
+// in the project.
+func TestProjectInitFollowsNoSymlink(t *testing.T) {
+	a, _ := newFakeDocker(t).app()
+	root, outside := t.TempDir(), t.TempDir()
+	symlinkOrSkip(t, outside, filepath.Join(root, ProjectDir))
+	if err := a.projectInit(root, ""); err == nil || !strings.Contains(err.Error(), "must be a directory, not a symlink") {
+		t.Errorf(".sandbox is a symlink: %v", err)
+	}
+	root = t.TempDir()
+	target := filepath.Join(outside, "new.txt") // does not exist
+	if err := os.Mkdir(filepath.Join(root, ProjectDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, target, filepath.Join(root, ProjectDir, "Dockerfile"))
+	if err := a.projectInit(root, ""); err != nil {
+		t.Errorf("Dockerfile is a symlink: %v", err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("written outside of the project: %v", entries)
+	}
+	if !fileExists(filepath.Join(root, ProjectDir, projectConfigName)) {
+		t.Error("the other templates are missing")
+	}
 }
 
 // A symlinked .sandbox is refused before anything in it is read: the

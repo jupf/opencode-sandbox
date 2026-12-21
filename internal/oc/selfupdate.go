@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -153,7 +154,11 @@ func (a *App) selfUpdate(noPull bool) error {
 	}
 	out, err := runBinary(a, bin, "version")
 	if err != nil {
-		return note("downloaded ocbox does not run").at(err.Error())
+		m := note("downloaded ocbox does not run").at(err.Error())
+		if errors.Is(err, fs.ErrPermission) {
+			m = m.do("is %s mounted noexec? Set TMPDIR to another folder and try again", os.TempDir())
+		}
+		return m
 	}
 	first, _, _ := strings.Cut(out, "\n")
 	got := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(first), "ocbox "))

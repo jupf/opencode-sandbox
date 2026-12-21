@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -665,6 +666,11 @@ func (a *App) Project(args []string) error {
 
 func (a *App) projectInit(root, variant string) error {
 	dir := filepath.Join(root, ProjectDir)
+	// the sandbox writes the project: nothing goes through a symlink it may
+	// have left there, to a place outside
+	if fi, err := os.Lstat(dir); err == nil && !fi.IsDir() {
+		return note("must be a directory, not a symlink").at(dir)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -687,11 +693,16 @@ func (a *App) projectInit(root, variant string) error {
 	}
 	for _, f := range files {
 		p := filepath.Join(dir, f.name)
-		if fileExists(p) {
+		// O_EXCL: also a symlink that leads nowhere exists
+		w, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if os.IsExist(err) {
 			a.info("exists, unchanged: %s", p)
 			continue
+		} else if err != nil {
+			return err
 		}
-		if err := os.WriteFile(p, f.data, 0o644); err != nil {
+		_, err = w.Write(f.data)
+		if err := errors.Join(err, w.Close()); err != nil {
 			return err
 		}
 		a.info("created %s", p)

@@ -528,6 +528,11 @@ func (a *App) Run(shell bool, args []string) error {
 	if opts.GitConfig, err = a.sandboxGitConfig(home, ExecGit); err != nil {
 		return err
 	}
+	if opts.GitConfig != "" && homesAreDirs {
+		if err := homeMountPoint(homeDir, HomeKey(root), ".gitconfig"); err != nil {
+			return err
+		}
+	}
 	dockerPath, prefix, err := sandboxDocker(d, cwd, &opts)
 	if err != nil {
 		return err

@@ -188,7 +188,13 @@ func AddHosts(path string, hosts []string, now time.Time) ([]string, error) {
 		return nil, err
 	}
 	existing := map[string]bool{}
+	// a list edited by hand may end without a line break: the first new
+	// entry would become a part of the last one
+	sep := ""
 	if data, err := os.ReadFile(path); err == nil {
+		if len(data) > 0 && data[len(data)-1] != '\n' {
+			sep = "\n"
+		}
 		for _, l := range strings.Split(string(data), "\n") {
 			if e := entryOf(l); e != "" {
 				existing[e] = true
@@ -205,9 +211,10 @@ func AddHosts(path string, hosts []string, now time.Time) ([]string, error) {
 		if existing[h] {
 			continue
 		}
-		if _, err := fmt.Fprintf(f, "%s  # added %s\n", h, now.Format("2006-01-02")); err != nil {
+		if _, err := fmt.Fprintf(f, "%s%s  # added %s\n", sep, h, now.Format("2006-01-02")); err != nil {
 			return added, err
 		}
+		sep = ""
 		existing[h] = true
 		added = append(added, h)
 	}

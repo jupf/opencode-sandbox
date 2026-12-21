@@ -147,6 +147,7 @@ r nnp "$(awk "/^NoNewPrivs/{print \$2}" /proc/self/status)"
 touch /usr/local/bin/x 2>/dev/null && r rootfs writable || r rootfs readonly
 r tmp_kb "$(df -k /tmp | awk "NR==2{print \$2}")"
 r vartmp_kb "$(df -k /var/tmp | awk "NR==2{print \$2}")"
+r swap "$(cat /sys/fs/cgroup/memory.swap.max 2>/dev/null || echo unknown)"
 [ -e ../outside.txt ] && r outside visible || r outside hidden
 [ -e /var/run/docker.sock ] && r dockersock visible || r dockersock hidden
 r searchkey "${OCBOX_SEARCH_API_KEY:-none}"
@@ -181,6 +182,7 @@ has "no-new-privileges" "$out" "nnp=1"
 has "root filesystem read-only" "$out" "rootfs=readonly"
 has "/tmp has the size limit" "$out" "tmp_kb=4194304"
 has "/var/tmp has the size limit" "$out" "vartmp_kb=4194304"
+has "no swap on top of the memory limit" "$out" "swap=0"
 has "only the project directory is mounted" "$out" "outside=hidden"
 has "no docker socket" "$out" "dockersock=hidden"
 has "search key stays out of the sandbox" "$out" "searchkey=none"
@@ -768,12 +770,14 @@ fi
 touch "$p2/.limit-set"
 for _ in $(seq 400); do grep -q '^opencode_exit=' "$out" && break; kill -0 "$lpid" 2>/dev/null || break; sleep 0.5; done
 "$OC" status >"$tmp/status8.txt" 2>&1
+docker inspect -f 'log={{.HostConfig.LogConfig.Type}}' "$(basename "${sess:-none}" .txt)" >"$tmp/log8.txt" 2>&1
 docker exec ocbox-llm /ocbox-llm usage >"$tmp/usage8.txt" 2>&1
 touch "$p2/.status-done"
 "$OC" restart >"$tmp/restart8.txt" 2>&1
 touch "$p2/.gateway-new"
 wait "$lpid"
 has "LLM gateway: the session file of the test session was there" "$tmp/usage8.txt" "$(basename "${sess:-none}" .txt)"
+has "Docker keeps no log of the session" "$tmp/log8.txt" "log=none"
 has "LLM gateway: first request within the limit" "$out" "req1=200"
 has "LLM gateway: second request within the limit" "$out" "req2=200"
 has "LLM gateway: third request over the limit gets 402" "$out" "req3=402"

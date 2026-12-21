@@ -36,6 +36,8 @@ func TestRiskyDockerArgs(t *testing.T) {
 		"--label ocbox-sandbox-project=/other": "--label",
 		"--pid=host --ipc host --userns=host":  "--pid --ipc --userns",
 		"--device /dev/kvm --gpus all":         "--device --gpus",
+		"--use-api-socket":                     "--use-api-socket",
+		"--tmpfs=/etc/opencode --entrypoint x": "--tmpfs --entrypoint",
 	} {
 		if got := strings.Join(riskyDockerArgs(strings.Fields(in)), " "); got != want {
 			t.Errorf("riskyDockerArgs(%q) = %q, want %q", in, got, want)
@@ -74,6 +76,9 @@ func TestLoadSettingsNamesTheEnvironment(t *testing.T) {
 	// nothing: not named
 	if got := load(in(map[string]string{"OCBOX_GIT_SCAN": "0", "OCBOX_CASE_SENSITIVE": "1", "OCBOX_MEMORY": "16g", "OCBOX_VARIANT": "java"})); got != folders {
 		t.Errorf("no setting differs: %q", got)
+	}
+	if got, want := load(in(map[string]string{"OCBOX_REPO": "/other/checkout"})), folders+", OCBOX_REPO=/other/checkout"; got != want {
+		t.Errorf("FromEnv = %q\nwant      %q", got, want)
 	}
 	got := load(in(map[string]string{"OCBOX_DOCKER_ARGS": "--privileged -v /:/host", "OCBOX_EDITOR_READONLY": "0", "OCBOX_CASE_SENSITIVE": "0", "OCBOX_GIT_SCAN": "1"}))
 	want := folders + ", OCBOX_DOCKER_ARGS=--privileged -v /:/host, OCBOX_GIT_SCAN=1, OCBOX_CASE_SENSITIVE=0, OCBOX_EDITOR_READONLY=0"

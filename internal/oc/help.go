@@ -85,9 +85,9 @@ Setup and maintenance
                                gateway (ocbox restarts them itself when
                                settings or images changed)
   ocbox uninstall [--all]      remove the installed ocbox (Windows: PATH entry
-                               and Explorer menu); config and data stay.
-                               --all: also containers, images, project homes,
-                               config and data
+                               and Explorer menu), proxy, fetcher and LLM
+                               gateway; config and data stay. --all: also
+                               images, project homes, config and data
   ocbox version                version of this wrapper and of the images
   ocbox completion <shell>     tab completion script for bash, zsh, fish or
                                powershell (ocbox setup installs bash and fish;
@@ -211,11 +211,12 @@ with a newer ocbox updates it; nothing is overwritten.
 	"uninstall": `ocbox uninstall [--all]
 
 Removes the installed ocbox (Windows: also the PATH entry and the Explorer
-menu). Config, data, images and project homes stay.
+menu) and, while no session runs, proxy, fetcher and LLM gateway. Config,
+data, images and project homes stay.
 
-  --all   also removes the containers, networks and images of the sandbox,
-          every project home (OpenCode history, caches), config (with your
-          API keys) and data. Shows what it would remove and asks first.`,
+  --all   also removes the networks and images of the sandbox, every project
+          home (OpenCode history, caches), config (with your API keys) and
+          data. Shows what it would remove and asks first.`,
 	"build": `ocbox build [variant...]
 ocbox build --project
 
