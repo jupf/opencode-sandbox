@@ -83,3 +83,7 @@ Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, si
 | [Konzept](docs/konzept.md) | Netzwerk und Proxy, Recherche mit Freigabe auf dem Host, Managed Config und Policies, bekannte Grenzen |
 | [Entwicklung](docs/entwicklung.md) | Repo-Checkout und eigene Builds, Veröffentlichen per CI, der Go-Wrapper, was getestet ist, Repo-Struktur |
 | [Ideen](docs/ideen.md) | Ports zum Host, signierte Releases, Signatur für Windows |
+
+## Lizenz
+
+[MIT](LICENSE)
