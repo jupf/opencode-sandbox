@@ -111,7 +111,7 @@ const maxIncludeLinks = 40
 //
 // A symlink inside the mounted directory wd on that way is refused: the
 // sandbox could point it elsewhere, and git would read a file that is not
-// the protected one.
+// the protected one. Also used for core.hooksPath and .git files.
 func followPath(p, wd string) (string, error) {
 	if runtime.GOOS == "windows" {
 		p = filepath.Clean(p)
@@ -140,8 +140,8 @@ func followPath(p, wd string) (string, error) {
 			continue
 		}
 		if hasPathPrefix(next, wd) {
-			return "", note("symlink on the way to a file that git takes settings from").at(next).
-				do("replace the symlink or correct the include").why("warnings")
+			return "", note("symlink on the way to a path that a git config names").at(next).
+				do("replace the symlink or correct the path").why("warnings")
 		}
 		dest, err := os.Readlink(next)
 		if links++; err != nil || links > maxIncludeLinks {

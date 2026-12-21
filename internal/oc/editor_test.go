@@ -72,18 +72,18 @@ func TestMountsUnchanged(t *testing.T) {
 	if err != nil || len(editor) != 2 {
 		t.Fatalf("editor mounts: %v, %v", editor, err)
 	}
-	if err := mountsUnchanged(wd, wd, project, editor, true); err != nil {
+	if err := mountsUnchanged(wd, wd, project, editor, true, nil); err != nil {
 		t.Errorf("nothing changed: %v", err)
 	}
 	// without the setting the editor folders are not mounted and not looked at
-	if err := mountsUnchanged(wd, wd, project, nil, false); err != nil {
+	if err := mountsUnchanged(wd, wd, project, nil, false, nil); err != nil {
 		t.Errorf("editor folders off: %v", err)
 	}
 	// a folder that was not there at the first look
 	if err := os.Mkdir(filepath.Join(wd, ".idea"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := mountsUnchanged(wd, wd, project, editor, true); err == nil || !strings.Contains(err.Error(), "changed while it was starting") {
+	if err := mountsUnchanged(wd, wd, project, editor, true, nil); err == nil || !strings.Contains(err.Error(), "changed while it was starting") {
 		t.Errorf("new editor folder: %v", err)
 	}
 	os.Remove(filepath.Join(wd, ".idea"))
@@ -92,7 +92,7 @@ func TestMountsUnchanged(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(wd, ".vscode")); err != nil {
 		t.Fatal(err)
 	}
-	if err := mountsUnchanged(wd, wd, project, editor, true); err == nil || !strings.Contains(err.Error(), "symlink where ocbox mounts a protected path") {
+	if err := mountsUnchanged(wd, wd, project, editor, true, nil); err == nil || !strings.Contains(err.Error(), "symlink where ocbox mounts a protected path") {
 		t.Errorf(".vscode is a symlink now: %v", err)
 	}
 	os.Remove(filepath.Join(wd, ".vscode"))
@@ -103,7 +103,7 @@ func TestMountsUnchanged(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), draft); err != nil {
 		t.Fatal(err)
 	}
-	if err := mountsUnchanged(wd, wd, project, editor, true); err == nil || !strings.Contains(err.Error(), "symlink") {
+	if err := mountsUnchanged(wd, wd, project, editor, true, nil); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Errorf(".sandbox/draft is a symlink now: %v", err)
 	}
 }
