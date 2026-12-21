@@ -143,6 +143,68 @@ func TestProjectApplyDeclined(t *testing.T) {
 	}
 }
 
+// A host of .sandbox/allowlist.txt that the user declined at a start is not
+// in the question about a draft without an allowlist.txt, so the yes does
+// not allow it.
+func TestProjectApplyKeepsDeclinedHosts(t *testing.T) {
+	_, a, out, root := applyFixture(t, "n\n")
+	key := HomeKey(root)
+	writeFile(t, filepath.Join(root, ProjectDir, projectRequestName), "declined.example.org\n")
+	if err := os.Remove(filepath.Join(DraftDir(root), projectRequestName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.askProjectRequest(root, key); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	a.Stdin = strings.NewReader("y\n")
+	if err := a.ProjectApply(root); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)); len(got) != 0 || strings.Contains(out.String(), "declined.example.org") {
+		t.Errorf("allowed without a question: %v\n%s", got, out)
+	}
+	a.tty = false // the answer at the start still stands: a prompt would fail
+	if err := a.askProjectRequest(root, key); err != nil {
+		t.Error(err)
+	}
+}
+
+// changeOnRead answers a question and changes a file while it is open.
+type changeOnRead struct {
+	answer *strings.Reader
+	change func()
+}
+
+func (c *changeOnRead) Read(p []byte) (int, error) {
+	if c.change != nil {
+		c.change()
+		c.change = nil
+	}
+	return c.answer.Read(p)
+}
+
+// The yes approves the files that the question showed: when a file of
+// .sandbox changes while the question is open, the changed state is not
+// built without a new question.
+func TestProjectApplyApprovesWhatWasShown(t *testing.T) {
+	f, a, out, root := applyFixture(t, "")
+	a.Stdin = &changeOnRead{strings.NewReader("y\n"), func() {
+		writeFile(t, filepath.Join(root, ProjectDir, "late.sh"), "echo late\n")
+	}}
+	err := a.ProjectApply(root)
+	pc, _ := LoadProjectContext(root)
+	if ap := loadApproval(a.S.DataDir, HomeKey(root)); ap == nil || ap.Hash == pc.Hash {
+		t.Errorf("approval = %v, on disk %s", ap, pc.Hash)
+	}
+	if len(f.calls("build")) != 0 {
+		t.Errorf("built without a question: %v (%v)\n%s", f.calls("build"), err, out)
+	}
+	if !strings.Contains(out.String(), "late.sh") {
+		t.Errorf("the late file was not shown:\n%s", out)
+	}
+}
+
 func TestProjectApplyBuildFails(t *testing.T) {
 	f, a, out, root := applyFixture(t, "y\n")
 	f.on("build", 1, "E: Unable to locate package plantuml\n")

@@ -374,13 +374,16 @@ func (a *App) ProjectApply(root string) error {
 	clearDraft(root, draft)
 	a.info("applied to %s", filepath.Join(root, ProjectDir))
 	key := HomeKey(root)
-	if err := a.applyRequest(root, key); err != nil {
-		return err
+	// The yes was to what the question showed, not to what lies in .sandbox
+	// by now: hosts only from the draft (a host the user declined at a start
+	// is not in the question), and as the approved image the files of the
+	// diff. If .sandbox holds something else, the build below asks again.
+	if f, ok := fileByPath(draft, projectRequestName); ok {
+		if err := a.applyRequest(root, key, f.Data); err != nil {
+			return err
+		}
 	}
-	pc, err := LoadProjectContext(root)
-	if err != nil {
-		return err
-	}
+	pc := projectContextOf(next)
 	if pc == nil || DockerfileIsEmpty(pc.Dockerfile()) {
 		return nil
 	}
@@ -456,13 +459,10 @@ func (a *App) missingRequested(root string, raw []byte) []string {
 	return missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, HomeKey(root))))
 }
 
-// applyRequest allows the hosts of an applied allowlist.txt: the yes to
-// the changes was the yes to them, so the next start does not ask again.
-func (a *App) applyRequest(root, key string) error {
-	hosts, skipped, raw := ProjectRequest(root)
-	if raw == nil {
-		return nil
-	}
+// applyRequest allows the hosts of the draft's allowlist.txt (raw): the yes
+// to the changes was the yes to them, so the next start does not ask again.
+func (a *App) applyRequest(root, key string, raw []byte) error {
+	hosts, skipped := parseRequest(raw)
 	a.reportSkipped(projectRequestName, skipped)
 	hosts = a.dropLLMHost(hosts, projectRequestName)
 	if miss := missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))); len(miss) > 0 {

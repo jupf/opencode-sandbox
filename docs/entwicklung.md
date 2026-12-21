@@ -299,4 +299,5 @@ tools/Dockerfile             gepinnte Tool-Images (golang, gitleaks), nur für D
 .github/dependabot.yml       Updates der gepinnten Images, Actions und Pakete
 .github/workflows/update-pins.yml  wöchentlich OpenCode, sqlcmd (mit Hashes) und Go-Version (scripts/update-pins.sh)
 LICENSE                      MIT
+SECURITY.md                  Sicherheitslücken privat melden
 ```

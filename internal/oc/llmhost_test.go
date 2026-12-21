@@ -104,7 +104,7 @@ func TestProjectCannotAskForTheLLMServer(t *testing.T) {
 	if got := a.missingRequested(root, raw); strings.Join(got, " ") != "registry.npmjs.org" {
 		t.Errorf("draft summary = %v", got)
 	}
-	if err := a.applyRequest(root, key); err != nil {
+	if err := a.applyRequest(root, key, raw); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key)), " "); got != "registry.npmjs.org" {
