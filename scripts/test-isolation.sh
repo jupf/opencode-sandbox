@@ -678,6 +678,52 @@ else
 	bad "OpenCode's research_fetch asked on the host" "$tmp/approvals.txt"
 fi
 
+echo "--- LLM gateway: limits of a session"
+# The file of a session can name limits (an interactive session has none).
+# The host gives the session a limit of 2 requests to the model while it
+# runs: two requests go through, the third gets 402, and OpenCode stops at
+# once on a 402 (it would retry a 429 or a 5xx for minutes).
+out=$tmp/session8.txt
+rm -f "$p2/.limit-set" "$p2/.status-done"
+# shellcheck disable=SC2016
+(cd "$p2" && "$OC" shell -c '
+for i in $(seq 240); do [ -e .limit-set ] && break; sleep 0.5; done
+for i in 1 2 3; do
+	echo "req$i=$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -H "Content-Type: application/json" -d "{\"model\":\"mock\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" http://ocbox-llm:8080/v1/chat/completions)"
+done
+start=$(date +%s)
+timeout 150 opencode run --standalone "use your tools"
+echo "opencode_exit=$?"
+[ $(( $(date +%s) - start )) -lt 45 ] && echo "opencode_quick=yes"
+for i in $(seq 240); do [ -e .status-done ] && break; sleep 0.5; done
+') >"$out" 2>&1 &
+lpid=$!
+sess=
+for _ in $(seq 120); do
+	sess=$(ls "$OCBOX_DATA_DIR"/run/llm-sessions/ocbox-"$(basename "$p2")"-*.txt 2>/dev/null | head -1)
+	[ -n "$sess" ] && break
+	sleep 0.5
+done
+if [ -n "$sess" ]; then
+	line=$(cat "$sess")
+	printf '%s requests=2 server-tools=0\n' "$line" >"$sess"
+fi
+touch "$p2/.limit-set"
+for _ in $(seq 400); do grep -q '^opencode_exit=' "$out" && break; kill -0 "$lpid" 2>/dev/null || break; sleep 0.5; done
+"$OC" status >"$tmp/status8.txt" 2>&1
+docker exec ocbox-llm /ocbox-llm usage >"$tmp/usage8.txt" 2>&1
+touch "$p2/.status-done"
+wait "$lpid"
+has "LLM gateway: the session file of the test session was there" "$tmp/usage8.txt" "$(basename "${sess:-none}" .txt)"
+has "LLM gateway: first request within the limit" "$out" "req1=200"
+has "LLM gateway: second request within the limit" "$out" "req2=200"
+has "LLM gateway: third request over the limit gets 402" "$out" "req3=402"
+has "OpenCode stops on the limit" "$out" "opencode_exit=1"
+has "OpenCode does not retry on the limit" "$out" "opencode_quick=yes"
+has "OpenCode shows why" "$out" "requests to the model that this session may send are used up"
+has "ocbox status shows the requests and the limit" "$tmp/status8.txt" "2 of 2 requests to the model"
+rm -f "$p2/.limit-set" "$p2/.status-done"
+
 echo
 if [ "$fails" -gt 0 ]; then
 	echo "$fails check(s) failed"

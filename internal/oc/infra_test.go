@@ -334,7 +334,7 @@ func TestRefreshSessionInfra(t *testing.T) {
 func TestLLMSession(t *testing.T) {
 	f := newFakeDocker(t)
 	a, _ := f.app()
-	tokenFile, done, err := a.llmSession("ocbox-app-1", "172.31.0.0/16")
+	tokenFile, done, err := a.llmSession("ocbox-app-1", "172.31.0.0/16", LLMLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestLLMSession(t *testing.T) {
 			t.Errorf("%s: %v, %v", p, fi, err)
 		}
 	}
-	_, done2, err := a.llmSession("ocbox-app-2", "172.32.0.0/16")
+	_, done2, err := a.llmSession("ocbox-app-2", "172.32.0.0/16", LLMLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,14 +366,14 @@ func TestLLMSession(t *testing.T) {
 		t.Error("the token outlived the session")
 	}
 	// no network to bind it to: no token
-	if _, _, err := a.llmSession("ocbox-app-3", ""); err == nil {
+	if _, _, err := a.llmSession("ocbox-app-3", "", LLMLimits{}); err == nil {
 		t.Error("a token without a network")
 	}
 
 	// tokens of sessions that are gone are removed, young ones stay
 	f.on("container inspect ocbox-gone-1", 1, "").on("container inspect ocbox-new-2", 1, "")
 	for _, n := range []string{"ocbox-gone-1", "ocbox-new-2", "ocbox-live-3"} {
-		if _, _, err := a.llmSession(n, "172.33.0.0/16"); err != nil {
+		if _, _, err := a.llmSession(n, "172.33.0.0/16", LLMLimits{}); err != nil {
 			t.Fatal(err)
 		}
 	}

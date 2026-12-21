@@ -547,7 +547,7 @@ func (a *App) Run(shell bool, args []string) error {
 	defer unregister()
 	subnet, _ := sessionSubnet(d, net)
 	// the session's own token for the LLM gateway, good from this network
-	tokenFile, tokenDone, err := a.llmSession(opts.Name, subnet)
+	tokenFile, tokenDone, err := a.llmSession(opts.Name, subnet, LLMLimits{})
 	if err != nil {
 		return err
 	}
@@ -1966,7 +1966,7 @@ func (a *App) Doctor() error {
 	}
 	// a token for the LLM gateway, as in a session, for the LLM check
 	if subnet, err := sessionSubnet(d, network); err == nil {
-		if tokenFile, tokenDone, err := a.llmSession(name, subnet); err == nil {
+		if tokenFile, tokenDone, err := a.llmSession(name, subnet, LLMLimits{}); err == nil {
 			defer tokenDone()
 			args = append(args, "--env-file", tokenFile)
 		}

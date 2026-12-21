@@ -227,7 +227,7 @@ func TestServerToolsRefused(t *testing.T) {
 		arrived = string(b)
 	}))
 	t.Cleanup(up.Close)
-	open, err := newGateway(up.URL+"/v1", "k", fixed{}, true, false)
+	open, err := newGateway(up.URL+"/v1", "k", fixed{}, nil, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestServerToolsRefused(t *testing.T) {
 	}
 	// a gateway that forwards only what is on its lists
 	arrived = ""
-	strict, err := newGateway(up.URL+"/v1", "k", fixed{}, false, true)
+	strict, err := newGateway(up.URL+"/v1", "k", fixed{}, nil, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
