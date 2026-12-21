@@ -7,8 +7,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # started by the update-pins workflow on its branch
-  workflow_dispatch:
 
 permissions:
   contents: read

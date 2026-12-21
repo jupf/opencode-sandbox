@@ -5,10 +5,9 @@
 # (Actions > update-pins > Run workflow).
 #
 # A change becomes one pull request from the branch pins/update; an open one
-# is updated. Nothing is merged automatically. A pull request opened with the
-# token of the workflow does not start other workflows, so this workflow
-# starts the CI on the branch itself (workflow_dispatch of ci.yml); its
-# results show up in the pull request.
+# is updated. Nothing is merged automatically. The CI of a pull request that
+# the token of a workflow opens or updates waits for a person: "Approve
+# workflows to run" in the pull request.
 #
 # Needs in the repository settings: Actions > General > Workflow permissions >
 # "Allow GitHub Actions to create and approve pull requests".
@@ -22,7 +21,6 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  actions: write
 
 concurrency: update-pins
 
@@ -67,6 +65,7 @@ jobs:
             sed 's/^/- /' "$changes"
             echo
             echo "Vor dem Merge (siehe docs/entwicklung.md, Abschnitt Abhängigkeiten):"
+            echo "- CI starten: hier im Pull Request „Approve workflows to run“ klicken, nach jeder Aktualisierung neu."
             echo "- OpenCode: Changelog der neuen Version lesen (CHANGELOG.md im Repo anomalyco/opencode), vor allem Breaking Changes zu Config, Policies, Permissions und Netz. Die CI prüft Policies und Isolation mit echten Sessions."
             echo "- Go: \`make vet test\` mit der neuen Version, die CI tut das."
           } > "$RUNNER_TEMP/body"
@@ -75,4 +74,3 @@ jobs:
           else
             gh pr create --head "$BRANCH" --base "$GITHUB_REF_NAME" --title "$title" --body-file "$RUNNER_TEMP/body"
           fi
-          gh workflow run ci.yml --ref "$BRANCH"
