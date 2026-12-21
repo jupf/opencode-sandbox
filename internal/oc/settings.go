@@ -86,6 +86,7 @@ var guardSettings = []struct {
 	{"OCBOX_DIALOG_KEYBOARD", func(s *Settings) string { return fmt.Sprint(s.DialogKeyboard) }},
 	{"OCBOX_FETCH_SEARCH_RESULTS", func(s *Settings) string { return fmt.Sprint(s.FetchSearchResults) }},
 	{"OCBOX_REGISTRY", func(s *Settings) string { return s.Registry }},
+	{"OCBOX_REPO", func(s *Settings) string { return s.Repo }},
 }
 
 // settingKeys are the keys accepted in the settings file and environment.

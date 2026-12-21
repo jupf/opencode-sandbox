@@ -180,19 +180,27 @@ func dirHome(dataDir, project string) (string, error) {
 			}
 		}
 	}
-	// the user's opencode.jsonc is mounted at .config/opencode/opencode.jsonc.
-	// A symlink there (the sandbox can rename .config/opencode and make a new
-	// one) would redirect that mount inside the container, e.g. over the
-	// managed config in /etc/opencode.
-	uc := filepath.Join(home, ".config", "opencode", "opencode.jsonc")
-	if fi, err := os.Lstat(uc); err == nil && !fi.Mode().IsRegular() {
-		return "", note("sandbox home: opencode.jsonc is no regular file (a symlink?)").at(uc).
-			do("remove it, or reset the home with 'ocbox homes rm %s'", key)
+	// the user's opencode.jsonc is mounted at .config/opencode/opencode.jsonc
+	if err := homeMountPoint(home, key, filepath.Join(".config", "opencode", "opencode.jsonc")); err != nil {
+		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(root, key+".project"), []byte(project+"\n"), 0o644); err != nil {
 		return "", err
 	}
 	return home, nil
+}
+
+// homeMountPoint checks the place in a home where a file is mounted. The
+// sandbox writes the home: a symlink there (it can rename a folder and make
+// a new one) would redirect the mount inside the container, e.g. over the
+// managed config in /etc/opencode.
+func homeMountPoint(home, key, rel string) error {
+	p := filepath.Join(home, rel)
+	if fi, err := os.Lstat(p); err == nil && !fi.Mode().IsRegular() {
+		return note("sandbox home: %s is no regular file (a symlink?)", filepath.Base(rel)).at(p).
+			do("remove it, or reset the home with 'ocbox homes rm %s'", key)
+	}
+	return nil
 }
 
 func listDirHomes(dataDir string) ([]HomeEntry, error) {

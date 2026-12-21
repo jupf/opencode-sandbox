@@ -645,7 +645,18 @@ func BuildRunArgs(o RunOptions) []string {
 	args = append(args,
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", o.Pids, "--memory", o.Memory,
+		// Docker would keep everything the session prints in a file of its
+		// own, without a limit and until the container is gone
+		"--log-driver", "none",
 	)
+	// --memory alone allows as much swap on top. Not with another --memory
+	// from the user: Docker refuses one that is larger than --memory-swap.
+	if !slices.ContainsFunc(o.Extra, func(x string) bool {
+		name, _, _ := strings.Cut(x, "=")
+		return name == "--memory" || name == "--memory-swap" || strings.HasPrefix(x, "-m")
+	}) {
+		args = append(args, "--memory-swap", o.Memory)
+	}
 	if o.CPUs != "" {
 		args = append(args, "--cpus", o.CPUs)
 	}

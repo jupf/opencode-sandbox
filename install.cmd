@@ -15,6 +15,9 @@ rem
 rem Environment: OCBOX_DOWNLOAD_URL (where ocbox-windows-<arch>.exe + SHA256SUMS
 rem are, set by CI), OCBOX_DEFAULT_REGISTRY (registry built into a local build).
 setlocal EnableDelayedExpansion
+rem run programs from PATH only, never one that lies in the current folder (a
+rem double-click starts this script in the downloads folder)
+set "NoDefaultCurrentDirectoryInExePath=1"
 rem started by double-click: keep the window open at the end
 set "PAUSE="
 echo "%cmdcmdline%" | find /i "%~nx0" >nul && set "PAUSE=1"

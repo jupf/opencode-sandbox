@@ -3,6 +3,7 @@ package oc
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -125,7 +126,16 @@ func TestSelfUpdateRefuses(t *testing.T) {
 			t.Errorf("%s: ran the download: %v", c.name, ran.calls)
 		}
 	}
+	// a temp folder on a file system that runs nothing
+	fakeUpdate(t, updateServer(t, ""), "v1.4.0", "v1.5.0")
+	runBinary = func(_ *App, path string, _ ...string) (string, error) {
+		return "", &os.PathError{Op: "fork/exec", Path: path, Err: fs.ErrPermission}
+	}
 	a, _ := f.app()
+	if err := a.Update(nil); err == nil || !strings.Contains(err.Error(), "mounted noexec? Set TMPDIR") {
+		t.Errorf("noexec: %v", err)
+	}
+	a, _ = f.app()
 	if err := a.Update([]string{"--now"}); err == nil || !strings.Contains(err.Error(), "--now") {
 		t.Errorf("unknown option: %v", err)
 	}

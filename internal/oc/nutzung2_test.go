@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -492,6 +493,90 @@ func TestUninstallAllAsksFirst(t *testing.T) {
 	a.tty, a.Stdin = true, strings.NewReader("y\n")
 	if ok, err := a.removeEverything(); ok || err == nil || !strings.Contains(err.Error(), "sessions are still running") {
 		t.Errorf("under a session: %v %v", ok, err)
+	}
+}
+
+// OCBOX_CONFIG_DIR and OCBOX_DATA_DIR can name a folder with other things in
+// it: they stay, and the question says so.
+func TestUninstallAllLeavesOtherFiles(t *testing.T) {
+	a, out := newFakeDocker(t).app()
+	shared := t.TempDir()
+	a.S.ConfigDir, a.S.DataDir = shared, filepath.Join(shared, "data")
+	for _, p := range []string{"env", "settings", "allowlist.d/user.txt", "forward/k.txt", "data/run/llm.env", "data/update-check", "data/homes/k.project"} {
+		writeFile(t, filepath.Join(shared, p), "x\n")
+	}
+	photos, notes := filepath.Join(shared, "photos", "a.jpg"), filepath.Join(shared, "data", "notes.txt")
+	writeFile(t, photos, "x")
+	writeFile(t, notes, "x")
+	a.tty, a.Stdin = true, strings.NewReader("y\n")
+	if ok, err := a.removeEverything(); !ok || err != nil {
+		t.Fatalf("%v %v", ok, err)
+	}
+	if !fileExists(photos) || !fileExists(notes) {
+		t.Error("removed files that are not from ocbox")
+	}
+	want := "Not from ocbox, stays (2):\n      " + notes + "\n      " + filepath.Dir(photos) + "\n"
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("not named:\n%s", out)
+	}
+	for _, dir := range []string{shared, filepath.Join(shared, "data")} {
+		if entries, _ := os.ReadDir(dir); len(entries) > 2 || fileExists(filepath.Join(dir, "env")) || fileExists(filepath.Join(dir, "run")) {
+			t.Errorf("left in %s: %v", dir, entries)
+		}
+	}
+}
+
+// Every name the code puts into one of the two folders is on the list of
+// what uninstall --all removes.
+func TestOwnEntriesAreComplete(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	re := regexp.MustCompile(`(?i)(config|data)Dir, "([a-z.-]+)"`)
+	found := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(data), -1) {
+			own := map[string][]string{"config": configEntries, "data": dataEntries}[strings.ToLower(m[1])]
+			found[m[2]] = true
+			if !slices.Contains(own, m[2]) {
+				t.Errorf("%s: %s is not on the list", f, m[0])
+			}
+		}
+	}
+	for _, name := range slices.Concat(configEntries, dataEntries) {
+		if !found[name] {
+			t.Errorf("%s: not found in the code", name)
+		}
+	}
+}
+
+// Without --all the containers with the keys go too, unless a session runs.
+func TestUninstallEndsTheInfrastructure(t *testing.T) {
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	key := filepath.Join(a.S.DataDir, "run", "llm.env")
+	home := filepath.Join(a.S.DataDir, "homes", "k.project")
+	writeFile(t, key, "OCBOX_LLM_API_KEY=sk-1\n")
+	writeFile(t, home, "/p\n")
+	a.removeInfra()
+	if c := f.calls("rm"); len(c) != 1 || !hasArgs(c[0].Args, append([]string{"-f"}, allInfra...)...) {
+		t.Errorf("containers: %v", c)
+	}
+	if fileExists(key) || !fileExists(home) {
+		t.Errorf("copy of the key kept = %v, home kept = %v", fileExists(key), fileExists(home))
+	}
+	f = newFakeDocker(t).on("ps --filter label=ocbox-sandbox-session=1", 0, "ocbox-app-1\n")
+	a, out := f.app()
+	key = filepath.Join(a.S.DataDir, "run", "llm.env")
+	writeFile(t, key, "OCBOX_LLM_API_KEY=sk-1\n")
+	a.removeInfra()
+	if len(f.calls("rm")) != 0 || !fileExists(key) || !strings.Contains(out.String(), "a session is running") {
+		t.Errorf("under a session: %v\n%s", f.calls("rm"), out)
 	}
 }
 

@@ -265,6 +265,7 @@ func TestBuildRunArgs(t *testing.T) {
 		"--label ocbox-sandbox-project=/home/u/app",
 		"--user 1000:1000",
 		"--cap-drop ALL --security-opt no-new-privileges",
+		"--memory 8g --log-driver none --memory-swap 8g",
 		"--read-only",
 		"--tmpfs /tmp:exec,mode=1777,size=4g --tmpfs /var/tmp:mode=1777,size=4g",
 		"-v /home/u/app:/home/u/app -w /home/u/app",
@@ -281,6 +282,15 @@ func TestBuildRunArgs(t *testing.T) {
 	if strings.Contains(joined, "--cpus") || strings.Contains(joined, ".gitconfig") {
 		t.Errorf("unexpected optional args in %s", joined)
 	}
+	// Docker refuses --memory above --memory-swap: with one of the two from
+	// the user, ocbox sets no --memory-swap
+	for extra, want := range map[string]bool{"--memory=16g": false, "-m 16g": false, "--memory-swap 10g": false, "--memory-reservation 1g -e X=--memory": true} {
+		with := o
+		with.Extra = strings.Fields(extra)
+		if got := strings.Contains(strings.Join(BuildRunArgs(with), " "), "--memory-swap 8g"); got != want {
+			t.Errorf("%s: --memory-swap 8g = %v, want %v", extra, got, want)
+		}
+	}
 	// the image must come after all docker options and before the command
 	img := -1
 	for i, a := range args {
@@ -290,6 +300,21 @@ func TestBuildRunArgs(t *testing.T) {
 	}
 	if img == -1 || !reflect.DeepEqual(args[img+1:], o.Command) {
 		t.Errorf("image/command order wrong: %v", args)
+	}
+}
+
+// A list edited by hand may end without a line break.
+func TestAddHostsAfterAnOpenLine(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "list.txt")
+	writeFile(t, p, "one.example.org")
+	if _, err := AddHosts(p, []string{"two.example.org", "three.example.org"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(ReadAllowlist(p), " "); got != "one.example.org two.example.org three.example.org" {
+		t.Errorf("list: %s", got)
+	}
+	if data, _ := os.ReadFile(p); strings.Contains(string(data), "\n\n") {
+		t.Errorf("empty line in:\n%s", data)
 	}
 }
 

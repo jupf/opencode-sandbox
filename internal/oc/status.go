@@ -27,7 +27,9 @@ var riskyDockerOptions = []string{
 	"--privileged", "--cap-add", "--security-opt", "--user", "-u", "--group-add", "--userns",
 	"--device", "--device-cgroup-rule", "--gpus", "--runtime", "--sysctl", "--cgroupns", "--cgroup-parent",
 	"--pid", "--ipc", "--uts", "--network", "--net",
-	"--volume", "-v", "--mount", "--volumes-from", "--read-only",
+	"--volume", "-v", "--mount", "--volumes-from", "--read-only", "--use-api-socket",
+	// over the managed config, or past the entrypoint of the image
+	"--tmpfs", "--entrypoint",
 	"--add-host", "--dns", "--publish", "-p", "--publish-all", "-P", "--link",
 	"--label", "-l", "--label-file",
 }

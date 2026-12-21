@@ -61,7 +61,7 @@ main() {
     die "no download URL configured – use the install.sh published by your CI, set OCBOX_DOWNLOAD_URL, or run it from a repo checkout"
   fi
 
-  "$bin" version >/dev/null || die "the binary does not run: $bin"
+  "$bin" version >/dev/null || die "the binary does not run: $bin (permission denied? The file system may be mounted noexec: set TMPDIR to another directory and run this again)"
 
   # the rest is the same on every platform: ocbox setup copies ocbox to
   # ~/.local/bin (OCBOX_INSTALL_DIR), creates the config, pulls the images
