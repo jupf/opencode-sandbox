@@ -4,15 +4,21 @@
 """
 
 import asyncio
+import codecs
+import collections
+import gzip
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 import httpx
+import uvicorn
 
 import server
 
@@ -26,6 +32,16 @@ def q(url, host, client=""):
 
 def fake_resolve(mapping):
     return lambda host, port: mapping[host]
+
+
+def context(ip, local="127.0.0.1"):
+    """What a tool gets for a request from ip that arrived at the address
+    local of this container."""
+    return SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(
+        client=SimpleNamespace(host=ip), scope={"server": (local, 8000)})))
+
+
+ME = server.Caller("172.18.0.9", socket.if_nametoindex("lo"))  # who context("172.18.0.9") is
 
 
 class CheckURL(unittest.TestCase):
@@ -249,7 +265,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         server.APPROVE_TIMEOUT = 0.2
         try:
             with self.assertRaises(server.NoAnswer) as cm:
-                await server._approve(server._fetch_question(server.parse_url("https://a.example/"), ""))
+                await server._approve(server._fetch_question(server.parse_url("https://a.example/"), server.Caller()))
             self.assertIn("not a denial", str(cm.exception))
             await asyncio.sleep(0.05)
             self.assertEqual(seen[-1], {"id": seen[0]["id"], "cancel": True})
@@ -260,18 +276,16 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     async def test_client_ip_is_forwarded(self):
         seen = []
         w, task = await self.bridge(True, seen)
-        await server._approve(server._fetch_question(server.parse_url("https://a.example/"), "172.18.0.5"))
+        await server._approve(server._fetch_question(server.parse_url("https://a.example/"), server.Caller("172.18.0.5")))
         self.assertEqual(seen[0]["client"], "172.18.0.5")
         w.close(); task.cancel()
 
     async def test_fetch_tool_sends_caller_ip(self):
         """End to end through the tool function: caller IP reaches the host,
         approval comes before any DNS lookup."""
-        from types import SimpleNamespace
         seen = []
         w, task = await self.bridge(True, seen)
-        ctx = SimpleNamespace(request_context=SimpleNamespace(
-            request=SimpleNamespace(client=SimpleNamespace(host="172.18.0.7"))))
+        ctx = context("172.18.0.7")
         orig = server.resolve_target
 
         def no_dns(p, resolve=None):
@@ -407,7 +421,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     async def test_outcome_lines_name_the_client(self):
         """ocbox sums up denied requests per session from "(from <ip>)"."""
         w, task = await self.bridge(False)
-        question = {**server._fetch_question(server.parse_url("https://a.example/"), ""), "client": "172.19.0.4"}
+        question = {**server._fetch_question(server.parse_url("https://a.example/"), server.Caller()), "client": "172.19.0.4"}
         with self.assertLogs(server.log, "INFO") as logs:
             with self.assertRaises(server.Denied):
                 await server._approve(question)
@@ -417,7 +431,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     async def test_denied_prefix(self):
         w, task = await self.bridge(False)
         with self.assertRaises(server.Denied) as cm:
-            await server._approve(server._fetch_question(server.parse_url("https://a.example/"), ""))
+            await server._approve(server._fetch_question(server.parse_url("https://a.example/"), server.Caller()))
         self.assertEqual(cm.exception.prefix, "DENIED")
         w.close(); task.cancel()
 
@@ -447,6 +461,19 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         await writer.drain()
         self.assertFalse(await asyncio.wait_for(tasks[3], 2))
         writer.close()
+
+    async def test_listed_fetches_say_whether_their_host_is_new(self):
+        server.APPROVE_GATHER = 0.05
+        self.addCleanup(setattr, server, "APPROVE_GATHER", 0)
+        server._host_seen.clear()
+        server._host_seen[ME] = collections.Counter({"b.example": 2})
+        seen = []
+        w, task = await self.bridge(True, seen)
+        await asyncio.gather(*(server._approve_fetch(server.parse_url(f"https://{h}.example/"), ME) for h in "abc"))
+        self.assertEqual((seen[0]["host"], seen[0]["host_seen"]), ("a.example", 0))
+        self.assertEqual(seen[0]["also"], [{"url": "https://b.example/", "host": "b.example", "host_seen": 2},
+                                           {"url": "https://c.example/", "host": "c.example", "host_seen": 0}])
+        w.close(); task.cancel()
 
     async def test_plain_allow_answers_only_the_question(self):
         server.APPROVE_GATHER = 0.05
@@ -497,6 +524,38 @@ class Redirects(unittest.TestCase):
         h = server.origin(server.parse_url("http://docs.example.com/a"))
         self.assertTrue(server.same_origin(h, server.parse_url("https://docs.example.com/a")), "upgrade to https")
         self.assertFalse(server.same_origin(h, server.parse_url("https://docs.example.com:8443/a")))
+
+
+class Charsets(unittest.TestCase):
+    def text(self, ctype, body):
+        return server.body_text(httpx.Response(200, headers={"content-type": ctype}, content=body))
+
+    def test_names_of_the_list_are_those_of_python(self):
+        for name in server.CHARSETS:
+            self.assertEqual(codecs.lookup(name).name, name)
+
+    def test_charset_of_the_page(self):
+        for ctype, body, want in [
+            ("text/plain", "ü".encode(), "ü"),
+            ("text/plain; charset=latin1", b"\xfc", "ü"),
+            ("text/plain;charset='Shift_JIS'", "日本".encode("shift_jis"), "日本"),
+            ('text/plain; format=flowed; CHARSET = "utf-16"', "ü".encode("utf-16"), "ü"),
+            ("text/plain; charset=utf-8", b"a\xffb", "a\ufffdb"),
+            ("text/plain; charset=", "ü".encode(), "ü"),
+        ]:
+            self.assertEqual(self.text(ctype, body), want, ctype)
+
+    def test_other_codecs_of_python_are_not_used(self):
+        for name in ["punycode", "idna", "zlib", "bz2_codec", "base64", "rot13", "unicode_escape", "raw_unicode_escape",
+                     "utf-7", "undefined", "mbcs", "aliases", "no-such-charset", "x" * 5000]:
+            for ctype in [f"text/plain; charset={name}", f"text/plain; charset*={name}''utf-8",
+                          f"text/plain; charset*=utf-8''{name}"]:
+                self.assertEqual(self.text(ctype, b"a-\\n+AGE-"), "a-\\n+AGE-", ctype[:60])
+
+
+class Interfaces(unittest.TestCase):
+    def test_number_of_an_address(self):
+        self.assertEqual(server._interfaces()["127.0.0.1"], socket.if_nametoindex("lo"))
 
 
 class LogRedaction(unittest.TestCase):
@@ -569,9 +628,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
                 return FakeApprovals.answer
         server.approvals = FakeApprovals()
         self.fake = FakeApprovals
-        from types import SimpleNamespace
-        self.ctx = SimpleNamespace(request_context=SimpleNamespace(
-            request=SimpleNamespace(client=SimpleNamespace(host="172.18.0.9"))))
+        self.ctx = context("172.18.0.9")
 
     async def asyncTearDown(self):
         self.httpd.shutdown()
@@ -699,7 +756,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertIn("https://de.example.org/wiki/K%C3%B6ln", out)
         self.assertNotIn("wiki/K\u00f6ln", out)
         # ... and that form is the one that is free
-        self.assertTrue(server.is_result("172.18.0.9", server.parse_url("https://de.example.org/wiki/K%C3%B6ln")))
+        self.assertTrue(server.is_result(ME, server.parse_url("https://de.example.org/wiki/K%C3%B6ln")))
 
 
 class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
@@ -733,6 +790,15 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
                     "/json": (200, "application/json", b'{"a": 1}'),
                     "/bin": (200, "application/octet-stream", b"\x00\x01" * 10),
                     "/big": (200, "text/plain", b"y" * 5000),
+                    "/latin1": (200, "text/plain; charset=ISO-8859-1", "für".encode("latin-1")),
+                    "/latin1.html": (200, 'text/html; Charset="windows-1252"', PAGE.replace("care", "Größe").encode("cp1252")),
+                    # many minutes of work for the codec "punycode"
+                    "/slow": (200, "text/plain; charset=punycode", b"a-" + b"b9" * 1_500_000),
+                    "/gzip": (200, "text/plain", gzip.compress(b"z" * 5000), [("Content-Encoding", "gzip")]),
+                    "/gzip2": (200, "text/plain", gzip.compress(gzip.compress(b"z" * 5000)),
+                               [("Content-Encoding", "gzip, gzip")]),
+                    "/gzip2b": (200, "text/plain", gzip.compress(gzip.compress(b"z" * 5000)),
+                                [("Content-Encoding", "GZIP"), ("Content-Encoding", "deflate")]),
                 }
                 redirects = {
                     "/same": "/page",
@@ -771,9 +837,7 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
                 questions.append(question)
                 return question["host"] not in deny
         server.approvals = FakeApprovals()
-        from types import SimpleNamespace
-        self.ctx = SimpleNamespace(request_context=SimpleNamespace(
-            request=SimpleNamespace(client=SimpleNamespace(host="172.18.0.9"))))
+        self.ctx = context("172.18.0.9")
 
     async def asyncTearDown(self):
         self.httpd.shutdown()
@@ -847,6 +911,22 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertIn("(truncated to 1000 characters)\n", out)
         self.assertTrue(out.endswith("\n" + "x" * 1000), out[-50:])
 
+    async def test_charset_of_the_server(self):
+        self.assertTrue((await server.fetch(self.url("/latin1"), self.ctx)).endswith("\nfür"))
+        self.assertIn("with Größe and patience", await server.fetch(self.url("/latin1.html"), self.ctx))
+
+    async def test_slow_charset_does_not_stop_the_fetcher(self):
+        out = await server.fetch(self.url("/slow"), self.ctx, max_chars=1000)
+        self.assertIn("\na-b9b9b9", out)  # read as UTF-8
+
+    async def test_only_one_compression(self):
+        # a few hundred bytes compressed twice can be gigabytes, unpacked
+        # before their size is known
+        self.assertTrue((await server.fetch(self.url("/gzip"), self.ctx)).endswith("\n" + "z" * 5000))
+        for path in ("/gzip2", "/gzip2b"):
+            out = await server.fetch(self.url(path), self.ctx)
+            self.assertEqual(out, "BLOCKED: response compressed more than once", path)
+
     async def test_http_error_status_is_returned(self):
         out = await server.fetch(self.url("/missing"), self.ctx)
         self.assertIn("Status: 404\n", out)
@@ -861,8 +941,7 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
     async def test_results_of_an_approved_search_need_no_question(self):
         server._results.clear()
         server._host_seen.clear()
-        me = "172.18.0.9"
-        n = server.remember_results(me, "install guide other.test", [
+        n = server.remember_results(ME, "install guide other.test", [
             self.url("/page"), self.url("/text?token=abc"), self.url("/json", host="other.test"),
             self.url("/other"), "ftp://docs.test/x", {"not": "a url"}])
         self.assertEqual(n, 2)  # /page and /other: no query string, host not named in the query
@@ -870,7 +949,7 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Install guide", out)
         self.assertEqual(self.questions, [])
         # another session (IP) has no results
-        self.assertFalse(server.is_result("172.18.0.10", server.parse_url(self.url("/page"))))
+        self.assertFalse(server.is_result(ME._replace(ip="172.18.0.10"), server.parse_url(self.url("/page"))))
         # with a query string, or on the host the query named: asks
         await server.fetch(self.url("/text?token=abc"), self.ctx)
         await server.fetch(self.url("/json", host="other.test"), self.ctx)
@@ -888,10 +967,71 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([q["host"] for q in self.questions], ["other.test"])
         # after RESULT_TTL the page asks again
         self.questions.clear()
-        for u in server._results[me]:
-            server._results[me][u] = 0.0
+        for u in server._results[ME]:
+            server._results[ME][u] = 0.0
         await server.fetch(self.url("/page"), self.ctx)
         self.assertEqual(len(self.questions), 1)
+
+    async def test_next_session_with_the_same_address(self):
+        # Docker gives the address of a session that ended to the next one:
+        # same addresses on both sides, but another interface
+        server._results.clear()
+        server._host_seen.clear()
+        self.addCleanup(setattr, server, "_interfaces", server._interfaces)
+        ctx = context("172.18.0.9", local="172.18.0.3")
+        server._interfaces = lambda: {"127.0.0.1": 1, "172.18.0.3": 7}
+        await server.fetch(self.url("/text"), ctx)
+        await server.fetch(self.url("/text"), ctx)
+        self.assertEqual([q["host_seen"] for q in self.questions], [0, 1])
+        self.assertEqual(server.remember_results(server._caller(ctx), "install guide", [self.url("/page")]), 1)
+        await server.fetch(self.url("/page"), ctx)
+        self.assertEqual(len(self.questions), 2)
+        # the next session
+        server._interfaces = lambda: {"127.0.0.1": 1, "172.18.0.3": 8}
+        await server.fetch(self.url("/page"), ctx)
+        self.assertEqual([(q["url"], q["host_seen"], q["client"]) for q in self.questions[2:]],
+                         [(self.url("/page"), 0, "172.18.0.9")])
+        # nothing is kept of the one that ended
+        self.assertEqual({c.net for c in [*server._results, *server._host_seen]}, {8})
+
+    async def test_unknown_interface_remembers_nothing(self):
+        server._results.clear()
+        server._host_seen.clear()
+        ctx = context("172.18.0.9", local="192.0.2.1")
+        self.assertEqual(server._caller(ctx), server.Caller("172.18.0.9", 0))
+        self.assertEqual(server.remember_results(server._caller(ctx), "install guide", [self.url("/page")]), 0)
+        for _ in range(2):
+            await server.fetch(self.url("/page"), ctx)
+        self.assertEqual([("host_seen" in q) for q in self.questions], [False, False])  # the dialog claims nothing
+        self.assertEqual((server._results, server._host_seen), ({}, {}))
+
+    async def test_session_of_a_real_request(self):
+        """The web server names the address a request arrived at: without it
+        no session would be told apart."""
+        server._host_seen.clear()
+        app = server.build_server().streamable_http_app()
+        web = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+        serving = asyncio.create_task(web.serve())
+        while not web.started:
+            await asyncio.sleep(0.02)
+        url = "http://127.0.0.1:%d/mcp" % web.servers[0].sockets[0].getsockname()[1]
+        headers = {"Accept": "application/json, text/event-stream"}
+
+        def rpc(method, params, **more):
+            return {"jsonrpc": "2.0", "method": method, "params": params, **more}
+        try:
+            async with httpx.AsyncClient(trust_env=False, headers=headers) as client:
+                r = await client.post(url, json=rpc("initialize", {
+                    "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}, id=1))
+                client.headers["mcp-session-id"] = r.headers["mcp-session-id"]
+                await client.post(url, json=rpc("notifications/initialized", {}))
+                r = await client.post(url, json=rpc("tools/call", {
+                    "name": "fetch", "arguments": {"url": self.url("/text")}}, id=2))
+            self.assertIn("Status: 200", r.text)
+        finally:
+            web.should_exit = True
+            await serving
+        self.assertEqual(list(server._host_seen), [server.Caller("127.0.0.1", socket.if_nametoindex("lo"))])
 
     async def test_host_named_in_the_query_is_not_free(self):
         for query, url in [
@@ -902,15 +1042,15 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
             ("bücher.test katalog", "https://xn--bcher-kva.test/a"),
         ]:
             server._results.clear()
-            self.assertEqual(server.remember_results("172.18.0.9", query, [url]), 0, query)
+            self.assertEqual(server.remember_results(ME, query, [url]), 0, query)
         server._results.clear()
-        self.assertEqual(server.remember_results("172.18.0.9", "node.js fetch api v1.2", ["https://docs.test/fetch"]), 1)
+        self.assertEqual(server.remember_results(ME, "node.js fetch api v1.2", ["https://docs.test/fetch"]), 1)
 
     async def test_search_results_switch(self):
         server._results.clear()
         saved, server.APPROVE_SEARCH_RESULTS = server.APPROVE_SEARCH_RESULTS, False
         try:
-            self.assertEqual(server.remember_results("172.18.0.9", "x", [self.url("/page")]), 0)
+            self.assertEqual(server.remember_results(ME, "x", [self.url("/page")]), 0)
             await server.fetch(self.url("/page"), self.ctx)
             self.assertEqual(len(self.questions), 1)
         finally:

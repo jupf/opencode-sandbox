@@ -723,6 +723,13 @@ if [ "$(grep -cF 'allow? [y/N]' "$tmp/approvals.txt")" = 3 ]; then
 else
 	bad "OpenCode's research_fetch asked on the host" "$tmp/approvals.txt"
 fi
+# the second question allowed the same host, in a session that ended: Docker
+# gave its address to a later one, what it was allowed must not go along
+if [ "$(grep -cF 'Host (new in this session): example.com' "$tmp/approvals.txt")" = 3 ]; then
+	ok "a new session starts without the hosts an earlier one was allowed"
+else
+	bad "a new session starts without the hosts an earlier one was allowed" "$tmp/approvals.txt"
+fi
 
 echo "--- LLM gateway: limits of a session"
 # The file of a session can name limits (an interactive session has none).
