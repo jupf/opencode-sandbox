@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -147,7 +148,9 @@ func ProjectRoot(dir string, git GitRunner) string {
 
 // GitProtectMounts returns docker args that mount the files the HOST executes
 // later read-only: .git/hooks, .git/config (which could set core.hooksPath,
-// core.fsmonitor, aliases, ...) and a repo-internal core.hooksPath (husky).
+// core.fsmonitor, aliases, ...) and a core.hooksPath inside wd (husky). The
+// latter for every repository: the one wd belongs to, also when wd is a
+// linked worktree or a subdirectory, and those below wd (githooks.go).
 //
 // .git itself becomes a (writable) mount of its own: a mount point cannot be
 // renamed, so the sandbox cannot move .git aside and put a new one with its
@@ -166,7 +169,7 @@ func ProjectRoot(dir string, git GitRunner) string {
 // nested: also protect the repositories below wd (FindGitDirs): those in
 // subdirectories, the submodules in .git/modules and the .git files of
 // submodule and worktree checkouts. The directories on the way to them
-// become mount points too.
+// become mount points too. Without it only wd's own .git counts.
 func GitProtectMounts(wd string, git GitRunner, nested bool) ([]string, error) {
 	return GitProtectMountsChecked(wd, git, nested, nil)
 }
@@ -177,34 +180,74 @@ func GitProtectMountsChecked(wd string, git GitRunner, nested bool, check func(g
 	return gitProtectMounts(wd, git, nested, check, FindGitDirs)
 }
 
+// mountList collects the mounts of one start: docker refuses two at one path.
+type mountList struct {
+	list  []protectMount
+	index map[string]int
+}
+
+type protectMount struct {
+	path string
+	ro   bool
+	pin  bool // only there so that the directory cannot be renamed
+}
+
+// add keeps the stricter of two mounts at one path: a directory can be on
+// the way to one protected path and be a read-only hooks directory itself.
+func (m *mountList) add(p string, ro, pin bool) {
+	if i, ok := m.index[p]; ok {
+		m.list[i].ro = m.list[i].ro || ro
+		m.list[i].pin = m.list[i].pin && pin
+		return
+	}
+	if m.index == nil {
+		m.index = map[string]int{}
+	}
+	m.index[p] = len(m.list)
+	m.list = append(m.list, protectMount{p, ro, pin})
+}
+
+// args are the mounts as docker args. A pin below a read-only directory is
+// left out: nothing can be renamed there, and the pin would make its
+// directory writable again.
+func (m *mountList) args() []string {
+	var args []string
+	for _, e := range m.list {
+		if e.pin && !e.ro && slices.ContainsFunc(m.list, func(o protectMount) bool { return o.ro && hasPathPrefix(e.path, o.path) }) {
+			continue
+		}
+		opt := ""
+		if e.ro {
+			opt = ":ro"
+		}
+		args = append(args, "-v", e.path+":"+ContainerPath(e.path)+opt)
+	}
+	return args
+}
+
 // gitProtectMounts: find lists the git directories below wd (FindGitDirs, or
 // the answer a start already has, see gitWalk).
 func gitProtectMounts(wd string, git GitRunner, nested bool, check func(gitDir string) error, find func(string) (dirs, files []string)) ([]string, error) {
-	var args []string
-	mounted := map[string]bool{} // docker refuses two mounts at one path
-	mount := func(p, opt string) {
-		if !mounted[p] {
-			mounted[p] = true
-			args = append(args, "-v", p+":"+ContainerPath(p)+opt)
-		}
-	}
-	rw := func(p string) { mount(p, "") }
-	ro := func(p string) { mount(p, ":ro") }
+	var mounts mountList
+	rw := func(p string) { mounts.add(p, false, false) }
+	ro := func(p string) { mounts.add(p, true, false) }
 	// pin makes the directories between wd and p mount points: the sandbox
 	// could otherwise rename one of them (a mount moves along with its
 	// directory) and put a directory with its own p in its place
 	pin := func(p string) {
 		for q := filepath.Dir(p); !samePath(q, wd) && hasPathPrefix(q, wd); q = filepath.Dir(q) {
-			rw(q)
+			mounts.add(q, false, true)
 		}
 	}
 	// files that a config includes (gitinclude.go)
 	includes := &includeWalk{seen: map[string]bool{}}
-	// gitDir protects a .git directory inside the mount
+	// the git directories protected so far, those of linked worktrees too
+	var protected []string
+	isProtected := func(p string) bool {
+		return slices.ContainsFunc(protected, func(gd string) bool { return samePath(gd, p) })
+	}
+	// gitDir protects a git directory inside the mount
 	gitDir := func(gd string) error {
-		if mounted[gd] {
-			return nil
-		}
 		if check != nil {
 			if err := check(gd); err != nil {
 				return err
@@ -224,25 +267,13 @@ func gitProtectMounts(wd string, git GitRunner, nested bool, check func(gitDir s
 		}
 		rw(gd)
 		ro(hooks)
-		config := filepath.Join(gd, "config")
-		if _, err := os.Lstat(config); err == nil {
-			if err := noSymlink(config, false); err != nil {
-				return err
-			}
-			ro(config)
-		}
-		if err := protectGitDirFiles(gd, rw, ro); err != nil {
+		worktrees, err := protectGitDirFiles(gd, check, rw, ro)
+		if err != nil {
 			return err
 		}
+		protected = append(append(protected, gd), worktrees...)
+		pin(gd)
 		return includes.protect(wd, gitDirConfigs(gd), git, ro, pin)
-	}
-	isMounted := func(p string) bool {
-		for m := range mounted {
-			if samePath(m, p) {
-				return true
-			}
-		}
-		return false
 	}
 	// gitFile protects a .git file (the checkout of a submodule or a linked
 	// worktree): it names the git directory, so whoever writes it chooses
@@ -254,63 +285,54 @@ func gitProtectMounts(wd string, git GitRunner, nested bool, check func(gitDir s
 		if err := noSymlink(f, false); err != nil {
 			return err
 		}
-		if target, ok := gitFileTarget(f); ok && (samePath(target, wd) || hasPathPrefix(target, wd)) && !isMounted(target) {
-			return note("a .git file points at a folder that ocbox does not protect").at("file: "+f, "points at: "+target).
-				do("look at it, then repair it ('git submodule update --init') or remove it").why("warnings")
+		if target, ok := gitFileTarget(f); ok {
+			// the directory this names on disk: a symlink outside the mount
+			// may lead into it
+			real, err := followPath(target, wd)
+			if err != nil {
+				return messageOf(err).at("named in: " + f)
+			}
+			if (samePath(real, wd) || hasPathPrefix(real, wd)) && !isProtected(real) {
+				return note("a .git file points at a folder that ocbox does not protect").at("file: "+f, "points at: "+real).
+					do("look at it, then repair it ('git submodule update --init') or remove it").why("warnings")
+			}
 		}
 		ro(f)
 		pin(f)
 		return nil
 	}
-	// the other repositories below wd; called on every way out
-	others := func() ([]string, error) {
-		// the user's own git config can include a file in the project too
-		if err := includes.protect(wd, gitGlobalConfigs(), git, ro, pin); err != nil {
-			return nil, err
-		}
-		if !nested {
-			return args, nil
-		}
-		dirs, files := find(wd)
+	hooks := &hooksWalk{wd: wd, git: git, ro: ro, pin: pin}
+
+	// the user's own git config can include a file in the project too
+	if err := includes.protect(wd, gitGlobalConfigs(), git, ro, pin); err != nil {
+		return nil, err
+	}
+	dirs, files := ownGit(wd)
+	if nested {
+		dirs, files = find(wd)
 		if len(dirs)+len(files) > maxGitDirs {
 			return nil, note("too many git repositories to protect (%d)", len(dirs)+len(files)).at(wd).
 				do("start ocbox in one of the projects (or OCBOX_GIT_SCAN=0: only %s is protected)", filepath.Join(wd, ".git"))
 		}
-		for _, d := range dirs {
-			if err := gitDir(d); err != nil {
-				return nil, err
-			}
-			pin(d)
-		}
-		// after the directories: a .git file may only point at one of them
-		for _, f := range files {
-			if err := gitFile(f); err != nil {
-				return nil, err
-			}
-		}
-		return args, nil
 	}
-	top, err := git(wd, "rev-parse", "--show-toplevel")
-	if err != nil || top == "" {
-		// no git on the host (or a broken repo): protect a .git directory
-		// in the mounted directory anyway – a git installed later would run
-		// hooks planted now
-		gd := filepath.Join(wd, ".git")
-		if fi, err := os.Lstat(gd); err == nil && (fi.IsDir() || fi.Mode()&os.ModeSymlink != 0) {
-			if err := gitDir(gd); err != nil {
-				return nil, err
-			}
+	for _, d := range dirs {
+		if err := gitDir(d); err != nil {
+			return nil, err
 		}
-		return others()
 	}
-	top = filepath.Clean(top) // Git for Windows prints C:/x/y
-	gd, err := git(wd, "rev-parse", "--absolute-git-dir")
-	if err != nil || !samePath(filepath.Clean(gd), filepath.Join(top, ".git")) {
-		// the checkout of a linked worktree or a submodule: its git
-		// directory is elsewhere. What that config includes may still lie
-		// in the mounted directory.
-		if err == nil && gd != "" {
-			configs := gitDirConfigs(filepath.Clean(gd))
+	// after the directories: a .git file may only point at one of them
+	for _, f := range files {
+		if err := gitFile(f); err != nil {
+			return nil, err
+		}
+	}
+	// The repository wd belongs to can have its git directory outside the
+	// mount: ocbox started in a subdirectory, in a linked worktree or in the
+	// checkout of a submodule. What its config includes and its hooks
+	// directory may still lie in wd.
+	if top, gd := workTree(wd, git); gd != "" {
+		if !isProtected(gd) {
+			configs := gitDirConfigs(gd)
 			if cd, err := git(wd, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil && cd != "" {
 				configs = append(configs, gitDirConfigs(filepath.Clean(cd))...)
 			}
@@ -318,58 +340,72 @@ func gitProtectMounts(wd string, git GitRunner, nested bool, check func(gitDir s
 				return nil, err
 			}
 		}
-		return others()
-	}
-	// use the spelling of wd (drive letter case on Windows)
-	if samePath(top, wd) {
-		top = wd
-	} else if hasPathPrefix(wd, top) {
-		top = wd[:len(top)]
-	} else {
-		return others()
-	}
-	gd = filepath.Join(top, ".git")
-	if fi, err := os.Stat(gd); err != nil || !fi.IsDir() {
-		return others()
-	}
-	// only relevant if the git dir is inside the mount; one outside (ocbox
-	// started in a subdirectory) may still include a file in the mount
-	if hasPathPrefix(gd, wd) {
-		if err := gitDir(gd); err != nil {
+		if err := hooks.protect(gd, top); err != nil {
 			return nil, err
 		}
-	} else if err := includes.protect(wd, gitDirConfigs(gd), git, ro, pin); err != nil {
-		return nil, err
 	}
-	if hp, err := git(top, "config", "--get", "core.hooksPath"); err == nil && hp != "" {
-		hp = filepath.Clean(hp)
-		if !filepath.IsAbs(hp) {
-			hp = filepath.Join(top, hp)
-		}
-		if fi, err := os.Stat(hp); err == nil && fi.IsDir() && hasPathPrefix(hp, wd) {
-			// no part of the path below the mount may be a symlink
-			for p := hp; hasPathPrefix(p, wd); p = filepath.Dir(p) {
-				if err := noSymlink(p, true); err != nil {
-					return nil, fmt.Errorf("core.hooksPath: %w", err)
-				}
-			}
-			// every directory between the project and the hooks as a mount
-			// point, so that none of them can be renamed (.husky/_ ->
-			// .husky) and replaced
-			if !mounted[hp] {
-				for p := filepath.Dir(hp); hasPathPrefix(p, wd); p = filepath.Dir(p) {
-					rw(p)
-				}
-			}
-			ro(hp)
+	for _, d := range dirs {
+		if err := hooks.protect(d, ""); err != nil {
+			return nil, err
 		}
 	}
-	return others()
+	for _, f := range files {
+		if err := hooks.protect(f, filepath.Dir(f)); err != nil {
+			return nil, err
+		}
+	}
+	return mounts.args(), nil
 }
 
-// protectGitDirFiles protects the files besides config and hooks through
-// which a git directory can make git on the host run something:
+// ownGit is wd's own .git: a directory (or a symlink, which gitDir refuses),
+// or a .git file and, if it lies in wd, the git directory it names.
+func ownGit(wd string) (dirs, files []string) {
+	p := filepath.Join(wd, ".git")
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return nil, nil
+	}
+	if !fi.Mode().IsRegular() {
+		return []string{p}, nil
+	}
+	if target, ok := gitFileTarget(p); ok {
+		real, err := followPath(target, wd) // on a symlink gitFile refuses the start
+		if err == nil && hasPathPrefix(real, wd) && looksLikeGitDir(real) {
+			dirs = []string{wd + real[len(wd):]}
+		}
+	}
+	return dirs, []string{p}
+}
+
+// workTree returns the top of the working tree wd lies in, in the spelling
+// of wd, and its git directory; both empty without git, outside a
+// repository, and when a core.worktree names a folder that wd is not in.
+func workTree(wd string, git GitRunner) (top, gd string) {
+	top, err := git(wd, "rev-parse", "--show-toplevel")
+	if err != nil || top == "" {
+		return "", ""
+	}
+	top = filepath.Clean(top) // Git for Windows prints C:/x/y
+	switch {
+	case samePath(top, wd):
+		top = wd
+	case hasPathPrefix(wd, top):
+		top = wd[:len(top)] // drive letter case on Windows
+	default:
+		return "", ""
+	}
+	if gd, err = git(wd, "rev-parse", "--absolute-git-dir"); err != nil || gd == "" {
+		return "", ""
+	}
+	return top, filepath.Clean(gd)
+}
+
+// protectGitDirFiles protects the files besides hooks through which a git
+// directory can make git on the host run something, and returns the git
+// directories of its linked worktrees:
 //
+//   - config: git also works without one. It is created (empty) if missing:
+//     the sandbox could write one with core.fsmonitor in it.
 //   - commondir: git takes config and hooks from the directory named there
 //     (linked worktrees use it). Written by the sandbox, it points git at a
 //     directory with its own config (core.fsmonitor), past the read-only
@@ -384,16 +420,14 @@ func gitProtectMounts(wd string, git GitRunner, nested bool, check func(gitDir s
 //   - worktrees/<name>: the git directories of linked worktrees (outside
 //     the mount, e.g. ../proj-feature). Their commondir and config.worktree
 //     work the same way for git in that worktree; the directories become
-//     mount points so that none of them can be renamed and replaced.
-func protectGitDirFiles(gd string, rw, ro func(string)) error {
-	// file protects gd/name: refuses a symlink, creates it with content if
-	// missing (create=false: leaves it missing) and mounts it read-only
-	file := func(dir, name, content string, create bool) error {
+//     mount points so that none of them can be renamed and replaced. check
+//     as for the git directory itself.
+func protectGitDirFiles(gd string, check func(string) error, rw, ro func(string)) (worktrees []string, err error) {
+	// file protects dir/name: creates it with content if missing, refuses
+	// a symlink and mounts it read-only
+	file := func(dir, name, content string) error {
 		p := filepath.Join(dir, name)
 		if _, err := os.Lstat(p); os.IsNotExist(err) {
-			if !create {
-				return nil
-			}
 			f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 			if err != nil {
 				return err
@@ -413,11 +447,14 @@ func protectGitDirFiles(gd string, rw, ro func(string)) error {
 		return nil
 	}
 	// commondir must name want (a directory, symlink-free)
-	commondir := func(dir, want string) error {
+	commondir := func(dir, content, want string) error {
+		if err := file(dir, "commondir", content); err != nil {
+			return err
+		}
 		p := filepath.Join(dir, "commondir")
 		data, err := os.ReadFile(p)
 		if err != nil {
-			return nil // missing: file() creates it
+			return err
 		}
 		target := strings.TrimSpace(string(data))
 		if !filepath.IsAbs(target) {
@@ -429,25 +466,25 @@ func protectGitDirFiles(gd string, rw, ro func(string)) error {
 		}
 		return nil
 	}
-	if err := commondir(gd, gd); err != nil {
-		return err
+	if err := file(gd, "config", ""); err != nil {
+		return nil, err
 	}
-	if err := file(gd, "commondir", ".\n", true); err != nil {
-		return err
+	if err := commondir(gd, ".\n", gd); err != nil {
+		return nil, err
 	}
-	if err := file(gd, "config.worktree", "", true); err != nil {
-		return err
+	if err := file(gd, "config.worktree", ""); err != nil {
+		return nil, err
 	}
 	wt := filepath.Join(gd, "worktrees")
 	if _, err := os.Lstat(wt); err != nil {
-		return nil
+		return nil, nil
 	}
 	if err := noSymlink(wt, true); err != nil {
-		return err
+		return nil, err
 	}
 	entries, err := os.ReadDir(wt)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rw(wt)
 	for _, e := range entries {
@@ -455,21 +492,24 @@ func protectGitDirFiles(gd string, rw, ro func(string)) error {
 		if e.Type().IsRegular() {
 			continue // not a worktree, git ignores it
 		}
+		if check != nil {
+			if err := check(w); err != nil {
+				return nil, err
+			}
+		}
 		if err := noSymlink(w, true); err != nil {
-			return err
+			return nil, err
 		}
 		rw(w)
-		if err := commondir(w, gd); err != nil {
-			return err
+		if err := commondir(w, "../..\n", gd); err != nil {
+			return nil, err
 		}
-		if err := file(w, "commondir", "../..\n", true); err != nil {
-			return err
+		if err := file(w, "config.worktree", ""); err != nil {
+			return nil, err
 		}
-		if err := file(w, "config.worktree", "", true); err != nil {
-			return err
-		}
+		worktrees = append(worktrees, w)
 	}
-	return nil
+	return worktrees, nil
 }
 
 // unusedWorktreeConfigs returns the config.worktree files among the mount
@@ -502,26 +542,28 @@ func unusedWorktreeConfigs(sources []string) []string {
 }
 
 // gitFileTarget returns the git directory a .git file names ("gitdir:
-// <path>", relative to the file's directory), as an absolute, cleaned path.
-// ok is false when the file does not have that form (git ignores it then).
+// <path>", relative to the file's directory), as an absolute path. It reads
+// the file as git does: only line breaks at the end are not part of the
+// path, a space is. The path is not cleaned, see followPath. ok is false
+// when the file does not have that form (git ignores it then).
 func gitFileTarget(f string) (target string, ok bool) {
 	data, err := os.ReadFile(f)
 	if err != nil {
 		return "", false
 	}
-	rest, ok := strings.CutPrefix(string(data), "gitdir:")
+	rest, ok := strings.CutPrefix(string(data), "gitdir: ")
 	if !ok {
 		return "", false
 	}
-	target = strings.TrimSpace(rest)
+	target, _, _ = strings.Cut(strings.TrimRight(rest, "\r\n"), "\x00")
 	if target == "" {
 		return "", false
 	}
 	target = filepath.FromSlash(target)
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(f), target)
+		target = filepath.Dir(f) + string(filepath.Separator) + target
 	}
-	return filepath.Clean(target), true
+	return target, true
 }
 
 // noSymlink checks that p itself is a directory (or a regular file) and no

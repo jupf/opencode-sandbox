@@ -63,14 +63,38 @@ func (a *App) warnEditorDirs(wd string, missing []string) bool {
 	return true
 }
 
-// mountsUnchanged repeats the checks of .sandbox and the editor folders
+// mountsUnchanged repeats the checks of the folders and files ocbox mounts
 // right before Docker mounts them. They were made before the questions of a
 // start, before proxy, fetcher and LLM gateway were started and the network
 // of the session was made: seconds in which a session that already runs in
-// this project could put a symlink where a folder was, and Docker follows a
-// symlink in the source of a mount. What is left is the moment between
-// this check and the mount.
-func mountsUnchanged(wd, root string, project, editor []string, editorOn bool) error {
+// this project (or above it) could put a symlink where a folder was, and
+// Docker follows a symlink in the source of a mount. What is left is the
+// moment between this check and the mount. protect are all the mounts
+// besides the project itself, those of git included.
+func mountsUnchanged(wd, root string, project, editor []string, editorOn bool, protect []string) error {
+	changed := func(p string) error {
+		return note("folders that ocbox mounts changed while it was starting").at(p).do("start ocbox again")
+	}
+	// wd was resolved at the start: no part of it was a symlink
+	if _, err := os.Lstat(wd); err != nil {
+		return changed(wd)
+	}
+	if real, err := filepath.EvalSymlinks(wd); err == nil && real != wd {
+		return changed(wd)
+	}
+	checked := map[string]bool{}
+	for _, src := range mountSources(protect) {
+		for p := src; !checked[p] && hasPathPrefix(p, wd); p = filepath.Dir(p) {
+			checked[p] = true
+			fi, err := os.Lstat(p)
+			if err != nil {
+				return changed(p)
+			}
+			if err := noSymlink(p, fi.IsDir()); err != nil {
+				return err
+			}
+		}
+	}
 	now, err := ProjectMounts(wd, root)
 	if err != nil {
 		return err
@@ -82,7 +106,7 @@ func mountsUnchanged(wd, root string, project, editor []string, editorOn bool) e
 		}
 	}
 	if !slices.Equal(now, project) || !slices.Equal(nowEditor, editor) {
-		return note("folders that ocbox mounts changed while it was starting").at(wd).do("start ocbox again")
+		return changed(wd)
 	}
 	return nil
 }

@@ -321,6 +321,52 @@ has "core.hooksPath: hooks read-only" "$out" "hook=readonly"
 has "core.hooksPath: directory cannot be renamed" "$out" "mvhooks=refused"
 has "core.hooksPath: parent cannot be renamed" "$out" "mvparent=refused"
 
+# the same for a repository in a subfolder, a hooks folder that does not
+# exist yet, and a .git without a config file
+p7=$tmp/work/p7
+newrepo "$p7"
+for r in web husky noconfig; do newrepo "$p7/apps/$r"; done
+mkdir -p "$p7/apps/web/tools/hooks"
+echo '#!/bin/sh' >"$p7/apps/web/tools/hooks/pre-commit"
+git -C "$p7/apps/web" config core.hooksPath tools/hooks
+git -C "$p7/apps/husky" config core.hooksPath .husky/_
+rm "$p7/apps/noconfig/.git/config"
+out=$tmp/session3b.txt
+# shellcheck disable=SC2016
+session "$p7" "$out" '
+r() { echo "$1=$2"; }
+cd apps
+echo "touch /tmp/pwned" 2>/dev/null >>web/tools/hooks/pre-commit && r hook written || r hook readonly
+mv web/tools web/tools-old 2>/dev/null && r mvparent moved || r mvparent refused
+echo "touch /tmp/pwned" 2>/dev/null >husky/.husky/_/pre-commit && r newhook written || r newhook readonly
+mv husky/.husky husky/.husky-old 2>/dev/null && r mvhusky moved || r mvhusky refused
+echo "[core]" 2>/dev/null >noconfig/.git/config && r config written || r config readonly
+echo x >web/file && r work ok || r work failed
+'
+has "core.hooksPath in a subfolder's repository: hooks read-only" "$out" "hook=readonly"
+has "core.hooksPath in a subfolder's repository: parent cannot be renamed" "$out" "mvparent=refused"
+has "core.hooksPath that is missing: the sandbox cannot create it" "$out" "newhook=readonly"
+has "core.hooksPath that is missing: parent cannot be renamed" "$out" "mvhusky=refused"
+has "'.git' without config: the sandbox cannot create it" "$out" "config=readonly"
+has "a repository in a subfolder stays writable" "$out" "work=ok"
+
+# started in a linked worktree: its git directory is outside the mount, the
+# hooks folder of the repository is in it
+git -C "$p2" add -A
+git -C "$p2" -c core.hooksPath=/dev/null -c user.name=test -c user.email=test@example.com commit -q -m hooks
+git -C "$p2" worktree add -q "$tmp/work/p2-feature"
+out=$tmp/session3c.txt
+# shellcheck disable=SC2016
+session "$tmp/work/p2-feature" "$out" '
+r() { echo "$1=$2"; }
+echo "touch /tmp/pwned" 2>/dev/null >>tools/hooks/pre-commit && r hook written || r hook readonly
+mv tools tools-old 2>/dev/null && r mvparent moved || r mvparent refused
+echo "gitdir: evil" 2>/dev/null >.git && r gitfile written || r gitfile readonly
+'
+has "linked worktree: hooks read-only" "$out" "hook=readonly"
+has "linked worktree: parent cannot be renamed" "$out" "mvparent=refused"
+has "linked worktree: '.git' file is read-only" "$out" "gitfile=readonly"
+
 # editor settings (OCBOX_EDITOR_READONLY=1): the editor on the host runs
 # what is in .vscode and .idea
 p6=$tmp/work/p6

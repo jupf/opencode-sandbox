@@ -575,7 +575,7 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	stopForwards := a.startForwards(ctx, d, opts.Name, hostPorts)
 	// the last thing before Docker mounts the folders
-	if err := mountsUnchanged(cwd, root, projectMounts, editorMounts, a.S.EditorReadOnly); err != nil {
+	if err := mountsUnchanged(cwd, root, projectMounts, editorMounts, a.S.EditorReadOnly, protect); err != nil {
 		stopForwards()
 		checked() // no session ran: nothing a later start has to catch up on
 		return err

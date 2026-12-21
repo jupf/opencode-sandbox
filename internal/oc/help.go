@@ -340,7 +340,7 @@ Git on this computer
   and hooks of the repositories in the folder read-only.
 
   new git repositories ...
-  new git repository while another session runs in this folder
+  new git repository or worktree while another session runs here
       A repository that was not there before has a config and hooks the
       sandbox could write. If you did not create it, the agent did.
   rebase, cherry-pick or revert still in progress
@@ -370,6 +370,11 @@ Git on this computer
       included file that does not exist yet could lead git to a file the
       sandbox writes. Which files a config includes, git itself says:
       without git on this computer ocbox cannot follow include lines.
+  core.hooksPath is this folder, hooks folder under another spelling
+      Git runs the hooks from the folder core.hooksPath names. ocbox
+      mounts it read-only when it lies in the project (and creates it if
+      it is missing). It cannot do that for the project folder itself or
+      under a spelling that is not the one on disk.
 
 Editor
   editor settings created by the session

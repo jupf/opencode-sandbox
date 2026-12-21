@@ -1,6 +1,7 @@
 package oc
 
 import (
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -136,16 +137,17 @@ func (w *gitWalk) again() { w.done = false }
 // created them) and remembers the list.
 func (a *App) startGitScan(wd, key string, find func(string) (dirs, files []string)) (scan *gitScan, warned bool) {
 	dirs, files := find(wd)
-	now := append(dirs, files...)
+	now := slices.Concat(dirs, files)
 	p := gitSeenPath(a.S.DataDir, key)
 	if data, err := os.ReadFile(p); err == nil {
 		warned = a.warnNewGit(wd, newSince(now, strings.Split(strings.TrimSpace(string(data)), "\n")), "since the last session started")
 	}
-	// the list also holds wd's own .git (not compared above: it is no new
-	// repository of the session) for concurrentGitCheck
+	// the list also holds the git directories of linked worktrees (not
+	// compared above: the .git file of the checkout is) for
+	// concurrentGitCheck
 	record := now
-	if fi, err := os.Lstat(filepath.Join(wd, ".git")); err == nil && fi.IsDir() {
-		record = append([]string{filepath.Join(wd, ".git")}, now...)
+	for _, d := range dirs {
+		record = append(record, worktreeDirs(d)...)
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
 		_ = os.WriteFile(p, []byte(strings.Join(record, "\n")+"\n"), 0o600)
@@ -189,11 +191,7 @@ func unfinishedGit(gitDirs []string) (found []string, execs []string) {
 			}
 			found = append(found, p)
 			for _, todo := range []string{"git-rebase-todo", "todo"} {
-				data, err := os.ReadFile(filepath.Join(p, todo))
-				if err != nil {
-					continue
-				}
-				for _, line := range strings.Split(string(data), "\n") {
+				for _, line := range strings.Split(readTodo(filepath.Join(p, todo)), "\n") {
 					f := strings.Fields(line)
 					if len(f) > 1 && (f[0] == "exec" || f[0] == "x") {
 						execs = append(execs, strings.TrimSpace(line))
@@ -203,6 +201,24 @@ func unfinishedGit(gitDirs []string) (found []string, execs []string) {
 		}
 	}
 	return found, execs
+}
+
+// maxTodo is how much of a todo list ocbox looks at.
+const maxTodo = 1 << 20
+
+// readTodo reads a todo list the sandbox can have written: only a regular
+// file (a FIFO would block, a device never end), and only its start.
+func readTodo(p string) string {
+	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, _ := io.ReadAll(io.LimitReader(f, maxTodo))
+	return string(data)
 }
 
 // warnUnfinishedGit warns about a rebase, cherry-pick or revert that is
@@ -223,8 +239,26 @@ func (a *App) warnUnfinishedGit(wd string, gitDirs []string) bool {
 	return true
 }
 
+// worktreeDirs are the git directories of the linked worktrees of the
+// repository gd: a rebase in such a worktree leaves its files there.
+func worktreeDirs(gd string) []string {
+	wt := filepath.Join(gd, "worktrees")
+	entries, err := os.ReadDir(wt)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, filepath.Join(wt, e.Name()))
+		}
+	}
+	return dirs
+}
+
 // sessionGitDirs are the git directories in the mounted directory wd: its
-// own .git and, with the scan, those below it.
+// own .git and, with the scan, those below it, each with the ones of its
+// linked worktrees.
 func sessionGitDirs(wd string, scan bool, find func(string) (dirs, files []string)) []string {
 	var dirs []string
 	if fi, err := os.Lstat(filepath.Join(wd, ".git")); err == nil && fi.IsDir() {
@@ -237,6 +271,9 @@ func sessionGitDirs(wd string, scan bool, find func(string) (dirs, files []strin
 				dirs = append(dirs, d)
 			}
 		}
+	}
+	for _, d := range slices.Clone(dirs) {
+		dirs = append(dirs, worktreeDirs(d)...)
 	}
 	return dirs
 }
@@ -254,7 +291,9 @@ func overlaps(a, b string) bool {
 // protected there), its agent could switch hooks between a directory and a
 // symlink to e.g. ~/.ssh, and with luck docker mounts that directory into
 // the new session. So while such a session runs, a git directory that no
-// session start has seen before (the lists of startGitScan) stops the start.
+// session start has seen before (the lists of startGitScan) stops the start,
+// also the one of a linked worktree. mountsUnchanged looks at all of them
+// once more right before docker does.
 //
 // Returns nil when no overlapping session runs or without the scan.
 func (a *App) concurrentGitCheck(d *Docker, wd string) func(string) error {
@@ -291,7 +330,7 @@ func (a *App) concurrentGitCheck(d *Docker, wd string) func(string) error {
 		if seen[gd] {
 			return nil
 		}
-		return note("new git repository while another session runs in this folder").at(visible(gd), "session: "+visible(busy)).
+		return note("new git repository or worktree while another session runs here").at(visible(gd), "session: "+visible(busy)).
 			do("start again once that session has ended; look at config and hooks of the repository first").why("warnings")
 	}
 }
