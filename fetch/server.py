@@ -469,6 +469,32 @@ def ascii_url(url: str) -> str:
                           fragment=quote(parts.fragment, safe=_ASCII_PRINTABLE)).geturl()
 
 
+# The LLM server of the gateway image (its host name or address, without
+# port), set by ocbox. The sandbox reaches it only through the LLM gateway,
+# which forwards a few paths and adds the key. A fetch would be another way
+# to it, so research_fetch refuses it before the approval, on every port.
+# Only this name: another name for the same server is not recognised.
+LLM_HOST = os.environ.get("OCBOX_LLM_HOST", "").strip()
+
+
+def is_llm_host(host: str) -> bool:
+    """Whether host (as parse_url has it: lower case, xn-- form) names the
+    LLM server of LLM_HOST."""
+    want = LLM_HOST.strip("[]").lower().rstrip(".")
+    if not want:
+        return False
+    host = host.rstrip(".")
+    try:
+        return ipaddress.ip_address(host) == ipaddress.ip_address(want)
+    except ValueError:
+        pass
+    try:
+        want = want.encode("idna").decode("ascii")
+    except UnicodeError:
+        pass
+    return host == want
+
+
 # Names that never belong to a public page: localhost (RFC 6761) and the
 # names reserved for local networks (.local for mDNS, .home.arpa, .internal,
 # which also holds host.docker.internal). They are refused before the
@@ -529,6 +555,9 @@ def parse_url(url: str) -> Parsed:
         literal = ipaddress.ip_address(host)
     except ValueError:
         literal = None
+    if is_llm_host(host):
+        raise Blocked(f"{host} is the LLM server: the model is reached only through the LLM gateway, "
+                      "research_fetch does not read from it")
     if literal is not None and not literal.is_global:
         raise Blocked(f"non-public address {host}")
     if literal is None and ":" in host:

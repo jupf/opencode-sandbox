@@ -1,7 +1,9 @@
 package oc
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -175,6 +177,35 @@ func TestBuildWarnsAboutLLMServerInTeamAllowlist(t *testing.T) {
 		a.S.Repo = buildRepo(t, conf)
 		if err := a.Build([]string{"node"}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: want a refusal with %q, got %v", conf, want, err)
+		}
+	}
+}
+
+// research_fetch refuses the LLM server (fetch/server.py): ocbox names it to
+// the fetcher, without port, after the env file so that cannot change it.
+func TestFetcherKnowsTheLLMServer(t *testing.T) {
+	for upstream, want := range map[string]string{
+		"https://LLM.Example.com./v1":   "llm.example.com",
+		"http://10.0.0.5:4000/v1":       "10.0.0.5",
+		"http://[2606:4700::1]:8000/v1": "2606:4700::1",
+		"":                              "",
+	} {
+		f, a, _ := llmApp(t, upstream)
+		os.WriteFile(filepath.Join(a.S.ConfigDir, "env"), []byte("OCBOX_LLM_HOST=other.example\n"), 0o600)
+		if err := a.Up(); err != nil {
+			t.Fatal(err)
+		}
+		var fetch []string
+		for _, c := range f.calls("run -d") {
+			if hasArgs(c.Args, "--name", FetchName) {
+				fetch = c.Args
+			}
+		}
+		if !hasArgs(fetch, "-e", "OCBOX_LLM_HOST="+want) {
+			t.Errorf("%q: fetcher run lacks OCBOX_LLM_HOST=%s: %v", upstream, want, fetch)
+		}
+		if i, j := slices.Index(fetch, "--env-file"), slices.Index(fetch, "OCBOX_LLM_HOST="+want); i < 0 || j < i {
+			t.Errorf("%q: OCBOX_LLM_HOST must come after the env file: %v", upstream, fetch)
 		}
 	}
 }

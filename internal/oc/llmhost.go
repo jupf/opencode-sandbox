@@ -31,6 +31,17 @@ func upstreamHost(u string) string {
 	return host
 }
 
+// upstreamHostName is the host of an LLM URL without port, lower case and
+// without a trailing dot: for the fetcher, which refuses it on every port.
+// "" for a URL without a host.
+func upstreamHostName(u string) string {
+	p, err := url.Parse(strings.TrimSpace(u))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(strings.ToLower(p.Hostname()), ".")
+}
+
 // coversHost reports whether an allowlist entry lets host (an upstreamHost)
 // through: the name, a ".domain" above it, or a network that holds its
 // address, each with the same port (none = 80 and 443).

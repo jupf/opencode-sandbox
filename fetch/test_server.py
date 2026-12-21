@@ -46,6 +46,31 @@ class CheckURL(unittest.TestCase):
             with self.assertRaises(server.Blocked, msg=url):
                 server.check_url(url, r)
 
+    def test_llm_host_blocked(self):
+        # the LLM server only through the gateway: refused before any
+        # approval or lookup, on every port, also as a redirect target
+        orig = server.LLM_HOST
+        try:
+            server.LLM_HOST = "LLM.Company.example."
+            for url in ["https://llm.company.example/v1/models", "http://llm.company.example:8443/",
+                        "https://LLM.COMPANY.EXAMPLE./"]:
+                with self.assertRaises(server.Blocked, msg=url) as e:
+                    server.parse_url(url)
+                self.assertIn("LLM server", str(e.exception))
+            for url in ["https://company.example/", "https://docs.llm.company.example/",
+                        "https://llm.company.example.org/"]:
+                self.assertTrue(server.parse_url(url).host, url)
+            server.LLM_HOST = "[2606:4700::1]"
+            with self.assertRaises(server.Blocked):
+                server.parse_url("https://[2606:4700:0::1]/")
+            server.LLM_HOST = "93.184.216.34"
+            with self.assertRaises(server.Blocked):
+                server.parse_url("http://93.184.216.34:8080/")
+            server.LLM_HOST = ""
+            self.assertEqual(server.parse_url("https://llm.company.example/").host, "llm.company.example")
+        finally:
+            server.LLM_HOST = orig
+
     def test_parse_does_no_dns(self):
         # parse_url runs before the approval and must not resolve anything
         import socket as s
