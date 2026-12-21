@@ -36,8 +36,9 @@ import (
 //
 // Fewer questions (see "Fewer questions" in fetch/server.py): a fetch
 // question lists other fetches of the same session that wait ("also"), and
-// one answer can allow them all; "host_seen" says how often the session was
-// allowed to read from that host before; a search question with
+// one answer can allow them all; "host_seen" (of the question and of each
+// fetch in "also") says how often the session was allowed to read from that
+// host before; a search question with
 // "results_free" tells the user that the session may then read the pages the
 // search returns without another question.
 //
@@ -71,8 +72,9 @@ type ApprovalRequest struct {
 
 // AlsoRequest is a waiting fetch listed in another fetch's question.
 type AlsoRequest struct {
-	URL  string `json:"url"`
-	Host string `json:"host"`
+	URL      string `json:"url"`
+	Host     string `json:"host"`
+	HostSeen *int   `json:"host_seen"` // see ApprovalRequest
 }
 
 // Answer is what the human said to a request.
@@ -306,7 +308,7 @@ func (a *App) ApprovalsTest() error {
 	cwd, _ := os.Getwd()
 	req := ApprovalRequest{ID: 1, Kind: "fetch", URL: "https://example.com/test-page",
 		Host: "example.com", Project: cwd, WaitingSame: 1, HostSeen: new(int),
-		Also: []AlsoRequest{{URL: "https://example.com/second-page", Host: "example.com"}}}
+		Also: []AlsoRequest{{URL: "https://example.com/second-page", Host: "example.com", HostSeen: new(int)}}}
 	answer := ask(context.Background(), req)
 	fmt.Fprintf(a.Stdout, "answer: %s\ndialog: %s\n", [...]string{"deny", "allow", "allow all"}[answer],
 		DialogInfo(a.dialogState()))
@@ -383,11 +385,30 @@ func allowAllLabel(req ApprovalRequest) string {
 	return fmt.Sprintf("Allow all %d", len(req.Also)+1)
 }
 
+// hostHistory says whether the session read from a host before (seen: see
+// ApprovalRequest.HostSeen), "" if the fetcher did not say.
+func hostHistory(seen *int) string {
+	switch {
+	case seen == nil:
+		return ""
+	case *seen <= 0:
+		return "new in this session"
+	case *seen == 1:
+		return "allowed once before in this session"
+	}
+	return fmt.Sprintf("allowed %d times before in this session", *seen)
+}
+
 // alsoFields are the other waiting fetches of the session, as dialog fields.
+// Each says whether its host is new: "Allow all" allows it like the first.
 func alsoFields(req ApprovalRequest) []dialogField {
 	var fs []dialogField
 	for i, a := range req.Also {
-		fs = append(fs, dialogField{fmt.Sprintf("Also waiting (%d of %d)", i+1, len(req.Also)), a.URL})
+		label := fmt.Sprintf("Also waiting (%d of %d)", i+1, len(req.Also))
+		if h := hostHistory(a.HostSeen); h != "" {
+			label += ", host " + h
+		}
+		fs = append(fs, dialogField{label, a.URL})
 	}
 	return fs
 }
@@ -448,14 +469,8 @@ func dialogFields(req ApprovalRequest) (string, []dialogField) {
 		return "research_search", append(fs, dialogField{"Project", req.Project})
 	}
 	host := "Host"
-	switch {
-	case req.HostSeen == nil:
-	case *req.HostSeen <= 0:
-		host = "Host (new in this session)"
-	case *req.HostSeen == 1:
-		host = "Host (allowed once before in this session)"
-	default:
-		host = fmt.Sprintf("Host (allowed %d times before in this session)", *req.HostSeen)
+	if h := hostHistory(req.HostSeen); h != "" {
+		host = "Host (" + h + ")"
 	}
 	fs := []dialogField{{host, req.Host}, {"URL", req.URL}}
 	fs = append(fs, alsoFields(req)...)

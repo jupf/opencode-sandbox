@@ -270,7 +270,7 @@ func TestDialogShowsWaiting(t *testing.T) {
 }
 
 func TestAllowAllAnswer(t *testing.T) {
-	in := `{"id":1,"url":"https://a.example/1","host":"a.example","host_seen":2,"also":[{"url":"https://a.example/2","host":"a.example"}]}` + "\n" +
+	in := `{"id":1,"url":"https://a.example/1","host":"a.example","host_seen":2,"also":[{"url":"https://a.example/2","host":"a.example","host_seen":0}]}` + "\n" +
 		`{"id":2,"url":"https://b.example/","host":"b.example"}` + "\n"
 	var seen []ApprovalRequest
 	answered := make(chan struct{}, 2)
@@ -296,7 +296,8 @@ func TestAllowAllAnswer(t *testing.T) {
 	if out.String() != want {
 		t.Errorf("answers = %q, want %q", out.String(), want)
 	}
-	if len(seen) != 2 || len(seen[0].Also) != 1 || seen[0].HostSeen == nil || *seen[0].HostSeen != 2 || seen[1].HostSeen != nil {
+	if len(seen) != 2 || len(seen[0].Also) != 1 || seen[0].HostSeen == nil || *seen[0].HostSeen != 2 || seen[1].HostSeen != nil ||
+		seen[0].Also[0].HostSeen == nil || *seen[0].Also[0].HostSeen != 0 {
 		t.Errorf("requests = %+v", seen)
 	}
 }
@@ -336,6 +337,32 @@ func TestDialogShowsAlsoAndHostHistory(t *testing.T) {
 	search.ResultsFree = false
 	if strings.Contains(Describe(search), "Includes") {
 		t.Error("free result pages announced although switched off")
+	}
+}
+
+// "Allow all" allows the listed fetches like the first one: each of them
+// says whether its host is new, in every form of the dialog.
+func TestAlsoWaitingShowsHostHistory(t *testing.T) {
+	n := func(i int) *int { return &i }
+	req := ApprovalRequest{Kind: "fetch", URL: "https://a.example/1", Host: "a.example", Project: "/p/app", HostSeen: n(3),
+		Also: []AlsoRequest{
+			{URL: "https://a.example/2", Host: "a.example", HostSeen: n(3)},
+			{URL: "https://b.example/", Host: "b.example", HostSeen: n(0)},
+			{URL: "https://c.example/", Host: "c.example", HostSeen: n(1)},
+			{URL: "https://d.example/", Host: "d.example"}}}
+	_, task, _ := TaskDialogText(req)
+	for name, txt := range map[string]string{"terminal": Describe(req), "zenity": dialogText(req), "message box": PlainDialogText(req), "task dialog": task} {
+		for _, want := range []string{
+			"Host (allowed 3 times before in this session):",
+			"Also waiting (1 of 4), host allowed 3 times before in this session:",
+			"Also waiting (2 of 4), host new in this session:",
+			"Also waiting (3 of 4), host allowed once before in this session:",
+			"Also waiting (4 of 4):", // the fetcher did not say
+		} {
+			if !strings.Contains(txt, want) {
+				t.Errorf("%s: %q missing in:\n%s", name, want, txt)
+			}
+		}
 	}
 }
 

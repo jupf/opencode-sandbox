@@ -16,7 +16,8 @@ Restrictions (the point of this container):
   * only public IP addresses (no RFC1918, loopback, link-local, ...), checked
     for the initial URL and every redirect -> no access to internal/private
     networks; the checked IP is the one we connect to (no DNS rebinding)
-  * size, time and redirect limits
+  * size, time and redirect limits; a page cannot choose a decoder that is
+    slow or unpacks without a limit (CHARSETS, _read_limited)
   * the HTML of a page is never parsed in this process: each page goes to a
     process of its own without network, environment or a way to the approval
     socket (extract_worker.py, see extract_markdown)
@@ -80,14 +81,20 @@ fewer questions that are read:
     Every URL is still shown in full.
   * "host_seen" tells the host how often the user already allowed this
     session to read from the host of the URL: a new host deserves a closer
-    look. Pages read without a question (search results) do not count.
+    look. Pages read without a question (search results) do not count. The
+    fetches listed under "also" carry it too.
+
+What a session was allowed ends with the session, although Docker gives its
+address to the next one: see Caller.
 """
 
 from __future__ import annotations
 
 import asyncio
+import codecs
 import collections
 import ctypes
+import fcntl
 import hashlib
 import http.client
 import ipaddress
@@ -97,9 +104,11 @@ import os
 import re
 import socket
 import ssl
+import struct
 import sys
 import unicodedata
 from dataclasses import dataclass
+from typing import NamedTuple
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import httpcore
@@ -350,7 +359,8 @@ class Approvals:
                 # other fetches of this session that wait: one answer can allow them too
                 also = [e for e in self._queues.get(client, ()) if e.question.get("kind") == "fetch"][:APPROVE_BATCH]
                 if also:
-                    msg["also"] = [{"url": e.question["url"], "host": e.question["host"]} for e in also]
+                    msg["also"] = [{k: e.question[k] for k in ("url", "host", "host_seen") if k in e.question}
+                                   for e in also]
             while True:
                 bridge = await self._newest_bridge()
                 self._next_id += 1
@@ -723,11 +733,54 @@ async def _approve(question: dict) -> None:
                      "or ask the user what to use instead.")
 
 
-# What a session (client IP) was allowed before. An IP can go to another
-# session later, hence the time limit on the results; the host counter only
-# changes a label in the dialog.
-_results: dict[str, dict[str, float]] = {}   # client -> result URL -> readable until (monotonic)
-_host_seen: dict[str, collections.Counter] = {}  # client -> host -> approved fetches
+class Caller(NamedTuple):
+    """The session a request comes from.
+
+    Its address alone does not name it: when a session ends, Docker gives
+    the address to the next one. But every session has a network of its own,
+    this container an interface in each, and the kernel does not use the
+    number of an interface again. The number of the interface the request
+    came in on therefore tells two sessions with one address apart."""
+    ip: str = ""  # the sandbox, for the host (it finds the project with it)
+    net: int = 0  # number of the interface, 0: unknown, nothing is remembered
+
+
+# What a session was allowed before.
+_results: dict[Caller, dict[str, float]] = {}   # result URL -> readable until (monotonic)
+_host_seen: dict[Caller, collections.Counter] = {}  # host -> approved fetches
+
+
+def _interfaces() -> dict[str, int]:
+    """The network interfaces of this container: IPv4 address -> number."""
+    found = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for number, name in socket.if_nameindex():
+            try:
+                ifreq = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", name.encode()))  # SIOCGIFADDR
+            except OSError:
+                continue  # no IPv4 address, or just removed
+            found[socket.inet_ntoa(ifreq[20:24])] = number
+    return found
+
+
+def _caller(ctx: Context) -> Caller:
+    """The session that called us. Forgets what sessions were allowed whose
+    network is gone."""
+    try:
+        req = ctx.request_context.request
+        ip = req.client.host if req is not None and req.client else ""
+        local = (req.scope.get("server") or ("",))[0] if req is not None else ""
+    except (AttributeError, ValueError):
+        return Caller()
+    try:
+        interfaces = _interfaces()
+    except OSError as e:
+        log.warning("network interfaces not readable, nothing is remembered for this session: %s", e)
+        interfaces = {}
+    for known in (_results, _host_seen):
+        for c in [c for c in known if c.net not in interfaces.values()]:
+            del known[c]
+    return Caller(ip, interfaces.get(local, 0))
 
 
 def _hosts_named(query: str) -> set[str]:
@@ -746,10 +799,10 @@ def _hosts_named(query: str) -> set[str]:
     return hosts
 
 
-def remember_results(caller: str, query: str, urls: list) -> int:
+def remember_results(caller: Caller, query: str, urls: list) -> int:
     """Remember the URLs of an approved search: the session may fetch exactly
     these without another question (see the module docstring)."""
-    if not APPROVE_SEARCH_RESULTS:
+    if not APPROVE_SEARCH_RESULTS or not caller.net:
         return 0
     now = asyncio.get_running_loop().time()
     known = _results.setdefault(caller, {})
@@ -771,24 +824,27 @@ def remember_results(caller: str, query: str, urls: list) -> int:
     return n
 
 
-def is_result(caller: str, p: Parsed) -> bool:
+def is_result(caller: Caller, p: Parsed) -> bool:
     until = _results.get(caller, {}).get(p.url)
     return until is not None and until >= asyncio.get_running_loop().time()
 
 
-def _fetch_question(p: Parsed, caller: str) -> dict:
-    return {"kind": "fetch", "url": p.url, "host": p.host, "client": caller,
-            "host_seen": _host_seen.get(caller, {}).get(p.host, 0)}
+def _fetch_question(p: Parsed, caller: Caller) -> dict:
+    question = {"kind": "fetch", "url": p.url, "host": p.host, "client": caller.ip}
+    if caller.net:
+        question["host_seen"] = _host_seen.get(caller, {}).get(p.host, 0)
+    return question
 
 
-async def _approve_fetch(p: Parsed, caller: str, first: bool = False) -> None:
+async def _approve_fetch(p: Parsed, caller: Caller, first: bool = False) -> None:
     """Approval for one URL. The first URL of a call (not a redirect target)
     passes without a question if an approved search of this session returned it."""
     if first and is_result(caller, p):
         log.info("approved as a result of an approved search: %s", log_url(p.url))
         return  # no answer of the user: the dialog must not count it as one
     await _approve(_fetch_question(p, caller))
-    _host_seen.setdefault(caller, collections.Counter())[p.host] += 1
+    if caller.net:
+        _host_seen.setdefault(caller, collections.Counter())[p.host] += 1
 
 
 def origin(p: Parsed) -> tuple[str, str, int]:
@@ -807,7 +863,15 @@ async def _target(p: Parsed) -> Target:
 
 
 async def _read_limited(resp: httpx.Response) -> None:
-    """Read a streamed response body, at most MAX_BYTES (Blocked beyond)."""
+    """Read a streamed response body, at most MAX_BYTES (Blocked beyond).
+
+    The size is checked after each piece is unpacked. One compression makes
+    at most about 1000 times as much of a piece, a second one on top 1000
+    times that: a few hundred bytes would fill the memory of this container."""
+    packed = [e for e in resp.headers.get_list("content-encoding", split_commas=True)
+              if e.strip().lower() not in ("", "identity")]
+    if len(packed) > 1:
+        raise Blocked("response compressed more than once")
     body = bytearray()
     async for chunk in resp.aiter_bytes():
         body.extend(chunk)
@@ -816,7 +880,36 @@ async def _read_limited(resp: httpx.Response) -> None:
     resp._content = bytes(body)  # noqa: SLF001 - keep decoded access (.text, .json())
 
 
-async def _get(url: str, caller: str = "") -> tuple[httpx.Response, str]:
+# The charsets a page may name, by their Python names: those of the web
+# (WHATWG Encoding Standard). Python knows more, and not all of them are made
+# for text of this size: decoding "punycode" takes time that grows with the
+# square of the length, minutes for a page, and this process would answer
+# nobody meanwhile.
+CHARSETS = frozenset("""
+    ascii utf-8 utf-8-sig utf-16 utf-16-le utf-16-be
+    iso8859-1 iso8859-2 iso8859-3 iso8859-4 iso8859-5 iso8859-6 iso8859-7 iso8859-8 iso8859-9 iso8859-10
+    iso8859-11 iso8859-13 iso8859-14 iso8859-15 iso8859-16
+    cp1250 cp1251 cp1252 cp1253 cp1254 cp1255 cp1256 cp1257 cp1258 cp866 cp874 tis-620
+    koi8-r koi8-u mac-roman mac-cyrillic
+    gb2312 gbk gb18030 big5 big5hkscs euc_jp iso2022_jp shift_jis cp932 euc_kr cp949
+""".split())
+_CHARSET = re.compile(r";\s*charset\s*=\s*[\"']?([A-Za-z0-9._:-]{1,40})", re.IGNORECASE)
+
+
+def body_text(resp: httpx.Response) -> str:
+    """The body as text, in the charset its server names if that is one of
+    CHARSETS, else as UTF-8. Bytes that do not fit become U+FFFD. Not
+    resp.text: that takes any codec Python has."""
+    name = "utf-8"
+    if m := _CHARSET.search(resp.headers.get("content-type", "")):
+        try:
+            name = codecs.lookup(m[1]).name
+        except LookupError:
+            pass
+    return resp.content.decode(name if name in CHARSETS else "utf-8", "replace")
+
+
+async def _get(url: str, caller: Caller = Caller()) -> tuple[httpx.Response, str]:
     async with http_client(headers={"User-Agent": USER_AGENT,
                                     "Accept": "text/html,text/plain,application/json,*/*;q=0.5"}) as client:
         p = parse_url(url)
@@ -922,15 +1015,6 @@ async def extract_markdown(html: str, url: str) -> str | None:
     return out.decode("utf-8", "replace") or None
 
 
-def _client_ip(ctx: Context) -> str:
-    """IP of the sandbox that called us (shown to the user as its project)."""
-    try:
-        req = ctx.request_context.request
-        return req.client.host if req is not None and req.client else ""
-    except (AttributeError, ValueError):
-        return ""
-
-
 async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> str:
     """Fetch a public web page (GET) and return it as markdown or plain text.
 
@@ -946,8 +1030,8 @@ async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> s
             in printable ASCII: percent-encode other characters (ö is %C3%B6).
         max_chars: truncate the returned text to this many characters.
     """
-    caller = _client_ip(ctx)
-    log.info("fetch %s (from %s)", log_url(url), caller or "?")
+    caller = _caller(ctx)
+    log.info("fetch %s (from %s)", log_url(url), caller.ip or "?")
     try:
         resp, final_url = await _get(url, caller)
     except Blocked as e:
@@ -958,7 +1042,7 @@ async def fetch(url: str, ctx: Context, max_chars: int = DEFAULT_MAX_CHARS) -> s
         return f"ERROR: {e}"
 
     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
-    text = resp.text
+    text = body_text(resp)
     if ctype in ("text/html", "application/xhtml+xml"):
         text = await extract_markdown(text, final_url) or text
     elif not (ctype.startswith("text/") or ctype in ("application/json", "application/xml", "application/yaml")):
@@ -1103,7 +1187,7 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
         query: what to search for (plain words, max 400 characters).
         max_results: number of results, 1-10.
     """
-    caller = _client_ip(ctx)
+    caller = _caller(ctx)
     # normally not reached (no provider -> the tool is not offered), but the
     # environment is checked again on every call
     if reason := search_unavailable():
@@ -1113,7 +1197,7 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
     try:
         query = check_query(query)
         p = parse_url(SEARCH_URLS[provider])
-        await _approve({"kind": "search", "url": "", "host": p.host, "query": query, "client": caller,
+        await _approve({"kind": "search", "url": "", "host": p.host, "query": query, "client": caller.ip,
                         "results_free": APPROVE_SEARCH_RESULTS})
         t = await _target(p)
         req = SEARCH_REQUEST[provider](query, max(1, min(int(max_results), 10)), key)
@@ -1125,7 +1209,7 @@ async def search(query: str, ctx: Context, max_results: int = 5) -> str:
             finally:
                 await resp.aclose()
         if resp.status_code != 200:
-            log.warning("search error %s %s: %s", provider, resp.status_code, resp.text[:200])
+            log.warning("search error %s %s: %s", provider, resp.status_code, body_text(resp)[:200])
             return f"ERROR: search API ({provider}) answered HTTP {resp.status_code}"
         results = [(title, ascii_url(_text(url)), snippet)
                    for title, url, snippet in SEARCH_RESULTS[provider](resp.json())[:10]]
