@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -61,8 +60,15 @@ var workdirRefusedTree = []string{"/run", "/var/run", "/proc", "/sys", "/dev", "
 	"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
 	"/var/lib/docker", "/var/lib/containerd", "/mnt/wsl", "/mnt/wslg"}
 
-// homeSecrets are the folders in the home directory that are never mounted.
-var homeSecrets = []string{".ssh", ".config", ".gnupg", ".docker", ".kube", ".aws"}
+// homeRefused are the folders in the home directory that are never mounted,
+// nor anything below them, nor a folder that holds one (~/.local): keys,
+// settings with keys, browser profiles, and the programs of the user (ocbox
+// itself is in ~/.local/bin).
+var homeRefused = []string{".ssh", ".config", ".gnupg", ".docker", ".kube", ".aws", ".azure",
+	".password-store", ".local/share/keyrings", ".m2", ".mozilla", ".local/bin"}
+
+// homeRefusedKind says for all of homeRefused what is in there.
+const homeRefusedKind = "keys, settings or programs"
 
 // CheckWorkdir refuses directories that must never be mounted into the
 // sandbox. dir must be absolute and symlink-resolved; home is compared as
@@ -95,16 +101,23 @@ func CheckWorkdir(dir, home string) (warning *Message, err error) {
 	}
 	for _, h := range homes {
 		h = strings.TrimRight(h, "/")
-		if dir == h || dir == path.Dir(h) {
+		if under(h, dir) { // the home itself, or a folder it is in
 			return refuse()
 		}
-		for _, sub := range homeSecrets {
-			if under(dir, h+"/"+sub) { // Linux paths, also when checked from ocbox.exe
-				return nil, neverMounted(dir, "keys and settings")
+		for _, sub := range homeRefused {
+			p := h + "/" + sub // Linux paths, also when checked from ocbox.exe
+			if under(dir, p) || under(p, dir) {
+				return nil, neverMounted(dir, homeRefusedKind)
 			}
 		}
 	}
 	if windowsDrivePath.MatchString(dir) {
+		// a Windows drive in WSL: what ocbox.exe refuses there is refused
+		// here too. "wsl" typed in a Windows console starts in the user
+		// profile, so ocbox is easily started right there.
+		if kind, refused := windowsRefused(wslDriveDirs(dir)); refused {
+			return nil, neverMounted(dir, kind)
+		}
 		warning = note("project is on the Windows filesystem: slow, permission quirks").at(dir).do("prefer a folder inside WSL")
 	}
 	return warning, nil

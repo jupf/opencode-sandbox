@@ -32,6 +32,8 @@ func TestCheckWorkdirWindows(t *testing.T) {
 		`\\server\share\proj`, `//server/share`, `relative`,
 		`\\wsl.localhost\Ubuntu`, `\\wsl.localhost\Ubuntu\home\me`, `\\wsl$\Ubuntu\home\me\.ssh`, `\\wsl.localhost\Ubuntu\mnt\c`,
 		`\\wsl.localhost\Ubuntu\root`, `\\wsl.localhost\Ubuntu\etc`, `\\wsl.localhost\Ubuntu\home`,
+		`\\wsl.localhost\Ubuntu\mnt\c\Users\me`, `\\wsl.localhost\Ubuntu\mnt\c\Users\me\.ssh`,
+		`C:\Users\me\.azure`, `C:\Users\me\.m2\x`, `C:\Users\me\.local\bin`, `C:\Users\me\.local`, `C:\Users\me\.mozilla`,
 	} {
 		if err := CheckWorkdirWindows(dir, d); err == nil {
 			t.Errorf("%s should be refused", dir)
@@ -39,7 +41,7 @@ func TestCheckWorkdirWindows(t *testing.T) {
 	}
 	for _, dir := range []string{
 		`\\wsl.localhost\Ubuntu\home\me\proj`, `\\WSL$\Ubuntu\srv\repo`,
-		`C:\Users\me\projects\app`, `C:\Users\me\.configuration-tool`, `D:\src\repo`, `C:\Users\me\AppDataTool`, `C:\Windows.old.projects`,
+		`C:\Users\me\projects\app`, `C:\Users\me\.configuration-tool`, `C:\Users\me\.local\src\app`, `D:\src\repo`, `C:\Users\me\AppDataTool`, `C:\Windows.old.projects`,
 	} {
 		if err := CheckWorkdirWindows(dir, d); err != nil {
 			t.Errorf("%s should be allowed: %v", dir, err)

@@ -93,14 +93,34 @@ func LoadProjectContext(root string) (*ProjectContext, error) {
 		if isDir {
 			return rel == draftDirName
 		}
-		return rel == projectConfigName || rel == projectRequestName
+		return !inProjectContext(rel)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", ProjectDir, err)
 	}
-	pc := &ProjectContext{Files: files}
+	return projectContextOf(files), nil
+}
+
+// inProjectContext: config and allowlist.txt are settings of ocbox, not part
+// of the build.
+func inProjectContext(path string) bool {
+	return path != projectConfigName && path != projectRequestName
+}
+
+// projectContextOf is the build context of the files of a .sandbox (sorted
+// by path), nil without a Dockerfile.
+func projectContextOf(files []ContextFile) *ProjectContext {
+	pc := &ProjectContext{}
+	for _, f := range files {
+		if inProjectContext(f.Path) {
+			pc.Files = append(pc.Files, f)
+		}
+	}
+	if _, ok := fileByPath(pc.Files, "Dockerfile"); !ok {
+		return nil
+	}
 	pc.Hash = contextHash(pc.Files)
-	return pc, nil
+	return pc
 }
 
 func contextHash(files []ContextFile) string {

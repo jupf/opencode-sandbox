@@ -82,8 +82,9 @@ func WindowsSystemDirs(getenv func(string) string) []string {
 }
 
 // CheckWorkdirWindows is CheckWorkdir for native Windows: it refuses drive
-// roots, network/UNC paths, the user profile itself and its parent, secrets
-// folders in the profile and everything below the system directories.
+// roots, network/UNC paths, the user profile itself and its parent, the
+// folders of homeRefused and AppData in the profile and everything below the
+// system directories.
 func CheckWorkdirWindows(dir string, d WindowsDirs) error {
 	refuse := func() error {
 		return neverMounted(dir, "")
@@ -109,37 +110,60 @@ func CheckWorkdirWindows(dir string, d WindowsDirs) error {
 	if m := winDrive.FindStringSubmatch(clean); m == nil || m[2] == "" {
 		return refuse() // C:\ (or something that is not an absolute drive path)
 	}
+	if kind, refused := windowsRefused(clean, d); refused {
+		return neverMounted(dir, kind)
+	}
+	return nil
+}
+
+// windowsRefused reports whether a folder on a Windows drive (C:\x, without
+// a trailing backslash) is never mounted, and what it is (the kind of
+// neverMounted, "" = the profile itself or a folder it is in).
+func windowsRefused(clean string, d WindowsDirs) (kind string, refused bool) {
 	if d.Home != "" {
 		home := strings.TrimRight(d.Home, `\`)
-		if strings.EqualFold(clean, home) || strings.EqualFold(clean, parentWin(home)) {
-			return refuse()
+		if strings.EqualFold(clean, home) || hasWinPrefix(home, clean) {
+			return "", true
 		}
-		for _, sub := range []string{".ssh", ".config", ".gnupg", ".docker", ".kube", ".aws", "AppData"} {
-			p := home + `\` + sub
-			if strings.EqualFold(clean, p) || hasWinPrefix(clean, p) {
-				return neverMounted(dir, "keys and settings")
+		for _, sub := range append([]string{"AppData"}, homeRefused...) {
+			p := home + `\` + strings.ReplaceAll(sub, "/", `\`)
+			if strings.EqualFold(clean, p) || hasWinPrefix(clean, p) || hasWinPrefix(p, clean) {
+				return homeRefusedKind, true
 			}
 		}
 	}
 	for _, s := range d.System {
 		s = strings.TrimRight(s, `\`)
 		if s != "" && (strings.EqualFold(clean, s) || hasWinPrefix(clean, s)) {
-			return neverMounted(dir, "system folder")
+			return "system folder", true
 		}
 	}
-	return nil
+	return "", false
+}
+
+// wslDriveDirs reads a path on a Windows drive as WSL shows it
+// (/mnt/c/Users/me/x, the default mount point of the drives): the Windows
+// path, and the directories windowsRefused protects there. The environment
+// of WSL does not name them, so the profile is the folder below Users, and
+// the system directories are the standard ones.
+func wslDriveDirs(dir string) (string, WindowsDirs) {
+	drive, rest, _ := strings.Cut(strings.TrimPrefix(dir, "/mnt/"), "/")
+	root := strings.ToUpper(drive) + ":"
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	d := WindowsDirs{System: WindowsSystemDirs(func(string) string { return "" })}
+	if strings.EqualFold(parts[0], "Users") {
+		user := "user" // /mnt/c/Users itself: the parent of a profile
+		if len(parts) > 1 {
+			user = parts[1]
+		}
+		d.Home = root + `\` + parts[0] + `\` + user
+	}
+	return root + `\` + strings.Join(parts, `\`), d
 }
 
 // hasWinPrefix: p is below dir (case-insensitive, at a path separator).
 func hasWinPrefix(p, dir string) bool {
 	return len(p) > len(dir) && strings.EqualFold(p[:len(dir)], dir) && p[len(dir)] == '\\'
-}
-
-func parentWin(p string) string {
-	if i := strings.LastIndex(p, `\`); i > 0 {
-		return p[:i]
-	}
-	return p
 }
 
 // PathListAdd appends dir to a Windows PATH value (";"-separated) unless it

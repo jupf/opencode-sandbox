@@ -37,18 +37,39 @@ func TestPlaceDialog(t *testing.T) {
 
 func TestCheckWorkdir(t *testing.T) {
 	home := "/home/u"
-	for _, d := range []string{"/", "/home/u", "/home", "/tmp", "/mnt/c", "/home/u/.ssh", "/home/u/.config/x", "/home/u/.aws"} {
+	for _, d := range []string{"/", "/home/u", "/home", "/tmp", "/mnt/c", "/home/u/.ssh", "/home/u/.config/x", "/home/u/.aws",
+		"/home/u/.azure", "/home/u/.m2", "/home/u/.mozilla/firefox", "/home/u/.password-store", "/home/u/.local/bin",
+		"/home/u/.local/share/keyrings", "/home/u/.local/share", "/home/u/.local"} {
 		if _, err := CheckWorkdir(d, home); err == nil {
 			t.Errorf("%s should be refused", d)
 		}
 	}
-	for _, d := range []string{"/home/u/projects/app", "/home/u/.configuration-tool", "/srv/repo"} {
+	for _, d := range []string{"/home/u/projects/app", "/home/u/.configuration-tool", "/home/u/.local/share/app", "/home/u/.local/src/app", "/srv/repo"} {
 		if _, err := CheckWorkdir(d, home); err != nil {
 			t.Errorf("%s should be allowed: %v", d, err)
 		}
 	}
 	if w, err := CheckWorkdir("/mnt/c/Users/u/proj", home); err != nil || w == nil {
 		t.Errorf("windows path: want warning, got %q %v", w, err)
+	}
+	// a Windows drive in WSL: the folders ocbox.exe refuses, in any case
+	for _, d := range []string{"/mnt/c/Users", "/mnt/c/Users/me", "/mnt/c/users/ME", "/mnt/c/Users/me/.ssh", "/mnt/c/Users/me/.local/bin/x",
+		"/mnt/c/Users/me/AppData", "/mnt/c/Users/me/appdata/Roaming/x", "/mnt/d/Users/me", "/mnt/c/Windows/System32",
+		"/mnt/c/Program Files/x", "/mnt/c/Program Files (x86)", "/mnt/c/ProgramData/Docker"} {
+		if _, err := CheckWorkdir(d, home); err == nil {
+			t.Errorf("%s should be refused", d)
+		}
+	}
+	for _, d := range []string{"/mnt/c/src/repo", "/mnt/d/repo", "/mnt/c/Users/me/source/repos/app", "/mnt/c/Users/me/AppDataTool"} {
+		if w, err := CheckWorkdir(d, home); err != nil || w == nil {
+			t.Errorf("%s: want warning, got %v %v", d, w, err)
+		}
+	}
+	// a home deeper in the tree: no folder that holds it
+	for _, d := range []string{"/data/homes/u", "/data/homes", "/data"} {
+		if _, err := CheckWorkdir(d, "/data/homes/u"); err == nil {
+			t.Errorf("%s should be refused", d)
+		}
 	}
 	// system directories, and everything below them: /run and /var/run
 	// hold docker.sock, mounting it means control over the Docker engine
