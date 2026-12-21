@@ -3,6 +3,6 @@
   "private": true,
   "description": "Playwright MCP server of the browser image variant. Versions are pinned in package-lock.json and kept up to date by Dependabot.",
   "dependencies": {
-    "@playwright/mcp": "0.0.87"
+    "@playwright/mcp": "0.0.88"
   }
 }
