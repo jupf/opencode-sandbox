@@ -556,3 +556,8 @@ func readSecret(f *os.File) string {
 // completionHint: nothing is left to do, setup writes the completion files
 // for bash and fish (zsh: ocbox help completion).
 func completionHint() string { return "" }
+
+// colorConsole reports whether f is a terminal that gets colours.
+func colorConsole(f *os.File) (restore func(), ok bool) {
+	return func() {}, isTerminal(f)
+}

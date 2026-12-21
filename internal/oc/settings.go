@@ -368,15 +368,25 @@ func PickVariant(s *Settings, projectRoot string) (string, error) {
 			return "", err
 		}
 		if data, err := os.ReadFile(ProjectConfigPath(projectRoot)); err == nil {
-			for _, line := range strings.Split(string(data), "\n") {
-				key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
-				if ok && strings.TrimSpace(key) == "variant" {
-					v = unquote(strings.TrimSpace(val))
-					break
-				}
-			}
+			v = configVariant(data)
 		}
 	}
+	return checkedVariant(s, v)
+}
+
+// configVariant is the variant a project config names ("" = none).
+func configVariant(data []byte) string {
+	for _, line := range strings.Split(string(data), "\n") {
+		key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(key) == "variant" {
+			return unquote(strings.TrimSpace(val))
+		}
+	}
+	return ""
+}
+
+// checkedVariant is v, or the default variant for "", if it is known.
+func checkedVariant(s *Settings, v string) (string, error) {
 	if v == "" {
 		v = s.DefaultVariant
 	}

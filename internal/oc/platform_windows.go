@@ -321,3 +321,22 @@ func readSecret(f *os.File) string {
 	line, _ := bufio.NewReader(f).ReadString('\n')
 	return strings.TrimSpace(line)
 }
+
+// colorConsole turns on ENABLE_VIRTUAL_TERMINAL_PROCESSING for the console f
+// while the colours are printed (see termWrite); restore puts the old mode
+// back. A console without the mode gets no colours.
+func colorConsole(f *os.File) (restore func(), ok bool) {
+	h := syscall.Handle(f.Fd())
+	var mode uint32
+	if syscall.GetConsoleMode(h, &mode) != nil {
+		return nil, false
+	}
+	const virtualTerminal = 0x0004
+	if mode&virtualTerminal != 0 {
+		return func() {}, true
+	}
+	if r, _, _ := procSetConsoleMode.Call(uintptr(h), uintptr(mode|virtualTerminal)); r == 0 {
+		return nil, false
+	}
+	return func() { _, _, _ = procSetConsoleMode.Call(uintptr(h), uintptr(mode)) }, true
+}
