@@ -102,6 +102,10 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 	if !hasArgs(llm, "-v", llmSessionDir(a.S.DataDir)+":"+LLMSessionsMount+":ro") || (len(UserArgs()) > 0 && !hasArgs(llm, UserArgs()...)) {
 		t.Errorf("LLM gateway run: %v", llm)
 	}
+	// ... and keeps its counts where a new container finds them
+	if fi, err := os.Stat(llmCountDir(a.S.DataDir)); !hasArgs(llm, "-v", llmCountDir(a.S.DataDir)+":"+LLMCountsMount) || err != nil || (fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase) {
+		t.Errorf("no directory for the counts: %v, %v", err, llm)
+	}
 	if fi, err := os.Stat(fetchEnv); err == nil && fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase {
 		t.Errorf("fetch.env mode %v", fi.Mode())
 	}
@@ -360,9 +364,11 @@ func TestLLMSession(t *testing.T) {
 	if strings.HasPrefix(string(other), token) {
 		t.Error("two sessions share a token")
 	}
+	count := filepath.Join(llmCountDir(a.S.DataDir), "ocbox-app-1.txt") // written by the gateway
+	writeFile(t, count, "0123456789abcdef 7\n")
 	done()
 	done2()
-	if fileExists(tokenFile) || fileExists(session) {
+	if fileExists(tokenFile) || fileExists(session) || fileExists(count) {
 		t.Error("the token outlived the session")
 	}
 	// no network to bind it to: no token
@@ -381,6 +387,8 @@ func TestLLMSession(t *testing.T) {
 	for _, n := range []string{"ocbox-gone-1", "ocbox-live-3"} {
 		os.Chtimes(filepath.Join(llmSessionDir(a.S.DataDir), n+".txt"), hourAgo, hourAgo)
 		os.Chtimes(filepath.Join(llmTokenDir(a.S.DataDir), n+".env"), hourAgo, hourAgo)
+		writeFile(t, filepath.Join(llmCountDir(a.S.DataDir), n+".txt"), "0123456789abcdef 7\n")
+		os.Chtimes(filepath.Join(llmCountDir(a.S.DataDir), n+".txt"), hourAgo, hourAgo)
 	}
 	pruneLLMSessions(f.d, a.S.DataDir)
 	for n, want := range map[string]bool{"ocbox-gone-1": false, "ocbox-new-2": true, "ocbox-live-3": true} {
@@ -389,6 +397,9 @@ func TestLLMSession(t *testing.T) {
 		}
 		if got := fileExists(filepath.Join(llmTokenDir(a.S.DataDir), n+".env")); got != want {
 			t.Errorf("token of %s kept = %v, want %v", n, got, want)
+		}
+		if got := fileExists(filepath.Join(llmCountDir(a.S.DataDir), n+".txt")); n != "ocbox-new-2" && got != want {
+			t.Errorf("count of %s kept = %v, want %v", n, got, want)
 		}
 	}
 }

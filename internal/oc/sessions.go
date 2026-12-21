@@ -382,7 +382,7 @@ func waitingWebRequests(d *Docker) map[string]int {
 
 // llmUsage asks the LLM gateway how many requests to the model every
 // session sent, by container (nil: unknown, e.g. an older gateway image).
-// The counts live in the gateway's memory and start at 0 when it restarts.
+// The gateway keeps the counts in llmCountDir too, for its next start.
 func llmUsage(d *Docker) map[string]int {
 	out, err := d.Output(false, "exec", LLMName, "/ocbox-llm", "usage")
 	if err != nil {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -41,11 +42,15 @@ func TestCheckBody(t *testing.T) {
 		`{"input":[{"type":"function_call","call_id":"c1","name":"research_fetch","arguments":"{\"url\":\"https://example.com/\"}"},{"type":"function_call_output","call_id":"c1","output":"https://example.com/"}]}`,
 		// a JSON schema describes a property "url"
 		`{"response_format":{"type":"json_schema","json_schema":{"name":"x","schema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"url":{"type":"string","format":"uri"},"image":{"type":"string"},"file_id":{"type":["string","null"]}},"required":["url"]}}}}`,
-		// a model variant that only picks a price
+		// ... and other keys that would hold an address or a key as a text
+		`{"response_format":{"type":"json_schema","json_schema":{"name":"x","schema":{"type":"object","properties":{"base_url":{"type":"string"},"host":{"type":"string"},"api_key":{"type":"string"},"model":{"type":"string"},"metadata":{"type":"object"}},"required":["host"]}}}}`,
+		// a model variant that only picks a price, models named after research
 		`{"model":"vendor/model:free"}`,
+		`{"model":"NousResearch/Hermes-4-70B","models":["Alibaba-NLP/Tongyi-DeepResearch-30B-A3B","org/online-7b"],"fallbacks":["org/search-ranker-v2"]}`,
+		`{"model":"m","fallbacks":null,"host":null,"metadata":{"user_id":"u"},"prompt_cache_key":"secret chat","max_tokens":10}`,
 	}
 	for _, body := range good {
-		if err := checkBody("chat/completions", []byte(body), false); err != nil {
+		if err := checkBody("chat/completions", strings.NewReader(body), rules{}); err != nil {
 			t.Errorf("refused (%v): %s", err, body)
 		}
 	}
@@ -77,7 +82,7 @@ func TestCheckBody(t *testing.T) {
 		// settings of single providers
 		`{"plugins":[{"id":"web"}]}`:          "plugins",
 		`{"model":"openai/gpt-4o:online"}`:    ":online",
-		`{"model":"openai/gpt-4o:ONLINE "}`:   ":online",
+		`{"model":"openai/gpt-4o:ONLINE "}`:   ":ONLINE",
 		`{"search_parameters":{"mode":"on"}}`: "search_parameters",
 		`{"enable_search":true}`:              "enable_search",
 		`{"data_sources":[{"type":"azure_search","parameters":{"endpoint":"https://search.example.com"}}]}`:                "data_sources",
@@ -92,6 +97,40 @@ func TestCheckBody(t *testing.T) {
 		`{"enable_search":false}`:     "enable_search",
 		`{"extra_body":{}}`:           "extra_body",
 		`{"api_key":""}`:              "api_key",
+		// the same settings as a server may read them too
+		`{"Tools":[{"type":"web_search"}]}`: "Tools",
+		`{"MCP_Servers":[]}`:                "MCP_Servers",
+		`{"extraBody":{}}`:                  "extraBody",
+		// LiteLLM: another server or account at other places
+		`{"fallbacks":[{"model":"m","api_base":"https://elsewhere.example/v1"}]}`:  "fallbacks[0]",
+		`{"fallbacks":[{"model":"m","tools":[{"type":"web_search"}]}]}`:            "fallbacks[0]",
+		`{"context_window_fallbacks":[{"m":["n"]}]}`:                               "context_window_fallbacks[0]",
+		`{"fallbacks":"[{\"model\":\"m\"}]"}`:                                      "not a list",
+		`{"model_list":[]}`:                                                        "model_list",
+		`{"litellm_params":{"api_base":"https://elsewhere.example/v1"}}`:           "litellm_params",
+		`{"metadata":{"litellm_params":{}}}`:                                       "metadata.litellm_params",
+		`{"metadata":{"api_base":"https://elsewhere.example/v1"}}`:                 "metadata.api_base",
+		`{"metadata":{"langfuse_host":"elsewhere.example"}}`:                       "metadata.langfuse_host",
+		`{"metadata":{"langfuse_public_key":"pk","langfuse_secret":"sk"}}`:         "metadata.langfuse_public_key",
+		`{"litellm_metadata":"{\"langfuse_host\":\"https://elsewhere.example\"}"}`: "litellm_metadata as text",
+		`{"aws_bedrock_runtime_endpoint":"https://elsewhere.example"}`:             "aws_bedrock_runtime_endpoint",
+		`{"sagemaker_base_url":"https://elsewhere.example"}`:                       "sagemaker_base_url",
+		`{"options":{"baseURL":"https://elsewhere.example"}}`:                      "options.baseURL",
+		`{"options":{"endpoint":["elsewhere.example"]}}`:                           "options.endpoint",
+		// Gemini
+		`{"messages":[{"role":"user","content":[{"fileData":{"fileUri":"gs://bucket/a.pdf"}}]}]}`: "content[0].fileData.fileUri",
+		// models that search on their own, wherever a model is named
+		`{"model":"perplexity/sonar-pro"}`:                         "searches the web",
+		`{"model":"sonar"}`:                                        "searches the web",
+		`{"model":"gpt-4o-mini-search-preview-2025-03-11"}`:        "searches the web",
+		`{"model":"gpt-5-search-api"}`:                             "searches the web",
+		`{"model":"azure/o3-deep-research-2025-06-26"}`:            "searches the web",
+		`{"model":"groq/compound-mini"}`:                           "searches the web",
+		`{"model":"perplexity/llama-3.1-sonar-small-128k-online"}`: "searches the web",
+		`{"model":"m","models":["m","openai/gpt-4o:online"]}`:      "searches the web",
+		`{"model":"m","fallbacks":["sonar"]}`:                      "searches the web",
+		`{"model":"huggingface/https://elsewhere.example"}`:        "is an address",
+		`{"model":"m","fallbacks":["openai/http://10.0.0.1/v1"]}`:  "is an address",
 		// addresses at places the APIs do not put a block, or under other keys
 		`{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"content","content":[{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]}}]}]}`: "messages[0].content[0].source.content[0].source",
 		`{"messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"https://example.com/a.pdf"}}]}]}`:                                                                         "messages[0].content[0].file.file_id",
@@ -126,7 +165,7 @@ func TestCheckBody(t *testing.T) {
 		"\x1f\x8b\x08\x00 gzip":   "not JSON",
 	}
 	for body, want := range bad {
-		err := checkBody("chat/completions", []byte(body), false)
+		err := checkBody("chat/completions", strings.NewReader(body), rules{})
 		if err == nil {
 			t.Errorf("forwarded: %s", body)
 		} else if !strings.Contains(err.Error(), want) {
@@ -147,7 +186,7 @@ func TestCheckBodyStrict(t *testing.T) {
 		`{"model":"m","prompt":"complete this","max_tokens":10}`:        "completions",
 	}
 	for body, endpoint := range good {
-		if err := checkBody(endpoint, []byte(body), true); err != nil {
+		if err := checkBody(endpoint, strings.NewReader(body), rules{strict: true}); err != nil {
 			t.Errorf("%s refused (%v): %s", endpoint, err, body)
 		}
 	}
@@ -167,7 +206,7 @@ func TestCheckBodyStrict(t *testing.T) {
 		{"chat/completions", `{"model":"m","messages":[],"tools":[{"type":"web_search"}]}`, `tools[0]`},
 	}
 	for _, c := range bad {
-		err := checkBody(c.endpoint, []byte(c.body), true)
+		err := checkBody(c.endpoint, strings.NewReader(c.body), rules{strict: true})
 		if err == nil {
 			t.Errorf("forwarded: %s", c.body)
 		} else if !strings.Contains(err.Error(), c.want) {
@@ -175,7 +214,7 @@ func TestCheckBodyStrict(t *testing.T) {
 		}
 		// keys and types alone are no reason without the switch
 		if err != nil && strings.Contains(err.Error(), "LLM_STRICT=1") {
-			if err := checkBody(c.endpoint, []byte(c.body), false); err != nil {
+			if err := checkBody(c.endpoint, strings.NewReader(c.body), rules{}); err != nil {
 				t.Errorf("without the switch refused (%v): %s", err, c.body)
 			}
 		}
@@ -281,6 +320,58 @@ func TestHeadersAndQuery(t *testing.T) {
 	for h := range headers {
 		if !forwarded[h] && h != "X-Api-Key" && h != "Content-Length" {
 			t.Errorf("header %s (%q) reached the server", h, headers.Get(h))
+		}
+	}
+}
+
+// A request of two bytes per value needs a hundred times its size in
+// memory: the number of values is bounded, not only the size.
+func TestValuesAreBounded(t *testing.T) {
+	old := maxValues
+	maxValues = 100
+	t.Cleanup(func() { maxValues = old })
+	list := func(n int) string { return `{"input":[` + strings.TrimSuffix(strings.Repeat("0,", n), ",") + `]}` }
+	if err := checkBody("embeddings", strings.NewReader(list(98)), rules{}); err != nil {
+		t.Errorf("100 values: %v", err)
+	}
+	for _, body := range []string{list(99), `{"a":` + strings.Repeat(`[{},`, 40) + `0` + strings.Repeat(`]`, 40) + `,"b":` + list(30) + `}`} {
+		if err := checkBody("embeddings", strings.NewReader(body), rules{}); err == nil || !strings.Contains(err.Error(), "more than 100 values") {
+			t.Errorf("more than 100 values: %v", err)
+		}
+	}
+}
+
+// A session with a number of requests gets one answer for each.
+func TestOneAnswerPerRequest(t *testing.T) {
+	for _, body := range []string{
+		`{"messages":[]}`, `{"n":1}`, `{"n":null,"best_of":1}`, `{"prompt":"a"}`, `{"prompt":["a"]}`, `{"prompt":[1,2,3]}`,
+		`{"input":["a","b"]}`, // embeddings
+	} {
+		if err := checkBody("completions", strings.NewReader(body), rules{once: true}); err != nil {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+	for _, body := range []string{
+		`{"n":2}`, `{"n":100}`, `{"n":1e2}`, `{"n":"100"}`, `{"n":[2]}`, `{"best_of":20}`, `{"candidate_count":8}`,
+		`{"prompt":["a","b"]}`, `{"prompt":[[1,2],[3]]}`,
+		`{"N":3}`, `{"bestOf":3}`, `{"model":"a,b"}`,
+	} {
+		for _, tools := range []bool{false, true} {
+			if err := checkBody("completions", strings.NewReader(body), rules{once: true, tools: tools}); !errors.Is(err, errSeveral) {
+				t.Errorf("%s: %v", body, err)
+			}
+		}
+		if err := checkBody("completions", strings.NewReader(body), rules{}); err != nil {
+			t.Errorf("%s without a limit: %v", body, err)
+		}
+	}
+}
+
+func TestSnake(t *testing.T) {
+	for in, want := range map[string]string{"file_uri": "file_uri", "fileUri": "file_uri", "FILE_URI": "file_uri", "file-uri": "file_uri",
+		"baseURL": "base_url", "URL": "url", "s3EndpointUrl": "s3_endpoint_url", "": ""} {
+		if got := snake(in); got != want {
+			t.Errorf("snake(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

@@ -1,14 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // What the gateway reads in the body of a request, and why.
@@ -26,8 +27,9 @@ import (
 //   - its tools are tools the client runs itself: OpenAI function tools
 //     ("type": "function") and Anthropic tools with an input_schema,
 //   - it names no MCP servers and none of the settings that send a server
-//     somewhere else or make it search (serverSettings, the model variant
-//     ":online"),
+//     somewhere else or make it search (serverSettings, nestedSettings,
+//     elsewhereKeys), and no model that is known to search on its own
+//     (checkModel),
 //   - images, audio, video and files come as data in the request (data: URL,
 //     base64), not as an address the server would fetch. The whole request
 //     is searched for such addresses, not only the places where the OpenAI
@@ -56,10 +58,22 @@ var serverSettings = []string{
 	"plugins", "search_parameters", "data_sources", "enable_search",
 }
 
-// Keys that hold an address, wherever they are in a request.
+// nestedSettings are refused wherever they are: LiteLLM takes a whole
+// configuration of its own from them.
+var nestedSettings = []string{"user_config", "extra_body", "model_list", "litellm_params", "litellm_embedding_config"}
+
+// Keys whose value says where something is or on whose account, wherever
+// they are in a request, written like snake writes them. The first two lists
+// are the last words of a key: "url" is also "image_url" and "fileUri". A
+// server in front of the model has many of them, with the names of the
+// services it talks to ("aws_bedrock_runtime_endpoint", "langfuse_host",
+// also inside "metadata"), and new ones come with every version.
 var (
 	// an address or a data: URL, as a string or as {"url": ...}
-	addressKeys = []string{"url", "uri", "image_url", "audio_url", "video_url", "file_url", "document_url", "file_uri"}
+	addressKeys = []string{"url", "urls", "uri", "uris"}
+	// another server or another account
+	elsewhereKeys = []string{"api_base", "host", "endpoint",
+		"api_key", "secret", "secret_key", "public_key", "credentials", "ad_token", "identity_token"}
 	// the id of an uploaded file or the data itself; some servers take an
 	// address there ({"type": "file", "file": {"file_id": "https://..."}})
 	fileKeys = []string{"file_id", "file_ids", "file_data"}
@@ -128,13 +142,22 @@ var strictTypes = []string{
 
 var blockKeys = []string{"content", "output", "input", "system"}
 
+// rules say what checkBody lets through.
+type rules struct {
+	tools  bool // also what makes the server act itself (LLM_SERVER_TOOLS=1)
+	strict bool // only what is on the lists (LLM_STRICT=1)
+	once   bool // only one answer per request: the session has a number of requests
+}
+
 // checkBody returns why a request body is not forwarded, or nil. endpoint
-// is the path relative to the base URL ("chat/completions"); strict: only
-// what is on the lists (LLM_STRICT=1).
-func checkBody(endpoint string, body []byte, strict bool) error {
-	dec := json.NewDecoder(bytes.NewReader(body))
+// is the path relative to the base URL ("chat/completions").
+func checkBody(endpoint string, body io.Reader, r rules) error {
+	parsing.Lock()
+	defer parsing.Unlock()
+	dec := json.NewDecoder(body)
 	dec.UseNumber()
-	v, err := decode(dec, 0)
+	left := maxValues
+	v, err := decode(dec, 0, &left)
 	if err != nil {
 		return err
 	}
@@ -145,19 +168,25 @@ func checkBody(endpoint string, body []byte, strict bool) error {
 	if !ok {
 		return errors.New("the body is not a JSON object")
 	}
-	// refused when present, also empty or false: a server may act on the
-	// key alone (OpenAI takes "web_search_options": {} as "search with the
-	// defaults")
-	for _, k := range serverSettings {
-		if _, ok := req[k]; ok {
-			return fmt.Errorf("%q", k)
+	if r.once {
+		if err := checkOnce(req); err != nil {
+			return err
 		}
 	}
-	// OpenRouter: a model name with this ending searches the web
-	if m, ok := req["model"].(string); ok && strings.HasSuffix(strings.ToLower(strings.TrimSpace(m)), ":online") {
-		return errors.New(`the model variant ":online", which searches the web`)
+	if r.tools {
+		return nil
 	}
-	if strict {
+	// refused when present, also empty or false: a server may act on the
+	// key alone (OpenAI takes "web_search_options": {} as "search with the
+	// defaults"). In any case of letters: a server written in Go reads
+	// "Tools" as "tools".
+	for _, k := range sortedKeys(req) {
+		same := func(name string) bool { return strings.EqualFold(k, name) || snake(k) == name }
+		if slices.ContainsFunc(serverSettings, same) || (k != "tools" && same("tools")) {
+			return fmt.Errorf("%q", short(k))
+		}
+	}
+	if r.strict {
 		known, ok := strictKeys[endpoint]
 		if !ok {
 			return fmt.Errorf("no list of keys for %q (LLM_STRICT=1 of the build)", endpoint)
@@ -171,15 +200,64 @@ func checkBody(endpoint string, body []byte, strict bool) error {
 	if err := checkTools(req["tools"]); err != nil {
 		return err
 	}
-	return walk("", req, strict)
+	return walk("", req, r.strict)
+}
+
+// severalAnswers are the settings that make one request several: how many
+// answers the model writes for it.
+var severalAnswers = []string{"n", "best_of", "num_generations", "num_return_sequences", "candidate_count"}
+
+var errSeveral = errors.New("this session may send a number of requests, and each may ask for one answer")
+
+// checkOnce refuses a request that counts as one and asks for more.
+func checkOnce(req map[string]any) error {
+	for _, k := range sortedKeys(req) {
+		several := slices.Contains(severalAnswers, snake(k))
+		if v := req[k]; several && v != nil && v != json.Number("1") {
+			return fmt.Errorf("%q: %w", k, errSeveral)
+		}
+	}
+	// LiteLLM asks every model of "a,b"
+	if m, _ := req["model"].(string); strings.Contains(m, ",") {
+		return fmt.Errorf("several models: %w", errSeveral)
+	}
+	// "completions" answers every prompt of a list; a list of numbers is one
+	// prompt (tokens)
+	if list, ok := req["prompt"].([]any); ok && len(list) > 1 {
+		if _, tokens := list[0].(json.Number); !tokens {
+			return fmt.Errorf("a list as %q: %w", "prompt", errSeveral)
+		}
+	}
+	return nil
+}
+
+// searching matches the models that search the web for every prompt, or
+// decide to: the variant ":online" (OpenRouter), the search and
+// deep-research models of OpenAI and Google, Perplexity, Groq's compound.
+// Only the name says so, and a server can give a model any name.
+var searching = regexp.MustCompile(`(?i)[:-]online$|-search$|(^|[/._-])(search-preview|search-api|deep-research|sonar|compound)([/:._-]|$)`)
+
+// checkModel looks at the name of a model.
+func checkModel(name string) error {
+	name = strings.TrimSpace(name)
+	if searching.MatchString(name) {
+		return fmt.Errorf("the model %q, which searches the web", short(name))
+	}
+	if strings.Contains(name, "://") {
+		return fmt.Errorf("the model %q, which is an address", short(name))
+	}
+	return nil
 }
 
 // decode reads one JSON value. Unlike json.Unmarshal it refuses an object
 // with a key that appears twice, and keys are compared as they are written
-// (no folding of case).
-func decode(dec *json.Decoder, depth int) (any, error) {
+// (no folding of case). left: so many values more.
+func decode(dec *json.Decoder, depth int, left *int) (any, error) {
 	if depth > maxDepth {
 		return nil, errors.New("nested too deep")
+	}
+	if *left--; *left < 0 {
+		return nil, fmt.Errorf("more than %d values", maxValues)
 	}
 	tok, err := dec.Token()
 	if err != nil {
@@ -201,7 +279,7 @@ func decode(dec *json.Decoder, depth int) (any, error) {
 			if _, twice := obj[key]; twice {
 				return nil, fmt.Errorf("the key %q appears twice", key)
 			}
-			if obj[key], err = decode(dec, depth+1); err != nil {
+			if obj[key], err = decode(dec, depth+1, left); err != nil {
 				return nil, err
 			}
 		}
@@ -212,7 +290,7 @@ func decode(dec *json.Decoder, depth int) (any, error) {
 	case '[':
 		list := []any{}
 		for dec.More() {
-			v, err := decode(dec, depth+1)
+			v, err := decode(dec, depth+1, left)
 			if err != nil {
 				return nil, err
 			}
@@ -227,6 +305,11 @@ func decode(dec *json.Decoder, depth int) (any, error) {
 }
 
 const maxDepth = 256
+
+// maxValues bounds the values in a request. A long conversation has some ten
+// thousand; one value of two bytes needs up to a hundred times that in
+// memory.
+var maxValues = 500_000
 
 // checkTools lets through the tools a client runs itself.
 func checkTools(v any) error {
@@ -261,6 +344,10 @@ func checkTools(v any) error {
 // and by a server in front of it, and each has places of its own for a
 // block. at is the path for the message ("" = the request itself).
 //
+// A key is compared as snake writes it. Its value counts when it is a text
+// or a list of them: an object under "url" or "host" is a block, which is
+// looked at itself, or the description of a property in a JSON schema.
+//
 // Not looked at is what is data of the conversation or a description, and
 // what no server reads as a block:
 //   - "tools" of the request: checkTools; a JSON schema may name a property "url",
@@ -286,7 +373,7 @@ func walk(at string, v any, strict bool) error {
 		}
 		typ, _ := v["type"].(string)
 		for _, k := range sortedKeys(v) {
-			val, p := v[k], join(at, k)
+			val, p, name := v[k], join(at, k), snake(k)
 			switch {
 			case root && k == "tools":
 				continue
@@ -294,16 +381,36 @@ func walk(at string, v any, strict bool) error {
 				continue
 			case !root && k == "input" && slices.Contains(toolCalls, typ):
 				continue
-			case slices.Contains(addressKeys, k):
+			case slices.Contains(nestedSettings, name):
+				return fmt.Errorf("%s", p)
+			case name == "model":
+				if m, ok := val.(string); ok {
+					if err := checkModel(m); err != nil {
+						return err
+					}
+				}
+			case name == "models", lastWords(name, []string{"fallbacks"}):
+				if err := checkModels(p, val, name == "models"); err != nil {
+					return err
+				}
+			case lastWords(name, []string{"metadata"}):
+				if _, text := val.(string); text {
+					return fmt.Errorf("%s as text, which the server would read as JSON", p)
+				}
+			case lastWords(name, elsewhereKeys):
+				if !noAddress(val, false, func(s string) bool { return s == "" }) {
+					return fmt.Errorf("%s names another server or account", p)
+				}
+			case lastWords(name, addressKeys):
 				if !noAddress(val, false, func(s string) bool { return strings.HasPrefix(s, "data:") }) {
 					return fetched(p)
 				}
-			case slices.Contains(fileKeys, k):
+			case slices.Contains(fileKeys, name):
 				// an id has no scheme
 				if !noAddress(val, true, func(s string) bool { return strings.HasPrefix(s, "data:") || !strings.Contains(s, ":") }) {
 					return fetched(p)
 				}
-			case slices.Contains(mediaKeys, k):
+			case slices.Contains(mediaKeys, name):
 				if !noAddress(val, true, func(s string) bool { return !strings.Contains(s, "://") }) {
 					return fetched(p)
 				}
@@ -319,6 +426,56 @@ func walk(at string, v any, strict bool) error {
 		}
 	}
 	return nil
+}
+
+// checkModels looks at a list of models to use instead. Each is a name:
+// LiteLLM also takes an object there, a request of its own with tools and
+// settings that nothing here has looked at.
+func checkModels(at string, v any, objects bool) error {
+	if v == nil {
+		return nil
+	}
+	list, ok := v.([]any)
+	if !ok && !objects {
+		return fmt.Errorf("%s is not a list of models", at)
+	}
+	for i, item := range list {
+		if name, ok := item.(string); ok {
+			if err := checkModel(name); err != nil {
+				return err
+			}
+		} else if !objects {
+			return fmt.Errorf("%s[%d] is not the name of a model", at, i)
+		}
+	}
+	return nil
+}
+
+// snake writes a key like most APIs do: "fileUri", "FILE_URI" and "file-uri"
+// are "file_uri".
+func snake(key string) string {
+	var b strings.Builder
+	small := false
+	for _, c := range key {
+		if unicode.IsUpper(c) && small {
+			b.WriteByte('_')
+		}
+		small = !unicode.IsUpper(c) && c != '_' && c != '-'
+		if c == '-' {
+			c = '_'
+		}
+		b.WriteRune(unicode.ToLower(c))
+	}
+	return b.String()
+}
+
+// lastWords reports whether a key (as snake writes it) is one of names or
+// ends with one.
+func lastWords(key string, names []string) bool {
+	return slices.ContainsFunc(names, func(n string) bool {
+		rest, ok := strings.CutSuffix(key, n)
+		return ok && (rest == "" || strings.HasSuffix(rest, "_"))
+	})
 }
 
 // noAddress reports whether the value under a key for addresses is none: a

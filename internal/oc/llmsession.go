@@ -31,6 +31,15 @@ func llmSessionDir(dataDir string) string { return filepath.Join(dataDir, "run",
 // session's container.
 func llmTokenDir(dataDir string) string { return filepath.Join(dataDir, "run", "llm-tokens") }
 
+// llmCountDir holds "<container>.txt" with the number of requests a session
+// has sent to the model: the gateway writes it (llm/limits.go), so that a
+// limit holds when the gateway starts again. It is the only directory the
+// gateway writes to, and ocbox only removes files there.
+func llmCountDir(dataDir string) string { return filepath.Join(dataDir, "run", "llm-counts") }
+
+// LLMCountsMount is where the gateway finds llmCountDir (llm/main.go).
+const LLMCountsMount = "/run/ocbox-llm/counts"
+
 // LLMSessionsMount is where the gateway finds llmSessionDir (llm/main.go).
 const LLMSessionsMount = "/run/ocbox-llm/sessions"
 
@@ -101,6 +110,7 @@ func (a *App) llmSession(container, subnet string, limits LLMLimits) (tokenFile 
 	done = func() {
 		_ = os.Remove(session)
 		_ = os.Remove(tokenFile)
+		_ = os.Remove(filepath.Join(llmCountDir(a.S.DataDir), container+".txt"))
 	}
 	for p, content := range map[string]string{
 		session:   strings.TrimSpace(token+" "+subnet+" "+limits.fields()) + "\n",
@@ -142,14 +152,14 @@ func writePrivate(path, content string) error {
 // killed, machine restarted). Files younger than a minute stay: their
 // session may be starting right now.
 func pruneLLMSessions(d *Docker, dataDir string) {
-	for _, pattern := range []string{filepath.Join(llmSessionDir(dataDir), "*.txt"), filepath.Join(llmTokenDir(dataDir), "*.env")} {
+	for _, pattern := range []string{filepath.Join(llmSessionDir(dataDir), "*.txt"), filepath.Join(llmTokenDir(dataDir), "*.env"), filepath.Join(llmCountDir(dataDir), "*")} {
 		files, _ := filepath.Glob(pattern)
 		for _, f := range files {
 			fi, err := os.Stat(f)
 			if err != nil || time.Since(fi.ModTime()) < time.Minute {
 				continue
 			}
-			name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(f), ".txt"), ".env")
+			name := strings.TrimSuffix(filepath.Base(f), filepath.Ext(f))
 			if !d.Exists("container", name) {
 				_ = os.Remove(f)
 			}

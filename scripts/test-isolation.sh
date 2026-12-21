@@ -735,20 +735,24 @@ echo "--- LLM gateway: limits of a session"
 # The file of a session can name limits (an interactive session has none).
 # The host gives the session a limit of 2 requests to the model while it
 # runs: two requests go through, the third gets 402, and OpenCode stops at
-# once on a 402 (it would retry a 429 or a 5xx for minutes).
+# once on a 402 (it would retry a 429 or a 5xx for minutes). A new gateway
+# (`ocbox restart`) goes on with the count, and one request that asks for many
+# answers does not pass as one.
 out=$tmp/session8.txt
-rm -f "$p2/.limit-set" "$p2/.status-done"
+rm -f "$p2/.limit-set" "$p2/.status-done" "$p2/.gateway-new"
 # shellcheck disable=SC2016
 (cd "$p2" && "$OC" shell -c '
 for i in $(seq 240); do [ -e .limit-set ] && break; sleep 0.5; done
-for i in 1 2 3; do
-	echo "req$i=$(curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -H "Content-Type: application/json" -d "{\"model\":\"mock\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" http://ocbox-llm:8080/v1/chat/completions)"
-done
+ask() { curl -s -o /dev/null -w "%{http_code}" -m 15 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" -H "Content-Type: application/json" -d "{\"model\":\"mock\",$1\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" http://ocbox-llm:8080/v1/chat/completions; }
+echo "many=$(ask "\"n\":100,")"
+for i in 1 2 3; do echo "req$i=$(ask)"; done
 start=$(date +%s)
 timeout 150 opencode run --standalone "use your tools"
 echo "opencode_exit=$?"
 [ $(( $(date +%s) - start )) -lt 45 ] && echo "opencode_quick=yes"
 for i in $(seq 240); do [ -e .status-done ] && break; sleep 0.5; done
+for i in $(seq 240); do [ -e .gateway-new ] && break; sleep 0.5; done
+echo "after_restart=$(ask)"
 ') >"$out" 2>&1 &
 lpid=$!
 sess=
@@ -766,16 +770,20 @@ for _ in $(seq 400); do grep -q '^opencode_exit=' "$out" && break; kill -0 "$lpi
 "$OC" status >"$tmp/status8.txt" 2>&1
 docker exec ocbox-llm /ocbox-llm usage >"$tmp/usage8.txt" 2>&1
 touch "$p2/.status-done"
+"$OC" restart >"$tmp/restart8.txt" 2>&1
+touch "$p2/.gateway-new"
 wait "$lpid"
 has "LLM gateway: the session file of the test session was there" "$tmp/usage8.txt" "$(basename "${sess:-none}" .txt)"
 has "LLM gateway: first request within the limit" "$out" "req1=200"
 has "LLM gateway: second request within the limit" "$out" "req2=200"
 has "LLM gateway: third request over the limit gets 402" "$out" "req3=402"
+has "LLM gateway: a request for 100 answers is refused" "$out" "many=403"
+has "LLM gateway: the limit still holds after ocbox restart" "$out" "after_restart=402"
 has "OpenCode stops on the limit" "$out" "opencode_exit=1"
 has "OpenCode does not retry on the limit" "$out" "opencode_quick=yes"
 has "OpenCode shows why" "$out" "requests to the model that this session may send are used up"
 has "ocbox status shows the requests and the limit" "$tmp/status8.txt" "2 of 2 requests to the model"
-rm -f "$p2/.limit-set" "$p2/.status-done"
+rm -f "$p2/.limit-set" "$p2/.status-done" "$p2/.gateway-new"
 
 echo
 if [ "$fails" -gt 0 ]; then

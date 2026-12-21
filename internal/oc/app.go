@@ -1048,12 +1048,16 @@ func (a *App) Up() error {
 	llmEnv := a.llmEnvFile()
 	env, _ := os.ReadFile(llmEnv)
 	llmSessions := llmSessionDir(a.S.DataDir)
-	if err := os.MkdirAll(llmSessions, 0o700); err != nil {
-		return err
+	llmCounts := llmCountDir(a.S.DataDir)
+	for _, dir := range []string{llmSessions, llmCounts} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
 	}
 	llmArgs := append([]string{"--cap-drop", "ALL", "--read-only", "--env-file", llmEnv,
 		"--add-host", "host.docker.internal:host-gateway",
-		"-v", llmSessions + ":" + LLMSessionsMount + ":ro"}, UserArgs()...)
+		"-v", llmSessions + ":" + LLMSessionsMount + ":ro",
+		"-v", llmCounts + ":" + LLMCountsMount}, UserArgs()...)
 	if err := a.startInfra(d, LLMName, a.S.ImageLLM(), string(env), llmArgs...); err != nil {
 		return err
 	}
