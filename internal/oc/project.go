@@ -267,7 +267,16 @@ func DescribeChanges(old []ContextFile, cur []ContextFile) string {
 		om[f.Path] = f
 	}
 	var b strings.Builder
-	var hidden []string // files whose content the diff does not show in full
+	var hidden []string  // files whose content the diff does not show in full
+	var summary []string // one line per file, above the diff
+	// header starts the part of one file, apart from the one before
+	header := func(mark, path, what string) {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "%s %s (%s)\n", mark, visible(path), what)
+		summary = append(summary, fmt.Sprintf("  %-8s %s", what, visible(path)))
+	}
 	seen := map[string]bool{}
 	for _, f := range cur {
 		seen[f.Path] = true
@@ -277,12 +286,12 @@ func DescribeChanges(old []ContextFile, cur []ContextFile) string {
 		dockerfile := f.Path == "Dockerfile"
 		switch {
 		case !had:
-			fmt.Fprintf(&b, "+++ %s (new)\n", visible(f.Path))
+			header("+++", f.Path, "new")
 			if why := writeContent(&b, f.Data, "+ ", dockerfile); why != "" {
 				hidden = append(hidden, visible(f.Path)+" ("+why+")")
 			}
 		case !bytes.Equal(o.Data, f.Data):
-			fmt.Fprintf(&b, "*** %s (changed)\n", visible(f.Path))
+			header("***", f.Path, "changed")
 			if (isText(o.Data) && isText(f.Data)) || dockerfile {
 				diff := LineDiff(splitLines(o.Data), splitLines(f.Data), 2)
 				if len(diff) == 1 && strings.HasPrefix(diff[0], tooLargeToDiff) {
@@ -301,12 +310,12 @@ func DescribeChanges(old []ContextFile, cur []ContextFile) string {
 				hidden = append(hidden, visible(f.Path)+" (binary)")
 			}
 		case o.Exec != f.Exec:
-			fmt.Fprintf(&b, "*** %s (executable: %t)\n", visible(f.Path), f.Exec)
+			header("***", f.Path, fmt.Sprintf("executable: %t", f.Exec))
 		}
 	}
 	for _, o := range old {
 		if !seen[o.Path] {
-			fmt.Fprintf(&b, "--- %s (removed)\n", visible(o.Path))
+			header("---", o.Path, "removed")
 		}
 	}
 	if len(hidden) > 0 {
@@ -315,7 +324,11 @@ func DescribeChanges(old []ContextFile, cur []ContextFile) string {
 			b.WriteString("!!!   " + h + "\n")
 		}
 	}
-	return b.String()
+	if len(summary) < 2 {
+		return b.String()
+	}
+	// several files: first which ones, then their parts
+	return fmt.Sprintf("Files (%d):\n%s\n\n%s", len(summary), strings.Join(summary, "\n"), b.String())
 }
 
 const maxShownLines = 200
@@ -545,7 +558,7 @@ func (a *App) confirmProjectImage(df, changes string, hosts []string) (ok, withH
 		return false, false, note("project image needs your approval: it is new or changed").at(df).do("run 'ocbox build --project' in a terminal")
 	}
 	a.tell(note("project image is new or changed since you approved it").at(df))
-	fmt.Fprintf(a.Stderr, "\n%s\n", changes)
+	a.showChanges(changes)
 	a.info("%s", buildNetworkNote)
 	if len(hosts) == 0 {
 		fmt.Fprint(a.Stderr, "Build this image? [y/N] ")

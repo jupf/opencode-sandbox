@@ -354,8 +354,11 @@ func (a *App) ProjectApply(root string) error {
 	if !a.interactive() {
 		return errors.New("'ocbox project apply' needs a terminal to ask you")
 	}
+	if err := a.applyBaseReady(root, next); err != nil {
+		return err
+	}
 	a.tell(note("changes of the draft").at(dd))
-	fmt.Fprintf(a.Stderr, "\n%s\n", changes)
+	a.showChanges(changes)
 	if _, ok := fileByPath(draft, "Dockerfile"); ok {
 		a.info("%s", buildNetworkNote)
 	}
@@ -385,6 +388,46 @@ func (a *App) ProjectApply(root string) error {
 		return err
 	}
 	return a.applyBuild(root)
+}
+
+// applyBaseReady makes sure the base image the build after the yes needs
+// is there, before the question: the yes copies the draft into .sandbox and
+// empties the draft, so a build that cannot start leaves the user with an
+// empty draft and an image that is not built. The variant is the one of the
+// project config after the apply (the draft can change it). With a registry
+// the base image is pulled now, as the build would do.
+func (a *App) applyBaseReady(root string, next []ContextFile) error {
+	df, ok := fileByPath(next, "Dockerfile")
+	if !ok || DockerfileIsEmpty(df.Data) {
+		return nil // nothing is built
+	}
+	v := a.S.Variant
+	if v == "" {
+		if cfg, ok := fileByPath(next, "config"); ok {
+			v = configVariant(cfg.Data)
+		}
+	}
+	variant, err := checkedVariant(a.S, v)
+	if err != nil {
+		return err
+	}
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	image := a.S.ImageMain(variant)
+	if d.Exists("image", image) {
+		return nil
+	}
+	if a.S.Registry == "" {
+		return note("base image for the draft is missing: nothing applied").
+			at(image, "the draft stays in "+DraftDir(root)).
+			do("ocbox build %s, then ocbox project apply again", variant)
+	}
+	if err := d.Run("pull", image); err != nil {
+		return messageOf(err).at("nothing applied: the draft stays").do("ocbox pull %s, then ocbox project apply again", variant)
+	}
+	return nil
 }
 
 // applyWhat names what a yes includes besides copying the files.

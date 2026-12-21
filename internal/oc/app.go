@@ -1062,9 +1062,14 @@ func (a *App) Up() error {
 			return err
 		}
 		// OCBOX_FETCH_EGRESS after the env file: a line there cannot point
-		// the fetcher somewhere else
+		// the fetcher somewhere else. OCBOX_LLM_HOST: research_fetch refuses
+		// the LLM server, the sandbox reaches it only through the gateway
+		// (also set when empty, so the env file cannot name another one).
+		// A new gateway image with another server changes these arguments,
+		// and startInfraOn starts the fetcher again.
 		args := []string{"--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp", "--env-file", fetchEnv,
-			"-e", "OCBOX_FETCH_EGRESS=" + FetchEgressAddr}
+			"-e", "OCBOX_FETCH_EGRESS=" + FetchEgressAddr,
+			"-e", "OCBOX_LLM_HOST=" + upstreamHostName(a.llmUpstream(d))}
 		if !a.S.FetchSearchResults {
 			args = append(args, "-e", "APPROVE_SEARCH_RESULTS=0")
 		}

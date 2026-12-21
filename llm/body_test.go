@@ -17,7 +17,7 @@ func TestCheckBody(t *testing.T) {
 		`{"tools":[{"type":"function","name":"read","parameters":{}}],"input":[{"role":"user","content":[{"type":"input_text","text":"x"}]}]}`,
 		// Anthropic tools, with and without "custom", with a cache breakpoint
 		`{"tools":[{"name":"bash","description":"d","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}},{"type":"custom","name":"x","input_schema":{}}]}`,
-		`{"tools":[],"mcp_servers":[],"web_search_options":null}`,
+		`{"tools":[]}`,
 		// images as data
 		`{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}`,
 		`{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}]}`,
@@ -41,8 +41,8 @@ func TestCheckBody(t *testing.T) {
 		`{"input":[{"type":"function_call","call_id":"c1","name":"research_fetch","arguments":"{\"url\":\"https://example.com/\"}"},{"type":"function_call_output","call_id":"c1","output":"https://example.com/"}]}`,
 		// a JSON schema describes a property "url"
 		`{"response_format":{"type":"json_schema","json_schema":{"name":"x","schema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"url":{"type":"string","format":"uri"},"image":{"type":"string"},"file_id":{"type":["string","null"]}},"required":["url"]}}}}`,
-		// settings of single providers that are switched off, a model variant that only picks a price
-		`{"plugins":[],"enable_search":false,"extra_body":{},"api_key":"","model":"vendor/model:free"}`,
+		// a model variant that only picks a price
+		`{"model":"vendor/model:free"}`,
 	}
 	for _, body := range good {
 		if err := checkBody("chat/completions", []byte(body), false); err != nil {
@@ -84,6 +84,14 @@ func TestCheckBody(t *testing.T) {
 		`{"user_config":{"model_list":[{"model_name":"m","litellm_params":{"api_base":"https://elsewhere.example/v1"}}]}}`: "user_config",
 		`{"api_key":"sk-of-another-account"}`:                        "api_key",
 		`{"extra_body":{"api_base":"https://elsewhere.example/v1"}}`: "extra_body",
+		// these settings are refused when present, also empty or off
+		`{"web_search_options":{}}`:   "web_search_options",
+		`{"mcp_servers":[]}`:          "mcp_servers",
+		`{"web_search_options":null}`: "web_search_options",
+		`{"plugins":[]}`:              "plugins",
+		`{"enable_search":false}`:     "enable_search",
+		`{"extra_body":{}}`:           "extra_body",
+		`{"api_key":""}`:              "api_key",
 		// addresses at places the APIs do not put a block, or under other keys
 		`{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"content","content":[{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]}}]}]}`: "messages[0].content[0].source.content[0].source",
 		`{"messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"https://example.com/a.pdf"}}]}]}`:                                                                         "messages[0].content[0].file.file_id",

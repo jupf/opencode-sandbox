@@ -46,6 +46,31 @@ class CheckURL(unittest.TestCase):
             with self.assertRaises(server.Blocked, msg=url):
                 server.check_url(url, r)
 
+    def test_llm_host_blocked(self):
+        # the LLM server only through the gateway: refused before any
+        # approval or lookup, on every port, also as a redirect target
+        orig = server.LLM_HOST
+        try:
+            server.LLM_HOST = "LLM.Company.example."
+            for url in ["https://llm.company.example/v1/models", "http://llm.company.example:8443/",
+                        "https://LLM.COMPANY.EXAMPLE./"]:
+                with self.assertRaises(server.Blocked, msg=url) as e:
+                    server.parse_url(url)
+                self.assertIn("LLM server", str(e.exception))
+            for url in ["https://company.example/", "https://docs.llm.company.example/",
+                        "https://llm.company.example.org/"]:
+                self.assertTrue(server.parse_url(url).host, url)
+            server.LLM_HOST = "[2606:4700::1]"
+            with self.assertRaises(server.Blocked):
+                server.parse_url("https://[2606:4700:0::1]/")
+            server.LLM_HOST = "93.184.216.34"
+            with self.assertRaises(server.Blocked):
+                server.parse_url("http://93.184.216.34:8080/")
+            server.LLM_HOST = ""
+            self.assertEqual(server.parse_url("https://llm.company.example/").host, "llm.company.example")
+        finally:
+            server.LLM_HOST = orig
+
     def test_parse_does_no_dns(self):
         # parse_url runs before the approval and must not resolve anything
         import socket as s
@@ -86,6 +111,22 @@ class CheckURL(unittest.TestCase):
         for url, host in [("https://Docs.Example.com/", "docs.example.com"),
                           ("http://a-b.example.:8080/", "a-b.example."),
                           ("https://[2606:4700::1111]/", "2606:4700::1111"), ("https://1.1.1.1/", "1.1.1.1")]:
+            self.assertEqual(server.parse_url(url).host, host)
+
+    def test_local_names_before_the_dialog(self):
+        # never a public page, so no question on the host: localhost in the
+        # fetcher is not the sandbox's localhost (where ocbox forward puts ports)
+        for url in ["http://localhost:3000/", "http://LOCALHOST/", "http://localhost.:8080/",
+                    "http://app.localhost/", "http://printer.local/", "http://nas.home.arpa/",
+                    "http://host.docker.internal:3000/", "https://wiki.corp.internal/"]:
+            with self.assertRaises(server.Blocked, msg=url) as cm:
+                server.parse_url(url)
+            self.assertIn("local name", str(cm.exception))
+        # only whole labels count
+        for url, host in [("https://localhost.example.com/", "localhost.example.com"),
+                          ("https://mylocalhost.example/", "mylocalhost.example"),
+                          ("https://internal.example.org/", "internal.example.org"),
+                          ("https://example.locales/", "example.locales")]:
             self.assertEqual(server.parse_url(url).host, host)
 
     def test_url_from_a_server_in_ascii(self):
