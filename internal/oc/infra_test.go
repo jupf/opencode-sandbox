@@ -37,7 +37,7 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 	proxy, llm, egress, fetch := runs[0].Args, runs[1].Args, runs[2].Args, runs[3].Args
 	// the fetcher: only the internal network, told where its egress is
 	if !hasArgs(fetch, "--network", NetFetch) || hasArgs(fetch, "--network", NetEgress) ||
-		!hasArgs(fetch, "-e", "OCBOX_FETCH_EGRESS="+FetchEgressAddr) {
+		!hasArgs(fetch, "-e", "OCBOX_FETCH_EGRESS="+FetchEgressAddr) || !hasArgs(fetch, "-e", "OCBOX_LLM_HOST=") {
 		t.Errorf("fetcher must start on %s only: %v", NetFetch, fetch)
 	}
 	// the egress: the fetcher image with another program, no env file (no
