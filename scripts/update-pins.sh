@@ -1,24 +1,29 @@
 #!/bin/sh
 # Updates what Dependabot cannot: the downloads in image/Dockerfile that are
-# pinned by version AND SHA256 (OpenCode, sqlcmd), and the go line of both
-# Go modules.
+# pinned by version AND SHA256 (OpenCode, sqlcmd), the go line of both Go
+# modules, and the pins in the CI examples (ci/).
 #
 #   scripts/update-pins.sh      (from the repo root; changes files in place)
 #
 # Rules like those of Dependabot (.github/dependabot.yml):
 #   - only a release that is at least COOLDOWN_DAYS (3) days old, no
-#     pre-release, no draft, tag vX.Y.Z, with the archives for amd64 and arm64
+#     pre-release, no draft, tag vX.Y.Z, with the archives for amd64 and arm64,
+#     and these unchanged for as long (a file of a release can be replaced)
 #   - only within the current major version (a new major needs a migration;
 #     the script names it, but does not take it)
 #   - never a downgrade
 # The hashes are computed from the downloaded archives (not taken from a
-# checksum file of the same release).
+# checksum file of the same release) and must be the ones GitHub names for them.
 #
 # Go: the go line becomes the oldest Go release that still gets security
 # fixes (the two newest minor versions are supported), when it is older.
 #
-# Prints one line per change to stdout ("OpenCode 2.5.0 -> 2.6.6"), and one
-# per newer major version that it left out. Nothing printed: nothing to do.
+# CI examples: they get the pins this repository uses itself, the actions from
+# .github/workflows/ci.yml and the images from tools/Dockerfile (Dependabot
+# updates those two, but does not look into ci/).
+#
+# Prints one line per change to stdout ("OpenCode 2.5.0 -> 2.6.6", "CI examples:
+# ..."), and one per newer major version that it left out. Nothing printed: nothing to do.
 # Needs curl, jq and sha256sum. GITHUB_TOKEN (optional) raises the API limit.
 #
 # For tests: GITHUB_API and GO_DL point to other servers.
@@ -66,7 +71,8 @@ pick() {
     .[] | select(.draft == false and .prerelease == false)
         | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
         | select(.published_at <= $cutoff)
-        | select([.assets[].name] | index($a1) and index($a2))
+        | select([.assets[] | select(.name == $a1 or .name == $a2)
+                            | select(.updated_at <= $cutoff)] | length == 2)
         | .tag_name | ltrimstr("v")' "$tmp/releases.json" | sort -V > "$tmp/ok"
   best=$(grep "^$major\." "$tmp/ok" | tail -n 1 || true)
   top=$(tail -n 1 "$tmp/ok")
@@ -79,10 +85,17 @@ pick() {
   fi
 }
 
-# sha <url>: SHA256 of a download
+# sha <url>: SHA256 of a download of the repo of the last pick; ends the script
+# when GitHub names another one (field digest of the file)
 sha() {
   curl -fsSL -o "$tmp/dl" "$1"
-  sha256sum "$tmp/dl" | cut -d ' ' -f 1
+  got=$(sha256sum "$tmp/dl" | cut -d ' ' -f 1)
+  want=$(jq -r --arg url "$1" '.[].assets[] | select(.browser_download_url == $url) | .digest' "$tmp/releases.json")
+  if [ "sha256:$got" != "$want" ]; then
+    echo "update-pins: $1 has sha256:$got, GitHub names ${want:-none}" >&2
+    exit 1
+  fi
+  echo "$got"
 }
 
 # --- OpenCode ----------------------------------------------------------------
@@ -130,4 +143,23 @@ if newer "$oldest" "$cur"; then
   sed -i "s/Go >= $cur/Go >= $oldest/" Makefile
   sed -i "s/Go ≥ $cur/Go ≥ $oldest/" docs/getting-started.md
   echo "Go $cur -> $oldest (go line of both modules, the oldest Go with security fixes)"
+fi
+
+# --- CI examples -------------------------------------------------------------
+# copy <file> <name> <pin>: the action or image <name> gets this pin, wherever
+# the file uses it ("uses: ", "image: ", "name: ")
+copy() {
+  if [ -z "$3" ]; then echo "update-pins: no pin of $2 found" >&2; exit 1; fi
+  sed -i -E "s~((uses|image|name): )$2[:@].*~\1$3~" "$1"
+}
+cat ci/*.example.yml > "$tmp/before"
+for action in actions/checkout actions/setup-go; do
+  copy ci/github-actions.example.yml "$action" "$(sed -n "s|.*uses: \($action@.*\)|\1|p" .github/workflows/ci.yml | head -n 1)"
+done
+for name in go docker; do
+  image=$(awk -v n="$name" '$1=="FROM" && $4==n {print $2}' tools/Dockerfile)
+  copy ci/gitlab-ci.example.yml "${image%%[:@]*}" "$image"
+done
+if ! cat ci/*.example.yml | cmp -s "$tmp/before" -; then
+  echo "CI examples: the actions and images this repository uses itself"
 fi

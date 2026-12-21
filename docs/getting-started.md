@@ -348,7 +348,7 @@ Eine eigene Datei an diesen Stellen, die nicht von `ocbox` stammt, lässt `ocbox
 
 `base`, `node`, `java` (JDK 21, Maven, Gradle per Wrapper), `dotnet` (.NET 10), `full` (Node, Java und .NET) und `browser` (Node mit Chromium und Playwright MCP, siehe [Browser-Variante](#browser-variante)). Jede Variante enthält außerdem Python, `psql` und `sqlcmd`.
 
-**Python** ist in allen Varianten dabei: Python 3.13 aus Debian, `python`/`python3`, `pip`, `venv`, [`uv`](https://docs.astral.sh/uv/), dazu `build-essential` und `python3-dev` für native Pakete. PyPI steht auf der Allowlist.
+**Python** ist in allen Varianten dabei: Python 3.13 aus Debian, `python`/`python3`, `pip`, `venv`, [`uv`](https://docs.astral.sh/uv/), dazu `build-essential` und `python3-dev` für native Pakete. PyPI ist wie alle Paket-Registries von Haus aus nicht freigegeben, siehe [Allowlist pro Projekt](#allowlist-pro-projekt).
 - Projekte nutzen am besten ein venv oder `uv` (`uv venv`, `uv pip install`, `uv run`).
 - Ein einfaches `pip install x` scheitert nicht an PEP 668, sondern installiert nach `~/.local` im persistenten Home des Projekts (`PIP_BREAK_SYSTEM_PACKAGES=1`). Das System-Python bleibt unverändert, das Root-Dateisystem ist ohnehin read-only.
 - `uv` lädt keine eigenen Python-Interpreter herunter (`UV_PYTHON_DOWNLOADS=never`), dafür müsste GitHub auf die Allowlist. Andere Python-Versionen kommen deshalb nur über ein [eigenes Image](#eigenes-image-pro-projekt).

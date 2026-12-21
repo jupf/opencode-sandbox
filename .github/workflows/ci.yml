@@ -61,7 +61,8 @@ jobs:
 
   images:
     # the other variants only have to build (their Dockerfile stages run the
-    # tools once); base is built and used by the isolation job
+    # tools once), the browser also has to open a page; base is built and used
+    # by the isolation job
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -71,6 +72,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: build the image
         run: docker build --target ${{ matrix.variant }} -t opencode-sandbox:${{ matrix.variant }} image/
+      - name: the browser opens a page
+        # Playwright MCP and Chromium are updated separately (see scripts/test-browser.sh)
+        if: matrix.variant == 'browser'
+        run: scripts/test-browser.sh opencode-sandbox:browser
 
   test-windows:
     # the native Windows build (Docker Desktop): unit tests incl. the
