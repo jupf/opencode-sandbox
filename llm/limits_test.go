@@ -60,7 +60,7 @@ func limitSetup(t *testing.T, serverTools bool, h http.HandlerFunc) (gw *httptes
 	}))
 	t.Cleanup(up.Close)
 	dir = t.TempDir()
-	count = newCounter()
+	count = newCounter("")
 	g, err := newGateway(up.URL+"/v1", "k", sessionDir(dir), count, serverTools, false)
 	if err != nil {
 		t.Fatal(err)
@@ -243,6 +243,55 @@ func TestServerToolsOffForSession(t *testing.T) {
 	}
 	if hits.Load() != 2 {
 		t.Errorf("the server got %d requests", hits.Load())
+	}
+}
+
+// The gateway starts again (a crash, `ocbox restart`): the limit goes on.
+func TestCountOutlivesTheGateway(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "{}") }))
+	defer up.Close()
+	dir, counts := t.TempDir(), t.TempDir()
+	start := func(counts string) (*httptest.Server, *counter) {
+		c := newCounter(counts)
+		g, err := newGateway(up.URL+"/v1", "k", sessionDir(dir), c, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gw := httptest.NewServer(logged(g))
+		t.Cleanup(gw.Close)
+		return gw, c
+	}
+	writeSession(t, dir, "ocbox-job-1", "requests=3")
+	gw, _ := start(counts)
+	for i := range 2 {
+		if s := postAs(t, gw.URL, "{}").StatusCode; s != 200 {
+			t.Fatalf("request %d: %d", i+1, s)
+		}
+	}
+	gw, c := start(counts)
+	if n := c.counts(dir); n["ocbox-job-1"] != 2 {
+		t.Errorf("counts after a restart: %v", n)
+	}
+	for i, want := range []int{200, 402} {
+		if s := postAs(t, gw.URL, "{}").StatusCode; s != want {
+			t.Errorf("request %d after a restart: %d, want %d", i+1, s, want)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(counts, "ocbox-job-1.txt")); strings.Contains(string(data), testToken) || !strings.HasSuffix(string(data), " 3\n") {
+		t.Errorf("file of the count: %q", data)
+	}
+	// a later session with the same name has another token
+	if n := newCounter(counts).of(&session{name: "ocbox-job-1", token: strings.Repeat("b", 64)}).n; n != 0 {
+		t.Errorf("a new session starts with %d", n)
+	}
+	// a count that cannot be saved ends a session with a limit, no other
+	gw, _ = start(filepath.Join(counts, "missing"))
+	if resp := postAs(t, gw.URL, "{}"); resp.StatusCode != 402 || !strings.Contains(gatewayMessage(t, resp), "cannot save") {
+		t.Errorf("count not saved, with a limit: %d", resp.StatusCode)
+	}
+	writeSession(t, dir, "ocbox-job-1", "")
+	if s := postAs(t, gw.URL, "{}").StatusCode; s != 200 {
+		t.Errorf("count not saved, without a limit: %d", s)
 	}
 }
 

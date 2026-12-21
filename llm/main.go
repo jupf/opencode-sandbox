@@ -35,12 +35,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -48,6 +46,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -64,8 +63,9 @@ const (
 	reasonHeader = "X-Ocbox-Llm"
 )
 
-// maxBody bounds a request (prompts with images are a few MB).
-var maxBody int64 = 100 << 20
+// maxBody bounds a request (prompts with images are a few MB). All requests
+// together: buffer.go.
+var maxBody int64 = 32 << 20
 
 // The gateway is one process for the sessions of all projects. One sandbox
 // must not be able to use it up: so many requests at a time from one
@@ -137,8 +137,9 @@ func newGateway(upstream, key string, known sessions, count *counter, serverTool
 		return nil, errors.New("no sessions to accept tokens from")
 	}
 	if count == nil {
-		count = newCounter()
+		count = newCounter("")
 	}
+	bodies := newMemory()
 	base := strings.TrimRight(up.Path, "/")
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -218,7 +219,9 @@ func newGateway(upstream, key string, known sessions, count *counter, serverTool
 			refuse(w, http.StatusUnauthorized, "token", "the LLM gateway does not know this key for this network (a session gets its own from ocbox, and it counts only there)")
 			return
 		}
-		if why := count.take(s, time.Now(), false); why != "" {
+		// before the body is read: a session that may send nothing more
+		// costs nothing more
+		if why := count.check(s, time.Now(), r.Method == http.MethodPost); why != "" {
 			refuseLimit(w, why)
 			return
 		}
@@ -227,14 +230,20 @@ func newGateway(upstream, key string, known sessions, count *counter, serverTool
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		if r.Method == http.MethodPost && (!serverTools || s.noTools) {
+		noTools := !serverTools || s.noTools
+		if r.Method == http.MethodPost && (noTools || s.requests > 0) {
 			// the body has to be here before anything goes to the server: a
 			// client that sends it drop by drop holds nothing but its own slot
 			rc := http.NewResponseController(w)
 			_ = rc.SetReadDeadline(time.Now().Add(bodyTimeout))
-			body, err := io.ReadAll(r.Body)
+			body, err := bodies.hold(s.token, r.Body)
 			if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
 				refuseTooLarge(w)
+				return
+			} else if errors.Is(err, errNoRoom) {
+				// the rest of the body is not read, the connection ends here
+				w.Header().Set("Connection", "close")
+				refuseBusy(w, "the LLM gateway has too many large requests open at a time")
 				return
 			} else if errors.Is(err, os.ErrDeadlineExceeded) {
 				// the deadline stays: the server must not wait for the rest
@@ -245,13 +254,18 @@ func newGateway(upstream, key string, known sessions, count *counter, serverTool
 			} else if err != nil {
 				return // the client went away
 			}
+			defer body.Close()
 			_ = rc.SetReadDeadline(time.Time{})
-			if err := checkBody(rest, body, strict); err != nil {
-				refuse(w, http.StatusForbidden, "body", "the LLM gateway does not forward this request: "+err.Error()+
-					". It forwards prompts with tools the client runs itself, not what makes the LLM server fetch something or act on its own")
+			if err := checkBody(rest, body.reader(), rules{tools: !noTools, strict: strict && noTools, once: s.requests > 0}); err != nil {
+				why := err.Error()
+				if !errors.Is(err, errSeveral) {
+					why += ". It forwards prompts with tools the client runs itself, not what makes the LLM server fetch something or act on its own"
+				}
+				refuse(w, http.StatusForbidden, "body", "the LLM gateway does not forward this request: "+why)
 				return
 			}
-			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+			// its memory is free as soon as the server has it
+			r.Body, r.ContentLength = body, body.size
 			r.TransferEncoding = nil
 		}
 		// counted only now: a request the gateway refused costs nothing
@@ -304,6 +318,11 @@ func refuseLimit(w http.ResponseWriter, why string) {
 	refuse(w, http.StatusPaymentRequired, "limit", "the LLM gateway forwards no more requests of this session: "+why)
 }
 
+func refuseBusy(w http.ResponseWriter, msg string) {
+	w.Header().Set("Retry-After", "1")
+	refuse(w, http.StatusTooManyRequests, "busy", msg)
+}
+
 func refuseTooLarge(w http.ResponseWriter) {
 	refuse(w, http.StatusRequestEntityTooLarge, "size", fmt.Sprintf("the LLM gateway forwards requests of up to %d MB", maxBody>>20))
 }
@@ -337,8 +356,7 @@ func limited(next http.Handler) http.Handler {
 		}
 		mu.Unlock()
 		if !ok {
-			w.Header().Set("Retry-After", "1")
-			refuse(w, http.StatusTooManyRequests, "busy", "the LLM gateway has too many requests open at a time")
+			refuseBusy(w, "the LLM gateway has too many requests open at a time")
 			return
 		}
 		defer func() {
@@ -403,8 +421,15 @@ func main() {
 	if dir == "" {
 		dir = "/run/ocbox-llm/sessions"
 	}
+	counts := os.Getenv("OCBOX_LLM_COUNTS")
+	if counts == "" {
+		counts = "/run/ocbox-llm/counts"
+	}
+	// The container has 512 MB (startInfraOn in ocbox). The bounds of
+	// buffer.go stay below this; towards it, garbage is collected more often.
+	debug.SetMemoryLimit(400 << 20)
 	serverTools, strict := os.Getenv("OCBOX_LLM_SERVER_TOOLS") == "1", os.Getenv("OCBOX_LLM_STRICT") == "1"
-	count := newCounter()
+	count := newCounter(counts)
 	gw, err := newGateway(os.Getenv("OCBOX_LLM_UPSTREAM"), strings.TrimSpace(os.Getenv("OCBOX_LLM_API_KEY")), sessionDir(dir), count, serverTools, strict)
 	if err != nil {
 		log.Fatal(err)
@@ -421,5 +446,9 @@ func main() {
 	case strict:
 		log.Print("only requests with known keys and block types are forwarded (LLM_STRICT=1 of the build)")
 	}
-	log.Fatal(srv.ListenAndServe())
+	l, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Fatal(srv.Serve(&limitListener{Listener: l, per: map[string]int{}}))
 }
