@@ -495,6 +495,19 @@ def is_llm_host(host: str) -> bool:
     return host == want
 
 
+# Names that never belong to a public page: localhost (RFC 6761) and the
+# names reserved for local networks (.local for mDNS, .home.arpa, .internal,
+# which also holds host.docker.internal). They are refused before the
+# dialog: an approval could only end with "non-public address" anyway, and
+# localhost in the fetcher is not the localhost of the sandbox.
+_LOCAL_SUFFIXES = ("localhost", "local", "home.arpa", "internal")
+
+
+def _local_name(host: str) -> bool:
+    name = host.rstrip(".")
+    return any(name == s or name.endswith("." + s) for s in _LOCAL_SUFFIXES)
+
+
 def parse_url(url: str) -> Parsed:
     """Validate a URL WITHOUT any DNS lookup.
 
@@ -528,6 +541,8 @@ def parse_url(url: str) -> Parsed:
     # could read as the end of the name (a backslash, %, quotes)
     if ":" not in host and not _HOST_NAME.fullmatch(host):
         raise Blocked("invalid host name: only letters, digits, '-' and '.'")
+    if _local_name(host):
+        raise Blocked(f"{host} is a local name, never a public page")
     try:
         port = parts.port
     except ValueError as e:

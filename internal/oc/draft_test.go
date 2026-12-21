@@ -177,3 +177,66 @@ func TestProjectApplyNothing(t *testing.T) {
 		t.Errorf("applied without a terminal: %v", err)
 	}
 }
+
+// The base image of the variant the draft picks is missing: apply refuses
+// before the question, so .sandbox stays as it was and the draft stays.
+func TestProjectApplyBaseImageMissing(t *testing.T) {
+	f, a, out, root := applyFixture(t, "y\n")
+	f.on("image inspect opencode-sandbox:browser", 1, "")
+	writeFile(t, filepath.Join(DraftDir(root), "config"), "variant=browser\n")
+	before := readString(t, filepath.Join(root, ProjectDir, "Dockerfile"))
+	err := a.ProjectApply(root)
+	if err == nil || !strings.Contains(err.Error(), "base image for the draft is missing") ||
+		!strings.Contains(err.Error(), "ocbox build browser, then ocbox project apply again") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if strings.Contains(out.String(), "Apply these changes") {
+		t.Errorf("asked although nothing can be built:\n%s", out)
+	}
+	if readString(t, filepath.Join(root, ProjectDir, "Dockerfile")) != before || !draftWaiting(root) ||
+		fileExists(filepath.Join(root, ProjectDir, "config")) || len(f.calls("build")) != 0 {
+		t.Errorf("refused but changed something:\n%s", out)
+	}
+	// with a registry the base image is pulled first
+	a.S.Registry = "registry.example.org/ocbox"
+	f.on("image inspect registry.example.org/ocbox/opencode-sandbox:browser", 1, "").
+		on("pull", 1, "pull access denied\n")
+	if err := a.ProjectApply(root); err == nil || !draftWaiting(root) || len(f.calls("pull")) != 1 {
+		t.Errorf("failed pull: %v %v\n%s", err, f.calls("pull"), out)
+	}
+}
+
+func TestDescribeChangesSummaryAndColors(t *testing.T) {
+	old := []ContextFile{{Path: "Dockerfile", Data: []byte("FROM x\n# tools\nRUN a\n")}}
+	cur := []ContextFile{
+		{Path: "Dockerfile", Data: []byte("FROM x\n# tools\nRUN a b\n")},
+		{Path: "allowlist.txt", Data: []byte("# docs\nrepo.example.org\n")},
+	}
+	got := DescribeChanges(old, cur)
+	if !strings.HasPrefix(got, "Files (2):\n  changed  Dockerfile\n  new      allowlist.txt\n\n*** Dockerfile (changed)\n") ||
+		!strings.Contains(got, "\n\n+++ allowlist.txt (new)\n") {
+		t.Errorf("layout:\n%s", got)
+	}
+	// one file: no list above
+	if one := DescribeChanges(old, cur[:1]); strings.HasPrefix(one, "Files") {
+		t.Errorf("list for one file:\n%s", one)
+	}
+	c := colorizeChanges(got)
+	for _, want := range []string{
+		ansiHeader + ansiYellow + " *** Dockerfile (changed) " + ansiReset,
+		ansiGreen + "+ " + ansiBold + ansiCyan + "RUN" + ansiReset + ansiGreen + " a b" + ansiReset,
+		ansiRed + "- " + ansiBold + ansiCyan + "RUN" + ansiReset + ansiRed + " a" + ansiReset,
+		"  " + ansiDim + "# tools" + ansiReset,
+		ansiHeader + ansiGreen + " +++ allowlist.txt (new) " + ansiReset,
+		ansiGreen + "+ repo.example.org" + ansiReset,
+	} {
+		if !strings.Contains(c, want) {
+			t.Errorf("missing %q in:\n%q", want, c)
+		}
+	}
+	// a line of a file can not pose as a header: it always has its prefix
+	fake := colorizeChanges(DescribeChanges(nil, []ContextFile{{Path: "x.txt", Data: []byte("*** Dockerfile (changed)\n")}}))
+	if strings.Count(fake, ansiHeader) != 1 {
+		t.Errorf("content shown as header:\n%q", fake)
+	}
+}

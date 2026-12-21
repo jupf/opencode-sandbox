@@ -113,6 +113,22 @@ class CheckURL(unittest.TestCase):
                           ("https://[2606:4700::1111]/", "2606:4700::1111"), ("https://1.1.1.1/", "1.1.1.1")]:
             self.assertEqual(server.parse_url(url).host, host)
 
+    def test_local_names_before_the_dialog(self):
+        # never a public page, so no question on the host: localhost in the
+        # fetcher is not the sandbox's localhost (where ocbox forward puts ports)
+        for url in ["http://localhost:3000/", "http://LOCALHOST/", "http://localhost.:8080/",
+                    "http://app.localhost/", "http://printer.local/", "http://nas.home.arpa/",
+                    "http://host.docker.internal:3000/", "https://wiki.corp.internal/"]:
+            with self.assertRaises(server.Blocked, msg=url) as cm:
+                server.parse_url(url)
+            self.assertIn("local name", str(cm.exception))
+        # only whole labels count
+        for url, host in [("https://localhost.example.com/", "localhost.example.com"),
+                          ("https://mylocalhost.example/", "mylocalhost.example"),
+                          ("https://internal.example.org/", "internal.example.org"),
+                          ("https://example.locales/", "example.locales")]:
+            self.assertEqual(server.parse_url(url).host, host)
+
     def test_url_from_a_server_in_ascii(self):
         # a search result or a redirect target: converted, then held to the
         # same rule as a URL of the agent
