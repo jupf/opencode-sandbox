@@ -145,8 +145,11 @@ func checkBody(endpoint string, body []byte, strict bool) error {
 	if !ok {
 		return errors.New("the body is not a JSON object")
 	}
+	// refused when present, also empty or false: a server may act on the
+	// key alone (OpenAI takes "web_search_options": {} as "search with the
+	// defaults")
 	for _, k := range serverSettings {
-		if !empty(req[k]) {
+		if _, ok := req[k]; ok {
 			return fmt.Errorf("%q", k)
 		}
 	}
@@ -224,24 +227,6 @@ func decode(dec *json.Decoder, depth int) (any, error) {
 }
 
 const maxDepth = 256
-
-// empty: not there, null, false, or a string, list or object with nothing
-// in it.
-func empty(v any) bool {
-	switch v := v.(type) {
-	case nil:
-		return true
-	case bool:
-		return !v
-	case string:
-		return v == ""
-	case []any:
-		return len(v) == 0
-	case map[string]any:
-		return len(v) == 0
-	}
-	return false
-}
 
 // checkTools lets through the tools a client runs itself.
 func checkTools(v any) error {
