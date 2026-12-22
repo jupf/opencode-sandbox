@@ -1,7 +1,5 @@
 # Schnittstellen zwischen den Teilen
 
-[← zurück zum README](../README.md)
-
 Der Wrapper `ocbox`, der Proxy, der Fetcher, das LLM-Gateway und das Sandbox-Image sind in Go, Python, Shell und Squid-Config getrennt geschrieben.
 Was sie miteinander vereinbaren, prüft kein Compiler.
 Diese Seite nennt jede Vereinbarung, wer sie schreibt, wer sie liest und wo sie definiert ist.
@@ -44,9 +42,9 @@ Labels, an denen `ocbox` seine Container, Netze, Volumes und Images erkennt, ste
 | Freigabe: `docker exec -i ocbox-fetch python -I /app/approve_bridge.py`, eine JSON-Zeile pro Nachricht | Fetcher fragt, `ocbox` antwortet | beide | Protokoll im Kopf von `fetch/approve_bridge.py`, Gegenseite `internal/oc/approvals.go` |
 | Wer fragt: Adresse des Aufrufers | Fetcher (`client`) | `ProjectForIP` findet über das Session-Netz das Label `ocbox-sandbox-project` | `internal/oc/approvals.go` |
 | Umgebung des Fetchers: `OCBOX_FETCH_EGRESS`, `OCBOX_LLM_HOST`, `APPROVE_SEARCH_RESULTS` | `App.Up` | `fetch/web.py`, `fetch/server.py` | `internal/oc/infra.go` |
-| Such-Key und Anbieter: `OCBOX_SEARCH_API_KEY`, `OCBOX_SEARCH_PROVIDER` aus der env-Datei des Benutzers | `splitEnvFiles` nach `<DataDir>/run/fetch.env` (nur an den Fetcher, nie an die Sandbox) | `fetch/server.py` | `internal/oc/llmenv.go` |
+| Such-Key und Anbieter: `OCBOX_SEARCH_API_KEY`, `OCBOX_SEARCH_PROVIDER` aus der env-Datei des Benutzers | `splitEnvFiles` nach `<DataDir>/run/fetch.env` (nur an den Fetcher, nie an die Sandbox) | `fetch/providers.py`, `fetch/server.py` | `internal/oc/llmenv.go` |
 | Stand der Freigaben: `/tmp/approvals-status.json` im Container | `fetch/approval.py` (`STATUS_FILE`) | `ocbox status` über `docker exec … cat` | `internal/oc/sessions.go` |
-| Log des Fetchers | `fetch/server.py` | `ocbox fetchlog`, Zusammenfassung am Ende einer Session | `internal/oc/sessions.go` |
+| Log des Fetchers | `fetch/approval.py` (die Entscheidungen) und die übrigen Module in `fetch/` | `ocbox fetchlog`, Zusammenfassung am Ende einer Session | `internal/oc/sessions.go` |
 
 Die übrigen Umgebungsvariablen des Fetchers (`APPROVE_*`, `FETCH_MAX_BYTES`, `EGRESS_*` und weitere) setzt niemand von außen, sie haben ihre Standardwerte in der Datei unter `fetch/`, die sie liest.
 

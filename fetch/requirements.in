@@ -1,6 +1,6 @@
 # What the fetcher needs, as ranges. The image installs requirements.txt,
 # the lock file made from this file: exact versions with hashes, the indirect
-# packages too. After a change here: make fetch-lock (docs/entwicklung.md).
+# packages too. After a change here: make fetch-lock (docs/entwicklung/abhaengigkeiten.md).
 mcp>=1.30,<2
 httpx>=0.28,<1
 trafilatura>=2.4.0,<3

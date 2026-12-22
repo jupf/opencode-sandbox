@@ -141,7 +141,7 @@ cur=$(sed -n 's/^go //p' go.mod)
 if newer "$oldest" "$cur"; then
   sed -i "s/^go .*/go $oldest/" go.mod llm/go.mod
   sed -i "s/Go >= $cur/Go >= $oldest/" Makefile
-  sed -i "s/Go ≥ $cur/Go ≥ $oldest/" docs/getting-started.md
+  sed -i "s/Go ≥ $cur/Go ≥ $oldest/" docs/einstieg/installation.md
   echo "Go $cur -> $oldest (go line of both modules, the oldest Go with security fixes)"
 fi
 

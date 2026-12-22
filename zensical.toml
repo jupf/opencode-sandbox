@@ -1,0 +1,122 @@
+# The documentation site, built from docs/ (see docs/entwicklung/doku.md)
+[project]
+site_name = "ocbox"
+site_description = "OpenCode in einer Docker-Sandbox: Einstieg, Anleitungen, Befehle, Sicherheit und Architektur"
+site_url = "https://jupf.github.io/opencode-sandbox/"
+# no repo_url: with it every page asks api.github.com for stars and releases
+exclude_docs = "pitch/"
+extra_css = ["stylesheets/extra.css"]
+nav = [
+  { "Start" = "index.md" },
+  { "Einstieg" = [
+    { "Installation" = "einstieg/installation.md" },
+    { "Windows (Docker Desktop)" = "einstieg/windows.md" },
+    { "Die erste Session" = "einstieg/erste-session.md" },
+    { "Begriffe" = "einstieg/begriffe.md" },
+  ] },
+  { "Anleitungen" = [
+    { "Hosts freigeben" = "anleitungen/allowlist.md" },
+    { "Der Freigabe-Dialog" = "anleitungen/web-freigabe.md" },
+    { "Ports des Rechners" = "anleitungen/ports.md" },
+    { "Image-Varianten" = "anleitungen/varianten.md" },
+    { "Eigenes Image pro Projekt" = "anleitungen/projekt-image.md" },
+    { "Images aktualisieren" = "anleitungen/images-aktualisieren.md" },
+    { "Wenn etwas nicht geht" = "anleitungen/fehlersuche.md" },
+  ] },
+  { "Nachschlagen" = [
+    { "Befehle" = "referenz/befehle.md" },
+    { "Konfiguration" = "referenz/konfiguration.md" },
+    { "Meldungen" = "referenz/meldungen.md" },
+  ] },
+  { "Sicherheit" = [
+    { "Architektur im Überblick" = "sicherheit/index.md" },
+    { "Garantien und Nicht-Garantien" = "sicherheit/garantien.md" },
+    { "Bedrohungsmodell" = "sicherheit/bedrohungsmodell.md" },
+    { "Wege nach außen" = [
+      { "Netzwerk-Konzept" = "sicherheit/netzwerk.md" },
+      { "Proxy und Allowlist" = "sicherheit/proxy.md" },
+      { "Freigabe auf dem Host" = "sicherheit/web-freigabe.md" },
+      { "Der Fetcher" = "sicherheit/fetcher.md" },
+      { "LLM-Gateway" = "sicherheit/llm-gateway.md" },
+      { "Ports des Rechners" = "sicherheit/ports.md" },
+    ] },
+    { "Projekt und Rechner" = [
+      { "Regeln einer Session" = "sicherheit/session.md" },
+      { "Was der Host später ausführt" = "sicherheit/git-und-editor.md" },
+      { "Projekt-Images" = "sicherheit/projekt-images.md" },
+      { "Home und Daten" = "sicherheit/home-und-daten.md" },
+      { "Managed Config und Policies" = "sicherheit/managed-config.md" },
+      { "Unterschiede unter Windows" = "sicherheit/windows.md" },
+    ] },
+    { "Bekannte Grenzen" = "sicherheit/grenzen.md" },
+  ] },
+  { "Entwicklung" = [
+    { "Überblick" = "entwicklung/index.md" },
+    { "Bauen und veröffentlichen" = [
+      { "Build-Konfiguration" = "entwicklung/build.md" },
+      { "Veröffentlichen per CI" = "entwicklung/ci.md" },
+      { "Abhängigkeiten" = "entwicklung/abhaengigkeiten.md" },
+    ] },
+    { "Aufbau und Tests" = [
+      { "Entscheidungen" = "entwicklung/entscheidungen.md" },
+      { "Schnittstellen" = "entwicklung/schnittstellen.md" },
+      { "Der Wrapper (Go)" = "entwicklung/wrapper.md" },
+      { "Was getestet ist" = "entwicklung/getestet.md" },
+    ] },
+    { "Diese Doku" = "entwicklung/doku.md" },
+    { "Ideen" = "entwicklung/ideen.md" },
+  ] },
+]
+
+[project.theme]
+language = "de"
+# no fonts from Google: the pages load nothing from other servers
+font = false
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Helle Darstellung"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Dunkle Darstellung"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Wie das System"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+pymdownx.details = {}
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.superfences = {}
+
+[project.markdown_extensions.toc]
+permalink = true
+# headings get the same anchors as on GitHub (ä, ö, ü stay)
+slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } }
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/jupf/opencode-sandbox"
+name = "GitHub"

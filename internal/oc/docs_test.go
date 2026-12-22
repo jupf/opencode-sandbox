@@ -1,29 +1,35 @@
 package oc
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// The documentation is several pages that point at each other: the README
-// and the table of guarantees sum up what the concept explains. These tests
-// keep the pointers and the quoted texts true, so that a summary cannot
-// outlive what it sums up.
+// The documentation is many pages that point at each other: the README, the
+// start page and the table of guarantees sum up what the pages on security
+// explain. These tests keep the pointers and the quoted texts true, so that a
+// summary cannot outlive what it sums up.
 
 // docPages are the pages of the repository, with the path from its root.
 func docPages(t *testing.T) map[string]string {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	names := []string{"README.md", "AGENTS.md", "SECURITY.md"}
-	more, err := filepath.Glob(filepath.Join(root, "docs", "*.md"))
-	if err != nil || len(more) == 0 {
-		t.Fatalf("no pages in docs/: %v", err)
-	}
-	for _, m := range more {
-		names = append(names, "docs/"+filepath.Base(m))
+	err := filepath.WalkDir(filepath.Join(root, "docs"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".md" {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		names = append(names, filepath.ToSlash(rel))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	pages := map[string]string{}
 	for _, n := range names {
@@ -103,10 +109,52 @@ func TestDocLinksLead(t *testing.T) {
 	}
 }
 
+// The pages name source files and what is in them. A file that was renamed or
+// split would leave its old name in the text.
+func TestDocFilesExist(t *testing.T) {
+	root := filepath.Join("..", "..")
+	var files []string
+	for _, dir := range []string{"cmd", "internal", "llm", "fetch", "proxy", "image", "scripts", "tools"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(root, path)
+			files = append(files, "/"+filepath.ToSlash(rel))
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const source = "`((?:[\\w.-]+/)*[\\w.-]+\\.(?:go|py))`"
+	named := regexp.MustCompile(source)
+	inFile := regexp.MustCompile("`(\\w+)` in " + source)
+	checked := 0
+	for name, page := range docPages(t) {
+		for _, m := range named.FindAllStringSubmatch(page, -1) {
+			checked++
+			// a page may leave out the folder when the text has named it
+			if !slices.ContainsFunc(files, func(f string) bool { return strings.HasSuffix(f, "/"+m[1]) }) {
+				t.Errorf("%s names the file %s, which does not exist", name, m[1])
+			}
+		}
+		for _, m := range inFile.FindAllStringSubmatch(page, -1) {
+			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(m[2])))
+			if err == nil && !regexp.MustCompile(`\b`+m[1]+`\b`).Match(data) {
+				t.Errorf("%s says that %s is in %s, which does not have it", name, m[1], m[2])
+			}
+		}
+	}
+	if checked < 100 {
+		t.Errorf("only %d file names checked: does the test still read the pages?", checked)
+	}
+}
+
 // The user guide lists the messages of ocbox with what they mean. A message
 // that was reworded or removed would stay in that table.
 func TestDocMessagesExist(t *testing.T) {
-	page := docPages(t)["docs/getting-started.md"]
+	page := docPages(t)["docs/referenz/meldungen.md"]
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +172,7 @@ func TestDocMessagesExist(t *testing.T) {
 	}
 	_, table, ok := strings.Cut(page, "| Meldung von `ocbox` |")
 	if !ok {
-		t.Fatal("docs/getting-started.md: no table of the messages")
+		t.Fatal("docs/referenz/meldungen.md: no table of the messages")
 	}
 	table, _, _ = strings.Cut(table, "\n\n")
 	row := regexp.MustCompile("(?m)^\\| `([^`]+)` \\|")
@@ -146,7 +194,7 @@ func TestDocMessagesExist(t *testing.T) {
 			found = strings.Contains(source.String(), `"`+strings.Join(words, " ")+" %")
 		}
 		if !found {
-			t.Errorf("docs/getting-started.md names the message %q, the source has none that begins with %q", m[1], text)
+			t.Errorf("docs/referenz/meldungen.md names the message %q, the source has none that begins with %q", m[1], text)
 		}
 	}
 }

@@ -12,7 +12,7 @@ PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 # golang image for the docker-* targets, pinned in tools/Dockerfile
 GO_IMAGE  ?= $(shell awk '$$1=="FROM" && $$4=="go" {print $$2}' tools/Dockerfile)
 
-.PHONY: hooks leaks build build-windows test test-race vet lint lint-go lint-python dist installers clean docker-build docker-test docker-dist fetch-lock
+.PHONY: hooks leaks build build-windows test test-race vet lint lint-go lint-python dist installers clean docker-build docker-test docker-dist fetch-lock docs docs-serve docs-lock
 
 build:            ## bin/ocbox for this machine
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/ocbox ./cmd/ocbox
@@ -92,6 +92,26 @@ FETCH_PYTHON ?= $(shell awk '$$1=="FROM" {print $$2; exit}' fetch/Dockerfile)
 fetch-lock:
 	docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp -e PIP_UPLOADED_PRIOR_TO=P3D -e PIP_DISABLE_PIP_VERSION_CHECK=1 \
 	  -v "$(CURDIR)/fetch":/fetch -w /fetch $(FETCH_PYTHON) sh -c \
+	  'pip install -q --user --no-warn-script-location pip-tools && python -m piptools compile -q --strip-extras --generate-hashes --output-file=requirements.txt requirements.in'
+
+# the documentation site (zensical.toml, docs/entwicklung/doku.md), with
+# Zensical from the lock file in a virtual environment of its own
+DOCS_VENV := .venv-docs
+$(DOCS_VENV)/bin/zensical: tools/docs/requirements.txt
+	python3 -m venv $(DOCS_VENV)
+	$(DOCS_VENV)/bin/pip install -q --disable-pip-version-check --require-hashes --only-binary :all: -r tools/docs/requirements.txt
+	touch $@
+
+docs: $(DOCS_VENV)/bin/zensical   ## site/, a broken link is an error
+	$(DOCS_VENV)/bin/zensical build --clean --strict
+
+docs-serve: $(DOCS_VENV)/bin/zensical   ## preview on http://localhost:8000
+	$(DOCS_VENV)/bin/zensical serve
+
+# tools/docs/requirements.txt from requirements.in, like fetch-lock
+docs-lock:
+	docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp -e PIP_UPLOADED_PRIOR_TO=P3D -e PIP_DISABLE_PIP_VERSION_CHECK=1 \
+	  -v "$(CURDIR)/tools/docs":/docs -w /docs $(FETCH_PYTHON) sh -c \
 	  'pip install -q --user --no-warn-script-location pip-tools && python -m piptools compile -q --strip-extras --generate-hashes --output-file=requirements.txt requirements.in'
 
 # enable the versioned git hooks (gitleaks secret scan before each commit)

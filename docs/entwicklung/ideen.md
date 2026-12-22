@@ -1,9 +1,6 @@
 # Ideen und nächste Schritte
 
-[← zurück zum README](../README.md)
-
-Noch nicht umgesetzt. Bekannte Grenzen des heutigen Stands stehen im [Konzept](konzept.md#bekannte-grenzen-und-offene-punkte).
-
+Noch nicht umgesetzt. Was heute nicht geht, steht unter [Bekannte Grenzen](../sicherheit/grenzen.md).
 
 ## Signierte Releases
 
@@ -28,7 +25,7 @@ Die KI liest alles im eingehängten Ordner, auch `.env`-Dateien.
 
 ## Ports zum Host
 
-Ein Dev-Server in der Sandbox ist vom Host aus nicht erreichbar (siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte)).
+Ein Dev-Server in der Sandbox ist vom Host aus nicht erreichbar (siehe [Bekannte Grenzen](../sicherheit/grenzen.md#ports-zum-host)).
 
 - **Idee:** `ocbox port <port>` startet für die laufende Session einen kleinen Weiterleitungs-Container (z.B. `socat`), der im Session-Netz und in einem normalen Netz hängt und den Port nur auf `127.0.0.1` des Hosts veröffentlicht. Er stirbt mit der Session.
 - Wichtig: nur Richtung Host → Sandbox, und nur ausdrücklich freigegebene Ports, sonst wäre das ein Weg aus dem internen Netz.
@@ -40,10 +37,10 @@ Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, F
 - **Idee:** `ocbox stack up` startet die Compose-Datei des Projekts **auf dem Host**, mit einer Override-Datei, die `ocbox` erzeugt. Alle Dienste hängen im Netz der Session. Der Agent erreicht sie per Dienstname (`http://web:3000`) mit `curl`, dem Browser (Variante `browser`) und den Tests des Projekts. Der Stack endet mit der Session.
 - **Kein freies Internet für die Dienste:** Der Code darin stammt vom Agenten. Die Dienste hängen deshalb nur an internen Netzen und gehen wie die Sandbox über den Proxy mit Allowlist. Images ziehen und bauen passiert vorher auf dem Host, wie beim Projekt-Image.
 - **Regeln für die Compose-Datei**, durchgesetzt in der Override-Datei bzw. durch Ablehnen:
-  - keine `ports` (die Sandbox erreicht die Dienste ohnehin, der Host braucht sie nicht),
-  - keine `privileged`, `cap_add`, `devices`, `network_mode: host`, `pid`/`ipc: host`, kein Docker-Socket,
-  - Bind-Mounts nur innerhalb des Projektordners, `.git` und `.sandbox` nur read-only,
-  - Speicher- und CPU-Limit wie bei der Session.
+    - keine `ports` (die Sandbox erreicht die Dienste ohnehin, der Host braucht sie nicht),
+    - keine `privileged`, `cap_add`, `devices`, `network_mode: host`, `pid`/`ipc: host`, kein Docker-Socket,
+    - Bind-Mounts nur innerhalb des Projektordners, `.git` und `.sandbox` nur read-only,
+    - Speicher- und CPU-Limit wie bei der Session.
 - **Freigabe:** Vor dem ersten Start und nach jeder Änderung an Compose-Datei oder Dockerfiles zeigt `ocbox` den Diff und fragt einmal, wie beim Projekt-Image.
 - **Steuerung durch den Agenten:** Nach einer Code-Änderung muss der Agent den Stack neu starten können. Dafür gibt es Tools, die wie die Web-Tools über die Bridge auf dem Host laufen: `stack_restart [dienst]` und `stack_logs [dienst]` ohne Rückfrage, `stack_rebuild` nur mit Freigabe auf dem Host, wenn sich Compose-Datei oder Dockerfiles geändert haben.
 - **Nicht vorgesehen:** Docker in der Sandbox selbst (z.B. Testcontainers). Das bräuchte Docker-in-Docker mit Privilegien oder Sysbox auf dem Host.
@@ -65,18 +62,18 @@ Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, F
 - **Keine fertigen Browser-Tools** (Playwright MCP, Puppeteer MCP, Browserless) für diesen Weg: Sie können klicken, tippen und Formulare abschicken. Ein abgeschicktes Formular ist ein POST, damit könnte der Agent Daten wegschicken. Die Variante `browser` hat Playwright MCP nur, weil ihr Chromium im Sandbox-Netz bleibt und nicht mehr erreicht als `curl`.
 - **Aufbau:** Das Tool sitzt im Fetcher, fragt wie `research_fetch` vor dem Laden auf dem Host und ruft dann einen eigenen Renderer-Container auf. Dessen gesamter Verkehr geht über einen kleinen Filter-Proxy mit derselben IP-Prüfung wie der Fetcher.
 - **Sicherheit:**
-  - Freigabe vor dem Laden. Navigiert die Seite selbst auf einen anderen Host, wird erneut gefragt oder abgebrochen.
-  - Was die Seite nachlädt (Skripte, CDN, APIs), bestimmt die Seite, nicht der Agent. Daten des Agenten stecken nur in der freigegebenen URL, deshalb keine Einzelfreigabe pro Unteranfrage. Erlaubt ist trotzdem nur GET.
-  - Keine privaten IPs und keine Metadata-Endpoints, auch nicht aus dem JavaScript der Seite. Die Prüfung sitzt im Filter-Proxy, nicht nur in Playwright-Routen.
-  - Chromium ist große Angriffsfläche. Der Renderer läuft deshalb in einem eigenen Wegwerf-Container ohne Secrets (nicht im Fetcher mit dem Such-Key), ohne Docker-Socket, als Nicht-Root, mit Speicher- und Zeitlimit.
-  - Pro Aufruf ein frisches Profil: keine Cookies, keine Logins, keine Downloads, keine Extensions, kein `file:`, `chrome:` oder `data:`.
-  - Prompt Injection bleibt wie bei jedem Abruf, auch in Screenshots.
+    - Freigabe vor dem Laden. Navigiert die Seite selbst auf einen anderen Host, wird erneut gefragt oder abgebrochen.
+    - Was die Seite nachlädt (Skripte, CDN, APIs), bestimmt die Seite, nicht der Agent. Daten des Agenten stecken nur in der freigegebenen URL, deshalb keine Einzelfreigabe pro Unteranfrage. Erlaubt ist trotzdem nur GET.
+    - Keine privaten IPs und keine Metadata-Endpoints, auch nicht aus dem JavaScript der Seite. Die Prüfung sitzt im Filter-Proxy, nicht nur in Playwright-Routen.
+    - Chromium ist große Angriffsfläche. Der Renderer läuft deshalb in einem eigenen Wegwerf-Container ohne Secrets (nicht im Fetcher mit dem Such-Key), ohne Docker-Socket, als Nicht-Root, mit Speicher- und Zeitlimit.
+    - Pro Aufruf ein frisches Profil: keine Cookies, keine Logins, keine Downloads, keine Extensions, kein `file:`, `chrome:` oder `data:`.
+    - Prompt Injection bleibt wie bei jedem Abruf, auch in Screenshots.
 - **Image:** Chromium bringt etwa 400 MB mit. Der Renderer bekommt deshalb ein eigenes, optionales Image.
 - **Aufwand:** Renderer-Container mit Playwright, Filter-Proxy, Tool und Freigabe im Fetcher, `ocbox`-Anbindung (Start, `ocbox doctor`), Tests.
 
 ## Eigener Klon für den Agenten
 
-- **Problem:** Der Schutz von Git auf dem Host ist eine Liste einzelner Dateien (`config`, `hooks`, `commondir`, `config.worktree`, Hooks-Pfad, siehe [Konzept](konzept.md#bekannte-grenzen-und-offene-punkte)). Findet sich ein weiterer Weg, über den Git etwas aus dem Git-Verzeichnis ausführt, ist er offen, bis `ocbox` ihn kennt.
+- **Problem:** Der Schutz von Git auf dem Host ist eine Liste einzelner Dateien (`config`, `hooks`, `commondir`, `config.worktree`, Hooks-Pfad, siehe [Was der Host später ausführt](../sicherheit/git-und-editor.md)). Findet sich ein weiterer Weg, über den Git etwas aus dem Git-Verzeichnis ausführt, ist er offen, bis `ocbox` ihn kennt.
 - **Idee:** Der Agent arbeitet auf einem eigenen Klon im Sandbox-Home. Der Host benutzt dieses Git-Verzeichnis nie als Repo, sondern holt die Commits mit `git fetch` ab (z.B. `ocbox fetch`). Aus der Sperrliste wird so eine Positivliste: Vom Agenten kommen nur Objekte und Refs, keine Konfiguration.
 - **Preis:** Der Arbeitsordner auf dem Host zeigt die Änderungen des Agenten erst nach dem Abholen, Editor und Sandbox sehen nicht mehr dieselben Dateien.
 
@@ -85,9 +82,9 @@ Startet die App selbst per Docker (z.B. `compose.yaml` mit Datenbank, Backend, F
 - **Ausgangslage:** Unter Windows laufen die Container in der Linux-VM von Docker Desktop (WSL2, Hyper-V). Zwischen Container und Windows-Kernel liegt damit schon eine VM-Grenze. Innerhalb der VM teilen sich aber alle Container und alle WSL-Distros einen Linux-Kernel. Wer dorthin ausbricht, erreicht die anderen Distros und über `/mnt/c` die Dateien des Windows-Benutzers.
 - **Idee:** `ocbox setup` legt eine eigene WSL-Distro an (`wsl --import`, ohne Admin-Rechte), in der eine Docker Engine mit gVisor (`runsc`) als Runtime läuft. Der Sandbox-Container startet mit `--runtime runsc` und spricht dann mit dem gVisor-Kernel im Userspace statt direkt mit dem gemeinsamen Linux-Kernel. Proxy, Fetcher und LLM-Gateway laufen mit der normalen Runtime. `ocbox.exe` ruft Docker wie bei Projekten in WSL-Ordnern über `wsl.exe -d <distro> --exec docker` auf.
 - **Preis:**
-  - eine zweite Docker Engine mit eigenen Images, die samt Distro und gVisor aktuell gehalten werden muss,
-  - Projekte unter `C:\` nur über `/mnt/c`, dazu die langsameren Dateizugriffe von gVisor,
-  - Projekte in anderen WSL-Distros sind aus der eigenen Distro nicht direkt erreichbar,
-  - Firmenrichtlinien können eigene Distros verbieten.
+    - eine zweite Docker Engine mit eigenen Images, die samt Distro und gVisor aktuell gehalten werden muss,
+    - Projekte unter `C:\` nur über `/mnt/c`, dazu die langsameren Dateizugriffe von gVisor,
+    - Projekte in anderen WSL-Distros sind aus der eigenen Distro nicht direkt erreichbar,
+    - Firmenrichtlinien können eigene Distros verbieten.
 - **Zu klären:** ob OpenCode, Playwright und die Dateizugriffe unter gVisor in WSL2 laufen. Vor jedem Umbau ein Handversuch.
 - **Bewertung:** Zurückgestellt. Der Gewinn ist gering, solange die VM-Grenze von Docker Desktop als zweite Schicht genügt.
