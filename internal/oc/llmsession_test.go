@@ -74,3 +74,74 @@ func TestUsageText(t *testing.T) {
 		}
 	}
 }
+
+// Every session gets a token of its own for the LLM gateway, bound to its
+// network, and it is gone when the session ends.
+func TestLLMSession(t *testing.T) {
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	tokenFile, done, err := a.llmSession("ocbox-app-1", "172.31.0.0/16", LLMLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _ := os.ReadFile(tokenFile)
+	token, ok := strings.CutPrefix(strings.TrimSpace(string(env)), "OCBOX_LLM_API_KEY=")
+	if !ok || !strings.HasPrefix(token, "ocbox-") || len(token) != 70 {
+		t.Fatalf("token file %q", env)
+	}
+	session := filepath.Join(llmSessionDir(a.S.DataDir), "ocbox-app-1.txt")
+	if data, _ := os.ReadFile(session); string(data) != token+" 172.31.0.0/16\n" {
+		t.Errorf("session file of the gateway = %q", data)
+	}
+	for _, p := range []string{tokenFile, session} {
+		if fi, err := os.Stat(p); err != nil || (fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase) {
+			t.Errorf("%s: %v, %v", p, fi, err)
+		}
+	}
+	_, done2, err := a.llmSession("ocbox-app-2", "172.32.0.0/16", LLMLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := os.ReadFile(filepath.Join(llmSessionDir(a.S.DataDir), "ocbox-app-2.txt"))
+	if strings.HasPrefix(string(other), token) {
+		t.Error("two sessions share a token")
+	}
+	count := filepath.Join(llmCountDir(a.S.DataDir), "ocbox-app-1.txt") // written by the gateway
+	writeFile(t, count, "0123456789abcdef 7\n")
+	done()
+	done2()
+	if fileExists(tokenFile) || fileExists(session) || fileExists(count) {
+		t.Error("the token outlived the session")
+	}
+	// no network to bind it to: no token
+	if _, _, err := a.llmSession("ocbox-app-3", "", LLMLimits{}); err == nil {
+		t.Error("a token without a network")
+	}
+
+	// tokens of sessions that are gone are removed, young ones stay
+	f.on("container inspect ocbox-gone-1", 1, "").on("container inspect ocbox-new-2", 1, "")
+	for _, n := range []string{"ocbox-gone-1", "ocbox-new-2", "ocbox-live-3"} {
+		if _, _, err := a.llmSession(n, "172.33.0.0/16", LLMLimits{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hourAgo := time.Now().Add(-time.Hour)
+	for _, n := range []string{"ocbox-gone-1", "ocbox-live-3"} {
+		os.Chtimes(filepath.Join(llmSessionDir(a.S.DataDir), n+".txt"), hourAgo, hourAgo)
+		os.Chtimes(filepath.Join(llmTokenDir(a.S.DataDir), n+".env"), hourAgo, hourAgo)
+		writeFile(t, filepath.Join(llmCountDir(a.S.DataDir), n+".txt"), "0123456789abcdef 7\n")
+		os.Chtimes(filepath.Join(llmCountDir(a.S.DataDir), n+".txt"), hourAgo, hourAgo)
+	}
+	pruneLLMSessions(f.d, a.S.DataDir)
+	for n, want := range map[string]bool{"ocbox-gone-1": false, "ocbox-new-2": true, "ocbox-live-3": true} {
+		if got := fileExists(filepath.Join(llmSessionDir(a.S.DataDir), n+".txt")); got != want {
+			t.Errorf("%s kept = %v, want %v", n, got, want)
+		}
+		if got := fileExists(filepath.Join(llmTokenDir(a.S.DataDir), n+".env")); got != want {
+			t.Errorf("token of %s kept = %v, want %v", n, got, want)
+		}
+		if got := fileExists(filepath.Join(llmCountDir(a.S.DataDir), n+".txt")); n != "ocbox-new-2" && got != want {
+			t.Errorf("count of %s kept = %v, want %v", n, got, want)
+		}
+	}
+}

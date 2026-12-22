@@ -56,7 +56,8 @@ Ohne dass sich eine Datei geändert hat, einen grünen Lauf nicht wiederholen.
 - **Keine fremden Go-Module**, in beiden Modulen. Neue Python-Pakete nur über `fetch/requirements.in` und `make fetch-lock`.
 - **Alles von außen ist gepinnt** (Images mit Digest, Actions mit Commit-SHA, Downloads mit SHA256). Ein neues Tool-Image kommt als `FROM`-Zeile nach `tools/Dockerfile`.
 - **Kommentare** sind englisch und nennen den Grund, nicht das Was. Doku, Commits und Pull Requests sind deutsch.
-- **Tests liegen neben dem Code**, benannt nach dem Thema (`forward_test.go` zu `forward.go`). Abläufe mit Docker testet das falsche `docker` aus `internal/oc/fakedocker_test.go` (`newFakeDocker(t).on(prefix, exit, out)`).
+- **Eine Datei pro Thema** in `internal/oc`: `app.go` enthält `App`, die Ausgabe und die Verteilung der Befehle, ein Befehl steht in der Datei seines Themas (`run.go`, `infra.go`, `allowcmd.go`, `build.go`, `doctor.go`). Was kein eigenes Thema hat, kommt nicht nach `app.go`, sondern in eine neue Datei.
+- **Tests liegen neben dem Code**, in der Datei mit dem Namen der Quelldatei (`forward_test.go` zu `forward.go`), nie in einer Datei, die nach einem Review oder einem Pull Request heißt. Abläufe mit Docker testet das falsche `docker` aus `internal/oc/fakedocker_test.go` (`newFakeDocker(t).on(prefix, exit, out)`).
 - **Regeln als Tests:** Was zwischen zwei Dateien gleich bleiben muss, bekommt einen Test, der beide liest. Vorbilder: `TestSandboxSkillKnowsAllCommands`, `TestMessageFirstLines`, `TestHelpWidth`.
 - **Nie einen Test abschalten oder lockern, damit er grün wird.** Passt eine Erwartung nicht mehr, steht im Pull Request, warum.
 
@@ -95,11 +96,11 @@ Alles, was `ocbox` über einen Zustand sagt, ist eine `Message` (`internal/oc/me
 
 ### Neue Prüfung am Ende einer Session
 
-Sie gehört an zwei Stellen: ans Ende von `App.Run` (`internal/oc/app.go`) und, wenn sie sich nachholen lässt, in `catchUp` (`internal/oc/sessions.go`) für Sessions, die ohne `ocbox` endeten. Was sie dafür wissen muss, kommt in `sessionRecord`.
+Sie gehört an zwei Stellen: ans Ende von `App.Run` (`internal/oc/run.go`) und, wenn sie sich nachholen lässt, in `catchUp` (`internal/oc/sessions.go`) für Sessions, die ohne `ocbox` endeten. Was sie dafür wissen muss, kommt in `sessionRecord`.
 
 ### Änderung an Images oder Abhängigkeiten
 
-- Neues Build-Argument: `build.conf.example`, `ocbox build` (`internal/oc/app.go`), das Dockerfile, `scripts/test-isolation.sh` und die drei Dateien in `ci/`
+- Neues Build-Argument: `build.conf.example`, `ocbox build` (`internal/oc/build.go`), das Dockerfile, `scripts/test-isolation.sh` und die drei Dateien in `ci/`
 - Die Python-Version des Fetchers steht in `fetch/Dockerfile`, im Kopf von `fetch/requirements.txt` und in `.github/workflows/ci.yml`
 - Neue Variante: `Variants` (`internal/oc/settings.go`), Target in `image/Dockerfile`, die Skills (`TestSkillsKnowAllVariants`), `internal/oc/registries.go`
 

@@ -288,3 +288,101 @@ func TestMessageFirstLines(t *testing.T) {
 		}
 	}
 }
+
+// A message that says 'why: ocbox help <page>' sends the reader to a page
+// that exists and that names the message by its first words.
+func TestWhyLeadsToThePage(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	seen := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		tree, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(tree, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "why" || len(call.Args) != 1 {
+				return true
+			}
+			where := f + ":" + strconv.Itoa(fset.Position(call.Pos()).Line)
+			topic, ok := stringLit(call.Args[0])
+			if !ok {
+				t.Errorf("%s: why() without a fixed page", where)
+				return true
+			}
+			page, ok := helpPages[topic]
+			if !ok {
+				t.Errorf("%s: why(%q), but there is no such help page", where, topic)
+				return true
+			}
+			what, ok := firstLineOf(sel.X)
+			if !ok {
+				t.Errorf("%s: why() on a message whose first line the test cannot read", where)
+				return true
+			}
+			seen++
+			if key := firstWords(what, 3); !strings.Contains(page, key) {
+				t.Errorf("%s: 'ocbox help %s' does not name the message %q (looked for %q)", where, topic, what, key)
+			}
+			return true
+		})
+	}
+	if seen < 15 {
+		t.Errorf("only %d messages with a why line found: does the test still read the source?", seen)
+	}
+}
+
+func stringLit(e ast.Expr) (string, bool) {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(lit.Value)
+	return s, err == nil
+}
+
+// firstLineOf walks a chain like note("...").at(...).do(...) back to its
+// note and returns the text of it.
+func firstLineOf(e ast.Expr) (string, bool) {
+	for {
+		call, ok := e.(*ast.CallExpr)
+		if !ok {
+			return "", false
+		}
+		switch fn := call.Fun.(type) {
+		case *ast.Ident:
+			if fn.Name == "note" && len(call.Args) > 0 {
+				return stringLit(call.Args[0])
+			}
+			return "", false
+		case *ast.SelectorExpr:
+			e = fn.X
+		default:
+			return "", false
+		}
+	}
+}
+
+// firstWords are the first n words of a first line, cut where a value or
+// the count in parentheses begins.
+func firstWords(s string, n int) string {
+	if i := strings.IndexAny(s, "%("); i >= 0 {
+		s = s[:i]
+	}
+	words := strings.Fields(s)
+	if len(words) > n {
+		words = words[:n]
+	}
+	return strings.TrimRight(strings.Join(words, " "), ":,")
+}
