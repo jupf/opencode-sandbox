@@ -13,3 +13,6 @@ __pycache__/
 *.whl
 llm/certs/*
 !llm/certs/README.md
+/site/
+/.cache/
+/.venv-docs/

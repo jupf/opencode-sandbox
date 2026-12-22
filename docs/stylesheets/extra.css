@@ -1,0 +1,5 @@
+/* the reference tables have long cells: let code wrap, use the full width */
+.md-typeset table:not([class]) code { overflow-wrap: anywhere; }
+.md-typeset table:not([class]) td:first-child { min-width: 11rem; }
+/* anchors kept from other headings do not take up a line */
+.md-typeset p:has(> a[id]:only-child:empty) { margin: 0; }

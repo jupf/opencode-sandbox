@@ -1,0 +1,3 @@
+# Zensical builds the documentation site (make docs). Its dependencies are in
+# the lock file requirements.txt. After a change here: make docs-lock.
+zensical>=0.1.7,<0.2
