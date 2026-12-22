@@ -12,6 +12,7 @@
 #   LLM_PROVIDER_NAME   optional, provider name shown in OpenCode
 #   LLM_SERVER_TOOLS    optional, 1: the gateway also forwards requests that use tools of the server itself
 #   LLM_STRICT          optional, 1: the gateway forwards only requests with keys and block types from its lists
+#   NETWORK_POOL        optional, address range of the docker networks ocbox creates, e.g. 10.213.0.0/16
 #   LLM_API             optional, openai (default) or anthropic (prompt caching)
 #   MODELS_JSONC        optional file variable: image/opencode/models.jsonc
 #                       (template models.example.jsonc)
@@ -118,7 +119,7 @@ infra:
       build opencode-sandbox-proxy proxy
       build opencode-sandbox-fetch fetch
       # the gateway is the only image that knows the URL of the LLM server
-      build opencode-sandbox-llm llm --build-arg LLM_BASE_URL="$LLM_BASE_URL" --build-arg LLM_SERVER_TOOLS="${LLM_SERVER_TOOLS:-0}" --build-arg LLM_STRICT="${LLM_STRICT:-0}"
+      build opencode-sandbox-llm llm --build-arg LLM_BASE_URL="$LLM_BASE_URL" --build-arg LLM_SERVER_TOOLS="${LLM_SERVER_TOOLS:-0}" --build-arg LLM_STRICT="${LLM_STRICT:-0}" --build-arg NETWORK_POOL="${NETWORK_POOL:-}"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - *release-rule

@@ -53,11 +53,11 @@ func FetchNetworkArgs() []string {
 }
 
 // createSessionNet creates the session network and connects proxy, fetcher
-// and LLM gateway (those that run) under their names.
-func createSessionNet(d *Docker, container string) (string, error) {
+// and LLM gateway (those that run) under their names. pool: see netpool.go.
+func createSessionNet(d *Docker, pool netip.Prefix, container string) (string, error) {
 	net := SessionNetwork(container)
-	if out, err := d.Output(true, SessionNetworkArgs(container)...); err != nil {
-		return "", wrapOut(err, out)
+	if err := createNetwork(d, pool, SessionNetworkArgs(container)); err != nil {
+		return "", err
 	}
 	for _, infra := range infraNames {
 		if !d.Running(infra) {

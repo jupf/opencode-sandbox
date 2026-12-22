@@ -1,6 +1,7 @@
 package oc
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -175,7 +176,7 @@ func TestUpReportsDockerOutput(t *testing.T) {
 func TestSessionNetwork(t *testing.T) {
 	f := newFakeDocker(t)
 	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n") // fetcher not running
-	net, err := createSessionNet(f.d, "ocbox-app-1")
+	net, err := createSessionNet(f.d, netip.Prefix{}, "ocbox-app-1")
 	if err != nil || net != "ocbox-app-1-net" {
 		t.Fatalf("net %q %v", net, err)
 	}
@@ -197,7 +198,7 @@ func TestSessionNetwork(t *testing.T) {
 func TestSessionNetworkConnectFails(t *testing.T) {
 	f := newFakeDocker(t)
 	f.on("inspect -f {{.State.Running}}", 0, "true\n").on("network connect", 1, "Error: endpoint exists\n")
-	if _, err := createSessionNet(f.d, "ocbox-app-1"); err == nil || !strings.Contains(err.Error(), "endpoint exists") {
+	if _, err := createSessionNet(f.d, netip.Prefix{}, "ocbox-app-1"); err == nil || !strings.Contains(err.Error(), "endpoint exists") {
 		t.Fatalf("error = %v", err)
 	}
 	if c := f.calls("network rm ocbox-app-1-net"); len(c) != 1 {

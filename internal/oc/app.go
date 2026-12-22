@@ -538,7 +538,11 @@ func (a *App) Run(shell bool, args []string) error {
 		return err
 	}
 	// a network of its own: no other session can reach this one
-	net, err := createSessionNet(d, opts.Name)
+	pool, _, err := a.networkPool(d)
+	if err != nil {
+		return err
+	}
+	net, err := createSessionNet(d, pool, opts.Name)
 	if err != nil {
 		return fmt.Errorf("session network: %w", err)
 	}
@@ -913,18 +917,36 @@ func (a *App) ensureNetworks(d *Docker) error {
 	pruneSessionFiles(d, a.S.DataDir)
 	pruneLLMSessions(d, a.S.DataDir)
 	pruneForwards(d)
-	if !d.Exists("network", NetEgress) {
-		if err := d.Quiet("network", "create", "--label", "ocbox-sandbox=1", NetEgress); err != nil {
+	pool, _, err := a.networkPool(d)
+	if err != nil {
+		return err
+	}
+	infraNets := []struct {
+		name string
+		args []string
+	}{{NetEgress, []string{"network", "create", "--label", "ocbox-sandbox=1", NetEgress}}}
+	if a.S.Fetch {
+		infraNets = append(infraNets, struct {
+			name string
+			args []string
+		}{NetFetch, FetchNetworkArgs()})
+	}
+	var stale []string
+	for _, n := range infraNets {
+		old, err := a.ensureInfraNet(d, pool, n.name, n.args)
+		if err != nil {
 			return err
 		}
+		if old {
+			stale = append(stale, n.name)
+		}
+	}
+	if len(stale) > 0 {
+		a.tell(note("networks still in the old address range (%s)", counted(len(stale), "network")).
+			at(strings.Join(stale, ", ") + " (sessions are running)").
+			do("ocbox restart (a running session keeps its network until it ends)"))
 	}
 	if !a.S.Fetch {
-		return nil
-	}
-	if !d.Exists("network", NetFetch) {
-		if out, err := d.Output(true, FetchNetworkArgs()...); err != nil {
-			return wrapOut(err, out)
-		}
 		return nil
 	}
 	// A network of this name that ocbox did not create (or an old one) may
@@ -1671,6 +1693,11 @@ func (a *App) Build(variants []string) error {
 			return fmt.Errorf("build.conf: %s must be 0 or 1 (got %q)", k, visible(v))
 		}
 	}
+	if v := conf["NETWORK_POOL"]; v != "" {
+		if _, err := parseNetworkPool(v); err != nil {
+			return fmt.Errorf("build.conf: NETWORK_POOL %s: %w", visible(v), err)
+		}
+	}
 	if conf["LLM_SERVER_TOOLS"] == "1" && conf["LLM_STRICT"] == "1" {
 		return note("build.conf: LLM_STRICT=1 has no effect with LLM_SERVER_TOOLS=1").
 			at("LLM_SERVER_TOOLS=1 turns the check of requests off").do("set one of them")
@@ -1946,7 +1973,11 @@ func (a *App) Doctor() error {
 	}
 	a.say("variant: %s  image: %s", variant, a.S.ImageMain(variant))
 	name := fmt.Sprintf("ocbox-doctor-%d", os.Getpid())
-	network, err := createSessionNet(d, name)
+	pool, poolFrom, err := a.networkPool(d)
+	if err != nil {
+		return err
+	}
+	network, err := createSessionNet(d, pool, name)
 	if err != nil {
 		return fmt.Errorf("session network: %w", err)
 	}
@@ -2007,6 +2038,11 @@ func (a *App) Doctor() error {
 		failed = true
 	default:
 		line("host via the session network:", "not reachable (good)")
+	}
+	if pool.IsValid() {
+		line("address range of the networks:", pool.String()+" ("+poolFrom+")")
+	} else {
+		line("address range of the networks:", "chosen by Docker")
 	}
 	// what changes the sandbox from outside (status.go)
 	if len(a.S.DockerArgs) > 0 {

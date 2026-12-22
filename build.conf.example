@@ -33,6 +33,13 @@ LLM_BASE_URL=https://llm.example.internal/v1
 # models first: a "body" setting in models.jsonc has to be on the list too.
 #LLM_STRICT=0
 
+# Address range of the docker networks ocbox creates, a private range of /24
+# or larger. Empty: Docker picks (often 172.18.0.0/16 and up). Set it when
+# those addresses are in use in your network: a server there, also the LLM
+# server, is otherwise not reachable for ocbox ("no route to host"). Take a
+# range nobody uses. One computer can differ: OCBOX_NETWORK_POOL in settings.
+#NETWORK_POOL=10.213.0.0/16
+
 # Name of that provider in OpenCode (model list, status line)
 #LLM_PROVIDER_NAME=Self-hosted LLM
 

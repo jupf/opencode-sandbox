@@ -94,6 +94,7 @@ if [ "$build" = 1 ]; then
 	cp -R "$repo/image" "$repo/proxy" "$repo/fetch" "$repo/llm" "$tmp/repo/"
 	rm -f "$tmp/repo/image/opencode/models.jsonc"
 	echo "LLM_BASE_URL=http://host.docker.internal:$mock_port/v1" >"$tmp/repo/build.conf"
+	echo "NETWORK_POOL=10.213.0.0/24" >>"$tmp/repo/build.conf"
 	# the proxy image allows no host of its own: one for the checks below,
 	# added the way a team build adds its hosts
 	echo "registry.npmjs.org" >"$tmp/repo/proxy/allowlist.d/10-test.txt"
@@ -113,6 +114,11 @@ hasnot "doctor: its own test names are not listed as blocked" "$out" "ocbox-doct
 has "doctor: LLM server reached through the gateway" "$out" "http://host.docker.internal:$mock_port/v1 ok (HTTP 200, key accepted)"
 has "doctor: the gateway put in the key of the env file" "$llm" "key GET: Bearer llm-test-key"
 has "doctor: says which requests the LLM gateway forwards" "$out" "requests to the model:                  nothing that makes the LLM server act itself"
+if [ "$build" = 1 ]; then
+	has "doctor: networks in the range of the build" "$out" "10.213.0.0/24 (NETWORK_POOL of the build)"
+	docker network inspect ocbox-egress ocbox-fetch-net -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' >"$tmp/pool.txt" 2>&1
+	if [ "$(grep -c '^10\.213\.0\.[0-9]*/28$' "$tmp/pool.txt")" = 2 ]; then ok "networks of ocbox lie in that range"; else bad "networks of ocbox lie in that range" "$tmp/pool.txt"; fi
+fi
 has "doctor: names the folders the environment of this test moves" "$out" "settings from the environment:          OCBOX_CONFIG_DIR=$tmp/config"
 # extra docker arguments: doctor runs its checks with them and marks those
 # that take a part of the sandbox away
