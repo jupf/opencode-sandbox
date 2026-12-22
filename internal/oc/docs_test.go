@@ -114,7 +114,7 @@ func TestDocLinksLead(t *testing.T) {
 func TestDocsAreEnglish(t *testing.T) {
 	german := regexp.MustCompile(`(?i)\b(?:auch|dem|der|eine?|ist|kein|nicht|oder|und|wird)\b`)
 	for name, page := range docPages(t) {
-		if name == "AGENTS.md" || strings.HasPrefix(name, "docs/pitch/") {
+		if name == "AGENTS.md" {
 			continue
 		}
 		for i, line := range strings.Split(docLink.ReplaceAllString(page, "]"), "\n") {
