@@ -57,7 +57,6 @@ pipeline {
     LLM_BASE_URL  = 'https://llm.example.internal/v1'
     REPO_HOST     = 'repo.example.internal'
     FILES_URL  = 'https://repo.example.internal/repository/raw-tools'
-    GO_IMAGE       = 'golang:1.27'
     IMAGE_PREFIX   = "${REGISTRY}/${REGISTRY_PATH}"
     DOCKER_BUILDKIT = '1'
   }
@@ -79,6 +78,8 @@ pipeline {
         script {
           // a release: the tag vX.Y.Z, exactly the form ocbox pins its images to
           env.REL = (env.TAG_NAME ?: '') ==~ /v[0-9]+\.[0-9]+\.[0-9]+/ ? env.TAG_NAME : ''
+          // the Go image of this repository, with its digest (the Makefile uses it too)
+          env.GO_IMAGE = sh(returnStdout: true, script: '''awk '$1=="FROM" && $4=="go" {print $2}' tools/Dockerfile''').trim()
         }
       }
     }

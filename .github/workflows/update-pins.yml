@@ -1,8 +1,8 @@
 # What Dependabot cannot update: the downloads of image/Dockerfile that are
-# pinned by version and SHA256 (OpenCode, sqlcmd) and the go line of the Go
-# modules (scripts/update-pins.sh, same rules as Dependabot: 3 days cooldown,
-# no pre-releases, no new major version). Once a week, or by hand
-# (Actions > update-pins > Run workflow).
+# pinned by version and SHA256 (OpenCode, sqlcmd), the go line of the Go
+# modules and the pins in the CI examples (scripts/update-pins.sh, same rules
+# as Dependabot: 3 days cooldown, no pre-releases, no new major version). Once a
+# week, or by hand (Actions > update-pins > Run workflow).
 #
 # A change becomes one pull request from the branch pins/update; an open one
 # is updated. Nothing is merged automatically. The CI of a pull request that
@@ -52,7 +52,7 @@ jobs:
               exit 0
             fi
           fi
-          title="Pins: $(awk '/ -> / {print $1 " " $4}' "$changes" | paste -sd ',' - | sed 's/,/, /g')"
+          title="Pins: $(awk '/ -> / {print $1 " " $4} /^CI examples/ {print "CI examples"}' "$changes" | paste -sd ',' - | sed 's/,/, /g')"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"

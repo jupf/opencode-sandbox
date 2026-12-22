@@ -43,7 +43,7 @@ stages: [test, build, release, announce]
   if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
 
 ocbox-test:
-  image: golang:1.27
+  image: golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
   stage: test
   script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
@@ -55,7 +55,7 @@ ocbox-test:
 #   curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash
 #   Windows: download $FILES_URL/opencode-sandbox/install.cmd and double-click it
 ocbox-binary:
-  image: golang:1.27
+  image: golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
   stage: release
   script:
     - VERSION="$CI_COMMIT_TAG"
@@ -74,8 +74,10 @@ ocbox-binary:
 
 # last: only a release that has its binaries and all its images
 announce:
-  image: docker:29
-  services: [docker:29-dind]
+  image: docker:29@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+  services:
+    - name: docker:29@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+      alias: docker
   stage: announce
   script:
     - echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
@@ -86,8 +88,10 @@ announce:
     - *release-rule
 
 .docker:
-  image: docker:29
-  services: [docker:29-dind]
+  image: docker:29@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+  services:
+    - name: docker:29@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+      alias: docker
   before_script:
     - echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
     - cp "$CORP_CA_PEM" image/certs/corp-root.crt

@@ -70,3 +70,5 @@ Alle Zusagen gelten unter den Annahmen des [Bedrohungsmodells](konzept.md#bedroh
 | Platz auf der Platte: Projektordner und Home haben kein Limit, der Agent kann die Platte des Hosts vollschreiben. Den gemeinsamen Proxy kann eine Session bis an ihr Limit von 256 Verbindungen auslasten. | Nur die Verfügbarkeit ist betroffen, keine Daten. Eigenes Dateisystem oder Quota für das Projekt. | [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte) |
 | Was während der Session im Terminal geschieht, etwa die Zwischenablage per OSC 52. | OSC 52 im Terminal abschalten. | [Bekannte Grenzen: Terminal](konzept.md#bekannte-grenzen-und-offene-punkte) |
 | Alles, was der Nutzer auf dem Host aus dem Projekt startet. | Außerhalb der Sandbox. | [Bedrohungsmodell](konzept.md#bedrohungsmodell) |
+
+Welche Daten nach einer Session wo und wie lange liegen, steht im Konzept unter [Was liegen bleibt](konzept.md#was-liegen-bleibt).

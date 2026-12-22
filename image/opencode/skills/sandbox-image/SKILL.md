@@ -52,7 +52,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ```dockerfile
 # check=skip=InvalidDefaultArgInFrom
 ARG OCBOX_BASE
-ARG PLAYWRIGHT_VERSION=1.55.0
+ARG PLAYWRIGHT_VERSION=1.66.0
 FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble AS playwright
 RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-*
 

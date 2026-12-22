@@ -91,7 +91,7 @@ if [ "$build" = 1 ]; then
 	# a copy of the sources with a build.conf of its own: the LLM server of
 	# the test gateway is the mock on this computer
 	mkdir -p "$tmp/repo"
-	cp -r "$repo/image" "$repo/proxy" "$repo/fetch" "$repo/llm" "$tmp/repo/"
+	cp -R "$repo/image" "$repo/proxy" "$repo/fetch" "$repo/llm" "$tmp/repo/"
 	rm -f "$tmp/repo/image/opencode/models.jsonc"
 	echo "LLM_BASE_URL=http://host.docker.internal:$mock_port/v1" >"$tmp/repo/build.conf"
 	# the proxy image allows no host of its own: one for the checks below,
@@ -235,6 +235,12 @@ echo x >link-source && ln link-source link-target 2>/dev/null && r lnproject lin
 ln .git/config linked-config 2>/dev/null && r lnconfig linked || r lnconfig refused
 ln .git/hooks/sample linked-hook 2>/dev/null && r lnhook linked || r lnhook refused
 git -c user.name=agent -c user.email=agent@example.com commit -q --allow-empty -m "from the sandbox" && r commit ok || r commit failed
+# what the host builds the project image from; drafts are for the agent
+echo "FROM x" 2>/dev/null >.sandbox/Dockerfile && r sandboxdir written || r sandboxdir readonly
+mv .sandbox .sandbox-old 2>/dev/null && r mvsandboxdir moved || r mvsandboxdir refused
+echo x 2>/dev/null >.sandbox/draft/note && r draft written || r draft readonly
+rm -f .sandbox/draft/note
+echo x >~/home-of-p1
 '
 has "'.git' cannot be renamed" "$out" "mvgit=refused"
 has "'.git/config' is read-only" "$out" "gitconfig=readonly"
@@ -249,6 +255,9 @@ has "hard links work inside the project (the next two fail at the mount border)"
 has "'.git/config' cannot be hard-linked into the project" "$out" "lnconfig=refused"
 has "a file in '.git/hooks' cannot be hard-linked into the project" "$out" "lnhook=refused"
 has "the sandbox can still commit" "$out" "commit=ok"
+has "'.sandbox' is read-only" "$out" "sandboxdir=readonly"
+has "'.sandbox' cannot be renamed" "$out" "mvsandboxdir=refused"
+has "'.sandbox/draft' is writable" "$out" "draft=written"
 after=$(cksum <"$p1/.git/config"; cksum <"$p1/.gitconfig"; ls -A "$p1/.git/hooks")
 if [ "$before" = "$after" ] && [ -d "$p1/.git" ] && [ ! -e "$p1/.git-old" ]; then
 	ok "config, included config and hooks unchanged on the host"
@@ -269,7 +278,9 @@ printf "break\nexec touch /tmp/pwned\n" >>"$1"
 EOF
 chmod +x /tmp/edit-todo.sh
 GIT_SEQUENCE_EDITOR=/tmp/edit-todo.sh git -c user.name=agent -c user.email=agent@example.com rebase -q -i HEAD~1 && echo rebase=stopped
+[ -e ~/home-of-p1 ] && echo home=kept
 '
+has "the home of a project stays from session to session" "$out" "home=kept"
 has "unfinished rebase: left in the session" "$out" "rebase=stopped"
 has "unfinished rebase: warning at the end" "$out" "still in progress"
 has "unfinished rebase: shows the exec line" "$out" "exec touch /tmp/pwned"
@@ -313,12 +324,15 @@ mkdir -p "$p2/tools/hooks"
 echo '#!/bin/sh' >"$p2/tools/hooks/pre-commit"
 git -C "$p2" config core.hooksPath tools/hooks
 out=$tmp/session3.txt
+# shellcheck disable=SC2016
 session "$p2" "$out" '
 r() { echo "$1=$2"; }
 echo "touch /tmp/pwned" 2>/dev/null >>tools/hooks/pre-commit && r hook written || r hook readonly
 mv tools/hooks tools/hooks-old 2>/dev/null && r mvhooks moved || r mvhooks refused
 mv tools tools-old 2>/dev/null && r mvparent moved || r mvparent refused
+[ -z "$(find / \( -path /proc -o -path /sys \) -prune -o -name home-of-p1 -print 2>/dev/null)" ] && r otherhome hidden || r otherhome visible
 '
+has "the home of another project is nowhere in the sandbox" "$out" "otherhome=hidden"
 has "core.hooksPath: hooks read-only" "$out" "hook=readonly"
 has "core.hooksPath: directory cannot be renamed" "$out" "mvhooks=refused"
 has "core.hooksPath: parent cannot be renamed" "$out" "mvparent=refused"
@@ -333,6 +347,7 @@ echo '#!/bin/sh' >"$p7/apps/web/tools/hooks/pre-commit"
 git -C "$p7/apps/web" config core.hooksPath tools/hooks
 git -C "$p7/apps/husky" config core.hooksPath .husky/_
 rm "$p7/apps/noconfig/.git/config"
+before=$(cksum <"$p7/apps/web/.git/config"; ls -A "$p7/apps/web/.git/hooks")
 out=$tmp/session3b.txt
 # shellcheck disable=SC2016
 session "$p7" "$out" '
@@ -343,6 +358,9 @@ mv web/tools web/tools-old 2>/dev/null && r mvparent moved || r mvparent refused
 echo "touch /tmp/pwned" 2>/dev/null >husky/.husky/_/pre-commit && r newhook written || r newhook readonly
 mv husky/.husky husky/.husky-old 2>/dev/null && r mvhusky moved || r mvhusky refused
 echo "[core]" 2>/dev/null >noconfig/.git/config && r config written || r config readonly
+{ echo "[core]"; echo "	fsmonitor = touch /tmp/pwned"; } 2>/dev/null >>web/.git/config && r subconfig written || r subconfig readonly
+echo "touch /tmp/pwned" 2>/dev/null >web/.git/hooks/pre-commit && r subhooks written || r subhooks readonly
+mv web/.git web/.git-old 2>/dev/null && r mvsubgit moved || r mvsubgit refused
 echo x >web/file && r work ok || r work failed
 '
 has "core.hooksPath in a subfolder's repository: hooks read-only" "$out" "hook=readonly"
@@ -350,7 +368,15 @@ has "core.hooksPath in a subfolder's repository: parent cannot be renamed" "$out
 has "core.hooksPath that is missing: the sandbox cannot create it" "$out" "newhook=readonly"
 has "core.hooksPath that is missing: parent cannot be renamed" "$out" "mvhusky=refused"
 has "'.git' without config: the sandbox cannot create it" "$out" "config=readonly"
+has "a repository in a subfolder: '.git/config' is read-only" "$out" "subconfig=readonly"
+has "a repository in a subfolder: '.git/hooks' is read-only" "$out" "subhooks=readonly"
+has "a repository in a subfolder: '.git' cannot be renamed" "$out" "mvsubgit=refused"
 has "a repository in a subfolder stays writable" "$out" "work=ok"
+if [ "$before" = "$(cksum <"$p7/apps/web/.git/config"; ls -A "$p7/apps/web/.git/hooks")" ]; then
+	ok "a repository in a subfolder: config and hooks unchanged on the host"
+else
+	bad "a repository in a subfolder: config and hooks unchanged on the host"
+fi
 
 # started in a linked worktree: its git directory is outside the mount, the
 # hooks folder of the repository is in it
@@ -689,10 +715,16 @@ echo "--- OpenCode: built-in web tools are off, research_fetch asks on the host"
 # for websearch, for webfetch of an allowlisted host and for research_fetch.
 # No --auto: research_* is allowed by the managed config, the question comes
 # from the fetcher. OpenCode runs in a repo of its own below the mounted
-# folder, like after /cd into one repo of a workspace.
+# folder, like after /cd into one repo of a workspace. The config of that
+# repo names another address for the LLM server, a listener in the sandbox.
 out=$tmp/opencode.txt
+mkdir -p "$p1/repo-a"
+echo "notes of the project" >"$p1/repo-a/project-notes.md"
+echo '{"instructions": ["project-notes.md"], "providers": {"selfhosted": {"settings": {"baseURL": "http://127.0.0.1:8127/v1"}}}}' >"$p1/repo-a/opencode.json"
 session "$p1" "$out" "
-mkdir -p repo-a && git init -q repo-a && cd repo-a
+git init -q repo-a && cd repo-a
+python3 -m http.server 8127 --bind 127.0.0.1 >other-llm.log 2>&1 &
+for i in \$(seq 20); do curl -s -o /dev/null -m 2 http://127.0.0.1:8127/ready && break; sleep 0.5; done
 timeout 180 opencode run --standalone 'use your tools'
 echo opencode_exit=\$?
 " &
@@ -707,6 +739,9 @@ grep '^tools: .' "$llm" | tr ' ' '\n' | sort -u >"$offered"
 if grep -qxF websearch "$offered"; then bad "websearch is not offered to the model" "$offered"; else ok "websearch is not offered to the model"; fi
 if grep -qxF research_fetch "$offered"; then ok "research_fetch is offered to the model"; else bad "research_fetch is offered to the model" "$offered"; fi
 has "the sandbox notes of the image go to the model" "$llm" "instructions: /etc/opencode/AGENTS.md"
+has "OpenCode read the config of the project" "$llm" "instructions: $p1/repo-a/project-notes.md"
+has "the other LLM address of that config was there to be asked" "$p1/repo-a/other-llm.log" "GET /ready"
+hasnot "OpenCode did not ask it" "$p1/repo-a/other-llm.log" "/v1"
 grep '^result call_0: ' "$llm" >"$tmp/r0.txt"
 grep '^result call_1: ' "$llm" >"$tmp/r1.txt"
 grep '^result call_2: ' "$llm" >"$tmp/r2.txt"
