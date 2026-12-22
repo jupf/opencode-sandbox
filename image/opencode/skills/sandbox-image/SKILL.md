@@ -3,30 +3,30 @@ name: sandbox-image
 description: Draft a project image for this sandbox (.sandbox/Dockerfile on top of a variant), the project's variant or the hosts it needs (.sandbox/allowlist.txt). You cannot write .sandbox/ itself; you write a draft in .sandbox/draft/ and the user takes it over with `ocbox project apply`. Load it when the project needs system packages, tools, another language version or network hosts the sandbox does not have.
 ---
 
-# Projekt-Image, Variante und Hosts als Entwurf
+# Project image, variant and hosts as a draft
 
-Grundlagen zur Sandbox stehen im Skill `sandbox`.
+The basics about the sandbox are in the skill `sandbox`. This skill is in English, but answer in the language the user writes in.
 
-## Erst prüfen, ob es ein Image braucht
+## First check whether an image is needed
 
-1. **Andere Variante:** `base`, `node`, `java`, `dotnet`, `full`, `browser` (Node.js mit Chromium und Playwright MCP). Reicht eine davon, genügt `variant=<name>` in `config`.
-2. **Nur ein Host fehlt:** Dann genügt ein Eintrag in `allowlist.txt` oder `ocbox allow <host>` durch den Nutzer.
-3. **Projektabhängigkeiten** (npm, pip/uv, Maven, NuGet) installiert das Projekt selbst im Projektordner oder im Home. Dafür braucht es kein Image.
-4. Ein **Image** braucht es für Systempakete (`apt`), Werkzeuge außerhalb der Paketmanager oder eine andere Version einer Sprache bzw. eines SDK.
+1. **Another variant:** `base`, `node`, `java`, `dotnet`, `full`, `browser` (Node.js with Chromium and Playwright MCP). If one of them is enough, `variant=<name>` in `config` is all you need.
+2. **Only a host is missing:** Then an entry in `allowlist.txt` is enough, or `ocbox allow <host>` by the user.
+3. **Project dependencies** (npm, pip/uv, Maven, NuGet) are installed by the project itself, in the project folder or in the home. That needs no image.
+4. An **image** is needed for system packages (`apt`), tools outside the package managers or another version of a language or an SDK.
 
-## Wie es abläuft
+## How it works
 
-- `.sandbox/` im Projekt ist für dich **read-only**. Lies zuerst, was dort schon liegt: `Dockerfile`, `config`, `allowlist.txt` und Dateien, die das Dockerfile kopiert. Siehst du `.sandbox/` nicht, wurde die Session in einem Unterordner gestartet. Dann bitte den Nutzer, `ocbox` in der Projektwurzel zu starten.
-- Schreib deine Änderungen nach **`.sandbox/draft/`**, mit denselben Pfaden wie in `.sandbox/`. Leg dort nur die Dateien ab, die neu sind oder sich ändern sollen, jeweils mit **vollständigem Inhalt** (kein Patch). Löschen kannst du über den Entwurf nichts. Symlinks sind nicht erlaubt. `build.log` und `.gitignore` in `draft/` gehören `ocbox`, die fasst du nicht an.
-- Dann sagst du dem Nutzer, er soll **im Projektordner auf dem Host `ocbox project apply`** ausführen. `ocbox` zeigt alle Änderungen als Diff, fragt einmal und übernimmt dann alles. Die Hosts aus der `allowlist.txt` des Entwurfs werden für das Projekt freigegeben, und das Image wird sofort gebaut. Danach ist der Entwurf leer.
-- Die Ausgabe des Builds steht anschließend in **`.sandbox/draft/build.log`**. Die letzte Zeile beginnt mit `RESULT:` und sagt, ob der Build geklappt hat. Lies sie, wenn der Nutzer sich meldet.
-- **Build fehlgeschlagen:** Die Dateien sind trotzdem schon in `.sandbox/` übernommen. Kopiere die betroffene Datei aus `.sandbox/` nach `.sandbox/draft/`, korrigiere sie dort und bitte wieder um `ocbox project apply`.
-- **Das neue Image gilt erst ab dem nächsten Start.** Deine laufende Session hat noch das alte. Der Nutzer beendet OpenCode und startet `ocbox` neu (`ocbox -- -c` setzt die Sitzung fort).
-- Selbst bauen oder testen kannst du nicht, in der Sandbox gibt es kein Docker. Schreib deshalb vorsichtig und nimm Paketnamen, die du sicher kennst. Im Zweifel schlägst du sie mit `research_fetch` nach (der Nutzer muss jede URL freigeben).
+- `.sandbox/` in the project is **read-only** for you. First read what is already there: `Dockerfile`, `config`, `allowlist.txt` and files that the Dockerfile copies. If you do not see `.sandbox/`, the session was started in a subfolder. Then ask the user to start `ocbox` in the project root.
+- Write your changes to **`.sandbox/draft/`**, with the same paths as in `.sandbox/`. Put only the files there that are new or should change, each with its **full content** (no patch). You cannot delete anything through the draft. Symlinks are not allowed. `build.log` and `.gitignore` in `draft/` belong to `ocbox`, do not touch them.
+- Then tell the user to run **`ocbox project apply` in the project folder on the host**. `ocbox` shows all changes as a diff, asks once and then applies everything. The hosts from the `allowlist.txt` of the draft are allowed for the project, and the image is built at once. After that, the draft is empty.
+- The output of the build is then in **`.sandbox/draft/build.log`**. The last line begins with `RESULT:` and says whether the build worked. Read it when the user gets back to you.
+- **The build failed:** The files have been copied to `.sandbox/` all the same. Copy the file in question from `.sandbox/` to `.sandbox/draft/`, correct it there and ask for `ocbox project apply` again.
+- **The new image applies only from the next start on.** Your running session still has the old one. The user ends OpenCode and starts `ocbox` again (`ocbox -- -c` continues the session).
+- You cannot build or test it yourself, there is no Docker in the sandbox. So write carefully and use package names you know for sure. If in doubt, look them up with `research_fetch` (the user has to approve every URL).
 
-## Die Dateien
+## The files
 
-**`Dockerfile`** setzt immer auf dem Image der Variante auf:
+**`Dockerfile`** always builds on top of the image of the variant:
 
 ```dockerfile
 # check=skip=InvalidDefaultArgInFrom
@@ -38,16 +38,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-- Behalte `ARG OCBOX_BASE` und `FROM ${OCBOX_BASE}` bei. `ocbox` setzt dafür das Image der Variante aus `config` ein. Das Basis-Image ist Debian (trixie).
-- Der Build läuft als root. Die Session läuft später als normaler Benutzer (UID 1000 bzw. die UID des Nutzers), Home `/home/dev`. Installiere deshalb systemweit (`/usr/local`, `/opt`) und nicht nach `/root` oder `/home/dev`, denn das Home wird zur Laufzeit ersetzt.
-- Build-Kontext ist `.sandbox/` ohne `config`, `allowlist.txt` und `draft/`. Dateien für `COPY` legst du also nach `.sandbox/draft/<pfad>` und kopierst sie mit `COPY <pfad> /ziel`.
-- Downloads beim Build laufen **nicht** über die Allowlist, sondern direkt über die Docker-Engine des Nutzers. Lade nur von offiziellen Quellen, mit fester Version und, wo möglich, mit Prüfsumme (`sha256sum -c`). Keine Secrets ins Image.
-- `/etc/opencode`, `opencode`, `ENTRYPOINT` und `CMD` stellt `ocbox` nach dem Build wieder her. Änderungen daran wirken nicht, versuch es also gar nicht erst.
-- Fasse `apt-get update` und `install` in einem `RUN` zusammen und räum `/var/lib/apt/lists` auf.
-- Setze `ENV` für Werkzeuge, die nicht in `/usr/local/bin` liegen (z.B. `ENV PATH=/opt/tool/bin:$PATH`).
-- Ein Dockerfile nur mit `ARG`, `FROM` und Kommentaren ignoriert `ocbox` und nimmt das Image der Variante.
+- Keep `ARG OCBOX_BASE` and `FROM ${OCBOX_BASE}`. `ocbox` puts the image of the variant from `config` there. The base image is Debian (trixie).
+- The build runs as root. The session later runs as a normal user (UID 1000 or the user's own UID) with the home `/home/dev`. So install system-wide (`/usr/local`, `/opt`) and not to `/root` or `/home/dev`, because the home is replaced at runtime.
+- The build context is `.sandbox/` without `config`, `allowlist.txt` and `draft/`. So put files for `COPY` into `.sandbox/draft/<path>` and copy them with `COPY <path> /target`.
+- Downloads during the build do **not** go through the allowlist but directly through the user's Docker engine. Download only from official sources, with a fixed version and, where possible, with a checksum (`sha256sum -c`). No secrets in the image.
+- After the build, `ocbox` restores `/etc/opencode`, `opencode`, `ENTRYPOINT` and `CMD`. Changes to them have no effect, so do not try.
+- Combine `apt-get update` and `install` in one `RUN` and clean up `/var/lib/apt/lists`.
+- Set `ENV` for tools that are not in `/usr/local/bin` (e.g. `ENV PATH=/opt/tool/bin:$PATH`).
+- `ocbox` ignores a Dockerfile with only `ARG`, `FROM` and comments and uses the image of the variant.
 
-**Playwright-Version** (nur Variante `browser`): Die eigenen End-to-End-Tests des Projekts brauchen den Chromium-Build ihrer Playwright-Version. Die Vorlage von `ocbox project init browser` hat dafür einen auskommentierten Block. Aktiv sieht er so aus:
+**Playwright version** (only the variant `browser`): The project's own end-to-end tests need the Chromium build of their Playwright version. The template of `ocbox project init browser` has a commented-out block for this. Uncommented, it looks like this:
 
 ```dockerfile
 # check=skip=InvalidDefaultArgInFrom
@@ -60,18 +60,18 @@ FROM ${OCBOX_BASE}
 COPY --from=playwright /ms-playwright/ /ms-playwright/
 ```
 
-- Die Version ist genau die von `@playwright/test` (bzw. `playwright`) im Lockfile des Projekts (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), nicht der Bereich aus `package.json`.
-- Der Chromium des Images bleibt daneben erhalten, die Browser-Tools funktionieren weiter.
-- Ändert das Projekt seine Playwright-Version, schreibst du einen neuen Entwurf mit der neuen Version.
+- The version is exactly the one of `@playwright/test` (or `playwright`) in the lockfile of the project (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), not the range from `package.json`.
+- The Chromium of the image stays next to it, the browser tools keep working.
+- If the project changes its Playwright version, write a new draft with the new version.
 
-**`config`** (nicht im Build-Kontext):
+**`config`** (not in the build context):
 
 ```
 variant=java
 ```
 
-**`allowlist.txt`** ist die Liste der Hosts, die das Projekt für Programme in der Sandbox braucht, eine Zeile pro Host. Dazu gehören auch die Paket-Registries (`registry.npmjs.org`, `pypi.org` und `files.pythonhosted.org`, `repo.maven.apache.org`, `api.nuget.org`, …): Von Haus aus ist keine freigegeben, und die Vorlage von `ocbox project init` nennt sie nur als Kommentar. Pakete, die das Projekt immer braucht, installierst du im `Dockerfile`, denn was in einer Session installiert wird, ist mit ihr weg. Trag eine Registry nur ein, wenn das Projekt sie während der Session wirklich braucht. `#` leitet einen Kommentar ein. `.example.com` schließt Subdomains ein, `host:4000` gibt nur diesen Port frei, ohne Port gelten 80 und 443. Einträge, die mehr öffnen als einen Host, übernimmt `ocbox` aus der Datei nicht: eine ganze Top-Level-Domain (`.com`), ein Netz größer als /16, einen Namen ohne Punkt, `localhost` und `host.docker.internal`. Für den Build selbst ist das nicht nötig, nur für die Session.
+**`allowlist.txt`** is the list of the hosts that the project needs for programs in the sandbox, one line per host. The package registries belong here, too (`registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`, `repo.maven.apache.org`, `api.nuget.org`, …): none is allowed by default, and the template of `ocbox project init` names them only as comments. Install packages that the project always needs in the `Dockerfile`, because what is installed in a session is gone with it. Enter a registry only if the project really needs it during the session. `#` starts a comment. `.example.com` includes subdomains, `host:4000` allows only this port, without a port 80 and 443 apply. `ocbox` does not take entries from the file that open more than one host: a whole top-level domain (`.com`), a network larger than /16, a name without a dot, `localhost` and `host.docker.internal`. The build itself does not need any of this, only the session does.
 
-## Was du dem Nutzer sagst
+## What you tell the user
 
-Fass kurz zusammen, was im Entwurf steht und warum. Dann nennst du den Schritt: „Bitte führe im Projektordner `ocbox project apply` aus und prüfe den Diff. Danach `ocbox` neu starten.“
+Sum up briefly what is in the draft and why. Then name the step, in the user's language: "Please run `ocbox project apply` in the project folder and check the diff. Then restart `ocbox`."
