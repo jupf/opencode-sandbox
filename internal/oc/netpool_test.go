@@ -99,7 +99,7 @@ func TestNetworksInPool(t *testing.T) {
 	pool := netip.MustParsePrefix("10.213.0.0/16")
 	f := newFakeDocker(t).
 		on("network ls -q", 0, "n1\nn2\n").
-		on("network inspect -f {{range .IPAM.Config}}{{println .Subnet}}{{end}} n1 n2", 0, "172.18.0.0/16\n10.213.0.0/28\n").
+		on("network inspect -f "+dockerNetsFormat+" n1 n2", 0, "other|172.18.0.0/16|172.18.0.1|\nocbox-egress|10.213.0.0/28||1\n").
 		on("network create --subnet 10.213.0.16/28", 1, "Error response from daemon: invalid pool request: Pool overlaps with other one on this address space\n")
 	if _, err := createSessionNet(f.d, pool, "ocbox-app-1"); err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestNetworksInPool(t *testing.T) {
 		t.Errorf("%v, calls %v", err, f.calls("network create"))
 	}
 	// full
-	f = newFakeDocker(t).on("network ls -q", 0, "n1\n").on("network inspect -f {{range .IPAM.Config}}", 0, "10.0.0.0/8\n")
+	f = newFakeDocker(t).on("network ls -q", 0, "n1\n").on("network inspect -f "+dockerNetsFormat, 0, "big|10.0.0.0/8|10.0.0.1|\n")
 	if _, err := createSessionNet(f.d, pool, "ocbox-app-1"); err == nil || !strings.Contains(err.Error(), "no free network left") {
 		t.Errorf("want a refusal, got %v", err)
 	}
