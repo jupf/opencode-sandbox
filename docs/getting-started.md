@@ -359,7 +359,9 @@ So wählt `ocbox` die Variante:
 
 - **Standard**: `OCBOX_DEFAULT_VARIANT` in `settings`
 - **Pro Projekt**: Datei `.sandbox/config` mit der Zeile `variant=java` (`ocbox project init java` legt sie an)
-- **Einmalig**: `ocbox --variant node` (oder die Umgebungsvariable `OCBOX_VARIANT=node`)
+- **Einmalig**: `ocbox --variant node` oder die Umgebungsvariable `OCBOX_VARIANT=node`.
+  Beides gilt vor der Variante des Projekts.
+  In `settings` gilt `OCBOX_VARIANT` deshalb nicht: `ocbox` übergeht die Zeile mit einem Hinweis auf `OCBOX_DEFAULT_VARIANT`.
 
 Ports zum Host durchreichen (`-p`) geht nicht: Das Netz der Session ist intern, Docker veröffentlicht dort keine Ports. Einen Dev-Server startet man deshalb auf dem Host, siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
 

@@ -24,7 +24,7 @@ type Settings struct {
 	Repo      string // OCBOX_REPO: repo checkout for `ocbox build`
 
 	Registry       string // OCBOX_REGISTRY, e.g. registry.example.internal/ai-tools
-	Variant        string // OCBOX_VARIANT, forces a variant
+	Variant        string // OCBOX_VARIANT (environment only) or --variant: this start runs the variant, whatever the project names
 	DefaultVariant string // OCBOX_DEFAULT_VARIANT
 	Memory         string // OCBOX_MEMORY
 	CPUs           string // OCBOX_CPUS
@@ -91,6 +91,11 @@ type setting struct {
 	// such a setting when the environment sets it to something else than
 	// the settings file or the default (Settings.FromEnv).
 	guard func(*Settings) string
+	// envOnly is set for a key that holds for one start and is therefore
+	// read from the environment only. In the settings file it would hold
+	// for every start without a word; the text says what the file has for
+	// that instead.
+	envOnly string
 }
 
 // yes reads a switch that is on by default, onlyYes one that is off.
@@ -120,7 +125,8 @@ var settings = []setting{
 	{key: "OCBOX_REPO", set: func(s *Settings, v string) { s.Repo = v },
 		guard: func(s *Settings) string { return s.Repo }},
 
-	{key: "OCBOX_VARIANT", set: func(s *Settings, v string) { s.Variant = v }},
+	{key: "OCBOX_VARIANT", set: func(s *Settings, v string) { s.Variant = v },
+		envOnly: "the variant of the projects that name none: OCBOX_DEFAULT_VARIANT"},
 	{key: "OCBOX_DEFAULT_VARIANT", def: "full", set: func(s *Settings, v string) { s.DefaultVariant = v }},
 	{key: "OCBOX_MEMORY", def: "8g", set: func(s *Settings, v string) { s.Memory = v }},
 	{key: "OCBOX_CPUS", set: func(s *Settings, v string) { s.CPUs = v }},
@@ -157,7 +163,15 @@ func defaultSettings() *Settings {
 // bash-sourced settings file (comments, `export`, quoted values) but never
 // executes anything. Unknown or malformed lines produce warnings.
 func ParseSettings(r io.Reader) (map[string]string, []*Message, error) {
-	return parseKV(r, func(k string) bool { _, ok := settingKeys[k]; return ok }, "setting")
+	values, warnings, err := parseKV(r, func(k string) bool { _, ok := settingKeys[k]; return ok }, "setting")
+	for _, st := range settings {
+		if _, ok := values[st.key]; ok && st.envOnly != "" {
+			delete(values, st.key)
+			warnings = append(warnings, note("setting for one start ignored: only the environment sets it").
+				at(st.key).do("%s", st.envOnly))
+		}
+	}
+	return values, warnings, err
 }
 
 // parseKV reads KEY=value lines (comments, `export`, quotes) without

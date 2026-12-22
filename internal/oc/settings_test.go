@@ -162,7 +162,7 @@ func TestPickVariant(t *testing.T) {
 	}
 	s.Variant = "node"
 	if v, _ := PickVariant(s, root); v != "node" {
-		t.Errorf("OCBOX_VARIANT should win, got %s", v)
+		t.Errorf("--variant and OCBOX_VARIANT should win, got %s", v)
 	}
 	s.Variant = ""
 	os.WriteFile(ProjectConfigPath(root), []byte("variant=evil:latest\n"), 0o644)
@@ -175,7 +175,7 @@ func TestPickVariant(t *testing.T) {
 // on purpose, with the reason.
 var settingsNotInTemplate = map[string]string{
 	"OCBOX_REPO":    "ocbox setup writes it when it runs from a checkout",
-	"OCBOX_VARIANT": "forces a variant for one start, from the environment; the file sets OCBOX_DEFAULT_VARIANT",
+	"OCBOX_VARIANT": "read from the environment only (envOnly)",
 }
 
 // A setting is declared once (settings), but described in two more files
@@ -246,5 +246,34 @@ func TestSettingsAreDocumented(t *testing.T) {
 		if v, ok := values[st.key]; ok && v != st.def {
 			t.Errorf("config/settings.example sets %s=%s, not the default %q", st.key, v, st.def)
 		}
+	}
+}
+
+// OCBOX_VARIANT overrules the variant a project names. From the settings
+// file it would do that at every start, for every project.
+func TestVariantForOneStartComesFromTheEnvironmentOnly(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings"), []byte("OCBOX_VARIANT=node\nOCBOX_DEFAULT_VARIANT=java\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"OCBOX_CONFIG_DIR": dir, "OCBOX_DATA_DIR": t.TempDir()}
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+
+	s, warnings, err := LoadSettings(lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Variant != "" || s.DefaultVariant != "java" {
+		t.Errorf("from the file: Variant %q, DefaultVariant %q, want none and java", s.Variant, s.DefaultVariant)
+	}
+	want := "setting for one start ignored: only the environment sets it\n  OCBOX_VARIANT\n  in " +
+		filepath.Join(dir, "settings") + "\n  do: the variant of the projects that name none: OCBOX_DEFAULT_VARIANT"
+	if len(warnings) != 1 || warnings[0] != want {
+		t.Errorf("warnings = %q\nwant        %q", warnings, want)
+	}
+
+	env["OCBOX_VARIANT"] = "base"
+	if s, _, err = LoadSettings(lookup); err != nil || s.Variant != "base" {
+		t.Errorf("from the environment: Variant %q, %v", s.Variant, err)
 	}
 }
