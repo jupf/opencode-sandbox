@@ -30,6 +30,7 @@ Warum manches bewusst so ist, steht in [Entscheidungen](docs/entscheidungen.md).
 
 ```bash
 make vet test          # gofmt, go vet (auch für Windows), alle Go-Tests beider Module
+make lint              # staticcheck (Go, auch für Windows) und ruff (Python, Regeln in ruff.toml)
 make docker-test       # dasselbe ohne lokales Go
 make test-race         # mit Race Detector, so läuft es in der CI
 ```
@@ -58,7 +59,7 @@ Ohne dass sich eine Datei geändert hat, einen grünen Lauf nicht wiederholen.
 - **Kommentare** sind englisch und nennen den Grund, nicht das Was. Doku, Commits und Pull Requests sind deutsch.
 - **Eine Datei pro Thema** in `internal/oc`: `app.go` enthält `App`, die Ausgabe und die Verteilung der Befehle, ein Befehl steht in der Datei seines Themas (`run.go`, `infra.go`, `allowcmd.go`, `build.go`, `doctor.go`). Was kein eigenes Thema hat, kommt nicht nach `app.go`, sondern in eine neue Datei.
 - **Tests liegen neben dem Code**, in der Datei mit dem Namen der Quelldatei (`forward_test.go` zu `forward.go`), nie in einer Datei, die nach einem Review oder einem Pull Request heißt. Abläufe mit Docker testet das falsche `docker` aus `internal/oc/fakedocker_test.go` (`newFakeDocker(t).on(prefix, exit, out)`).
-- **Regeln als Tests:** Was zwischen zwei Dateien gleich bleiben muss, bekommt einen Test, der beide liest. Vorbilder: `TestSandboxSkillKnowsAllCommands`, `TestMessageFirstLines`, `TestHelpWidth`.
+- **Regeln als Tests:** Was zwischen zwei Dateien gleich bleiben muss, bekommt einen Test, der beide liest. Vorbilder: `TestSandboxSkillKnowsAllCommands`, `TestMessageFirstLines`, `TestHelpWidth`, `TestSettingsAreDocumented`, `TestBuildArgumentsAreKnownEverywhere`.
 - **Nie einen Test abschalten oder lockern, damit er grün wird.** Passt eine Erwartung nicht mehr, steht im Pull Request, warum.
 
 ## Checklisten
@@ -74,12 +75,14 @@ Ohne dass sich eine Datei geändert hat, einen grünen Lauf nicht wiederholen.
 
 ### Neue Einstellung (`OCBOX_*`)
 
-1. Feld in `Settings` mit Kommentar, Eintrag in `settingKeys`, Standard in `defaultSettings` (`internal/oc/settings.go`)
-2. Schützt sie den Rechner oder bestimmt sie, welche Images laufen: auch in `guardSettings`. Dann zeigt der Start, wenn die Umgebung sie anders setzt als die Datei
-3. `config/settings.example`
+1. Feld in `Settings` mit Kommentar, der den Schlüssel nennt, und ein Eintrag in der Tabelle `settings` mit Schlüssel, Standard und Setter (`internal/oc/settings.go`)
+2. Schützt sie den Rechner oder bestimmt sie, welche Images laufen: im Eintrag auch `guard`. Dann zeigt der Start, wenn die Umgebung sie anders setzt als die Datei
+3. `config/settings.example`, auskommentiert mit ihrem Standard
 4. Doku: `docs/getting-started.md`, bei einer Schutzfunktion auch `docs/konzept.md` und die Tabelle in `docs/garantien.md`
 5. Wenn die KI in der Sandbox sie kennen sollte: `image/opencode/skills/sandbox/SKILL.md`
 6. Was beim Bauen feststeht (LLM-URL, Modelle, Adressbereich), ist keine Einstellung des Benutzers, sondern steht in `build.conf` und kommt ins Image
+
+`TestSettingsAreDocumented` prüft 1, 3 und die erste Datei aus 4.
 
 ### Neue Meldung
 
@@ -100,7 +103,7 @@ Sie gehört an zwei Stellen: ans Ende von `App.Run` (`internal/oc/run.go`) und, 
 
 ### Änderung an Images oder Abhängigkeiten
 
-- Neues Build-Argument: `build.conf.example`, `ocbox build` (`internal/oc/build.go`), das Dockerfile, `scripts/test-isolation.sh` und die drei Dateien in `ci/`
+- Neues Build-Argument: `build.conf.example`, `ocbox build` (`internal/oc/build.go`), das Dockerfile, `scripts/test-isolation.sh` und die drei Dateien in `ci/`. `TestBuildArgumentsAreKnownEverywhere` prüft die Vorlage, das Dockerfile und `ci/`
 - Die Python-Version des Fetchers steht in `fetch/Dockerfile`, im Kopf von `fetch/requirements.txt` und in `.github/workflows/ci.yml`
 - Neue Variante: `Variants` (`internal/oc/settings.go`), Target in `image/Dockerfile`, die Skills (`TestSkillsKnowAllVariants`), `internal/oc/registries.go`
 

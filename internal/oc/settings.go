@@ -33,8 +33,8 @@ type Settings struct {
 	// OCBOX_NETWORK_POOL: address range of the docker networks, instead of the
 	// one the images name; "docker" = Docker picks (see netpool.go)
 	NetworkPool string
-	DockerArgs  []string
-	Fetch       bool // OCBOX_FETCH (default 1): start the research fetcher
+	DockerArgs  []string // OCBOX_DOCKER_ARGS: extra arguments of docker run for the sandbox
+	Fetch       bool     // OCBOX_FETCH (default 1): start the research fetcher
 	// OCBOX_DIALOG_POSITION (default 1): with xdotool, run the approval dialog
 	// via X11 and reopen it at its last position (0 = Wayland, no position)
 	DialogPosition bool
@@ -66,7 +66,7 @@ type Settings struct {
 	// The fetcher reads it when it starts (ocbox down, ocbox up).
 	FetchSearchResults bool
 
-	// FromEnv names the settings that protect the host (guardSettings) and
+	// FromEnv names the settings that protect the host (the guards in settings) and
 	// that the environment sets to something else than the settings file
 	// or the default, as "OCBOX_GIT_SCAN=0", and the folders of ocbox
 	// (OCBOX_CONFIG_DIR, OCBOX_DATA_DIR) when the environment moves them. A session start shows them: a
@@ -75,63 +75,82 @@ type Settings struct {
 	FromEnv []string
 }
 
-// guardSettings are the settings that decide what protects the host, or
-// which images run, with their value as text.
-var guardSettings = []struct {
+// setting is one key of the settings file and of the environment. The
+// table below is the only place a setting is declared: its key, its default,
+// how its value is read, and whether it guards the host. The field it sets
+// is in Settings; config/settings.example and docs/getting-started.md
+// describe it (TestSettingsAreDocumented).
+type setting struct {
 	key string
-	get func(*Settings) string
-}{
-	{"OCBOX_DOCKER_ARGS", func(s *Settings) string { return strings.Join(s.DockerArgs, " ") }},
-	{"OCBOX_GIT_SCAN", func(s *Settings) string { return fmt.Sprint(s.GitScan) }},
-	{"OCBOX_CASE_SENSITIVE", func(s *Settings) string { return fmt.Sprint(s.CaseSensitive) }},
-	{"OCBOX_EDITOR_READONLY", func(s *Settings) string { return fmt.Sprint(s.EditorReadOnly) }},
-	{"OCBOX_GITCONFIG", func(s *Settings) string { return s.GitConfig }},
-	{"OCBOX_DIALOG_KEYBOARD", func(s *Settings) string { return fmt.Sprint(s.DialogKeyboard) }},
-	{"OCBOX_FETCH_SEARCH_RESULTS", func(s *Settings) string { return fmt.Sprint(s.FetchSearchResults) }},
-	{"OCBOX_REGISTRY", func(s *Settings) string { return s.Registry }},
-	{"OCBOX_REPO", func(s *Settings) string { return s.Repo }},
+	// def is the default, written like a value in the file ("": the zero
+	// value of the field)
+	def string
+	set func(*Settings, string)
+	// guard gives the value as text when the setting decides what protects
+	// the host or which images run, nil otherwise. A session start names
+	// such a setting when the environment sets it to something else than
+	// the settings file or the default (Settings.FromEnv).
+	guard func(*Settings) string
 }
 
-// settingKeys are the keys accepted in the settings file and environment.
-var settingKeys = map[string]func(*Settings, string){
-	"OCBOX_REPO":                 func(s *Settings, v string) { s.Repo = v },
-	"OCBOX_REGISTRY":             func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
-	"OCBOX_VARIANT":              func(s *Settings, v string) { s.Variant = v },
-	"OCBOX_DEFAULT_VARIANT":      func(s *Settings, v string) { s.DefaultVariant = v },
-	"OCBOX_MEMORY":               func(s *Settings, v string) { s.Memory = v },
-	"OCBOX_CPUS":                 func(s *Settings, v string) { s.CPUs = v },
-	"OCBOX_PIDS":                 func(s *Settings, v string) { s.Pids = v },
-	"OCBOX_TMP_SIZE":             func(s *Settings, v string) { s.TmpSize = v },
-	"OCBOX_NETWORK_POOL":         func(s *Settings, v string) { s.NetworkPool = strings.ToLower(strings.TrimSpace(v)) },
-	"OCBOX_DOCKER_ARGS":          func(s *Settings, v string) { s.DockerArgs = SplitArgs(v) },
-	"OCBOX_FETCH":                func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
-	"OCBOX_DIALOG_POSITION":      func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
-	"OCBOX_DIALOG_KEYBOARD":      func(s *Settings, v string) { s.DialogKeyboard = v == "1" || v == "true" },
-	"OCBOX_DIALOG_BELL":          func(s *Settings, v string) { s.DialogBell = v != "0" && v != "false" },
-	"OCBOX_GIT_SCAN":             func(s *Settings, v string) { s.GitScan = v != "0" && v != "false" },
-	"OCBOX_EDITOR_READONLY":      func(s *Settings, v string) { s.EditorReadOnly = v == "1" || v == "true" },
-	"OCBOX_CASE_SENSITIVE":       func(s *Settings, v string) { s.CaseSensitive = v != "0" && v != "false" },
-	"OCBOX_UPDATE_CHECK":         func(s *Settings, v string) { s.UpdateCheck = v != "0" && v != "false" },
-	"OCBOX_FETCH_SEARCH_RESULTS": func(s *Settings, v string) { s.FetchSearchResults = v != "0" && v != "false" },
-	"OCBOX_GITCONFIG":            func(s *Settings, v string) { s.GitConfig = strings.ToLower(strings.TrimSpace(v)) },
+// yes reads a switch that is on by default, onlyYes one that is off.
+func yes(v string) bool     { return v != "0" && v != "false" }
+func onlyYes(v string) bool { return v == "1" || v == "true" }
+
+// settings are the keys accepted in the settings file and environment. The
+// order of the guards is the order a session start names them in.
+var settings = []setting{
+	{key: "OCBOX_DOCKER_ARGS", set: func(s *Settings, v string) { s.DockerArgs = SplitArgs(v) },
+		guard: func(s *Settings) string { return strings.Join(s.DockerArgs, " ") }},
+	{key: "OCBOX_GIT_SCAN", def: "1", set: func(s *Settings, v string) { s.GitScan = yes(v) },
+		guard: func(s *Settings) string { return fmt.Sprint(s.GitScan) }},
+	{key: "OCBOX_CASE_SENSITIVE", def: "1", set: func(s *Settings, v string) { s.CaseSensitive = yes(v) },
+		guard: func(s *Settings) string { return fmt.Sprint(s.CaseSensitive) }},
+	{key: "OCBOX_EDITOR_READONLY", set: func(s *Settings, v string) { s.EditorReadOnly = onlyYes(v) },
+		guard: func(s *Settings) string { return fmt.Sprint(s.EditorReadOnly) }},
+	{key: "OCBOX_GITCONFIG", def: "safe", set: func(s *Settings, v string) { s.GitConfig = strings.ToLower(strings.TrimSpace(v)) },
+		guard: func(s *Settings) string { return s.GitConfig }},
+	{key: "OCBOX_DIALOG_KEYBOARD", set: func(s *Settings, v string) { s.DialogKeyboard = onlyYes(v) },
+		guard: func(s *Settings) string { return fmt.Sprint(s.DialogKeyboard) }},
+	{key: "OCBOX_FETCH_SEARCH_RESULTS", def: "1", set: func(s *Settings, v string) { s.FetchSearchResults = yes(v) },
+		guard: func(s *Settings) string { return fmt.Sprint(s.FetchSearchResults) }},
+	// the default of OCBOX_REGISTRY is built in (DefaultRegistry), see defaultSettings
+	{key: "OCBOX_REGISTRY", set: func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
+		guard: func(s *Settings) string { return s.Registry }},
+	{key: "OCBOX_REPO", set: func(s *Settings, v string) { s.Repo = v },
+		guard: func(s *Settings) string { return s.Repo }},
+
+	{key: "OCBOX_VARIANT", set: func(s *Settings, v string) { s.Variant = v }},
+	{key: "OCBOX_DEFAULT_VARIANT", def: "full", set: func(s *Settings, v string) { s.DefaultVariant = v }},
+	{key: "OCBOX_MEMORY", def: "8g", set: func(s *Settings, v string) { s.Memory = v }},
+	{key: "OCBOX_CPUS", set: func(s *Settings, v string) { s.CPUs = v }},
+	{key: "OCBOX_PIDS", def: "4096", set: func(s *Settings, v string) { s.Pids = v }},
+	{key: "OCBOX_TMP_SIZE", def: "4g", set: func(s *Settings, v string) { s.TmpSize = v }},
+	{key: "OCBOX_NETWORK_POOL", set: func(s *Settings, v string) { s.NetworkPool = strings.ToLower(strings.TrimSpace(v)) }},
+	{key: "OCBOX_FETCH", def: "1", set: func(s *Settings, v string) { s.Fetch = yes(v) }},
+	{key: "OCBOX_DIALOG_POSITION", def: "1", set: func(s *Settings, v string) { s.DialogPosition = yes(v) }},
+	{key: "OCBOX_DIALOG_BELL", def: "1", set: func(s *Settings, v string) { s.DialogBell = yes(v) }},
+	{key: "OCBOX_UPDATE_CHECK", def: "1", set: func(s *Settings, v string) { s.UpdateCheck = yes(v) }},
 }
+
+// settingKeys are the settings by key.
+var settingKeys = func() map[string]func(*Settings, string) {
+	m := map[string]func(*Settings, string){}
+	for _, st := range settings {
+		m[st.key] = st.set
+	}
+	return m
+}()
 
 func defaultSettings() *Settings {
-	return &Settings{
-		Registry:           strings.TrimSuffix(DefaultRegistry, "/"),
-		DefaultVariant:     "full",
-		Memory:             "8g",
-		Pids:               "4096",
-		TmpSize:            "4g",
-		Fetch:              true,
-		DialogPosition:     true,
-		DialogBell:         true,
-		GitScan:            true,
-		CaseSensitive:      true,
-		GitConfig:          "safe",
-		UpdateCheck:        true,
-		FetchSearchResults: true,
+	s := &Settings{}
+	for _, st := range settings {
+		if st.def != "" {
+			st.set(s, st.def)
+		}
 	}
+	s.Registry = strings.TrimSuffix(DefaultRegistry, "/")
+	return s
 }
 
 // ParseSettings reads KEY=value lines. It accepts the format of the former
@@ -266,8 +285,11 @@ func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, erro
 			s.FromEnv = append(s.FromEnv, dir.key+"="+dir.is)
 		}
 	}
-	for _, g := range guardSettings {
-		if v, ok := lookup(g.key); ok && g.get(s) != g.get(&fromFile) {
+	for _, g := range settings {
+		if g.guard == nil {
+			continue
+		}
+		if v, ok := lookup(g.key); ok && g.guard(s) != g.guard(&fromFile) {
 			s.FromEnv = append(s.FromEnv, g.key+"="+v)
 		}
 	}

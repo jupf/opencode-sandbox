@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -167,5 +168,83 @@ func TestPickVariant(t *testing.T) {
 	os.WriteFile(ProjectConfigPath(root), []byte("variant=evil:latest\n"), 0o644)
 	if _, err := PickVariant(s, root); err == nil {
 		t.Error("project file must not pick arbitrary images")
+	}
+}
+
+// settingsNotInTemplate are the settings config/settings.example leaves out
+// on purpose, with the reason.
+var settingsNotInTemplate = map[string]string{
+	"OCBOX_REPO":    "ocbox setup writes it when it runs from a checkout",
+	"OCBOX_VARIANT": "forces a variant for one start, from the environment; the file sets OCBOX_DEFAULT_VARIANT",
+}
+
+// A setting is declared once (settings), but described in two more files
+// nothing else ties to the table: the template ocbox setup writes and the
+// user documentation.
+func TestSettingsAreDocumented(t *testing.T) {
+	read := func(parts ...string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(append([]string{"..", ".."}, parts...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	template := read("config", "settings.example")
+	docs := read("docs", "getting-started.md")
+	source := read("internal", "oc", "settings.go")
+
+	// KEY=value lines of the template, commented out or not
+	line := regexp.MustCompile(`(?m)^#?(OCBOX_[A-Z_]+)=(.*)$`)
+	inTemplate := map[string]string{}
+	for _, m := range line.FindAllStringSubmatch(template, -1) {
+		if _, twice := inTemplate[m[1]]; twice {
+			t.Errorf("config/settings.example sets %s twice", m[1])
+		}
+		inTemplate[m[1]] = m[2]
+	}
+
+	known := map[string]bool{}
+	for _, st := range settings {
+		if known[st.key] {
+			t.Errorf("%s is in the settings table twice", st.key)
+		}
+		known[st.key] = true
+		value, ok := inTemplate[st.key]
+		switch reason := settingsNotInTemplate[st.key]; {
+		case ok && reason != "":
+			t.Errorf("%s is in config/settings.example and in settingsNotInTemplate", st.key)
+		case !ok && reason == "":
+			t.Errorf("%s is not in config/settings.example (a commented line with its default and what it does)", st.key)
+		case ok && st.def != "" && value != st.def:
+			t.Errorf("config/settings.example shows %s=%s, the default is %s", st.key, value, st.def)
+		}
+		if !regexp.MustCompile(`\b` + st.key + `\b`).MatchString(docs) {
+			t.Errorf("%s is not in docs/getting-started.md", st.key)
+		}
+		// the field in Settings names its key in the comment
+		if !regexp.MustCompile(`// ` + st.key + `\b`).MatchString(source) {
+			t.Errorf("no field of Settings names %s in its comment", st.key)
+		}
+	}
+	for key := range inTemplate {
+		if !known[key] {
+			t.Errorf("config/settings.example sets %s, which is no setting", key)
+		}
+	}
+	for key := range settingsNotInTemplate {
+		if !known[key] {
+			t.Errorf("settingsNotInTemplate names %s, which is no setting", key)
+		}
+	}
+	// the template is what a new installation runs with: it changes no default
+	values, _, err := ParseSettings(strings.NewReader(template))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range settings {
+		if v, ok := values[st.key]; ok && v != st.def {
+			t.Errorf("config/settings.example sets %s=%s, not the default %q", st.key, v, st.def)
+		}
 	}
 }

@@ -3,6 +3,8 @@ package oc
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -89,5 +91,72 @@ func TestBuildRefusesBadConfigBeforeBuilding(t *testing.T) {
 	a.S.Repo = t.TempDir()
 	if err := a.Build(nil); err == nil || !strings.Contains(err.Error(), "not an opencode-sandbox checkout") {
 		t.Errorf("OCBOX_REPO elsewhere: %v", err)
+	}
+}
+
+// A value of build.conf reaches an image in five files nothing else ties
+// together: the template, ocbox build (BuildConfKeys, GatewayConfKeys), the
+// Dockerfile that takes it, and the three CI examples, which no pipeline of
+// this repository runs.
+func TestBuildArgumentsAreKnownEverywhere(t *testing.T) {
+	read := func(parts ...string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(append([]string{"..", ".."}, parts...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	keys := slices.Clone(BuildConfKeys)
+	for _, k := range GatewayConfKeys {
+		if !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	template := read("build.conf.example")
+	dockerfiles := map[string]string{
+		"image/Dockerfile": read("image", "Dockerfile"),
+		"llm/Dockerfile":   read("llm", "Dockerfile"),
+	}
+	examples := map[string]string{}
+	for _, name := range []string{"Jenkinsfile.example", "github-actions.example.yml", "gitlab-ci.example.yml"} {
+		examples["ci/"+name] = read("ci", name)
+	}
+	has := func(text, pattern string) bool { return regexp.MustCompile(pattern).MatchString(text) }
+
+	for _, k := range keys {
+		if !has(template, `(?m)^#?`+k+`=`) {
+			t.Errorf("build.conf.example has no line for %s", k)
+		}
+		// the gateway keys go to the gateway image, the others to the sandbox image
+		file := "image/Dockerfile"
+		if slices.Contains(GatewayConfKeys, k) {
+			file = "llm/Dockerfile"
+		}
+		if !has(dockerfiles[file], `(?m)^ARG `+k+`\b`) {
+			t.Errorf("%s takes no ARG %s", file, k)
+		}
+		for name, text := range examples {
+			if !has(text, `--build-arg `+k+`\b`) {
+				t.Errorf("%s passes no --build-arg %s", name, k)
+			}
+		}
+	}
+
+	// the other way round: an argument only a Dockerfile knows never gets a
+	// value. Versions and checksums are pins of the Dockerfile itself.
+	pin := regexp.MustCompile(`^(TARGETARCH|OCBOX_BASE|[A-Z]+_VERSION|[A-Z]+_SHA256_[A-Z0-9]+)$`)
+	arg := regexp.MustCompile(`(?m)^ARG ([A-Za-z0-9_]+)`)
+	for name, text := range dockerfiles {
+		for _, m := range arg.FindAllStringSubmatch(text, -1) {
+			if !pin.MatchString(m[1]) && !slices.Contains(keys, m[1]) {
+				t.Errorf("%s takes ARG %s, which is no key of build.conf", name, m[1])
+			}
+		}
+	}
+	for _, m := range regexp.MustCompile(`(?m)^#?([A-Z_]+)=`).FindAllStringSubmatch(template, -1) {
+		if !slices.Contains(keys, m[1]) {
+			t.Errorf("build.conf.example sets %s, which is no key of build.conf", m[1])
+		}
 	}
 }
