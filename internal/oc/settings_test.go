@@ -1,0 +1,171 @@
+package oc
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestSplitArgs(t *testing.T) {
+	for in, want := range map[string][]string{
+		`-p 127.0.0.1:3000:3000 -e FOO=bar`: {"-p", "127.0.0.1:3000:3000", "-e", "FOO=bar"},
+		`-e "FOO=a b"  -e 'BAR=c "d"'`:      {"-e", "FOO=a b", "-e", `BAR=c "d"`},
+		`-e FOO="a b" -e EMPTY=""`:          {"-e", "FOO=a b", "-e", "EMPTY="},
+		`-v C:\data:/data ""`:               {"-v", `C:\data:/data`, ""},
+		"  ":                                nil,
+	} {
+		if got := SplitArgs(in); !slices.Equal(got, want) {
+			t.Errorf("SplitArgs(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func env(m map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
+}
+
+func TestParseSettings(t *testing.T) {
+	in := `# comment
+OCBOX_REGISTRY=registry.example.internal/ai/
+export OCBOX_MEMORY=4g   # trailing comment
+OCBOX_DOCKER_ARGS="-p 127.0.0.1:3000:3000 -e FOO=bar"
+OCBOX_CPUS='2'
+FOO=bar
+garbage
+`
+	vals, warns, err := ParseSettings(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"OCBOX_REGISTRY":    "registry.example.internal/ai/",
+		"OCBOX_MEMORY":      "4g",
+		"OCBOX_DOCKER_ARGS": "-p 127.0.0.1:3000:3000 -e FOO=bar",
+		"OCBOX_CPUS":        "2",
+	}
+	if !reflect.DeepEqual(vals, want) {
+		t.Errorf("values = %#v, want %#v", vals, want)
+	}
+	if len(warns) != 2 || warns[0].text() != "unknown setting ignored: FOO\n  line 6" ||
+		warns[1].text() != "line ignored: it is not KEY=value\n  line 7" {
+		t.Errorf("want 2 warnings (unknown key, garbage), got %v", warns)
+	}
+}
+
+func TestLoadSettingsEnvWins(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "settings"), []byte("OCBOX_DEFAULT_VARIANT=java\nOCBOX_MEMORY=2g\nOCBOX_REGISTRY=reg.example/x/\n"), 0o644)
+	s, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "OCBOX_DATA_DIR": "/d", "OCBOX_MEMORY": "16g", "HOME": "/h"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.DefaultVariant != "java" || s.Memory != "16g" || s.Registry != "reg.example/x" || s.DataDir != "/d" || !s.Fetch {
+		t.Errorf("unexpected settings: %+v", s)
+	}
+	if got := s.ImageMain("full"); got != "reg.example/x/opencode-sandbox:full" {
+		t.Errorf("ImageMain = %s", got)
+	}
+}
+
+// TestImageTags: a release build runs only the images released with it, any
+// other build the floating tags; the setting OCBOX_VERSION is gone.
+func TestImageTags(t *testing.T) {
+	oldV, oldT := Version, ImageTag
+	defer func() { Version, ImageTag = oldV, oldT }()
+	s := &Settings{Registry: "reg.example/x"}
+	for _, c := range []struct{ version, tag, main, proxy string }{
+		{"v1.4.0", "", "reg.example/x/opencode-sandbox:v1.4.0-node", "reg.example/x/opencode-sandbox-proxy:v1.4.0"},
+		{"v12.0.3", "", "reg.example/x/opencode-sandbox:v12.0.3-node", "reg.example/x/opencode-sandbox-proxy:v12.0.3"},
+		// git describe after the tag, dirty checkout, no tag, rc: floating
+		{"v1.4.0-3-gabc1234", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		{"v1.4.0-dirty", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		{"abc1234", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		{"dev", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		{"v1.4", "", "reg.example/x/opencode-sandbox:node", "reg.example/x/opencode-sandbox-proxy:latest"},
+		// set at build time, wins over the version
+		{"v1.4.0", "isolation-test", "reg.example/x/opencode-sandbox:isolation-test-node", "reg.example/x/opencode-sandbox-proxy:isolation-test"},
+	} {
+		Version, ImageTag = c.version, c.tag
+		if got := s.ImageMain("node"); got != c.main {
+			t.Errorf("%s/%s: ImageMain = %s, want %s", c.version, c.tag, got, c.main)
+		}
+		if got := s.ImageProxy(); got != c.proxy {
+			t.Errorf("%s/%s: ImageProxy = %s, want %s", c.version, c.tag, got, c.proxy)
+		}
+		if s.ImageFetch() != strings.Replace(c.proxy, "-proxy:", "-fetch:", 1) || s.ImageLLM() != strings.Replace(c.proxy, "-proxy:", "-llm:", 1) {
+			t.Errorf("%s/%s: fetch %s, llm %s", c.version, c.tag, s.ImageFetch(), s.ImageLLM())
+		}
+	}
+
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "settings"), []byte("OCBOX_VERSION=2.5.0\n"), 0o644)
+	Version, ImageTag = "v1.4.0", ""
+	s, warnings, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "HOME": "/h", "OCBOX_VERSION": "2.4.0"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ImageMain("full"); !strings.HasSuffix(got, "opencode-sandbox:v1.4.0-full") {
+		t.Errorf("OCBOX_VERSION still changes the image: %s", got)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "unknown setting ignored: OCBOX_VERSION") {
+		t.Errorf("OCBOX_VERSION in the file should be an unknown setting: %q", warnings)
+	}
+}
+
+func TestDefaultRegistry(t *testing.T) {
+	old := DefaultRegistry
+	defer func() { DefaultRegistry = old }()
+	DefaultRegistry = "registry.example.internal/ai/"
+	s, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": t.TempDir(), "HOME": "/h"}))
+	if err != nil || s.ImageProxy() != "registry.example.internal/ai/opencode-sandbox-proxy:latest" {
+		t.Errorf("baked-in registry not used: %v %s", err, s.ImageProxy())
+	}
+	s, _, _ = LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": t.TempDir(), "HOME": "/h", "OCBOX_REGISTRY": ""}))
+	if s.Registry != "" {
+		t.Errorf("OCBOX_REGISTRY= (empty) should switch to local images, got %q", s.Registry)
+	}
+	// the built-in registry itself (also with a slash) is fine
+	if _, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": t.TempDir(), "HOME": "/h", "OCBOX_REGISTRY": "registry.example.internal/ai/"})); err != nil {
+		t.Errorf("built-in registry refused: %v", err)
+	}
+	// another registry: from the environment and from the file
+	_, _, err = LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": t.TempDir(), "HOME": "/h", "OCBOX_REGISTRY": "evil.example/x"}))
+	if err == nil || !strings.Contains(err.Error(), "registry setting not allowed by this build: evil.example/x") || !strings.Contains(err.Error(), "built-in registry: registry.example.internal/ai") {
+		t.Errorf("other registry from the environment: %v", err)
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "settings"), []byte("OCBOX_REGISTRY=evil.example/x\n"), 0o644)
+	if _, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "HOME": "/h"})); err == nil {
+		t.Error("other registry from the settings file accepted")
+	}
+	// a build without a built-in registry takes any
+	DefaultRegistry = ""
+	if s, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "HOME": "/h"})); err != nil || s.Registry != "evil.example/x" {
+		t.Errorf("build without registry: %v %+v", err, s)
+	}
+}
+
+func TestPickVariant(t *testing.T) {
+	root := t.TempDir()
+	s := defaultSettings()
+	if v, _ := PickVariant(s, root); v != "full" {
+		t.Errorf("default = %s", v)
+	}
+	os.MkdirAll(filepath.Join(root, ".sandbox"), 0o755)
+	os.WriteFile(ProjectConfigPath(root), []byte("# x\nvariant = java\n"), 0o644)
+	if v, _ := PickVariant(s, root); v != "java" {
+		t.Errorf("project file = %s", v)
+	}
+	s.Variant = "node"
+	if v, _ := PickVariant(s, root); v != "node" {
+		t.Errorf("OCBOX_VARIANT should win, got %s", v)
+	}
+	s.Variant = ""
+	os.WriteFile(ProjectConfigPath(root), []byte("variant=evil:latest\n"), 0o644)
+	if _, err := PickVariant(s, root); err == nil {
+		t.Error("project file must not pick arbitrary images")
+	}
+}

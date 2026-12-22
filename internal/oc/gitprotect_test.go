@@ -372,3 +372,222 @@ func TestGitProtectMountsRealSubmoduleAndWorktree(t *testing.T) {
 	run(filepath.Join(repo, "vendor", "lib"), "status", "--porcelain")
 	run(filepath.Join(repo, "wt"), "status", "--porcelain")
 }
+
+func bareRepo(t *testing.T, dir string) {
+	t.Helper()
+	for _, d := range []string{"objects", "refs"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "config"), []byte("[core]\n\tbare = true\n"), 0o644)
+}
+
+// A .git/config written in the sandbox can name any directory as its work
+// tree. ProjectRoot must not follow it out of the started directory: the
+// session would get the other project's home and allowlist.
+func TestProjectRootIgnoresForeignWorktree(t *testing.T) {
+	other, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, other)
+	plain, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, plain)
+	if out, err := exec.Command("git", "-C", plain, "config", "core.worktree", other).CombinedOutput(); err != nil {
+		t.Fatalf("git config: %v %s", err, out)
+	}
+	if top, _ := ExecGit(plain, "rev-parse", "--show-toplevel"); filepath.Clean(top) != other {
+		t.Skipf("this git does not report the foreign work tree (%q)", top)
+	}
+	if got := ProjectRoot(plain, ExecGit); got != plain {
+		t.Errorf("ProjectRoot = %q, want the started directory %q", got, plain)
+	}
+	// the normal cases still work
+	sub := filepath.Join(other, "pkg")
+	os.MkdirAll(sub, 0o755)
+	if got := ProjectRoot(sub, ExecGit); got != other {
+		t.Errorf("ProjectRoot(subdir) = %q, want %q", got, other)
+	}
+}
+
+// Repositories in subdirectories and submodules get the same mounts as the
+// project's own .git.
+func TestGitProtectMountsNested(t *testing.T) {
+	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
+	wd, _ := filepath.EvalSymlinks(t.TempDir())
+	nested := filepath.Join(wd, "a", ".git")
+	bareRepo(t, nested)
+	mod := filepath.Join(wd, ".git", "modules", "m")
+	bareRepo(t, filepath.Join(wd, ".git"))
+	bareRepo(t, mod)
+
+	got := gitMounts(t, wd, noGit)
+	for _, gd := range []string{filepath.Join(wd, ".git"), nested, mod} {
+		for _, w := range []string{gd + ":" + ContainerPath(gd),
+			filepath.Join(gd, "hooks") + ":" + ContainerPath(filepath.Join(gd, "hooks")) + ":ro",
+			filepath.Join(gd, "config") + ":" + ContainerPath(filepath.Join(gd, "config")) + ":ro"} {
+			if !slices.Contains(got, w) {
+				t.Errorf("missing %q in %q", w, got)
+			}
+		}
+	}
+	// OCBOX_GIT_SCAN=0: only the project's own .git
+	only, err := GitProtectMounts(wd, noGit, false)
+	if err != nil || len(only) != 10 {
+		t.Errorf("without the scan: want 5 mounts, got %q, %v", only, err)
+	}
+	// a symlinked hooks directory in a nested repository stops the start
+	os.RemoveAll(filepath.Join(nested, "hooks"))
+	if err := os.Symlink(t.TempDir(), filepath.Join(nested, "hooks")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if _, err := GitProtectMounts(wd, noGit, true); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("want a symlink error, got %v", err)
+	}
+}
+
+func gitInit(t *testing.T, dir string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+}
+
+func gitMounts(t *testing.T, wd string, git GitRunner) []string {
+	t.Helper()
+	got, err := GitProtectMounts(wd, git, true)
+	if err != nil {
+		t.Fatalf("GitProtectMounts(%s): %v", wd, err)
+	}
+	return got
+}
+
+func TestGitProtectMounts(t *testing.T) {
+	repo, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, repo)
+	os.MkdirAll(filepath.Join(repo, ".husky", "_"), 0o755)
+	exec.Command("git", "-C", repo, "config", "core.hooksPath", ".husky/_").Run()
+
+	got := gitMounts(t, repo, ExecGit)
+	mnt := func(opt string, parts ...string) string {
+		p := filepath.Join(append([]string{repo}, parts...)...)
+		return p + ":" + ContainerPath(p) + opt
+	}
+	// .git and .husky are mount points of their own (writable): a mount
+	// point cannot be renamed and replaced
+	want := []string{mnt("", ".git"), mnt(":ro", ".git", "hooks"), mnt(":ro", ".git", "config"),
+		mnt(":ro", ".git", "commondir"), mnt(":ro", ".git", "config.worktree"), mnt("", ".husky"), mnt(":ro", ".husky", "_")}
+	for _, w := range want {
+		if !slices.Contains(got, w) {
+			t.Errorf("missing %q in %q", w, got)
+		}
+	}
+	if len(got) != 2*len(want) {
+		t.Errorf("want %d mounts, got %q", len(want), got)
+	}
+
+	// core.hooksPath = .git/hooks: no second mount at the same path
+	exec.Command("git", "-C", repo, "config", "core.hooksPath", ".git/hooks").Run()
+	if got := gitMounts(t, repo, ExecGit); len(got) != 10 {
+		t.Errorf("hooksPath .git/hooks: want 5 mounts, got %q", got)
+	}
+	exec.Command("git", "-C", repo, "config", "--unset", "core.hooksPath").Run()
+
+	// started in a subdirectory: .git is outside the mount, nothing to protect
+	sub := filepath.Join(repo, "pkg")
+	os.MkdirAll(sub, 0o755)
+	if got := gitMounts(t, sub, ExecGit); len(got) != 0 {
+		t.Errorf("subdir: want no mounts, got %v", got)
+	}
+
+	// not a repo
+	if got := gitMounts(t, t.TempDir(), ExecGit); len(got) != 0 {
+		t.Errorf("non-repo: want no mounts, got %v", got)
+	}
+}
+
+// Docker follows a symlink in the source of a mount: a .git/hooks,
+// .git/config or hooks path that the sandbox turned into a symlink must
+// stop the next start instead of mounting what it points to.
+func TestGitProtectMountsRefusesSymlinks(t *testing.T) {
+	secret := t.TempDir()
+	os.WriteFile(filepath.Join(secret, "id_ed25519"), []byte("key"), 0o600)
+	link := func(t *testing.T, target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, name); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+	}
+	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
+	newRepo := func(t *testing.T) string {
+		repo, _ := filepath.EvalSymlinks(t.TempDir())
+		gitInit(t, repo)
+		return repo
+	}
+	refused := func(t *testing.T, wd string, git GitRunner) {
+		t.Helper()
+		got, err := GitProtectMounts(wd, git, true)
+		if err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Errorf("want a symlink error, got %q, %v", got, err)
+		}
+	}
+	t.Run("hooks", func(t *testing.T) {
+		repo := newRepo(t)
+		os.RemoveAll(filepath.Join(repo, ".git", "hooks"))
+		link(t, secret, filepath.Join(repo, ".git", "hooks"))
+		refused(t, repo, ExecGit)
+		refused(t, repo, noGit)
+	})
+	t.Run("config", func(t *testing.T) {
+		repo := newRepo(t)
+		cfg := filepath.Join(repo, ".git", "config")
+		data, _ := os.ReadFile(cfg)
+		os.WriteFile(filepath.Join(secret, "config"), data, 0o644)
+		os.Remove(cfg)
+		link(t, filepath.Join(secret, "config"), cfg)
+		refused(t, repo, ExecGit)
+		refused(t, repo, noGit)
+	})
+	t.Run("git dir", func(t *testing.T) {
+		repo := newRepo(t)
+		moved := filepath.Join(t.TempDir(), "moved")
+		os.Rename(filepath.Join(repo, ".git"), moved)
+		link(t, moved, filepath.Join(repo, ".git"))
+		refused(t, repo, noGit)
+	})
+	t.Run("hooksPath", func(t *testing.T) {
+		repo := newRepo(t)
+		exec.Command("git", "-C", repo, "config", "core.hooksPath", ".husky/_").Run()
+		os.MkdirAll(filepath.Join(repo, ".husky"), 0o755)
+		link(t, secret, filepath.Join(repo, ".husky", "_"))
+		refused(t, repo, ExecGit)
+		// a symlink further up the path
+		os.RemoveAll(filepath.Join(repo, ".husky"))
+		os.MkdirAll(filepath.Join(secret, "_"), 0o755)
+		link(t, secret, filepath.Join(repo, ".husky"))
+		refused(t, repo, ExecGit)
+	})
+}
+
+func TestGitProtectMountsWithoutGit(t *testing.T) {
+	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
+	dir := t.TempDir()
+	if got := gitMounts(t, dir, noGit); len(got) != 0 {
+		t.Errorf("no .git: want no mounts, got %v", got)
+	}
+	os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
+	os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[core]\n"), 0o644)
+	got := gitMounts(t, dir, noGit)
+	gd := filepath.Join(dir, ".git")
+	if !slices.Contains(got, gd+":"+ContainerPath(gd)) {
+		t.Errorf("missing the .git mount in %q", got)
+	}
+	for _, sub := range []string{"hooks", "config"} {
+		p := filepath.Join(gd, sub)
+		if !slices.Contains(got, p+":"+ContainerPath(p)+":ro") {
+			t.Errorf("missing read-only %s in %q", sub, got)
+		}
+	}
+}

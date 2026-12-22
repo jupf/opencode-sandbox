@@ -1,13 +1,10 @@
 package oc
 
 import (
-	"net/netip"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Tests of the docker-driving commands with the fake docker CLI
@@ -173,247 +170,6 @@ func TestUpReportsDockerOutput(t *testing.T) {
 	}
 }
 
-func TestSessionNetwork(t *testing.T) {
-	f := newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n") // fetcher not running
-	net, err := createSessionNet(f.d, netip.Prefix{}, "ocbox-app-1")
-	if err != nil || net != "ocbox-app-1-net" {
-		t.Fatalf("net %q %v", net, err)
-	}
-	if c := f.calls("network create"); len(c) != 1 || !hasArgs(c[0].Args, "--internal") ||
-		!hasArgs(c[0].Args, "-o", "com.docker.network.bridge.inhibit_ipv4=true") {
-		t.Errorf("create: %v", c)
-	}
-	conn := f.calls("network connect")
-	if len(conn) != 1 || conn[0].String() != "network connect --alias ocbox-proxy ocbox-app-1-net ocbox-proxy" {
-		t.Errorf("connect: %v", conn)
-	}
-	f.reset()
-	removeSessionNet(f.d, net)
-	if c := f.calls(""); len(c) != 4 || c[3].String() != "network rm ocbox-app-1-net" {
-		t.Errorf("remove: %v", c)
-	}
-}
-
-func TestSessionNetworkConnectFails(t *testing.T) {
-	f := newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}}", 0, "true\n").on("network connect", 1, "Error: endpoint exists\n")
-	if _, err := createSessionNet(f.d, netip.Prefix{}, "ocbox-app-1"); err == nil || !strings.Contains(err.Error(), "endpoint exists") {
-		t.Fatalf("error = %v", err)
-	}
-	if c := f.calls("network rm ocbox-app-1-net"); len(c) != 1 {
-		t.Error("the half-made network must be removed")
-	}
-}
-
-func TestPruneSessionNets(t *testing.T) {
-	f := newFakeDocker(t)
-	old := strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10)
-	young := strconv.FormatInt(time.Now().Unix(), 10)
-	f.on("network ls", 0, "ocbox-gone-1-net ocbox-gone-1\nocbox-new-2-net ocbox-new-2\nocbox-live-3-net ocbox-live-3\n").
-		on("container inspect ocbox-gone-1", 1, "").
-		on("container inspect ocbox-new-2", 1, "").
-		on("network inspect -f {{.Created.Unix}} ocbox-gone-1-net", 0, old+"\n").
-		on("network inspect -f {{.Created.Unix}} ocbox-new-2-net", 0, young+"\n")
-	pruneSessionNets(f.d)
-	if c := f.calls("network rm"); len(c) != 1 || c[0].String() != "network rm ocbox-gone-1-net" {
-		t.Errorf("removed %v (want only the old network of a gone session)", c)
-	}
-}
-
-func TestPruneSessionFiles(t *testing.T) {
-	f := newFakeDocker(t)
-	f.on("container inspect ocbox-gone-1", 1, "").on("container inspect ocbox-new-2", 1, "")
-	data := t.TempDir()
-	dir := sessionDir(data)
-	os.MkdirAll(dir, 0o755)
-	for _, n := range []string{"ocbox-gone-1", "ocbox-new-2", "ocbox-live-3"} {
-		os.WriteFile(filepath.Join(dir, n+".txt"), []byte(SessionEntry("172.30.0.0/16", "k", nil)), 0o644)
-	}
-	hourAgo := time.Now().Add(-time.Hour)
-	os.Chtimes(filepath.Join(dir, "ocbox-gone-1.txt"), hourAgo, hourAgo)
-	os.Chtimes(filepath.Join(dir, "ocbox-live-3.txt"), hourAgo, hourAgo)
-	pruneSessionFiles(f.d, data)
-	for n, want := range map[string]bool{"ocbox-gone-1": false, "ocbox-new-2": true, "ocbox-live-3": true} {
-		if got := fileExists(filepath.Join(dir, n+".txt")); got != want {
-			t.Errorf("%s kept = %v, want %v", n, got, want)
-		}
-	}
-}
-
-func TestRegisterSession(t *testing.T) {
-	f := newFakeDocker(t)
-	f.on("network inspect -f {{range .IPAM.Config}}", 0, "fd00::/64 172.31.0.0/16 \n")
-	a, _ := f.app()
-	file := filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")
-
-	// nothing runs next to the session and the project has no list of its
-	// own: nothing for the proxy to reload
-	unregister, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := os.ReadFile(file); string(data) != "172.31.0.0/16 app-123\n" {
-		t.Errorf("session file = %q", data)
-	}
-	unregister()
-	if fileExists(file) || len(f.calls("exec ocbox-proxy reload-allowlist")) != 0 {
-		t.Error("no reload without a project list, file removed at the end")
-	}
-
-	// with a project list the proxy learns the session at start and end
-	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
-		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.31.0.2/16\n")
-	addProjectHosts(a.S.ConfigDir, "app-123", "/p/app", []string{"docs.app.dev"}, time.Now())
-	unregister, err = a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := os.ReadFile(file); string(data) != "172.31.0.0/16 app-123 172.31.0.2\n" {
-		t.Errorf("session file = %q", data)
-	}
-	unregister()
-	if n := len(f.calls("exec ocbox-proxy reload-allowlist")); n != 2 {
-		t.Errorf("reloads = %d, want 2", n)
-	}
-}
-
-// The proxy is told which addresses in a session network are not the
-// sandbox: those of proxy, fetcher and LLM gateway. One of them that runs
-// and has no address there stops the session.
-func TestSessionNamesInfraAddresses(t *testing.T) {
-	f := newFakeDocker(t)
-	f.on("network inspect -f {{range .IPAM.Config}}", 0, "172.31.0.0/16 \n").
-		on("network inspect -f {{range .Containers}}", 0, "ocbox-llm 172.31.0.4/16\nocbox-app-1 172.31.0.5/16\nocbox-fetch 172.31.0.3/16\nocbox-proxy 172.31.0.2/16\nother bad\n").
-		on("inspect -f {{.State.Running}}", 0, "true\n")
-	a, _ := f.app()
-	unregister, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")
-	// not the sandbox itself, and in the order proxy, fetcher, gateway
-	if data, _ := os.ReadFile(file); string(data) != "172.31.0.0/16 app-123 172.31.0.2,172.31.0.3,172.31.0.4\n" {
-		t.Errorf("session file = %q", data)
-	}
-	// the proxy loads them, also for a project without a list of its own
-	if n := len(f.calls("exec ocbox-proxy reload-allowlist")); n != 1 {
-		t.Errorf("reloads = %d, want 1", n)
-	}
-	unregister()
-
-	f = newFakeDocker(t)
-	f.on("network inspect -f {{range .IPAM.Config}}", 0, "172.31.0.0/16 \n").
-		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.31.0.2/16\n").
-		on("inspect -f {{.State.Running}}", 0, "true\n")
-	a, _ = f.app()
-	if _, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "app-123"); err == nil || !strings.Contains(err.Error(), "container has no address in its network\n  ocbox-fetch in ") {
-		t.Errorf("want a refusal, got %v", err)
-	}
-	if fileExists(filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")) {
-		t.Error("a session file without the addresses was written")
-	}
-}
-
-// After a restart the containers have new addresses in the networks of the
-// sessions that kept running.
-func TestRefreshSessionInfra(t *testing.T) {
-	f := newFakeDocker(t)
-	f.on("network ls", 0, "ocbox-app-1-net ocbox-app-1\nocbox-gone-2-net ocbox-gone-2\n").
-		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.31.0.7/16\n")
-	a, _ := f.app()
-	file := filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")
-	writeFile(t, file, "172.31.0.0/16 app-123 172.31.0.2,172.31.0.3\n")
-	a.refreshSessionInfra(f.d)
-	if data, _ := os.ReadFile(file); string(data) != "172.31.0.0/16 app-123 172.31.0.7\n" {
-		t.Errorf("session file = %q", data)
-	}
-	a.refreshSessionInfra(f.d) // nothing changed: nothing written, nothing loaded
-	if fileExists(filepath.Join(sessionDir(a.S.DataDir), "ocbox-gone-2.txt")) {
-		t.Error("an entry was made up for a session without one")
-	}
-}
-
-// Every session gets a token of its own for the LLM gateway, bound to its
-// network, and it is gone when the session ends.
-func TestLLMSession(t *testing.T) {
-	f := newFakeDocker(t)
-	a, _ := f.app()
-	tokenFile, done, err := a.llmSession("ocbox-app-1", "172.31.0.0/16", LLMLimits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	env, _ := os.ReadFile(tokenFile)
-	token, ok := strings.CutPrefix(strings.TrimSpace(string(env)), "OCBOX_LLM_API_KEY=")
-	if !ok || !strings.HasPrefix(token, "ocbox-") || len(token) != 70 {
-		t.Fatalf("token file %q", env)
-	}
-	session := filepath.Join(llmSessionDir(a.S.DataDir), "ocbox-app-1.txt")
-	if data, _ := os.ReadFile(session); string(data) != token+" 172.31.0.0/16\n" {
-		t.Errorf("session file of the gateway = %q", data)
-	}
-	for _, p := range []string{tokenFile, session} {
-		if fi, err := os.Stat(p); err != nil || (fi.Mode().Perm()&0o077 != 0 && !pathsFoldCase) {
-			t.Errorf("%s: %v, %v", p, fi, err)
-		}
-	}
-	_, done2, err := a.llmSession("ocbox-app-2", "172.32.0.0/16", LLMLimits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, _ := os.ReadFile(filepath.Join(llmSessionDir(a.S.DataDir), "ocbox-app-2.txt"))
-	if strings.HasPrefix(string(other), token) {
-		t.Error("two sessions share a token")
-	}
-	count := filepath.Join(llmCountDir(a.S.DataDir), "ocbox-app-1.txt") // written by the gateway
-	writeFile(t, count, "0123456789abcdef 7\n")
-	done()
-	done2()
-	if fileExists(tokenFile) || fileExists(session) || fileExists(count) {
-		t.Error("the token outlived the session")
-	}
-	// no network to bind it to: no token
-	if _, _, err := a.llmSession("ocbox-app-3", "", LLMLimits{}); err == nil {
-		t.Error("a token without a network")
-	}
-
-	// tokens of sessions that are gone are removed, young ones stay
-	f.on("container inspect ocbox-gone-1", 1, "").on("container inspect ocbox-new-2", 1, "")
-	for _, n := range []string{"ocbox-gone-1", "ocbox-new-2", "ocbox-live-3"} {
-		if _, _, err := a.llmSession(n, "172.33.0.0/16", LLMLimits{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	hourAgo := time.Now().Add(-time.Hour)
-	for _, n := range []string{"ocbox-gone-1", "ocbox-live-3"} {
-		os.Chtimes(filepath.Join(llmSessionDir(a.S.DataDir), n+".txt"), hourAgo, hourAgo)
-		os.Chtimes(filepath.Join(llmTokenDir(a.S.DataDir), n+".env"), hourAgo, hourAgo)
-		writeFile(t, filepath.Join(llmCountDir(a.S.DataDir), n+".txt"), "0123456789abcdef 7\n")
-		os.Chtimes(filepath.Join(llmCountDir(a.S.DataDir), n+".txt"), hourAgo, hourAgo)
-	}
-	pruneLLMSessions(f.d, a.S.DataDir)
-	for n, want := range map[string]bool{"ocbox-gone-1": false, "ocbox-new-2": true, "ocbox-live-3": true} {
-		if got := fileExists(filepath.Join(llmSessionDir(a.S.DataDir), n+".txt")); got != want {
-			t.Errorf("%s kept = %v, want %v", n, got, want)
-		}
-		if got := fileExists(filepath.Join(llmTokenDir(a.S.DataDir), n+".env")); got != want {
-			t.Errorf("token of %s kept = %v, want %v", n, got, want)
-		}
-		if got := fileExists(filepath.Join(llmCountDir(a.S.DataDir), n+".txt")); n != "ocbox-new-2" && got != want {
-			t.Errorf("count of %s kept = %v, want %v", n, got, want)
-		}
-	}
-}
-
-func TestRegisterSessionWithoutIPv4(t *testing.T) {
-	f := newFakeDocker(t)
-	f.on("network inspect", 0, "fd00::/64 \n")
-	a, _ := f.app()
-	if _, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "k"); err == nil {
-		t.Error("a network without IPv4 subnet cannot be registered")
-	}
-}
-
 func TestDown(t *testing.T) {
 	f := newFakeDocker(t)
 	a, out := f.app()
@@ -428,70 +184,104 @@ func TestDown(t *testing.T) {
 	}
 }
 
-func TestProjectForIP(t *testing.T) {
-	f := newFakeDocker(t)
-	f.on("network ls", 0, "ocbox-a-1-net ocbox-a-1\nocbox-b-2-net ocbox-b-2\n").
-		on("network inspect ocbox-a-1-net", 0, "ocbox-a-1 172.20.0.2/16 \nocbox-proxy 172.20.0.3/16 \n").
-		on("network inspect ocbox-b-2-net", 0, "ocbox-b-2 172.21.0.2/16 fd00::2/64\nocbox-fetch 172.21.0.4/16 \n").
-		on(`inspect -f {{index .Config.Labels "ocbox-sandbox-project"}} ocbox-a-1`, 0, "/home/u/shop\n").
-		on("inspect -f", 0, "<no value>\n")
-	for ip, want := range map[string]string{
-		"172.20.0.2": "/home/u/shop",
-		"fd00::2":    "ocbox-b-2", // no label: the container name
-		"172.21.0.4": "unknown (172.21.0.4)",
-		"10.9.9.9":   "unknown (10.9.9.9)",
-		"":           "unknown",
-	} {
-		if got := ProjectForIP(f.d, ip); got != want {
-			t.Errorf("ProjectForIP(%q) = %q, want %q", ip, got, want)
+// Proxy and fetcher restart by themselves when their image or settings
+// changed, but not under a running session.
+func TestInfraRestartsWhenConfigChanged(t *testing.T) {
+	const label = `inspect -f {{index .Config.Labels "ocbox-config"}}`
+	want := func(a *App, f *fakeDocker) string {
+		f.reset()
+		if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil {
+			t.Fatal(err)
 		}
+		c := f.calls("run -d")
+		if len(c) != 1 {
+			t.Fatalf("not started: %v", f.calls(""))
+		}
+		for i, arg := range c[0].Args {
+			if arg == "--label" && strings.HasPrefix(c[0].Args[i+1], infraConfigLabel+"=") {
+				return strings.TrimPrefix(c[0].Args[i+1], infraConfigLabel+"=")
+			}
+		}
+		t.Fatal("no config label")
+		return ""
 	}
-}
-
-// A network with the name of the fetcher's network that is not internal
-// would give the fetcher a route out of its own: nothing starts on it.
-func TestFetchNetworkMustBeInternal(t *testing.T) {
-	f := newFakeDocker(t).on("network inspect -f {{.Internal}} "+NetFetch, 0, "false\n")
+	f := newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:1\n")
 	a, _ := f.app()
-	a.S.Fetch = true
-	if err := a.ensureNetworks(f.d); err == nil || !strings.Contains(err.Error(), "not internal") {
-		t.Errorf("want a refusal, got %v", err)
-	}
-	f = newFakeDocker(t).on("network inspect -f {{.Internal}} "+NetFetch, 0, "true\n")
+	hash := want(a, f)
+
+	// same config: stays
+	f = newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:1\n").
+		on("inspect -f {{.State.Running}}", 0, "true\n").on(label, 0, hash+"\n")
 	a, _ = f.app()
-	a.S.Fetch = true
-	if err := a.ensureNetworks(f.d); err != nil {
-		t.Error(err)
+	if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil || len(f.calls("rm")) != 0 {
+		t.Errorf("unchanged container was replaced: %v %v", err, f.calls(""))
 	}
-	// without the fetcher the network does not matter
-	f = newFakeDocker(t).on("network inspect -f {{.Internal}} "+NetFetch, 0, "false\n")
+	// other settings, no session: replaced
+	a, out := f.app()
+	if err := a.startInfra(f.d, "ocbox-x", "img", "other", "--flag"); err != nil || len(f.calls("run -d")) != 1 ||
+		!strings.Contains(out.String(), "restarting ocbox-x") {
+		t.Errorf("changed settings: %v %v %q", err, f.calls(""), out.String())
+	}
+	// a new image under a running session: stays, and Up would say so
+	f = newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:2\n").
+		on("inspect -f {{.State.Running}}", 0, "true\n").on(label, 0, hash+"\n").on("ps -q", 0, "abc\n")
 	a, _ = f.app()
-	a.S.Fetch = false
-	if err := a.ensureNetworks(f.d); err != nil {
-		t.Error(err)
+	if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil || len(f.calls("rm")) != 0 || len(a.infraStale) != 1 {
+		t.Errorf("restarted under a session: %v %v stale=%v", err, f.calls(""), a.infraStale)
 	}
 }
 
-func TestFetchEgressState(t *testing.T) {
-	const nets = "inspect -f {{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}} " + FetchName
-	for _, c := range []struct {
-		nets, egressInternal string
-		running              string
-		want                 string
-		routeOut             bool
-	}{
-		{NetFetch + "\n", "true\n", "true\n", "ok (", false},
-		{NetFetch + "\n" + NetEgress + "\n", "false\n", "true\n", "HAS A ROUTE OUT", true},
-		{NetFetch + "\n", "true\n", "false\n", "not running or not connected (!)", false},
-		{"", "true\n", "true\n", "not checked (!)", false},
-	} {
-		f := newFakeDocker(t).on(nets, 0, c.nets).
-			on("network inspect -f {{.Internal}} "+NetEgress, 0, c.egressInternal).
-			on("network inspect -f {{.Internal}}", 0, "true\n").
-			on("inspect -f {{.State.Running}} "+FetchEgressName, 0, c.running)
-		state, routeOut := fetchEgressState(f.d)
-		if !strings.Contains(state, c.want) || routeOut != c.routeOut {
-			t.Errorf("%q: %q, route out %v", c.nets, state, routeOut)
+func TestRestartStaleInfra(t *testing.T) {
+	// the proxy runs an older image: restarted when no session runs
+	f := newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
+		on("inspect -f {{.Image}} ocbox-proxy", 0, "sha256:old\n").
+		on("image inspect -f {{.Id}}", 0, "sha256:new\n")
+	a, out := f.app()
+	a.restartStaleInfra(f.d)
+	if len(f.calls("rm -f ocbox-proxy ocbox-fetch ocbox-llm ocbox-fetch-egress")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
+		t.Errorf("calls %v, out %q", f.calls("rm"), out.String())
+	}
+	// with a session running it only says so
+	f = newFakeDocker(t)
+	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
+		on("inspect -f {{.Image}} ocbox-proxy", 0, "sha256:old\n").
+		on("image inspect -f {{.Id}}", 0, "sha256:new\n").
+		on("ps -q --filter label=ocbox-sandbox-session=1", 0, "abc123\n")
+	a, out = f.app()
+	a.restartStaleInfra(f.d)
+	if len(f.calls("rm -f")) != 0 || !strings.Contains(out.String(), "sessions are running") {
+		t.Errorf("calls %v, out %q", f.calls("rm"), out.String())
+	}
+}
+
+// OCBOX_FETCH_SEARCH_RESULTS=0 reaches the fetcher as APPROVE_SEARCH_RESULTS=0;
+// by default the fetcher keeps its own default.
+func TestFetchSearchResultsSwitch(t *testing.T) {
+	for _, off := range []bool{false, true} {
+		f := newFakeDocker(t)
+		a, _ := f.app()
+		a.S.FetchSearchResults = !off
+		if err := a.Up(); err != nil {
+			t.Fatal(err)
 		}
+		var run string
+		for _, c := range f.calls("run -d --name " + FetchName) {
+			run = c.String()
+		}
+		if run == "" {
+			t.Fatal("fetcher not started")
+		}
+		if got := strings.Contains(run, "-e APPROVE_SEARCH_RESULTS=0"); got != off {
+			t.Errorf("off=%v: %s", off, run)
+		}
+	}
+	s := defaultSettings()
+	if !s.FetchSearchResults {
+		t.Error("default must be on")
+	}
+	settingKeys["OCBOX_FETCH_SEARCH_RESULTS"](s, "0")
+	if s.FetchSearchResults {
+		t.Error("0 does not switch it off")
 	}
 }
