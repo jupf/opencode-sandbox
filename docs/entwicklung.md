@@ -89,10 +89,32 @@ LLM_DEFAULT_MODEL=coder
 }
 ```
 
-- Der Schlüssel ist der Name in OpenCode: `selfhosted/coder`, Varianten mit `#`, z.B. `selfhosted/thinker#fast`. Wechseln geht mit `/models` oder `ocbox -- -m selfhosted/thinker`.
+- Der Schlüssel ist der Name in OpenCode: `selfhosted/coder`, Varianten mit `#`, z.B. `selfhosted/thinker#fast`. Wechseln geht in der laufenden Session mit `/models`, für einen einzelnen Auftrag mit `ocbox -- run -m selfhosted/thinker "…"`.
 - Kommentare sind erlaubt, Kommas nach dem letzten Eintrag nicht.
 - `ocbox build` prüft die Datei vor dem Build (gültiges JSON, jeder Eintrag ein Objekt mit `modelID`, Standardmodell vorhanden) und meldet Fehler mit Zeilennummer. `image/opencode/set-models.sh` setzt sie im Image in die Managed Config ein. Ohne `models.jsonc` kommt das Beispiel ins Image.
 - Nach einer Änderung `ocbox build`. Neue Sessions nutzen das neue Image.
+
+<a id="grosser-kontext"></a>**Mehr Kontext bei Bedarf:** Dasselbe Modell darf mehrmals in `models.jsonc` stehen, mit gleicher `modelID` und verschiedenen Limits. So bleibt der Standard klein, und wer mehr braucht, wechselt mit `/models`:
+
+```jsonc
+{
+  "coder": {
+    "modelID": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+    "name": "Qwen3 Coder",
+    "limit": { "context": 131072, "output": 16384 }
+  },
+  "coder-lang": {
+    "modelID": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+    "name": "Qwen3 Coder (großer Kontext)",
+    "limit": { "context": 262144, "output": 16384 }
+  }
+}
+```
+
+- `limit.context` geht nicht an den Server. OpenCode bestimmt damit nur, ab wann es den Verlauf zusammenfasst. Der Server muss den größten eingetragenen Kontext also annehmen (z.B. vLLM `--max-model-len`).
+- Der Wechsel geht mitten in der Session, der Verlauf bleibt. Ist er beim Zurückwechseln zu lang für das kleinere Limit, fasst OpenCode ihn zuerst zusammen. Nach einem Neustart beginnt eine neue Session wieder mit `LLM_DEFAULT_MODEL`.
+- Lange Anfragen brauchen auf dem Server mehr Speicher und Zeit, der kleine Eintrag ist deshalb der bessere Standard.
+- Ohne neues Image geht es auch pro Benutzer: Ein zusätzlicher Eintrag unter `providers.selfhosted.models` in der eigenen `opencode.jsonc` ([Konfiguration](getting-started.md#konfiguration)) erscheint ebenfalls in `/models`. Das Limit eines Modells aus dem Image und das Standardmodell lassen sich dort nicht ändern, die Managed Config gewinnt.
 
 ## Veröffentlichen per CI
 

@@ -154,7 +154,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 
 ### Modelle
 
-LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](entwicklung.md#build-konfiguration). Im laufenden OpenCode wechselt man das Modell mit `/models` oder `ocbox -- -m selfhosted/<schlüssel>`.
+LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](entwicklung.md#build-konfiguration). Im laufenden OpenCode wechselt man das Modell mit `/models`. Reicht der Kontext eines Modells nicht, hilft ein zweiter Eintrag mit größerem Limit, siehe [Mehr Kontext bei Bedarf](entwicklung.md#grosser-kontext).
 
 `ocbox doctor` zeigt, ob alles passt: Isolation, ob der Proxy den Namen im TLS-Handshake prüft, ob der LLM-Server über das LLM-Gateway erreichbar ist und den Key annimmt, ob `OCBOX_LLM_API_KEY` gesetzt ist, ob die Registry neuere Images hat und wie Web-Anfragen freigegeben werden. Mit einem Fehler endet es nur, wenn die Isolation nicht hält. Probleme mit dem LLM-Server markiert es mit `(!)` und nennt den Handgriff, z.B. den Key in `env` prüfen.
 
@@ -269,7 +269,7 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | Befehl | Zweck |
 |---|---|
 | `ocbox` | OpenCode im aktuellen Verzeichnis |
-| `ocbox -- <argumente>` | Dasselbe, alles hinter `--` geht an OpenCode: `ocbox -- -c`, `ocbox -- -m <modell>`, `ocbox -- run "…"`, `ocbox -- --help` (die Hilfe von OpenCode). Siehe [Was an OpenCode geht](#was-an-opencode-geht) |
+| `ocbox -- <argumente>` | Dasselbe, alles hinter `--` geht an OpenCode: `ocbox -- -c`, `ocbox -- run "…"`, `ocbox -- run -m <modell> "…"`, `ocbox -- --help` (die Hilfe von OpenCode). Siehe [Was an OpenCode geht](#was-an-opencode-geht) |
 | `ocbox --variant <variante>` | Eine andere Image-Variante für diesen einen Start, vor allen anderen Argumenten: `ocbox --variant node -- -c` |
 | `ocbox help <befehl>` / `ocbox <befehl> --help` | Ein Befehl im Einzelnen, mit Beispielen. `ocbox help` ist die Übersicht, `ocbox help warnings` erklärt die Warnungen. Alle Seiten passen in ein Terminal mit 80 Spalten |
 | `ocbox shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
@@ -306,7 +306,7 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 Die Regel ist fest und hängt nicht davon ab, welche Wörter und Optionen `ocbox` gerade kennt:
 
 - **Alles vor `--` gehört `ocbox`.** Kennt `ocbox` ein Wort oder eine Option nicht, ist das ein Fehler, und es startet keine Session. Das gilt für Tippfehler (`ocbox statsu`), für Befehle und Optionen von OpenCode (`ocbox run`, `ocbox -c`) und für Pfade. Die Fehlermeldung nennt den Aufruf mit `--`. Auch ein Wort zu viel hinter einem Befehl ist ein Fehler (`ocbox doctor --fix`, `ocbox up extra`): Der Befehl läuft dann nicht, die Meldung zeigt seinen Aufruf.
-- **Alles nach `--` geht an OpenCode:** `ocbox -- -c`, `ocbox -- -m selfhosted/<schlüssel>`, `ocbox -- run "…"`, `ocbox -- models`, `ocbox -- --help`.
+- **Alles nach `--` geht an OpenCode:** `ocbox -- -c`, `ocbox -- run "…"`, `ocbox -- run -m selfhosted/<schlüssel> "…"`, `ocbox -- models`, `ocbox -- --help`.
 
 Ein anderer Ordner als der aktuelle geht nur mit `ocbox open <ordner>`.
 
