@@ -5,7 +5,7 @@ key, the socket on which the host answers approval requests, and a network
 connection to everywhere. The HTML of a page is whatever its server sends,
 and the parser that reads it (trafilatura on lxml/libxml2, C code) is the
 largest piece of software that touches it. So it does not run in the fetcher:
-server.py starts this script once per page, writes the page to its stdin
+extract.py starts this script once per page, writes the page to its stdin
 and reads the text from its stdout.
 
 Before the first byte of the page is read, the process gives up what a
@@ -17,7 +17,7 @@ parser does not need (isolate):
     files. The filter cannot be taken off again and holds for every thread
     and child.
   * nothing written to files (RLIMIT_FSIZE 0), limited memory and CPU time
-  * nothing to find: the environment is empty (server.py starts it that
+  * nothing to find: the environment is empty (extract.py starts it that
     way), and the fetcher makes itself unreadable for other processes of its
     user (PR_SET_DUMPABLE in server.py), so /proc/<fetcher>/environ and its
     memory stay closed.

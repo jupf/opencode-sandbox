@@ -285,7 +285,7 @@ Die KI kennt diese Wege auch selbst, siehe [Fragen an die KI](#fragen-an-die-ki)
 | `ocbox approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](konzept.md#freigabe-auf-dem-host)) |
 | `ocbox approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
 | `ocbox project` | Variante, Allowlist und Image des aktuellen Projekts anzeigen (eigenes Image gebaut? freigegeben? wartet ein Entwurf?) |
-| `ocbox project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile`, `config` und `allowlist.txt` (mit den Paket-Registries der Variante) anlegen, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt) |
+| `ocbox project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile`, `config` und `allowlist.txt` (die Paket-Registries stehen auskommentiert darin) anlegen, siehe [Eigenes Image pro Projekt](#eigenes-image-pro-projekt) |
 | `ocbox project apply` | Den Entwurf der KI aus `.sandbox/draft/` übernehmen: zeigt die Änderungen, fragt einmal, gibt Hosts frei und baut das Image, siehe [Mit der KI erstellen](#mit-der-ki-erstellen) |
 | `ocbox build --project` | Image des Projekts neu bauen, ohne Docker-Cache (z.B. für frische Paketversionen) |
 | `ocbox pull [variante]` | Proxy, Fetcher, LLM-Gateway und alle lokal vorhandenen Image-Varianten (oder eine bestimmte) aus der Registry holen, siehe [Images aktualisieren](#images-aktualisieren) |
@@ -359,7 +359,9 @@ So wählt `ocbox` die Variante:
 
 - **Standard**: `OCBOX_DEFAULT_VARIANT` in `settings`
 - **Pro Projekt**: Datei `.sandbox/config` mit der Zeile `variant=java` (`ocbox project init java` legt sie an)
-- **Einmalig**: `ocbox --variant node` (oder die Umgebungsvariable `OCBOX_VARIANT=node`)
+- **Einmalig**: `ocbox --variant node` oder die Umgebungsvariable `OCBOX_VARIANT=node`.
+  Beides gilt vor der Variante des Projekts.
+  In `settings` gilt `OCBOX_VARIANT` deshalb nicht: `ocbox` übergeht die Zeile mit einem Hinweis auf `OCBOX_DEFAULT_VARIANT`.
 
 Ports zum Host durchreichen (`-p`) geht nicht: Das Netz der Session ist intern, Docker veröffentlicht dort keine Ports. Einen Dev-Server startet man deshalb auf dem Host, siehe [Bekannte Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
 
@@ -390,7 +392,14 @@ Steht dort `not blocked in the last 2h: no session asked for it`, hat in dieser 
 
 Eine Freigabe läuft nicht ab. `ocbox allowlist` zeigt hinter jedem eigenen Eintrag den Tag, an dem er dazukam (`# added 2026-12-10`), `ocbox disallow <host>` nimmt ihn wieder heraus.
 
-**Paket-Registries** (npm, PyPI, Maven Central, Gradle, NuGet) sind von Haus aus nicht freigegeben. `ocbox project init <variante>` trägt die Registries der Variante in `.sandbox/allowlist.txt` ein, die der anderen Varianten stehen auskommentiert daneben. Was das Projekt nicht nutzt, löscht man vor dem ersten Start. Ohne `.sandbox/` gibt man sie einzeln frei, z.B. `ocbox allow registry.npmjs.org`. Gibt es im Team einen Repository-Manager (Nexus, Artifactory, …), ist er der bessere Weg: Er steht einmal in `proxy/allowlist.d/` des Team-Builds, kein Projekt fragt mehr nach öffentlichen Registries, und er bietet nur Lesen an, siehe [Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
+**Paket-Registries** (npm, PyPI, Maven Central, Gradle, NuGet) sind von Haus aus nicht freigegeben.
+Was eine Session ins System installiert, ist mit ihrem Container weg.
+Werkzeuge und Pakete, die ein Projekt immer braucht, gehören deshalb ins [Image des Projekts](#eigenes-image-pro-projekt):
+Das baut der Rechner, und dort sind die Registries erreichbar.
+Braucht ein Projekt eine Registry trotzdem während der Session, etwa für wechselnde Werkzeuge, stehen sie nach `ocbox project init <variante>` auskommentiert in `.sandbox/allowlist.txt`: das `# ` vor den Zeilen entfernen.
+Ohne `.sandbox/` gibt man sie einzeln frei, z.B. `ocbox allow registry.npmjs.org`.
+Gibt es im Team einen Repository-Manager (Nexus, Artifactory, …), ist er der bessere Weg:
+Er steht einmal in `proxy/allowlist.d/` des Team-Builds, kein Projekt fragt mehr nach öffentlichen Registries, und er bietet nur Lesen an, siehe [Grenzen](konzept.md#bekannte-grenzen-und-offene-punkte).
 
 Braucht ein Projekt immer bestimmte Hosts, kann es sie in `.sandbox/allowlist.txt` vorschlagen (eine Zeile pro Host, Format wie bei `ocbox allow`). Das ist nur eine Anfrage: Beim nächsten Start zeigt `ocbox` die Hosts, die noch fehlen, und fragt `Allow these hosts for this project? [y/N]`. Erst dann landen sie in der Liste auf dem eigenen Rechner. Gefragt wird einmal pro Fassung der Datei. Einträge, die mehr öffnen als einen Host (`.com`, ein Netz größer als /16, ein Name ohne Punkt, `localhost`, `host.docker.internal`), übernimmt `ocbox` aus der Datei nie und nennt sie beim Start. Die ersten drei trägt, wer sie braucht, mit `ocbox allow` selbst ein. Für einen Port des Rechners gibt es `ocbox forward`. Steht beim selben Start auch die Freigabe eines Projekt-Images an, kommen beide in einer Frage: `Build this image and allow these hosts for this project? [y/N/i]`, mit `i` baut `ocbox` nur das Image. Warum das so ist, steht unter [Allowlist pro Projekt](konzept.md#allowlist-pro-projekt).
 
@@ -417,7 +426,7 @@ ocbox unforward 3000
 Reicht keine Variante, bringt das Projekt ein eigenes Dockerfile mit, das auf der Variante aufsetzt:
 
 ```bash
-ocbox project init java      # legt .sandbox/Dockerfile, .sandbox/config (variant=java) und .sandbox/allowlist.txt (Registries für Java und Python) an
+ocbox project init java      # legt .sandbox/Dockerfile, .sandbox/config (variant=java) und .sandbox/allowlist.txt (ohne Einträge, die Registries auskommentiert) an
 ```
 
 ```dockerfile

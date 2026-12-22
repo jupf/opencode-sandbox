@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	templates "github.com/jupf/opencode-sandbox/config"
 )
 
 // `ocbox setup` does the same on every platform, for the current user and
@@ -624,4 +626,37 @@ func installSelf(dst string) error {
 		}
 	}
 	return os.Rename(tmp, dst)
+}
+
+// Config -------------------------------------------------------------------------
+
+// createConfig creates the user config from the embedded templates (never
+// overwrites). Part of `ocbox setup` on every platform.
+func (a *App) createConfig() error {
+	allow := filepath.Join(a.S.ConfigDir, "allowlist.d")
+	if err := os.MkdirAll(allow, 0o755); err != nil {
+		return err
+	}
+	files := []struct {
+		name string
+		data []byte
+		mode os.FileMode
+		note string
+	}{
+		{"opencode.jsonc", templates.OpenCodeConfig, 0o644, ""},
+		{"env", templates.Env, 0o600, " (put API keys here)"},
+		{"settings", templates.Settings, 0o644, ""},
+		{filepath.Join("allowlist.d", "user.txt"), []byte("# personal allowlist additions (ocbox allow / ocbox disallow)\n"), 0o644, ""},
+	}
+	for _, f := range files {
+		p := filepath.Join(a.S.ConfigDir, f.name)
+		if fileExists(p) {
+			continue
+		}
+		if err := os.WriteFile(p, f.data, f.mode); err != nil {
+			return err
+		}
+		a.info("created %s%s", p, f.note)
+	}
+	return nil
 }

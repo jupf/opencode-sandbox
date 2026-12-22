@@ -305,14 +305,14 @@ func TestAllowAllAnswer(t *testing.T) {
 func TestDialogShowsAlsoAndHostHistory(t *testing.T) {
 	n := func(i int) *int { return &i }
 	req := ApprovalRequest{Kind: "fetch", URL: "https://a.example/1", Host: "a.example", Project: "/p/app", HostSeen: n(0),
-		Also: []AlsoRequest{{URL: "https://a.example/2‮", Host: "a.example"}, {URL: "https://b.example/", Host: "b.example"}}}
+		Also: []AlsoRequest{{URL: "https://a.example/2\u202e", Host: "a.example"}, {URL: "https://b.example/", Host: "b.example"}}}
 	txt := Describe(req)
 	for _, want := range []string{"Host (new in this session):", "Also waiting (1 of 2):", "https://a.example/2", "https://b.example/"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("%q missing in:\n%s", want, txt)
 		}
 	}
-	if strings.Contains(txt, "‮") {
+	if strings.Contains(txt, "\u202e") {
 		t.Error("invisible character of an also-URL shown")
 	}
 	args := strings.Join(ZenityArgs(req), "\x00")
@@ -394,5 +394,106 @@ func TestTerminalAskAll(t *testing.T) {
 	lines <- "a"
 	if got := <-done; got != Deny {
 		t.Errorf("a without also -> %v", got)
+	}
+}
+
+// The dialog shows what the user would not see as an escape. Nothing is
+// removed: a value must not look shorter than what is sent.
+func TestDialogShowsInvisibleCharacters(t *testing.T) {
+	tags := ""
+	for _, c := range "KEY=1" {
+		tags += string(rune(0xe0000 + c))
+	}
+	for value, want := range map[string]string{
+		"https://docs.example.com/guide" + tags: `https://docs.example.com/guide\U000e004b\U000e0045\U000e0059\U000e003d\U000e0031`,
+		"a\u200bb\u200cc\u200dd\u2060e\u00adf":  `a\u200bb\u200cc\u200dd\u2060e\u00adf`,
+		"x\ufe0fy\u202ez":                       `x\ufe0fy\u202ez`,
+		"two\nlines\tand a tab":                 "two lines and a tab",
+		"plain äöü 日本":                          "plain äöü 日本",
+		"\x00\x1b[2J":                           `\x00\x1b[2J`,
+	} {
+		if got := showInvisible(value); got != want {
+			t.Errorf("showInvisible(%q) = %q, want %q", value, got, want)
+		}
+	}
+	txt := Describe(ApprovalRequest{Kind: "search", Query: "go generics\u200b\u2060", Project: "/p/app"})
+	if !strings.Contains(txt, `go generics\u200b\u2060`) {
+		t.Errorf("query shown without its invisible characters:\n%s", txt)
+	}
+}
+
+// lockedBuf: the bell rings from a timer goroutine.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func TestBell(t *testing.T) {
+	var w lockedBuf
+	slow := withBell(func(ctx context.Context, _ ApprovalRequest) Answer {
+		time.Sleep(80 * time.Millisecond)
+		return Allow
+	}, 10*time.Millisecond, &w)
+	if slow(context.Background(), ApprovalRequest{}) != Allow || w.String() != "\a" {
+		t.Errorf("slow answer: %q", w.String())
+	}
+	var w2 lockedBuf
+	fast := withBell(func(context.Context, ApprovalRequest) Answer { return Deny }, time.Hour, &w2)
+	if fast(context.Background(), ApprovalRequest{}) != Deny || w2.String() != "" {
+		t.Errorf("fast answer rang: %q", w2.String())
+	}
+}
+
+func TestBridgeOnce(t *testing.T) {
+	f := newFakeDocker(t)
+	f.add(fakeRule{Prefix: "exec -i ocbox-fetch python -I /app/approve_bridge.py",
+		Out:       `{"id": 7, "kind": "fetch", "url": "https://docs.example.com/a", "host": "docs.example.com", "client": "172.20.0.2", "waiting_same": 2}` + "\n",
+		ReadLines: 1})
+	var got ApprovalRequest
+	err := bridgeOnce(context.Background(), f.d, func(_ context.Context, req ApprovalRequest) Answer {
+		got = req
+		return Allow
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != 7 || got.URL != "https://docs.example.com/a" || got.Client != "172.20.0.2" || got.WaitingSame != 2 {
+		t.Errorf("request = %+v", got)
+	}
+	c := f.calls("exec")
+	if len(c) != 1 || string(c[0].Stdin) != `{"id":7,"allow":true}`+"\n" {
+		t.Errorf("answer sent to the fetcher: %+v", c)
+	}
+}
+
+func TestProjectForIP(t *testing.T) {
+	f := newFakeDocker(t)
+	f.on("network ls", 0, "ocbox-a-1-net ocbox-a-1\nocbox-b-2-net ocbox-b-2\n").
+		on("network inspect ocbox-a-1-net", 0, "ocbox-a-1 172.20.0.2/16 \nocbox-proxy 172.20.0.3/16 \n").
+		on("network inspect ocbox-b-2-net", 0, "ocbox-b-2 172.21.0.2/16 fd00::2/64\nocbox-fetch 172.21.0.4/16 \n").
+		on(`inspect -f {{index .Config.Labels "ocbox-sandbox-project"}} ocbox-a-1`, 0, "/home/u/shop\n").
+		on("inspect -f", 0, "<no value>\n")
+	for ip, want := range map[string]string{
+		"172.20.0.2": "/home/u/shop",
+		"fd00::2":    "ocbox-b-2", // no label: the container name
+		"172.21.0.4": "unknown (172.21.0.4)",
+		"10.9.9.9":   "unknown (10.9.9.9)",
+		"":           "unknown",
+	} {
+		if got := ProjectForIP(f.d, ip); got != want {
+			t.Errorf("ProjectForIP(%q) = %q, want %q", ip, got, want)
+		}
 	}
 }

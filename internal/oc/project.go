@@ -708,8 +708,8 @@ func (a *App) projectInit(root, variant string) error {
 		a.info("created %s", p)
 	}
 	a.tell(note("templates are ready: add build steps to the Dockerfile").
-		at("allowlist.txt asks for the package registries of the variant; ocbox asks you at the next start").
-		do("remove the registries the project does not use"))
+		at("allowlist.txt asks for no host; the package registries are in it as comments").
+		do("packages the project always needs: install them in the Dockerfile"))
 	return nil
 }
 

@@ -231,6 +231,7 @@ func totalLine(port int, u *usage) string {
 
 // runPorts is `ocbox-llm ports ...`; it only returns with an error.
 func runPorts(args []string) error {
+	//lint:ignore ST1005 the dots at the end are part of the usage line
 	usage := errors.New("usage: ports in <dir> <port>... | ports out <dir> <host>[,<host>] <port>...")
 	if len(args) < 3 {
 		return usage

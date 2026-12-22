@@ -12,7 +12,7 @@ PLATFORMS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 # golang image for the docker-* targets, pinned in tools/Dockerfile
 GO_IMAGE  ?= $(shell awk '$$1=="FROM" && $$4=="go" {print $$2}' tools/Dockerfile)
 
-.PHONY: hooks leaks build build-windows test test-race vet dist installers clean docker-build docker-test docker-dist fetch-lock docs docs-serve docs-lock
+.PHONY: hooks leaks build build-windows test test-race vet lint lint-go lint-python dist installers clean docker-build docker-test docker-dist fetch-lock docs docs-serve docs-lock
 
 build:            ## bin/ocbox for this machine
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/ocbox ./cmd/ocbox
@@ -33,6 +33,24 @@ vet:
 	$(GO) vet ./...
 	GOOS=windows $(GO) vet ./...
 	cd llm && $(GO) vet ./...
+
+# staticcheck is no dependency of the modules: go install builds this version
+# (the Go checksum database vouches for its content) into bin/tools.
+STATICCHECK_VERSION ?= 2026.2.2
+# ruff image, pinned in tools/Dockerfile; RUFF=ruff takes an installed one
+RUFF_IMAGE ?= $(shell awk '$$1=="FROM" && $$4=="ruff" {print $$2}' tools/Dockerfile)
+RUFF       ?= docker run --rm -v "$(CURDIR)":/src:ro -w /src $(RUFF_IMAGE)
+
+lint: lint-go lint-python  ## what vet does not find: staticcheck (Go), ruff (Python)
+
+lint-go:
+	GOBIN="$(CURDIR)/bin/tools" $(GO) install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
+	bin/tools/staticcheck ./...
+	GOOS=windows bin/tools/staticcheck ./...
+	cd llm && ../bin/tools/staticcheck ./...
+
+lint-python:      ## rules in ruff.toml
+	$(RUFF) check --no-cache
 
 dist:             ## static binaries + SHA256SUMS in dist/
 	mkdir -p dist
