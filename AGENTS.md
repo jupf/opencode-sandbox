@@ -77,6 +77,7 @@ Ohne dass sich eine Datei geändert hat, einen grünen Lauf nicht wiederholen.
 
 1. Feld in `Settings` mit Kommentar, der den Schlüssel nennt, und ein Eintrag in der Tabelle `settings` mit Schlüssel, Standard und Setter (`internal/oc/settings.go`)
 2. Schützt sie den Rechner oder bestimmt sie, welche Images laufen: im Eintrag auch `guard`. Dann zeigt der Start, wenn die Umgebung sie anders setzt als die Datei
+   Gilt sie für einen einzelnen Start und soll deshalb nicht in der Datei stehen: `envOnly` mit dem Hinweis, was die Datei stattdessen hat
 3. `config/settings.example`, auskommentiert mit ihrem Standard
 4. Doku: `docs/getting-started.md`, bei einer Schutzfunktion auch `docs/konzept.md` und die Tabelle in `docs/garantien.md`
 5. Wenn die KI in der Sandbox sie kennen sollte: `image/opencode/skills/sandbox/SKILL.md`

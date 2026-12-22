@@ -253,6 +253,7 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 
 **Settings:** Die `settings`-Datei hat das Format `KEY=value` und wird geparst, nicht ausgeführt.
 Unbekannte Schlüssel ergeben eine Warnung.
+Ebenso ein Schlüssel, der für einen einzelnen Start gedacht ist und nur aus der Umgebung gelesen wird (`envOnly`, bisher `OCBOX_VARIANT`).
 Umgebungsvariablen (`OCBOX_*`) haben Vorrang.
 Jede Einstellung steht einmal in der Tabelle `settings` (`internal/oc/settings.go`): Schlüssel, Standard, wie ihr Wert gelesen wird.
 Schützt sie den Rechner, hat ihr Eintrag ein `guard`: Weicht eine solche Variable von der Datei ab, nennt sie der Start einer Session, siehe [Was für eine Session gilt](konzept.md#was-für-eine-session-gilt).
