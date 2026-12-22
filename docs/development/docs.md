@@ -1,7 +1,7 @@
 # This documentation
 
 The pages are Markdown under `docs/`, and [Zensical](https://zensical.org) builds the website from them.
-What applies to the texts and which folder a statement belongs in is described in [AGENTS.md](https://github.com/jupf/opencode-sandbox/blob/main/AGENTS.md#regeln-für-doku-und-texte) (in German).
+What applies to the texts and which folder a statement belongs in is described in [AGENTS.md](https://github.com/jupf/opencode-sandbox/blob/main/AGENTS.md#rules-for-documentation-and-texts).
 Here is only what the website needs.
 
 ```bash

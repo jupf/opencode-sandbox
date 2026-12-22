@@ -2,7 +2,7 @@
 
 For everyone who works on the repo, builds their own images or sets up the distribution in a team.
 
-If you change code or documentation, start with [AGENTS.md](https://github.com/jupf/opencode-sandbox/blob/main/AGENTS.md) (in German): commands for checking, checklists for new commands, settings and messages, rules for texts.
+If you change code or documentation, start with [AGENTS.md](https://github.com/jupf/opencode-sandbox/blob/main/AGENTS.md): commands for checking, checklists for new commands, settings and messages, rules for texts.
 What the parts agree on with each other is in [Interfaces](interfaces.md), what is deliberately the way it is in [Decisions](decisions.md).
 
 ## Repo checkout
@@ -44,7 +44,7 @@ install.sh                   installer (curl | bash from the download location, 
 install.cmd                  installer for Windows (download from the download location, or build from the checkout)
 image/                       sandbox image (variants as build targets)
   opencode/managed.jsonc     managed config → /etc/opencode/opencode.jsonc
-  opencode/AGENTS.md         instructions for the AI in every session (network errors) → /etc/opencode/AGENTS.md
+  opencode/AGENTS.md         instructions for the AI in every session (network errors, language of the answers) → /etc/opencode/AGENTS.md
   opencode/skills/           skills for the AI (sandbox, sandbox-image, sandbox-browser) → /etc/opencode/skills
   browser/                   Playwright MCP (package.json + lock file) and link-browsers.sh for the variant browser
   java/                      JDK truststore + proxy, Maven settings.xml
