@@ -12,8 +12,6 @@ import (
 // it and are case-sensitive (one that is not is noticed by caseAlias).
 const wslCaseXattr = "system.wsl_case_sensitive"
 
-const caseUndoHint = "Undo: setfattr -n system.wsl_case_sensitive -v 0 <folder>"
-
 func platformCaseSensitive(dir string) (bool, error) {
 	buf := make([]byte, 8)
 	n, err := syscall.Getxattr(dir, wslCaseXattr, buf)

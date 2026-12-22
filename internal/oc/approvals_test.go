@@ -305,14 +305,14 @@ func TestAllowAllAnswer(t *testing.T) {
 func TestDialogShowsAlsoAndHostHistory(t *testing.T) {
 	n := func(i int) *int { return &i }
 	req := ApprovalRequest{Kind: "fetch", URL: "https://a.example/1", Host: "a.example", Project: "/p/app", HostSeen: n(0),
-		Also: []AlsoRequest{{URL: "https://a.example/2‮", Host: "a.example"}, {URL: "https://b.example/", Host: "b.example"}}}
+		Also: []AlsoRequest{{URL: "https://a.example/2\u202e", Host: "a.example"}, {URL: "https://b.example/", Host: "b.example"}}}
 	txt := Describe(req)
 	for _, want := range []string{"Host (new in this session):", "Also waiting (1 of 2):", "https://a.example/2", "https://b.example/"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("%q missing in:\n%s", want, txt)
 		}
 	}
-	if strings.Contains(txt, "‮") {
+	if strings.Contains(txt, "\u202e") {
 		t.Error("invisible character of an also-URL shown")
 	}
 	args := strings.Join(ZenityArgs(req), "\x00")

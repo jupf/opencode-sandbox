@@ -26,8 +26,6 @@ const (
 	fileWriteAttributes        = 0x100
 )
 
-const caseUndoHint = "Undo: fsutil file setCaseSensitiveInfo <folder> disable"
-
 // longPath lets the Windows API take paths of more than 260 characters.
 func longPath(p string) string {
 	if len(p) < 240 || strings.HasPrefix(p, `\\`) || !filepath.IsAbs(p) {
@@ -79,6 +77,7 @@ func platformSetCaseSensitive(dir string) error {
 // caseErr puts Windows' terse answers into words.
 func caseErr(e error) error {
 	if errors.Is(e, syscall.Errno(145)) { // ERROR_DIR_NOT_EMPTY
+		//lint:ignore ST1005 Windows is a name
 		return errors.New("Windows makes only an empty folder case-sensitive")
 	}
 	return note("Windows did not make the folder case-sensitive").

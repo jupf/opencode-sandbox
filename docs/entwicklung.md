@@ -152,7 +152,8 @@ Alles, was von außen ins Image oder in die CI kommt, ist fest eingetragen:
 |---|---|---|
 | Basis-Images (Debian, Node, Temurin, .NET, uv, Playwright, Python, Alpine) | `image/Dockerfile`, `fetch/Dockerfile`, `proxy/Dockerfile`, `llm/Dockerfile` | `tag@sha256:…` |
 | Playwright MCP (Variante `browser`) | `image/browser/package.json`, `package-lock.json` | exakte Version, Lockfile mit Integrity-Hashes |
-| Tool-Images: `golang` (Build-Container für `ocbox`), gitleaks, `docker` (für das GitLab-Beispiel) | `tools/Dockerfile` | `tag@sha256:…` |
+| Tool-Images: `golang` (Build-Container für `ocbox`), gitleaks, ruff, `docker` (für das GitLab-Beispiel) | `tools/Dockerfile` | `tag@sha256:…` |
+| staticcheck | `Makefile` (`STATICCHECK_VERSION`) | Version, für deren Inhalt die Checksummen-Datenbank von Go bürgt |
 | GitHub Actions | `.github/workflows/ci.yml` | Commit-SHA, Version als Kommentar |
 | Actions und Images der CI-Beispiele | `ci/` | dieselben Pins wie oben, von `scripts/update-pins.sh` übernommen |
 | OpenCode, `sqlcmd` | `image/Dockerfile` | Version + SHA256 je Architektur |
@@ -209,7 +210,12 @@ Release-Binaries für Linux und Windows (je amd64/arm64) inklusive `SHA256SUMS` 
 make docker-dist
 ```
 
-Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`. `make build-windows` baut `bin/ocbox.exe`. `make vet` prüft auch den Windows-Build.
+Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`.
+`make build-windows` baut `bin/ocbox.exe`.
+`make vet` prüft auch den Windows-Build.
+`make lint` sucht, was `go vet` nicht ansieht: `staticcheck` für beide Go-Module, auch für die Windows-Dateien, und `ruff` für die Python-Dateien mit den Regeln aus `ruff.toml`.
+`staticcheck` wird dafür nach `bin/tools` gebaut, `ruff` läuft im Image aus `tools/Dockerfile` (`make lint RUFF=ruff` nimmt ein installiertes).
+Eine Stelle, an der eine Regel bewusst nicht gilt, trägt `//lint:ignore <Regel> <Grund>`.
 
 **`ocbox.exe` unter Windows bauen (ohne `make`):** Im Repo-Ordner `install.cmd` ausführen. Ohne eingesetzte Download-URL baut es aus dem Checkout, mit Go für Windows, falls installiert, sonst in einem `golang`-Container von Docker Desktop. Es setzt Version (`git describe`) und Architektur und ruft danach `bin\ocbox.exe setup` auf (`--no-setup`: nur bauen). Eine Team-Registry kommt mit `set OCBOX_DEFAULT_REGISTRY=<registry>` davor ins Binary.
 
@@ -245,7 +251,13 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 
 **Wartezeiten:** Ein Schritt, der länger still sein kann, läuft in `a.slow("…", f)`: Dauert er länger als zwei Sekunden, sagt eine Zeile, was `ocbox` gerade tut. Das sind die Suche nach Git-Repos im Ordner und die Frage an die Registry nach neueren Images. Die Suche nach Git-Repos läuft beim Start und am Ende je einmal, ihr Ergebnis nutzen alle Prüfungen dieser Phase (`gitWalk` in `internal/oc/gitscan.go`).
 
-**Settings:** Die `settings`-Datei hat das Format `KEY=value` und wird geparst, nicht ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OCBOX_*`) haben Vorrang. Welche davon den Rechner schützen, steht in `guardSettings` (`internal/oc/settings.go`): Weicht eine solche Variable von der Datei ab, nennt sie der Start einer Session, siehe [Was für eine Session gilt](konzept.md#was-für-eine-session-gilt). Eine neue Einstellung dieser Art gehört in die Liste.
+**Settings:** Die `settings`-Datei hat das Format `KEY=value` und wird geparst, nicht ausgeführt.
+Unbekannte Schlüssel ergeben eine Warnung.
+Umgebungsvariablen (`OCBOX_*`) haben Vorrang.
+Jede Einstellung steht einmal in der Tabelle `settings` (`internal/oc/settings.go`): Schlüssel, Standard, wie ihr Wert gelesen wird.
+Schützt sie den Rechner, hat ihr Eintrag ein `guard`: Weicht eine solche Variable von der Datei ab, nennt sie der Start einer Session, siehe [Was für eine Session gilt](konzept.md#was-für-eine-session-gilt).
+`TestSettingsAreDocumented` verlangt jede Einstellung der Tabelle in `config/settings.example` mit ihrem Standard und in [Getting Started](getting-started.md).
+Was in der Vorlage bewusst fehlt, steht mit Grund in `settingsNotInTemplate`.
 
 ### Image-Tags und Registry
 
@@ -311,7 +323,7 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 AGENTS.md                    Einstieg für die Arbeit am Repo (KI-Agenten und Menschen): Prüfbefehle, Checklisten, Regeln; CLAUDE.md verweist darauf
 cmd/ocbox/                      Wrapper (main)
 internal/oc/                 Wrapper-Logik + Tests (platform_*.go = Plattform-Teil, *_windows.go = Windows)
-Makefile                     build / test / dist (auch per docker-*)
+Makefile                     build / test / lint / dist (build, test und dist auch per docker-*)
 install.sh                   Installer (curl | bash von der Datei-Ablage, oder Build aus dem Checkout)
 install.cmd                  Installer für Windows (Download von der Datei-Ablage, oder Build aus dem Checkout)
 image/                       Sandbox-Image (Varianten als Build-Targets)
@@ -329,7 +341,8 @@ config/                      Vorlagen für ~/.config/opencode-sandbox/ und .sand
 ci/github-actions.example.yml  Tests, Images → ghcr.io, ocbox + Installer → GitHub Release
 ci/gitlab-ci.example.yml     Tests, Images → Registry, ocbox + Installer → Datei-Ablage (GitLab CI)
 ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
-tools/Dockerfile             gepinnte Tool-Images (golang, gitleaks, docker), nur für Dependabot, wird nicht gebaut
+tools/Dockerfile             gepinnte Tool-Images (golang, gitleaks, ruff, docker), nur für Dependabot, wird nicht gebaut
+ruff.toml                    Regeln für ruff (Python-Dateien in fetch/ und scripts/)
 .github/dependabot.yml       Updates der gepinnten Images, Actions und Pakete
 .github/workflows/update-pins.yml  wöchentlich OpenCode, sqlcmd (mit Hashes), Go-Version und die Pins in ci/ (scripts/update-pins.sh)
 LICENSE                      MIT

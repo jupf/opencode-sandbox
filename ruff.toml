@@ -1,0 +1,9 @@
+# ruff checks the Python of this repository (make lint-python, CI).
+# Only rules that find mistakes: syntax errors, pyflakes (undefined and
+# unused names) and bugbear (constructs that are likely bugs). No style rules.
+[lint]
+select = ["E9", "F", "B"]
+
+[lint.flake8-bugbear]
+# a NamedTuple: one shared default value cannot be changed by a call
+extend-immutable-calls = ["server.Caller"]

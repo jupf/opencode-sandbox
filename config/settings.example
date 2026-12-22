@@ -17,6 +17,11 @@
 # session running: ocbox restart when it is done).
 #OCBOX_FETCH_SEARCH_RESULTS=1
 
+# The web tools (the agent fetches pages and searches after you approved the
+# request in a dialog). 0 = none: no fetcher starts, the sandbox has no way
+# to the web besides the allowlist.
+#OCBOX_FETCH=1
+
 # LLM URL and models are part of the image, not of these settings: images
 # from your registry contain them, own builds read build.conf in the repo
 # checkout (see build.conf.example).

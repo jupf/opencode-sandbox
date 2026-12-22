@@ -294,6 +294,8 @@ var bridgeTrace = func(string, ...any) {}
 
 // dialogTrace, when set, gets diagnostic lines from the dialog code
 // (`ocbox approvals test`).
+//
+//lint:ignore U1000 only the Windows dialog reads it (taskdialog_windows.go)
 var dialogTrace func(format string, args ...any)
 
 // ApprovalsTest shows a sample approval dialog without a session, so the
