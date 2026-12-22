@@ -24,7 +24,7 @@ Andere Teile schreiben sie aus.
 | `ocbox-egress`, `ocbox-fetch-net` | Netze der Infrastruktur | nur im Wrapper |
 | `selfhosted` | ID des Providers in OpenCode | `image/opencode/managed.jsonc`, `image/opencode/set-models.sh` |
 
-Labels, an denen `ocbox` seine Container, Netze, Volumes und Images erkennt, stehen bei ihrer Verwendung: `ocbox-sandbox-project`, `ocbox-sandbox-session-net`, `ocbox-version`, `ocbox-opencode-version` (`sandbox.go`), `ocbox-config` (`app.go`), `ocbox-ports` (`forward.go`), `ocbox-sandbox-home` (`home.go`), `ocbox-network-pool` (`netpool.go`), `ocbox-sandbox-project-image` (`project.go`).
+Labels, an denen `ocbox` seine Container, Netze, Volumes und Images erkennt, stehen bei ihrer Verwendung: `ocbox-sandbox-project`, `ocbox-sandbox-session-net`, `ocbox-version`, `ocbox-opencode-version` (`sandbox.go`), `ocbox-config` (`infra.go`), `ocbox-ports` (`forward.go`), `ocbox-sandbox-home` (`home.go`), `ocbox-network-pool` (`netpool.go`), `ocbox-sandbox-project-image` (`project.go`).
 `ocbox-opencode-version` setzt `image/Dockerfile`, `ocbox-version` setzen die CI-Beispiele in `ci/` bei einem Release.
 
 ## Wrapper und Proxy
@@ -33,8 +33,8 @@ Labels, an denen `ocbox` seine Container, Netze, Volumes und Images erkennt, ste
 |---|---|---|---|
 | Allowlist des Benutzers und pro Projekt: `<ConfigDir>/allowlist.d/*.txt`, `projects/<key>.txt` | `ocbox allow`, `ocbox project apply` | `proxy/reload-allowlist.sh` unter `/etc/squid/allowlist.user.d` | `internal/oc/allowlist.go`, `projectallow.go` |
 | Session zu Projekt: `<DataDir>/run/sessions/<container>.txt` | `registerSession`, Inhalt von `SessionEntry` | `proxy/reload-allowlist.sh` unter `/etc/squid/sessions` | `internal/oc/projectallow.go` |
-| Neu laden: `docker exec ocbox-proxy reload-allowlist` | `reloadProxyErr` | `proxy/reload-allowlist.sh`, Ausgabe und Exit-Code | `internal/oc/app.go` |
-| Welche Einträge gültig sind | `NormalizeHost` | `normalize` im Skript | beide prüfen selbst; `allowentry_test.go` liest `squid.conf`, `oc_test.go` und `projectallow_test.go` führen das Skript aus |
+| Neu laden: `docker exec ocbox-proxy reload-allowlist` | `reloadProxyErr` | `proxy/reload-allowlist.sh`, Ausgabe und Exit-Code | `internal/oc/infra.go` |
+| Welche Einträge gültig sind | `NormalizeHost` | `normalize` im Skript | beide prüfen selbst; `allowentry_test.go` liest `squid.conf`, `projectallow_test.go` führt das Skript aus |
 | Log des Proxys (`logformat sandbox`) | `proxy/squid.conf` | `parseBlockedHits` für `ocbox blocked` und die Zusammenfassung am Ende | `internal/oc/sessions.go`, `allowlist.go` |
 
 ## Wrapper und Fetcher
@@ -43,8 +43,8 @@ Labels, an denen `ocbox` seine Container, Netze, Volumes und Images erkennt, ste
 |---|---|---|---|
 | Freigabe: `docker exec -i ocbox-fetch python -I /app/approve_bridge.py`, eine JSON-Zeile pro Nachricht | Fetcher fragt, `ocbox` antwortet | beide | Protokoll im Kopf von `fetch/approve_bridge.py`, Gegenseite `internal/oc/approvals.go` |
 | Wer fragt: Adresse des Aufrufers | Fetcher (`client`) | `ProjectForIP` findet über das Session-Netz das Label `ocbox-sandbox-project` | `internal/oc/approvals.go` |
-| Umgebung des Fetchers: `OCBOX_FETCH_EGRESS`, `OCBOX_LLM_HOST`, `APPROVE_SEARCH_RESULTS` | `App.Up` | `fetch/server.py` | `internal/oc/app.go` |
-| Such-Key und Anbieter: `OCBOX_SEARCH_API_KEY`, `OCBOX_SEARCH_PROVIDER` aus der env-Datei des Benutzers | `splitEnvFiles` nach `<DataDir>/run/fetch.env` (nur an den Fetcher, nie an die Sandbox) | `fetch/server.py` | `internal/oc/app.go` |
+| Umgebung des Fetchers: `OCBOX_FETCH_EGRESS`, `OCBOX_LLM_HOST`, `APPROVE_SEARCH_RESULTS` | `App.Up` | `fetch/server.py` | `internal/oc/infra.go` |
+| Such-Key und Anbieter: `OCBOX_SEARCH_API_KEY`, `OCBOX_SEARCH_PROVIDER` aus der env-Datei des Benutzers | `splitEnvFiles` nach `<DataDir>/run/fetch.env` (nur an den Fetcher, nie an die Sandbox) | `fetch/server.py` | `internal/oc/llmenv.go` |
 | Stand der Freigaben: `/tmp/approvals-status.json` im Container | `fetch/server.py` (`STATUS_FILE`) | `ocbox status` über `docker exec … cat` | `internal/oc/sessions.go` |
 | Log des Fetchers | `fetch/server.py` | `ocbox fetchlog`, Zusammenfassung am Ende einer Session | `internal/oc/sessions.go` |
 
@@ -54,11 +54,11 @@ Die übrigen Umgebungsvariablen des Fetchers (`APPROVE_*`, `FETCH_MAX_BYTES`, `E
 
 | Was | Schreibt | Liest | Definiert in |
 |---|---|---|---|
-| Build-Einstellungen im Image: `OCBOX_LLM_UPSTREAM`, `OCBOX_LLM_SERVER_TOOLS`, `OCBOX_LLM_STRICT`, `OCBOX_NETWORK_POOL` | `llm/Dockerfile` aus `build.conf` | Gateway beim Start, `ocbox` über `docker image inspect` (`llmImageEnv`) | `llm/Dockerfile`, `internal/oc/app.go`, `netpool.go` |
-| Key des LLM-Servers: `<DataDir>/run/llm.env` | `splitEnvFiles` aus der env-Datei des Benutzers | Gateway (`OCBOX_LLM_API_KEY`) | `internal/oc/app.go`, `llm/main.go` |
+| Build-Einstellungen im Image: `OCBOX_LLM_UPSTREAM`, `OCBOX_LLM_SERVER_TOOLS`, `OCBOX_LLM_STRICT`, `OCBOX_NETWORK_POOL` | `llm/Dockerfile` aus `build.conf` | Gateway beim Start, `ocbox` über `docker image inspect` (`llmImageEnv`) | `llm/Dockerfile`, `internal/oc/llmenv.go`, `netpool.go` |
+| Key des LLM-Servers: `<DataDir>/run/llm.env` | `splitEnvFiles` aus der env-Datei des Benutzers | Gateway (`OCBOX_LLM_API_KEY`) | `internal/oc/llmenv.go`, `llm/main.go` |
 | Token einer Session: `<DataDir>/run/llm-sessions/<container>.txt` mit Token, Subnetz und Limits | `llmSession`, `LLMLimits.fields` | Gateway unter `/run/ocbox-llm/sessions`, lehnt unbekannte Felder ab | `internal/oc/llmsession.go`, `llm/sessions.go` |
 | Zahl der Anfragen: `<DataDir>/run/llm-counts/<container>.txt` | Gateway unter `/run/ocbox-llm/counts` | `ocbox status` über `docker exec ocbox-llm /ocbox-llm usage`, `ocbox` löscht nur | `llm/limits.go`, `internal/oc/sessions.go` |
-| Grund einer Ablehnung: Antwort-Header `X-Ocbox-Llm` | Gateway | `ocbox doctor` (Skript in `app.go`) | `llm/main.go` |
+| Grund einer Ablehnung: Antwort-Header `X-Ocbox-Llm` | Gateway | `ocbox doctor` (Skript in `doctor.go`) | `llm/main.go` |
 | Betriebsarten des Binarys `/ocbox-llm`: ohne Argument Gateway, `ports`, `probe`, `usage` | `ocbox forward` (`forward.go`), `ocbox doctor` (`hostProbe`), `ocbox status` | `llm/main.go` | `llm/ports.go`, `probe.go`, `limits.go` |
 
 ## Wrapper und Sandbox-Image
