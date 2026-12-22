@@ -109,17 +109,30 @@ func TestDocLinksLead(t *testing.T) {
 	}
 }
 
-// The documentation is English. AGENTS.md, commits and pull requests are not,
-// so a German sentence slips into it easily.
+// The texts of the repository are English, also those for the AI in the sandbox
+// and the one of the automatic pull request. The words are frequent in German
+// and do not exist in English, so a sentence nobody translated stands out.
 func TestDocsAreEnglish(t *testing.T) {
 	german := regexp.MustCompile(`(?i)\b(?:auch|dem|der|eine?|ist|kein|nicht|oder|und|wird)\b`)
-	for name, page := range docPages(t) {
-		if name == "AGENTS.md" {
-			continue
+	root := filepath.Join("..", "..")
+	texts := docPages(t)
+	for _, pattern := range []string{"CLAUDE.md", "image/opencode/AGENTS.md", "image/opencode/skills/*/SKILL.md", ".github/workflows/*.yml"} {
+		files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("%s: no such file: %v", pattern, err)
 		}
-		for i, line := range strings.Split(docLink.ReplaceAllString(page, "]"), "\n") {
+		for _, f := range files {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			texts[strings.TrimPrefix(filepath.ToSlash(f), "../../")] = string(data)
+		}
+	}
+	for name, text := range texts {
+		for i, line := range strings.Split(docLink.ReplaceAllString(text, "]"), "\n") {
 			if word := german.FindString(line); word != "" {
-				t.Errorf("%s:%d: %q looks German, the documentation is English", name, i+1, word)
+				t.Errorf("%s:%d: %q looks German, the texts of the repository are English", name, i+1, word)
 			}
 		}
 	}

@@ -39,4 +39,5 @@ It can send them out only through hosts on the allowlist and through web request
 The image comes with three skills that OpenCode loads when needed: `sandbox` (how the sandbox works, network, web tools, limits and all `ocbox` commands), `sandbox-image` (project image, variant and hosts as a draft) and `sandbox-browser` (testing web apps in the browser, in the `browser` variant).
 So you can ask the AI directly, for example "Why does `npm install` fail?" or "How do I allow a host?", and get the matching `ocbox` commands.
 You have to run them yourself on the host, the AI cannot call `ocbox`.
+Ask in your own language: the skills are English, but they tell the AI to answer in the language you write in.
 With `@sandbox` in the prompt you load a skill by hand.

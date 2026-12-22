@@ -60,14 +60,14 @@ jobs:
           git commit -q -a -F "$RUNNER_TEMP/msg"
           git push -q -f origin "$BRANCH"
           {
-            echo "Von \`scripts/update-pins.sh\` (Workflow \`update-pins\`):"
+            echo "From \`scripts/update-pins.sh\` (workflow \`update-pins\`):"
             echo
             sed 's/^/- /' "$changes"
             echo
-            echo "Vor dem Merge (siehe docs/development/dependencies.md):"
-            echo "- CI starten: hier im Pull Request „Approve workflows to run“ klicken, nach jeder Aktualisierung neu."
-            echo "- OpenCode: Changelog der neuen Version lesen (CHANGELOG.md im Repo anomalyco/opencode), vor allem Breaking Changes zu Config, Policies, Permissions und Netz. Die CI prüft Policies und Isolation mit echten Sessions."
-            echo "- Go: \`make vet test\` mit der neuen Version, die CI tut das."
+            echo "Before the merge (see docs/development/dependencies.md):"
+            echo "- Start CI: click 'Approve workflows to run' here in the pull request, again after every update."
+            echo "- OpenCode: read the changelog of the new version (CHANGELOG.md in the repo anomalyco/opencode), above all breaking changes to config, policies, permissions and network. CI checks policies and isolation with real sessions."
+            echo "- Go: \`make vet test\` with the new version, CI does that."
           } > "$RUNNER_TEMP/body"
           if [ -n "$pr" ]; then
             gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body"

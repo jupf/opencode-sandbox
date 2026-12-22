@@ -42,6 +42,7 @@ The managed config loads `/etc/opencode/AGENTS.md` (`"instructions"`, source `im
 OpenCode sends the text to the model in every session.
 It is therefore very short on purpose and only says what network errors in the sandbox mean: for a 403 of the proxy, the agent asks for `ocbox allow <host>`.
 If the TLS handshake breaks off for an allowed host, the host is not reachable or the proxy has ended the connection (see [Name in the TLS handshake](proxy.md#name-in-the-tls-handshake)), and the agent should then not look for a certificate problem and not turn off the TLS check.
+It also tells the agent to answer in the language the user writes in, because this text and the skills are English.
 Everything else is in the skills.
 
 ## Files in `/tmp`

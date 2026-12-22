@@ -178,7 +178,7 @@ func TestBuildConfExample(t *testing.T) {
 }
 
 func TestCheckProviderName(t *testing.T) {
-	for _, n := range []string{"", "Firma LLM", "LLM (intern) / v2", "Größe"} {
+	for _, n := range []string{"", "Company LLM", "LLM (internal) / v2", "Größe"} {
 		if err := checkProviderName(n); err != nil {
 			t.Errorf("%q: %v", n, err)
 		}
@@ -276,7 +276,7 @@ func TestDockerfileConfigStep(t *testing.T) {
 		return m, nil
 	}
 	// the sandbox image names the LLM gateway, never the LLM server
-	m, err := run("Firma LLM", "openai")
+	m, err := run("Company LLM", "openai")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestDockerfileConfigStep(t *testing.T) {
 	if got := p["settings"].(map[string]any)["baseURL"]; got != LLMURL {
 		t.Errorf("baseURL = %q, want %q", got, LLMURL)
 	}
-	if p["name"] != "Firma LLM" {
+	if p["name"] != "Company LLM" {
 		t.Errorf("name = %q", p["name"])
 	}
 	// the URL of the server: the gateway image checks it like ocbox build

@@ -57,6 +57,25 @@ func TestSkillsKnowAllVariants(t *testing.T) {
 	}
 }
 
+// The notes and the skills are English. What a model has just read can decide
+// the language of its answer, so each of them has to say that the user does.
+func TestAIAnswersInTheUsersLanguage(t *testing.T) {
+	dir := filepath.Join("..", "..", "image", "opencode")
+	files, err := filepath.Glob(filepath.Join(dir, "skills", "*", "SKILL.md"))
+	if err != nil || len(files) < 3 {
+		t.Fatalf("skills: %q, %v", files, err)
+	}
+	for _, f := range append(files, filepath.Join(dir, "AGENTS.md")) {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "answer in the language the user writes in") {
+			t.Errorf("%s does not say in which language to answer", f)
+		}
+	}
+}
+
 // image/opencode/AGENTS.md goes to the model in every session: it has to stay
 // short, and the managed config and the image have to load it.
 func TestAgentNotes(t *testing.T) {

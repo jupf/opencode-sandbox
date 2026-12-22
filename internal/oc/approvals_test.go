@@ -216,8 +216,8 @@ func TestHardWrap(t *testing.T) {
 	if got := strings.Join(words, " "); got != "spring boot configuration properties relaxed binding environment variables spring boot" {
 		t.Errorf("words changed: %q", got)
 	}
-	path := hardWrap("/home/dev/projekte/shop/monorepo/services/backend-api-gateway", 40)
-	if path[0] != "/home/dev/projekte/shop/monorepo/" {
+	path := hardWrap("/home/dev/projects/shop/monorepo/services/backend-api-gateway", 40)
+	if path[0] != "/home/dev/projects/shop/monorepo/" {
 		t.Errorf("path not broken after a slash: %q", path)
 	}
 	if got := hardWrap("", 10); len(got) != 1 {
