@@ -13,6 +13,8 @@ RUN case "$LLM_BASE_URL" in http://*|https://*) ;; *) echo "LLM_BASE_URL must be
     case "$LLM_BASE_URL" in *\?*) echo "LLM_BASE_URL: contains a query"; exit 1 ;; esac; \
     authority="${LLM_BASE_URL#*://}"; authority="${authority%%/*}"; \
     case "$authority" in ""|:*) echo "LLM_BASE_URL names no host"; exit 1 ;; *@*) echo "LLM_BASE_URL: contains a user or password"; exit 1 ;; esac
+ARG NETWORK_POOL=
+RUN [ -z "$NETWORK_POOL" ] || echo "$NETWORK_POOL" | grep -Eqx '[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}' || { echo "NETWORK_POOL must be an IPv4 range such as 10.213.0.0/16"; exit 1; }
 # root certificates for the connection to the server, with your own (certs/)
 COPY certs/ /usr/local/share/ca-certificates/corp/
 RUN find /usr/local/share/ca-certificates/corp -type f ! -name '*.crt' -delete; update-ca-certificates
@@ -30,6 +32,10 @@ ARG LLM_SERVER_TOOLS=0
 # 1: forward only requests whose top-level keys and block types are on the
 # lists of body.go
 ARG LLM_STRICT=0
+# Address range of the docker networks ocbox creates, empty = Docker picks.
+# Not for the gateway: ocbox reads it from this image (internal/oc/netpool.go).
+ARG NETWORK_POOL=
+ENV OCBOX_NETWORK_POOL=$NETWORK_POOL
 ENV OCBOX_LLM_UPSTREAM=$LLM_BASE_URL OCBOX_LLM_SERVER_TOOLS=$LLM_SERVER_TOOLS OCBOX_LLM_STRICT=$LLM_STRICT
 USER 65534:65534
 EXPOSE 8080

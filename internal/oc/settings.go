@@ -30,8 +30,11 @@ type Settings struct {
 	CPUs           string // OCBOX_CPUS
 	Pids           string // OCBOX_PIDS
 	TmpSize        string // OCBOX_TMP_SIZE
-	DockerArgs     []string
-	Fetch          bool // OCBOX_FETCH (default 1): start the research fetcher
+	// OCBOX_NETWORK_POOL: address range of the docker networks, instead of the
+	// one the images name; "docker" = Docker picks (see netpool.go)
+	NetworkPool string
+	DockerArgs  []string
+	Fetch       bool // OCBOX_FETCH (default 1): start the research fetcher
 	// OCBOX_DIALOG_POSITION (default 1): with xdotool, run the approval dialog
 	// via X11 and reopen it at its last position (0 = Wayland, no position)
 	DialogPosition bool
@@ -99,6 +102,7 @@ var settingKeys = map[string]func(*Settings, string){
 	"OCBOX_CPUS":                 func(s *Settings, v string) { s.CPUs = v },
 	"OCBOX_PIDS":                 func(s *Settings, v string) { s.Pids = v },
 	"OCBOX_TMP_SIZE":             func(s *Settings, v string) { s.TmpSize = v },
+	"OCBOX_NETWORK_POOL":         func(s *Settings, v string) { s.NetworkPool = strings.ToLower(strings.TrimSpace(v)) },
 	"OCBOX_DOCKER_ARGS":          func(s *Settings, v string) { s.DockerArgs = SplitArgs(v) },
 	"OCBOX_FETCH":                func(s *Settings, v string) { s.Fetch = v != "0" && v != "false" },
 	"OCBOX_DIALOG_POSITION":      func(s *Settings, v string) { s.DialogPosition = v != "0" && v != "false" },
@@ -505,8 +509,9 @@ var BuildConfKeys = []string{"LLM_API", "LLM_BASE_URL", "LLM_PROVIDER_NAME", "LL
 // GatewayConfKeys are the keys of build.conf that go into the image of the
 // LLM gateway, not into the sandbox images: the server it forwards to,
 // whether it forwards requests that make the server act itself, and whether
-// it forwards only what is on its lists (llm/body.go).
-var GatewayConfKeys = []string{"LLM_BASE_URL", "LLM_SERVER_TOOLS", "LLM_STRICT"}
+// it forwards only what is on its lists (llm/body.go). NETWORK_POOL is for
+// ocbox, which reads it from there (netpool.go).
+var GatewayConfKeys = []string{"LLM_BASE_URL", "LLM_SERVER_TOOLS", "LLM_STRICT", "NETWORK_POOL"}
 
 // LoadBuildConf reads <repo>/build.conf. A missing file is no error: the
 // image then keeps its example values.

@@ -33,6 +33,11 @@ OCBOX_MEMORY=8g
 # and count towards OCBOX_MEMORY)
 #OCBOX_TMP_SIZE=4g
 
+# Address range of the docker networks ocbox creates, if the one of the images
+# (or, without one, Docker's choice) is in use in your network. A private
+# range of /24 or larger; docker = Docker picks, whatever the images say.
+#OCBOX_NETWORK_POOL=10.213.0.0/16
+
 # Approval dialog reopens where you last put it and stays above other
 # windows (Linux: needs xdotool and runs via X11; if it looks blurry with Windows scaling >= 200%, try
 # GDK_SCALE=2 in your shell environment). 0 = let the system place it.
