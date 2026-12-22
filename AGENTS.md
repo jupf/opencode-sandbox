@@ -1,0 +1,118 @@
+# Arbeiten an diesem Repo
+
+Für KI-Agenten und Menschen, die hier Code oder Doku ändern. Diese Datei ist der Einstieg: was es gibt, wie man prüft, was zu einer Änderung dazugehört. Die Tiefe steht in der Doku unter `docs/`, für die Arbeit am Repo vor allem in [Entwicklung](docs/entwicklung.md).
+
+Nicht zu verwechseln mit `image/opencode/AGENTS.md`: Jene Datei enthält die Hinweise für die KI in einer Sandbox-Session und kommt ins Image.
+
+## Was das ist
+
+`ocbox` startet OpenCode in einem Docker-Container. Gemountet ist nur der Projektordner, ins Netz geht es nur über einen Allowlist-Proxy, Web-Abrufe gibt ein Mensch auf dem Host frei, der Key des LLM-Servers liegt nur im Gateway. Was die Sandbox zusagt, steht in [Garantien und Nicht-Garantien](docs/garantien.md), die Begründung in [Konzept](docs/konzept.md). Jede Änderung wird daran gemessen.
+
+## Die Teile
+
+| Ordner | Was | Sprache |
+|---|---|---|
+| `cmd/ocbox`, `internal/oc` | Wrapper `ocbox` auf dem Host, ruft die `docker`-CLI auf | Go, nur Standardbibliothek |
+| `llm/` | LLM-Gateway (Container `ocbox-llm`), eigenes Go-Modul | Go, nur Standardbibliothek |
+| `fetch/` | Fetcher (Container `ocbox-fetch`, `ocbox-fetch-egress`): MCP-Server für Abruf und Suche, Freigabe auf dem Host | Python |
+| `proxy/` | Squid mit Allowlist (Container `ocbox-proxy`) | Squid-Config, Shell |
+| `image/` | Sandbox-Image mit Varianten, Managed Config und Skills von OpenCode | Dockerfile, Shell |
+| `config/` | Vorlagen für Settings und `.sandbox/`, ins Binary eingebettet | |
+| `scripts/` | Tests mit echten Containern, Pflege der Pins | Bash |
+| `ci/` | drei CI-Beispiele zum Veröffentlichen, laufen in diesem Repo nicht | |
+| `tools/Dockerfile` | Sammelstelle gepinnter Tool-Images, wird nie gebaut | |
+
+Was die Teile miteinander vereinbaren (Namen, Dateien, Umgebungsvariablen), steht in [Schnittstellen](docs/schnittstellen.md). Ändert sich eine Seite eines Vertrags, gehört die andere in denselben Pull Request.
+
+Warum manches bewusst so ist, steht in [Entscheidungen](docs/entscheidungen.md). Vor einer „Verbesserung“ dort nachsehen.
+
+## Prüfen
+
+```bash
+make vet test          # gofmt, go vet (auch für Windows), alle Go-Tests beider Module
+make docker-test       # dasselbe ohne lokales Go
+make test-race         # mit Race Detector, so läuft es in der CI
+```
+
+Fetcher (Python-Version wie in `fetch/Dockerfile`):
+
+```bash
+python -m venv /tmp/fetch-venv && /tmp/fetch-venv/bin/pip install --require-hashes --only-binary :all: -r fetch/requirements.txt
+cd fetch && /tmp/fetch-venv/bin/python -m unittest test_server
+```
+
+Shell-Skripte: `shellcheck -S warning` mit der Dateiliste aus `.github/workflows/ci.yml`.
+
+Was nur mit Docker und Netz geht, und sonst erst die CI zeigt:
+
+- `scripts/test-isolation.sh`: baut die Images, startet echte Sessions und versucht von innen, was nicht gehen darf (CI-Job `isolation`). Wer Mounts, Netze, Images oder Meldungen ändert, die das Skript erwartet, passt es an und sieht nach dem Push in den Job.
+- `scripts/test-proxy.sh` (echter Squid, braucht root), `scripts/test-browser.sh` (Variante `browser`).
+- Windows-Code (`*_windows.go`): lokal nur `GOOS=windows go vet ./...`, die Tests laufen im CI-Job `test-windows`.
+
+Ohne dass sich eine Datei geändert hat, einen grünen Lauf nicht wiederholen.
+
+## Regeln im Code
+
+- **Keine fremden Go-Module**, in beiden Modulen. Neue Python-Pakete nur über `fetch/requirements.in` und `make fetch-lock`.
+- **Alles von außen ist gepinnt** (Images mit Digest, Actions mit Commit-SHA, Downloads mit SHA256). Ein neues Tool-Image kommt als `FROM`-Zeile nach `tools/Dockerfile`.
+- **Kommentare** sind englisch und nennen den Grund, nicht das Was. Doku, Commits und Pull Requests sind deutsch.
+- **Tests liegen neben dem Code**, benannt nach dem Thema (`forward_test.go` zu `forward.go`). Abläufe mit Docker testet das falsche `docker` aus `internal/oc/fakedocker_test.go` (`newFakeDocker(t).on(prefix, exit, out)`).
+- **Regeln als Tests:** Was zwischen zwei Dateien gleich bleiben muss, bekommt einen Test, der beide liest. Vorbilder: `TestSandboxSkillKnowsAllCommands`, `TestMessageFirstLines`, `TestHelpWidth`.
+- **Nie einen Test abschalten oder lockern, damit er grün wird.** Passt eine Erwartung nicht mehr, steht im Pull Request, warum.
+
+## Checklisten
+
+### Neues oder umbenanntes Kommando
+
+1. `ocCommands`, die Verteilung in `App.Main` und bei fester Höchstzahl an Argumenten `maxArgs` (`internal/oc/app.go`)
+2. `commandHelp` und die Übersicht (`internal/oc/help.go`), alles in 80 Spalten
+3. Vervollständigung (`internal/oc/completion.go`), für alle vier Shells
+4. `image/opencode/skills/sandbox/SKILL.md`, sonst schlägt `TestSandboxSkillKnowsAllCommands` fehl
+5. Doku: Abschnitt „Befehle“ in `docs/getting-started.md`
+6. Ergebnis eines Befehls auf die Standardausgabe (`a.say`, `a.report`), alles andere auf die Fehlerausgabe
+
+### Neue Einstellung (`OCBOX_*`)
+
+1. Feld in `Settings` mit Kommentar, Eintrag in `settingKeys`, Standard in `defaultSettings` (`internal/oc/settings.go`)
+2. Schützt sie den Rechner oder bestimmt sie, welche Images laufen: auch in `guardSettings`. Dann zeigt der Start, wenn die Umgebung sie anders setzt als die Datei
+3. `config/settings.example`
+4. Doku: `docs/getting-started.md`, bei einer Schutzfunktion auch `docs/konzept.md` und die Tabelle in `docs/garantien.md`
+5. Wenn die KI in der Sandbox sie kennen sollte: `image/opencode/skills/sandbox/SKILL.md`
+6. Was beim Bauen feststeht (LLM-URL, Modelle, Adressbereich), ist keine Einstellung des Benutzers, sondern steht in `build.conf` und kommt ins Image
+
+### Neue Meldung
+
+Alles, was `ocbox` über einen Zustand sagt, ist eine `Message` (`internal/oc/message.go`): `note("…").at(…).do("…").why("warnings")`.
+
+1. Die erste Zeile sagt zuerst, was los ist, nie zuerst eine Zahl, einen Pfad oder einen Namen. Eine Anzahl steht am Ende in Klammern (`counted`)
+2. Ihre ersten drei Wörter unterscheiden sie von jeder anderen Meldung, ohne Werte passt sie in 80 Spalten
+3. Pfade, Hosts und Namen stehen in `at`, der Hinweis in `do`, nie hinter einem Gedankenstrich in der ersten Zeile
+4. Ausgeben mit `a.warn` (Sicherheitswarnung vor dem Start), `a.caution`, `a.tell` oder `a.info`
+5. Mit `why("warnings")` muss die Seite `ocbox help warnings` die Meldung mit ihren ersten Wörtern nennen
+6. Erwartet `scripts/test-isolation.sh` den alten Text, dort mitziehen
+
+`TestMessageFirstLines` und `TestWhyLeadsToThePage` prüfen 1, 2 und 5.
+
+### Neue Prüfung am Ende einer Session
+
+Sie gehört an zwei Stellen: ans Ende von `App.Run` (`internal/oc/app.go`) und, wenn sie sich nachholen lässt, in `catchUp` (`internal/oc/sessions.go`) für Sessions, die ohne `ocbox` endeten. Was sie dafür wissen muss, kommt in `sessionRecord`.
+
+### Änderung an Images oder Abhängigkeiten
+
+- Neues Build-Argument: `build.conf.example`, `ocbox build` (`internal/oc/app.go`), das Dockerfile, `scripts/test-isolation.sh` und die drei Dateien in `ci/`
+- Die Python-Version des Fetchers steht in `fetch/Dockerfile`, im Kopf von `fetch/requirements.txt` und in `.github/workflows/ci.yml`
+- Neue Variante: `Variants` (`internal/oc/settings.go`), Target in `image/Dockerfile`, die Skills (`TestSkillsKnowAllVariants`), `internal/oc/registries.go`
+
+## Regeln für Doku und Texte
+
+- **Die Doku beschreibt den Ist-Zustand.** Keine Geschichte, kein „nicht mehr“, keine Hinweise zum Umstieg. Es gibt keine Rückwärtskompatibilität zu pflegen: keine Aliase, keine alten Namen.
+- **Eine geänderte Zusage** ändert `docs/konzept.md`, die Tabelle in `docs/garantien.md` und, wenn sie die KI betrifft, den Skill.
+- **Nichts Internes und nichts Persönliches** in Code, Doku, Commits und Pull Requests: keine echten Hostnamen, Adressen oder Schlüssel (Beispiele heißen `*.example.internal`), nichts über Personen, Teams oder deren Arbeitsumgebung. Gründe sind technisch formuliert. `make hooks` schaltet den Secret-Scan vor jedem Commit ein.
+- **Begriffe:** „Web-Tools“ heißt, was der Benutzer bedient (Dialog, `ocbox approvals`), „Fetcher“ nur der Container. Suchanbieter werden allgemein genannt, ein bestimmter nur, wo es um ihn geht.
+- **Ein Satz pro Zeile** in neuen und geänderten Absätzen der Doku, damit ein Diff den geänderten Satz zeigt.
+
+## Pull Requests
+
+- Ein Thema pro Pull Request, klein genug für ein Review am Stück. Reines Verschieben und geändertes Verhalten nicht mischen.
+- Im Text steht, was geprüft wurde und was nicht (zum Beispiel „Windows nur gebaut“).
+- Updates von Abhängigkeiten werden nie automatisch gemergt.

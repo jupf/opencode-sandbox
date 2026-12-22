@@ -4,6 +4,9 @@
 
 Für alle, die am Repo arbeiten, eigene Images bauen oder die Verteilung im Team einrichten.
 
+Wer Code oder Doku ändert, beginnt mit [AGENTS.md](../AGENTS.md): Prüfbefehle, Checklisten für neue Kommandos, Einstellungen und Meldungen, Regeln für Texte.
+Was die Teile miteinander vereinbaren, steht in [Schnittstellen](schnittstellen.md), was mit Absicht so ist, in [Entscheidungen](entscheidungen.md).
+
 ## Repo-Checkout
 
 ```bash
@@ -305,6 +308,7 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 ## Repo-Struktur
 
 ```
+AGENTS.md                    Einstieg für die Arbeit am Repo (KI-Agenten und Menschen): Prüfbefehle, Checklisten, Regeln; CLAUDE.md verweist darauf
 cmd/ocbox/                      Wrapper (main)
 internal/oc/                 Wrapper-Logik + Tests (platform_*.go = Plattform-Teil, *_windows.go = Windows)
 Makefile                     build / test / dist (auch per docker-*)
