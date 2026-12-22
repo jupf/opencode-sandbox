@@ -1896,15 +1896,16 @@ printf "%-40s" "via proxy https://example.com:"; c=$(curl -s -o /dev/null -w "%{
 printf "%-40s" "DNS example.com inside sandbox:"; if getent hosts example.com >/dev/null; then echo "RESOLVES (bad: data can leave in DNS queries)"; bad=1; else echo "no external DNS (good)"; fi
 printf "%-40s" "fetcher http://ocbox-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10; do c=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://ocbox-fetch:8000/mcp); [ "$c" != 000 ] && break; sleep 1; done; [ "$c" != 000 ] && echo "up (HTTP $c)" || echo "DOWN"
 # the LLM server, the way OpenCode reaches it: through the LLM gateway, which puts in the key of the env file
+# (-m: longer than the 30 seconds the gateway tries to connect, so that its answer arrives)
 url=$(sed -n 's/^ *"baseURL": *"\([^"]*\)".*/\1/p' /etc/opencode/opencode.jsonc | head -n 1)
 up=${OCBOX_LLM_UPSTREAM:-the LLM server}
 printf "%-40s" "LLM server:"
 if [ "$url" != "$OCBOX_LLM_URL" ]; then echo "this image does not use the LLM gateway (!) (baseURL '$url') – image too old or not built from this version: ocbox build / ocbox pull"
 else
   if grep -q 'anthropic-compatible' /etc/opencode/opencode.jsonc; then
-    r=$(curl -s -o /dev/null -w "%{http_code} %header{x-ocbox-llm}" -m 15 -H "x-api-key: $OCBOX_LLM_API_KEY" -H "anthropic-version: 2023-06-01" "$url/models")
+    r=$(curl -s -o /dev/null -w "%{http_code} %header{x-ocbox-llm}" --connect-timeout 10 -m 40 -H "x-api-key: $OCBOX_LLM_API_KEY" -H "anthropic-version: 2023-06-01" "$url/models")
   else
-    r=$(curl -s -o /dev/null -w "%{http_code} %header{x-ocbox-llm}" -m 15 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" "$url/models")
+    r=$(curl -s -o /dev/null -w "%{http_code} %header{x-ocbox-llm}" --connect-timeout 10 -m 40 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" "$url/models")
   fi
   c=${r%% *}; gw=${r#* }
   case "$c/$gw" in
@@ -2029,6 +2030,13 @@ func (a *App) Doctor() error {
 	line := func(k, v string) {
 		fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v)
 		fmt.Fprintln(&rest, v)
+	}
+	if strings.Contains(checks.String(), llmNotReached) {
+		label := "LLM server, cause:"
+		for _, l := range a.llmCause(d, pool) {
+			line(label, l)
+			label = ""
+		}
 	}
 	switch {
 	case probeErr != nil:

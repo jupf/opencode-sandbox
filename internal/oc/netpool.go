@@ -130,20 +130,52 @@ func wrapErr(err error, out string) error {
 	return wrapOut(err, out)
 }
 
-// usedSubnets are the IPv4 subnets of all docker networks.
-func usedSubnets(d *Docker) []netip.Prefix {
+// dockerNet is one IPv4 subnet of a docker network.
+type dockerNet struct {
+	name    string
+	subnet  netip.Prefix
+	gateway netip.Addr // invalid if docker names none
+	ours    bool       // created by ocbox
+}
+
+// isGateway: ip is the address of this computer in the network. Docker does
+// not always name it; it is then the first one of the subnet.
+func (n dockerNet) isGateway(ip netip.Addr) bool {
+	return ip == n.gateway || !n.gateway.IsValid() && ip == n.subnet.Addr().Next()
+}
+
+const dockerNetsFormat = `{{$n := .}}{{range .IPAM.Config}}{{$n.Name}}|{{.Subnet}}|{{.Gateway}}|{{index $n.Labels "ocbox-sandbox"}}{{println}}{{end}}`
+
+// dockerNets are the IPv4 subnets of all docker networks.
+func dockerNets(d *Docker) []dockerNet {
 	ids, _ := d.Output(false, "network", "ls", "-q")
 	if strings.TrimSpace(ids) == "" {
 		return nil
 	}
 	// the exit code does not matter: a network that is gone by now makes it
 	// an error, the others are printed
-	out, _ := d.Output(false, append([]string{"network", "inspect", "-f", "{{range .IPAM.Config}}{{println .Subnet}}{{end}}"}, strings.Fields(ids)...)...)
-	var used []netip.Prefix
-	for _, f := range strings.Fields(out) {
-		if p, err := netip.ParsePrefix(f); err == nil && p.Addr().Is4() {
-			used = append(used, p.Masked())
+	out, _ := d.Output(false, append([]string{"network", "inspect", "-f", dockerNetsFormat}, strings.Fields(ids)...)...)
+	var nets []dockerNet
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Split(strings.TrimSpace(l), "|")
+		if len(f) != 4 {
+			continue
 		}
+		p, err := netip.ParsePrefix(f[1])
+		if err != nil || !p.Addr().Is4() {
+			continue
+		}
+		gateway, _ := netip.ParseAddr(f[2])
+		nets = append(nets, dockerNet{f[0], p.Masked(), gateway, f[3] == "1"})
+	}
+	return nets
+}
+
+// usedSubnets are the subnets no new network can have.
+func usedSubnets(d *Docker) []netip.Prefix {
+	var used []netip.Prefix
+	for _, n := range dockerNets(d) {
+		used = append(used, n.subnet)
 	}
 	return used
 }
