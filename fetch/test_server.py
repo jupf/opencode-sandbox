@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import httpx
 import uvicorn
@@ -1009,12 +1010,8 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         """The web server names the address a request arrived at: without it
         no session would be told apart."""
         server._host_seen.clear()
-        app = server.build_server().streamable_http_app()
-        web = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
-        serving = asyncio.create_task(web.serve())
-        while not web.started:
-            await asyncio.sleep(0.02)
-        url = "http://127.0.0.1:%d/mcp" % web.servers[0].sockets[0].getsockname()[1]
+        web, serving, port = await start_web()
+        url = "http://127.0.0.1:%d/mcp" % port
         headers = {"Accept": "application/json, text/event-stream"}
 
         def rpc(method, params, **more):
@@ -1377,6 +1374,69 @@ class Egress(unittest.IsolatedAsyncioTestCase):
             t = server.Target(url=f"http://docs.test:{closed}/", host="docs.test", port=closed, ip="127.0.0.1")
             with self.assertRaises(httpx.ConnectError):
                 await client.send(server.pinned_request(client, t))
+
+
+async def start_web():
+    """The web server as main() runs it, on a free port of this computer."""
+    config = server.web_config(server.build_server())
+    config.host, config.port = "127.0.0.1", 0
+    web = uvicorn.Server(config)
+    serving = asyncio.create_task(web.serve())
+    while not web.started:
+        await asyncio.sleep(0.02)
+    return web, serving, web.servers[0].sockets[0].getsockname()[1]
+
+
+class WebServerBounds(unittest.IsolatedAsyncioTestCase):
+    """What one sandbox can make the fetcher hold in memory."""
+
+    async def asyncSetUp(self):
+        self.web, self.serving, self.port = await start_web()
+        self.writers = []
+
+    async def asyncTearDown(self):
+        for w in self.writers:
+            w.close()
+        self.web.should_exit = True
+        await self.serving
+
+    async def connect(self, address):
+        r, w = await asyncio.open_connection("127.0.0.1", self.port, local_addr=(address, 0))
+        self.writers.append(w)
+        return r, w
+
+    async def served(self, address):
+        """Whether a new connection from the address gets an answer."""
+        try:
+            r, w = await self.connect(address)
+            w.write(b"GET / HTTP/1.1\r\nHost: t\r\n\r\n")
+            return (await asyncio.wait_for(r.readline(), 5)).startswith(b"HTTP/1.1 404")
+        except ConnectionError:
+            return False
+
+    async def test_size_of_a_request(self):
+        async with httpx.AsyncClient(trust_env=False) as client:
+            for size, want in ((server.MAX_REQUEST, 400), (server.MAX_REQUEST + 1, 413)):
+                r = await client.post(f"http://127.0.0.1:{self.port}/mcp", content=b" " * size, headers={
+                    "Accept": "application/json, text/event-stream", "Content-Type": "application/json"})
+                self.assertEqual(r.status_code, want, size)
+
+    async def test_connections_of_one_client(self):
+        for _ in range(server.MAX_CONNS_CLIENT):
+            await self.connect("127.0.0.2")
+        await asyncio.sleep(0.1)
+        self.assertFalse(await self.served("127.0.0.2"))
+        self.assertTrue(await self.served("127.0.0.3"))
+        self.writers[0].close()  # room for one again
+        await asyncio.sleep(0.1)
+        self.assertTrue(await self.served("127.0.0.2"))
+
+    async def test_connections_of_all_clients(self):
+        with mock.patch.object(server, "MAX_CONNS", 100):
+            for i in range(100):
+                await self.connect(f"127.0.1.{1 + i // server.MAX_CONNS_CLIENT}")
+            await asyncio.sleep(0.1)
+            self.assertFalse(await self.served("127.0.0.9"))
 
 
 if __name__ == "__main__":
