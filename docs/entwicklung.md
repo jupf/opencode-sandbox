@@ -335,8 +335,16 @@ image/                       Sandbox-Image (Varianten als Build-Targets)
   java/                      JDK-Truststore + Proxy, Maven settings.xml
   certs/                     Firmen-CA (*.crt, git-ignored)
 proxy/                       Squid + Allowlist
-fetch/                       Recherche-MCP-Server (Python) + Bridge für die Host-Freigabe, HTML-Parser als eigener Prozess,
-                             egress.py (Weg des Fetchers nach außen, eigener Container), Unit-Tests
+fetch/                       Recherche-MCP-Server (Python), eigener Container
+  server.py                  die Tools fetch und search, was eine Session schon durfte, der MCP-Server
+  approval.py                Freigabe auf dem Host: Warteschlangen je Session, Bridge, Status
+  web.py                     welche URLs gelten, Auflösen und Anpinnen der Adresse, Größen- und Zeichensatzgrenzen
+  extract.py                 startet je Seite extract_worker.py (HTML-Parser als eigener Prozess)
+  providers.py               Suchanbieter: Endpoint, Anfrage, Ergebnisse
+  base.py                    Log und Ablehnungen (Blocked, Denied, NoAnswer)
+  approve_bridge.py          Bridge für die Host-Freigabe (docker exec)
+  egress.py                  Weg des Fetchers nach außen, eigener Container
+  test_server.py             Unit-Tests
 llm/                         LLM-Gateway (Go, eigenes Modul): setzt den Key des LLM-Servers ein; im Modus `ports` die Weiterleitung von Ports des Rechners (`ports.go`), im Modus `probe` der Lauscher für die Host-Prüfung von `ocbox doctor` (`probe.go`), im Modus `usage` die Zahl der Anfragen pro Session für `ocbox status` (`limits.go`); Grenzen für Speicher und Verbindungen (`buffer.go`); Unit-Tests
 config/                      Vorlagen für ~/.config/opencode-sandbox/ und .sandbox/ (ocbox project init), ins Binary eingebettet
 ci/github-actions.example.yml  Tests, Images → ghcr.io, ocbox + Installer → GitHub Release

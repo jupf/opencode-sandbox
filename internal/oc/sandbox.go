@@ -752,7 +752,7 @@ var FetchEnvKeys = []string{"OCBOX_SEARCH_API_KEY", "OCBOX_SEARCH_PROVIDER"}
 var LLMEnvKeys = []string{"OCBOX_LLM_API_KEY"}
 
 // SearchProviders are the values of OCBOX_SEARCH_PROVIDER the fetcher knows
-// (SEARCH_URLS in fetch/server.py). With another one it does not offer
+// (SEARCH_URLS in fetch/providers.py). With another one it does not offer
 // research_search.
 var SearchProviders = []string{"tavily", "brave", "exa", "kagi"}
 

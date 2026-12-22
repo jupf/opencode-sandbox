@@ -31,7 +31,7 @@ import (
 //
 // The fetcher asks one question at a time. It stays with one session for up
 // to a few questions in a row before it switches to the next session with
-// waiting requests (see Approvals in fetch/server.py); "waiting_same" and
+// waiting requests (see Approvals in fetch/approval.py); "waiting_same" and
 // "waiting_other" count the requests still waiting behind this one.
 //
 // Fewer questions (see "Fewer questions" in fetch/server.py): a fetch

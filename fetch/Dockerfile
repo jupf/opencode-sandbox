@@ -15,7 +15,7 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
 # setup script of a package runs here.
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r /app/requirements.txt
-COPY server.py approve_bridge.py extract_worker.py egress.py /app/
+COPY server.py base.py approval.py web.py extract.py providers.py approve_bridge.py extract_worker.py egress.py /app/
 USER 65534:65534
 EXPOSE 8000
 CMD ["python", "-I", "/app/server.py"]

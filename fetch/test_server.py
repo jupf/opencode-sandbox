@@ -21,10 +21,15 @@ from unittest import mock
 import httpx
 import uvicorn
 
+import approval
+import base
+import extract
+import providers
 import server
+import web
 
 
-server.APPROVE_GATHER = 0  # the tests of the queue order send one request at a time
+approval.APPROVE_GATHER = 0  # the tests of the queue order send one request at a time
 
 
 def q(url, host, client=""):
@@ -47,46 +52,46 @@ ME = server.Caller("172.18.0.9", socket.if_nametoindex("lo"))  # who context("17
 
 class CheckURL(unittest.TestCase):
     def test_public_ok_and_pinned(self):
-        t = server.check_url("https://docs.example.com/a?b=1", fake_resolve({"docs.example.com": ["93.184.216.34"]}))
+        t = web.check_url("https://docs.example.com/a?b=1", fake_resolve({"docs.example.com": ["93.184.216.34"]}))
         self.assertEqual((t.host, t.ip, t.port), ("docs.example.com", "93.184.216.34", 443))
 
     def test_private_blocked(self):
         for ip in ["10.0.0.1", "127.0.0.1", "169.254.169.254", "192.168.1.1", "::1", "fd00::1"]:
-            with self.assertRaises(server.Blocked, msg=ip):
-                server.check_url("http://evil.example/", fake_resolve({"evil.example": ["93.184.216.34", ip]}))
+            with self.assertRaises(base.Blocked, msg=ip):
+                web.check_url("http://evil.example/", fake_resolve({"evil.example": ["93.184.216.34", ip]}))
 
     def test_bad_urls(self):
         r = fake_resolve({"x.example": ["93.184.216.34"]})
         for url in ["ftp://x.example/", "http://u:p@x.example/", "http://x.example/a b",
                     "http://x.example/\x00", "http://x.example/" + "a" * 3000, "http:///nohost",
                     "http://x.example:0/", "http://x.example:99999/", "http://x.example:abc/"]:
-            with self.assertRaises(server.Blocked, msg=url):
-                server.check_url(url, r)
+            with self.assertRaises(base.Blocked, msg=url):
+                web.check_url(url, r)
 
     def test_llm_host_blocked(self):
         # the LLM server only through the gateway: refused before any
         # approval or lookup, on every port, also as a redirect target
-        orig = server.LLM_HOST
+        orig = web.LLM_HOST
         try:
-            server.LLM_HOST = "LLM.Company.example."
+            web.LLM_HOST = "LLM.Company.example."
             for url in ["https://llm.company.example/v1/models", "http://llm.company.example:8443/",
                         "https://LLM.COMPANY.EXAMPLE./"]:
-                with self.assertRaises(server.Blocked, msg=url) as e:
-                    server.parse_url(url)
+                with self.assertRaises(base.Blocked, msg=url) as e:
+                    web.parse_url(url)
                 self.assertIn("LLM server", str(e.exception))
             for url in ["https://company.example/", "https://docs.llm.company.example/",
                         "https://llm.company.example.org/"]:
-                self.assertTrue(server.parse_url(url).host, url)
-            server.LLM_HOST = "[2606:4700::1]"
-            with self.assertRaises(server.Blocked):
-                server.parse_url("https://[2606:4700:0::1]/")
-            server.LLM_HOST = "93.184.216.34"
-            with self.assertRaises(server.Blocked):
-                server.parse_url("http://93.184.216.34:8080/")
-            server.LLM_HOST = ""
-            self.assertEqual(server.parse_url("https://llm.company.example/").host, "llm.company.example")
+                self.assertTrue(web.parse_url(url).host, url)
+            web.LLM_HOST = "[2606:4700::1]"
+            with self.assertRaises(base.Blocked):
+                web.parse_url("https://[2606:4700:0::1]/")
+            web.LLM_HOST = "93.184.216.34"
+            with self.assertRaises(base.Blocked):
+                web.parse_url("http://93.184.216.34:8080/")
+            web.LLM_HOST = ""
+            self.assertEqual(web.parse_url("https://llm.company.example/").host, "llm.company.example")
         finally:
-            server.LLM_HOST = orig
+            web.LLM_HOST = orig
 
     def test_parse_does_no_dns(self):
         # parse_url runs before the approval and must not resolve anything
@@ -94,10 +99,10 @@ class CheckURL(unittest.TestCase):
         orig = s.getaddrinfo
         s.getaddrinfo = lambda *a, **k: self.fail("DNS lookup before approval")
         try:
-            p = server.parse_url("https://secret-data.attacker.example/")
+            p = web.parse_url("https://secret-data.attacker.example/")
             self.assertEqual(p.host, "secret-data.attacker.example")
-            with self.assertRaises(server.Blocked):
-                server.parse_url("http://169.254.169.254/latest/meta-data")
+            with self.assertRaises(base.Blocked):
+                web.parse_url("http://169.254.169.254/latest/meta-data")
         finally:
             s.getaddrinfo = orig
 
@@ -111,24 +116,24 @@ class CheckURL(unittest.TestCase):
                     "https://docs.example.com/\u202egpj", "https://docs.example.com/?q=\u00ad",
                     "https://docs.example.com/x\ufe0f", "https://docs.example.com/\x85",
                     "https://docs.example.com/K\u00f6ln", "https://b\u00fccher.example/"]:
-            with self.assertRaises(server.Blocked, msg=ascii(url)):
-                server.check_url(url, r)
+            with self.assertRaises(base.Blocked, msg=ascii(url)):
+                web.check_url(url, r)
         # written out, the same pages are fine and shown as sent
-        self.assertEqual(server.check_url("https://docs.example.com/K%C3%B6ln", r).url,
+        self.assertEqual(web.check_url("https://docs.example.com/K%C3%B6ln", r).url,
                          "https://docs.example.com/K%C3%B6ln")
-        self.assertEqual(server.check_url("https://xn--bcher-kva.example/", r).host, "xn--bcher-kva.example")
+        self.assertEqual(web.check_url("https://xn--bcher-kva.example/", r).host, "xn--bcher-kva.example")
 
     def test_host_name_characters(self):
         # the host is the line of the dialog that counts
         for url in ["https://trusted.example.com\\.evil.example/x", "https://a%2eb.example/",
                     "https://a_b.example/", "https://a!b.example/", "https://a$b.example/",
                     "https://a'b.example/", "https://a..b.example/", "https://.example/"]:
-            with self.assertRaises(server.Blocked, msg=url):
-                server.parse_url(url)
+            with self.assertRaises(base.Blocked, msg=url):
+                web.parse_url(url)
         for url, host in [("https://Docs.Example.com/", "docs.example.com"),
                           ("http://a-b.example.:8080/", "a-b.example."),
                           ("https://[2606:4700::1111]/", "2606:4700::1111"), ("https://1.1.1.1/", "1.1.1.1")]:
-            self.assertEqual(server.parse_url(url).host, host)
+            self.assertEqual(web.parse_url(url).host, host)
 
     def test_local_names_before_the_dialog(self):
         # never a public page, so no question on the host: localhost in the
@@ -136,15 +141,15 @@ class CheckURL(unittest.TestCase):
         for url in ["http://localhost:3000/", "http://LOCALHOST/", "http://localhost.:8080/",
                     "http://app.localhost/", "http://printer.local/", "http://nas.home.arpa/",
                     "http://host.docker.internal:3000/", "https://wiki.corp.internal/"]:
-            with self.assertRaises(server.Blocked, msg=url) as cm:
-                server.parse_url(url)
+            with self.assertRaises(base.Blocked, msg=url) as cm:
+                web.parse_url(url)
             self.assertIn("local name", str(cm.exception))
         # only whole labels count
         for url, host in [("https://localhost.example.com/", "localhost.example.com"),
                           ("https://mylocalhost.example/", "mylocalhost.example"),
                           ("https://internal.example.org/", "internal.example.org"),
                           ("https://example.locales/", "example.locales")]:
-            self.assertEqual(server.parse_url(url).host, host)
+            self.assertEqual(web.parse_url(url).host, host)
 
     def test_url_from_a_server_in_ascii(self):
         # a search result or a redirect target: converted, then held to the
@@ -155,23 +160,23 @@ class CheckURL(unittest.TestCase):
             ("https://b\u00fccher.example:8443/x", "https://xn--bcher-kva.example:8443/x"),
             ("https://docs.example.com/a%20b/\u200b", "https://docs.example.com/a%20b/%E2%80%8B"),
         ]:
-            self.assertEqual(server.ascii_url(url), want)
-            self.assertEqual(server.parse_url(server.ascii_url(url)).url, want)
+            self.assertEqual(web.ascii_url(url), want)
+            self.assertEqual(web.parse_url(web.ascii_url(url)).url, want)
 
 
 class Pinning(unittest.TestCase):
     def test_request_goes_to_checked_ip(self):
         client = httpx.AsyncClient()
-        t = server.Target(url="https://docs.example.com/p?q=1", host="docs.example.com", port=443, ip="93.184.216.34")
-        req = server.pinned_request(client, t)
+        t = web.Target(url="https://docs.example.com/p?q=1", host="docs.example.com", port=443, ip="93.184.216.34")
+        req = web.pinned_request(client, t)
         self.assertEqual(str(req.url), "https://93.184.216.34/p?q=1")
         self.assertEqual(req.headers["host"], "docs.example.com")
         self.assertEqual(req.extensions["sni_hostname"], "docs.example.com")
 
     def test_ipv6_and_port(self):
         client = httpx.AsyncClient()
-        t = server.Target(url="http://docs.example.com:8080/", host="docs.example.com", port=8080, ip="2606:2800::1")
-        req = server.pinned_request(client, t)
+        t = web.Target(url="http://docs.example.com:8080/", host="docs.example.com", port=8080, ip="2606:2800::1")
+        req = web.pinned_request(client, t)
         self.assertEqual(str(req.url), "http://[2606:2800::1]:8080/")
         self.assertEqual(req.headers["host"], "docs.example.com:8080")
 
@@ -179,9 +184,9 @@ class Pinning(unittest.TestCase):
         client = httpx.AsyncClient()
         for url, port, host in [("http://[2606:2800::1]/x", 80, "[2606:2800::1]"),
                                 ("https://[2606:2800::1]:8443/x", 8443, "[2606:2800::1]:8443")]:
-            p = server.parse_url(url)
+            p = web.parse_url(url)
             self.assertEqual((p.host, p.port), ("2606:2800::1", port))
-            req = server.pinned_request(client, server.Target(url=url, host=p.host, port=p.port, ip=p.host))
+            req = web.pinned_request(client, web.Target(url=url, host=p.host, port=p.port, ip=p.host))
             self.assertEqual(req.headers["host"], host)
 
 
@@ -189,10 +194,10 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.dir.name, "a.sock")
-        self.ap = server.Approvals()
-        server.approvals = self.ap
-        self.addCleanup(setattr, server, "STATUS_FILE", server.STATUS_FILE)
-        server.STATUS_FILE = os.path.join(self.dir.name, "status.json")
+        self.ap = approval.Approvals()
+        approval.approvals = self.ap
+        self.addCleanup(setattr, approval, "STATUS_FILE", approval.STATUS_FILE)
+        approval.STATUS_FILE = os.path.join(self.dir.name, "status.json")
         self.srv = await asyncio.start_unix_server(self.ap.handle_bridge, path=self.path)
 
     async def asyncTearDown(self):
@@ -262,22 +267,22 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     async def test_timeout_gives_no_answer_and_closes_dialog(self):
         seen = []
         w, task = await self.bridge(None, seen)
-        old = server.APPROVE_TIMEOUT
-        server.APPROVE_TIMEOUT = 0.2
+        old = approval.APPROVE_TIMEOUT
+        approval.APPROVE_TIMEOUT = 0.2
         try:
-            with self.assertRaises(server.NoAnswer) as cm:
-                await server._approve(server._fetch_question(server.parse_url("https://a.example/"), server.Caller()))
+            with self.assertRaises(base.NoAnswer) as cm:
+                await approval._approve(server._fetch_question(web.parse_url("https://a.example/"), server.Caller()))
             self.assertIn("not a denial", str(cm.exception))
             await asyncio.sleep(0.05)
             self.assertEqual(seen[-1], {"id": seen[0]["id"], "cancel": True})
         finally:
-            server.APPROVE_TIMEOUT = old
+            approval.APPROVE_TIMEOUT = old
             w.close(); task.cancel()
 
     async def test_client_ip_is_forwarded(self):
         seen = []
         w, task = await self.bridge(True, seen)
-        await server._approve(server._fetch_question(server.parse_url("https://a.example/"), server.Caller("172.18.0.5")))
+        await approval._approve(server._fetch_question(web.parse_url("https://a.example/"), server.Caller("172.18.0.5")))
         self.assertEqual(seen[0]["client"], "172.18.0.5")
         w.close(); task.cancel()
 
@@ -291,7 +296,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
 
         def no_dns(p, resolve=None):
             self.assertEqual(len(seen), 1, "DNS lookup before the approval")
-            raise server.Blocked("no DNS in tests")
+            raise base.Blocked("no DNS in tests")
         server.resolve_target = no_dns
         try:
             out = await server.fetch("https://docs.example.com/x", ctx)
@@ -325,8 +330,8 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         next session with waiting requests."""
         seen = []
         w, task = await self.bridge(None, seen)
-        old = server.APPROVE_STREAK
-        server.APPROVE_STREAK = 2
+        old = approval.APPROVE_STREAK
+        approval.APPROVE_STREAK = 2
         try:
             tasks = [asyncio.create_task(self.ap.ask(q(f"https://a{i}.example/", f"a{i}.example", "A"))) for i in range(4)]
             await asyncio.sleep(0.05)
@@ -339,25 +344,25 @@ class Approval(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((asked[1]["waiting_same"], asked[1]["waiting_other"]), (2, 2))
             self.assertEqual((asked[2]["waiting_same"], asked[2]["waiting_other"]), (1, 2))
         finally:
-            server.APPROVE_STREAK = old
+            approval.APPROVE_STREAK = old
             w.close(); task.cancel()
 
     async def test_too_many_waiting_from_one_session(self):
         seen = []
         w, task = await self.bridge(None, seen)
-        old = server.APPROVE_MAX_WAITING
-        server.APPROVE_MAX_WAITING = 2
+        old = approval.APPROVE_MAX_WAITING
+        approval.APPROVE_MAX_WAITING = 2
         try:
             tasks = [asyncio.create_task(self.ap.ask(q(f"https://a{i}.example/", "a.example", "A"))) for i in range(3)]
             await asyncio.sleep(0.05)  # 1 asked, 2 waiting
-            with self.assertRaises(server.Blocked):
+            with self.assertRaises(base.Blocked):
                 await self.ap.ask(q("https://a9.example/", "a.example", "A"))
             other = asyncio.create_task(self.ap.ask(q("https://b.example/", "b.example", "B")))
             await asyncio.sleep(0.05)
             self.assertFalse(other.done(), "another session may still queue")
             await self.answer_until_done(w, seen, tasks + [other])
         finally:
-            server.APPROVE_MAX_WAITING = old
+            approval.APPROVE_MAX_WAITING = old
             w.close(); task.cancel()
 
     async def test_cancelled_while_waiting_frees_the_slot(self):
@@ -400,7 +405,7 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     async def test_status_file_counts_open_requests(self):
         """`ocbox status` reads it: requests without an answer, per client."""
         def status():
-            with open(server.STATUS_FILE) as f:
+            with open(approval.STATUS_FILE) as f:
                 return json.load(f)
         seen = []
         w, task = await self.bridge(None, seen)
@@ -422,24 +427,24 @@ class Approval(unittest.IsolatedAsyncioTestCase):
     async def test_outcome_lines_name_the_client(self):
         """ocbox sums up denied requests per session from "(from <ip>)"."""
         w, task = await self.bridge(False)
-        question = {**server._fetch_question(server.parse_url("https://a.example/"), server.Caller()), "client": "172.19.0.4"}
-        with self.assertLogs(server.log, "INFO") as logs:
-            with self.assertRaises(server.Denied):
-                await server._approve(question)
+        question = {**server._fetch_question(web.parse_url("https://a.example/"), server.Caller()), "client": "172.19.0.4"}
+        with self.assertLogs(base.log, "INFO") as logs:
+            with self.assertRaises(base.Denied):
+                await approval._approve(question)
         self.assertTrue(any(":denied: " in l and l.endswith(" (from 172.19.0.4)") for l in logs.output), logs.output)
         w.close(); task.cancel()
 
     async def test_denied_prefix(self):
         w, task = await self.bridge(False)
-        with self.assertRaises(server.Denied) as cm:
-            await server._approve(server._fetch_question(server.parse_url("https://a.example/"), server.Caller()))
+        with self.assertRaises(base.Denied) as cm:
+            await approval._approve(server._fetch_question(web.parse_url("https://a.example/"), server.Caller()))
         self.assertEqual(cm.exception.prefix, "DENIED")
         w.close(); task.cancel()
 
 
     async def test_one_answer_for_the_listed_fetches(self):
-        server.APPROVE_GATHER = 0.05
-        self.addCleanup(setattr, server, "APPROVE_GATHER", 0)
+        approval.APPROVE_GATHER = 0.05
+        self.addCleanup(setattr, approval, "APPROVE_GATHER", 0)
         seen = []
         reader, writer = await asyncio.open_unix_connection(self.path)
         await asyncio.sleep(0.05)
@@ -464,21 +469,21 @@ class Approval(unittest.IsolatedAsyncioTestCase):
         writer.close()
 
     async def test_listed_fetches_say_whether_their_host_is_new(self):
-        server.APPROVE_GATHER = 0.05
-        self.addCleanup(setattr, server, "APPROVE_GATHER", 0)
+        approval.APPROVE_GATHER = 0.05
+        self.addCleanup(setattr, approval, "APPROVE_GATHER", 0)
         server._host_seen.clear()
         server._host_seen[ME] = collections.Counter({"b.example": 2})
         seen = []
         w, task = await self.bridge(True, seen)
-        await asyncio.gather(*(server._approve_fetch(server.parse_url(f"https://{h}.example/"), ME) for h in "abc"))
+        await asyncio.gather(*(server._approve_fetch(web.parse_url(f"https://{h}.example/"), ME) for h in "abc"))
         self.assertEqual((seen[0]["host"], seen[0]["host_seen"]), ("a.example", 0))
         self.assertEqual(seen[0]["also"], [{"url": "https://b.example/", "host": "b.example", "host_seen": 2},
                                            {"url": "https://c.example/", "host": "c.example", "host_seen": 0}])
         w.close(); task.cancel()
 
     async def test_plain_allow_answers_only_the_question(self):
-        server.APPROVE_GATHER = 0.05
-        self.addCleanup(setattr, server, "APPROVE_GATHER", 0)
+        approval.APPROVE_GATHER = 0.05
+        self.addCleanup(setattr, approval, "APPROVE_GATHER", 0)
         reader, writer = await asyncio.open_unix_connection(self.path)
         await asyncio.sleep(0.05)
         tasks = [asyncio.create_task(self.ap.ask(q(f"https://x.example/{i}", "x.example"))) for i in range(2)]
@@ -502,37 +507,37 @@ class Certificates(unittest.TestCase):
     def test_store_of_the_image_is_used(self):
         import ssl
         cafile = __import__("certifi").where()
-        ctx = server.tls_verify({"SSL_CERT_FILE": cafile})
+        ctx = web.tls_verify({"SSL_CERT_FILE": cafile})
         self.assertIsInstance(ctx, ssl.SSLContext)
         self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(ctx.check_hostname)
         self.assertGreater(len(ctx.get_ca_certs()), 0)
 
     def test_without_a_store_httpx_keeps_its_default(self):
-        self.assertIs(server.tls_verify({}), True)
-        self.assertIs(server.tls_verify({"SSL_CERT_FILE": "/nonexistent/ca.crt"}), True)
+        self.assertIs(web.tls_verify({}), True)
+        self.assertIs(web.tls_verify({"SSL_CERT_FILE": "/nonexistent/ca.crt"}), True)
 
 
 class Redirects(unittest.TestCase):
     def test_same_origin(self):
-        a = server.origin(server.parse_url("https://docs.example.com/a"))
-        same = lambda u: server.same_origin(a, server.parse_url(u))
+        a = server.origin(web.parse_url("https://docs.example.com/a"))
+        same = lambda u: server.same_origin(a, web.parse_url(u))
         self.assertTrue(same("https://docs.example.com/b?x=1"))
         self.assertTrue(same("https://docs.example.com:443/b"))
         self.assertFalse(same("https://docs.example.com:8443/b"), "other port")
         self.assertFalse(same("http://docs.example.com/b"), "downgrade to http")
         self.assertFalse(same("https://other.example.com/b"))
-        h = server.origin(server.parse_url("http://docs.example.com/a"))
-        self.assertTrue(server.same_origin(h, server.parse_url("https://docs.example.com/a")), "upgrade to https")
-        self.assertFalse(server.same_origin(h, server.parse_url("https://docs.example.com:8443/a")))
+        h = server.origin(web.parse_url("http://docs.example.com/a"))
+        self.assertTrue(server.same_origin(h, web.parse_url("https://docs.example.com/a")), "upgrade to https")
+        self.assertFalse(server.same_origin(h, web.parse_url("https://docs.example.com:8443/a")))
 
 
 class Charsets(unittest.TestCase):
     def text(self, ctype, body):
-        return server.body_text(httpx.Response(200, headers={"content-type": ctype}, content=body))
+        return web.body_text(httpx.Response(200, headers={"content-type": ctype}, content=body))
 
     def test_names_of_the_list_are_those_of_python(self):
-        for name in server.CHARSETS:
+        for name in web.CHARSETS:
             self.assertEqual(codecs.lookup(name).name, name)
 
     def test_charset_of_the_page(self):
@@ -561,18 +566,18 @@ class Interfaces(unittest.TestCase):
 
 class LogRedaction(unittest.TestCase):
     def test_query_values_and_fragment_hidden(self):
-        out = server.log_url("https://x.example/p/a?token=SECRET&x=1#frag")
+        out = base.log_url("https://x.example/p/a?token=SECRET&x=1#frag")
         self.assertTrue(out.startswith("https://x.example/p/a?token=…&x=… #"), out)
         self.assertNotIn("SECRET", out)
         self.assertNotIn("frag", out)
-        self.assertNotEqual(out, server.log_url("https://x.example/p/a?token=OTHER&x=1"))
-        self.assertTrue(server.log_url("https://x.example/").startswith("https://x.example/ #"))
-        self.assertNotIn("SECRET", server.log_url("https://x.example/?SECRET"))
-        self.assertNotIn("secret", server.log_query("my secret"))
+        self.assertNotEqual(out, base.log_url("https://x.example/p/a?token=OTHER&x=1"))
+        self.assertTrue(base.log_url("https://x.example/").startswith("https://x.example/ #"))
+        self.assertNotIn("SECRET", base.log_url("https://x.example/?SECRET"))
+        self.assertNotIn("secret", base.log_query("my secret"))
 
     def test_logged_url_cannot_steer_a_terminal(self):
         # a refused URL is logged as the agent wrote it
-        out = server.log_url("https://x.example/a\x1b[2J\u202e\x9b0m\\b?k\x07=1")
+        out = base.log_url("https://x.example/a\x1b[2J\u202e\x9b0m\\b?k\x07=1")
         self.assertTrue(out.startswith("https://x.example/a\\x1b[2J\\u202e\\x9b0m\\\\b?k\\x07=… #"), out)
         self.assertTrue(all(0x20 <= ord(c) < 0x7F or c == "…" for c in out), ascii(out))
 
@@ -608,14 +613,14 @@ class Search(unittest.IsolatedAsyncioTestCase):
         port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.response = {"results": [{"title": "Docs", "url": "https://docs.example.com/x", "content": "snippet"}]}
-        self.saved = (dict(server.SEARCH_URLS), server._target, server.approvals,
+        self.saved = (dict(providers.SEARCH_URLS), server._target, approval.approvals,
                       {k: os.environ.get(k) for k in ("OCBOX_SEARCH_API_KEY", "OCBOX_SEARCH_PROVIDER")})
-        for name in server.SEARCH_URLS:
-            server.SEARCH_URLS[name] = f"http://search.test:{port}/{name}"
+        for name in providers.SEARCH_URLS:
+            providers.SEARCH_URLS[name] = f"http://search.test:{port}/{name}"
         os.environ["OCBOX_SEARCH_PROVIDER"] = "tavily"
 
         async def local_target(p):
-            return server.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
+            return web.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
         server._target = local_target
         os.environ["OCBOX_SEARCH_API_KEY"] = "tvly-test"
         self.questions = []
@@ -627,14 +632,14 @@ class Search(unittest.IsolatedAsyncioTestCase):
             async def ask(self, question):
                 test_questions.append(question)
                 return FakeApprovals.answer
-        server.approvals = FakeApprovals()
+        approval.approvals = FakeApprovals()
         self.fake = FakeApprovals
         self.ctx = context("172.18.0.9")
 
     async def asyncTearDown(self):
         self.httpd.shutdown()
-        urls, server._target, server.approvals, env = self.saved
-        server.SEARCH_URLS.update(urls)
+        urls, server._target, approval.approvals, env = self.saved
+        providers.SEARCH_URLS.update(urls)
         for k, v in env.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -702,13 +707,13 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests, [])
 
     async def test_huge_answer_is_blocked(self):
-        saved = server.MAX_BYTES
-        server.MAX_BYTES = 1000
+        saved = web.MAX_BYTES
+        web.MAX_BYTES = 1000
         try:
             self.response = {"results": [{"title": "x" * 2000, "url": "https://a.example/", "content": ""}]}
             out = await server.search("python", self.ctx)
         finally:
-            server.MAX_BYTES = saved
+            web.MAX_BYTES = saved
         self.assertEqual(out, "BLOCKED: response larger than 1000 bytes")
 
     async def test_no_key(self):
@@ -746,9 +751,9 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.questions, [])
         self.assertIn("U+200B", await server.search("go generics\u200b", self.ctx))
         # visible writing of any script stays, odd spaces become plain ones
-        self.assertEqual(server.check_query("Gr\u00fc\u00dfe \u65e5\u672c\u8a9e na\u00efve \u0645\u0631\u062d\u0628\u0627"),
+        self.assertEqual(providers.check_query("Gr\u00fc\u00dfe \u65e5\u672c\u8a9e na\u00efve \u0645\u0631\u062d\u0628\u0627"),
                          "Gr\u00fc\u00dfe \u65e5\u672c\u8a9e na\u00efve \u0645\u0631\u062d\u0628\u0627")
-        self.assertEqual(server.check_query("a\u00a0b\u2003c\u3000d"), "a b c d")
+        self.assertEqual(providers.check_query("a\u00a0b\u2003c\u3000d"), "a b c d")
 
     async def test_result_urls_are_shown_as_they_are_sent(self):
         server._results.clear()
@@ -757,7 +762,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertIn("https://de.example.org/wiki/K%C3%B6ln", out)
         self.assertNotIn("wiki/K\u00f6ln", out)
         # ... and that form is the one that is free
-        self.assertTrue(server.is_result(ME, server.parse_url("https://de.example.org/wiki/K%C3%B6ln")))
+        self.assertTrue(server.is_result(ME, web.parse_url("https://de.example.org/wiki/K%C3%B6ln")))
 
 
 class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
@@ -824,10 +829,10 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.saved = (server._target, server.approvals, server.MAX_BYTES)
+        self.saved = (server._target, approval.approvals, web.MAX_BYTES)
 
         async def local_target(p):
-            return server.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
+            return web.Target(url=p.url, host=p.host, port=p.port, ip="127.0.0.1")
         server._target = local_target
         self.questions = []
         self.deny_hosts = set()
@@ -837,13 +842,13 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
             async def ask(self, question):
                 questions.append(question)
                 return question["host"] not in deny
-        server.approvals = FakeApprovals()
+        approval.approvals = FakeApprovals()
         self.ctx = context("172.18.0.9")
 
     async def asyncTearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
-        server._target, server.approvals, server.MAX_BYTES = self.saved
+        server._target, approval.approvals, web.MAX_BYTES = self.saved
 
     def url(self, path, host="docs.test"):
         return f"http://{host}:{self.port}{path}"
@@ -899,7 +904,7 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.requests), server.MAX_REDIRECTS + 1)
 
     async def test_size_limit(self):
-        server.MAX_BYTES = 1000
+        web.MAX_BYTES = 1000
         out = await server.fetch(self.url("/big"), self.ctx)
         self.assertEqual(out, "BLOCKED: response larger than 1000 bytes")
 
@@ -950,7 +955,7 @@ class FetchEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Install guide", out)
         self.assertEqual(self.questions, [])
         # another session (IP) has no results
-        self.assertFalse(server.is_result(ME._replace(ip="172.18.0.10"), server.parse_url(self.url("/page"))))
+        self.assertFalse(server.is_result(ME._replace(ip="172.18.0.10"), web.parse_url(self.url("/page"))))
         # with a query string, or on the host the query named: asks
         await server.fetch(self.url("/text?token=abc"), self.ctx)
         await server.fetch(self.url("/json", host="other.test"), self.ctx)
@@ -1063,10 +1068,10 @@ class ParserIsolation(unittest.IsolatedAsyncioTestCase):
     has given up network, other processes and files before it reads a page."""
 
     def setUp(self):
-        self.saved = (server.EXTRACT_WORKER, server.EXTRACT_TIMEOUT, server.EXTRACT_MAX_OUT)
+        self.saved = (extract.EXTRACT_WORKER, extract.EXTRACT_TIMEOUT, extract.EXTRACT_MAX_OUT)
 
     def tearDown(self):
-        server.EXTRACT_WORKER, server.EXTRACT_TIMEOUT, server.EXTRACT_MAX_OUT = self.saved
+        extract.EXTRACT_WORKER, extract.EXTRACT_TIMEOUT, extract.EXTRACT_MAX_OUT = self.saved
 
     def worker(self, code):
         """A stand-in worker: a script with this code."""
@@ -1075,7 +1080,7 @@ class ParserIsolation(unittest.IsolatedAsyncioTestCase):
         path = os.path.join(d, "worker.py")
         with open(path, "w") as f:
             f.write(code)
-        server.EXTRACT_WORKER = path
+        extract.EXTRACT_WORKER = path
 
     def probe(self, code):
         """Run code in a process that called isolate() first; its output."""
@@ -1086,18 +1091,18 @@ class ParserIsolation(unittest.IsolatedAsyncioTestCase):
         return res.stdout + res.stderr
 
     async def test_page_is_extracted_by_the_worker(self):
-        out = await server.extract_markdown(PAGE, "https://docs.test/guide")
+        out = await extract.extract_markdown(PAGE, "https://docs.test/guide")
         self.assertIn("Install guide", out)
         self.assertNotIn("<article>", out)
 
     async def test_nothing_readable_is_none(self):
-        self.assertIsNone(await server.extract_markdown("", "https://docs.test/"))
+        self.assertIsNone(await extract.extract_markdown("", "https://docs.test/"))
 
     async def test_worker_sees_no_environment(self):
         os.environ["OCBOX_SEARCH_API_KEY"] = "search-test-key"
         self.addCleanup(os.environ.pop, "OCBOX_SEARCH_API_KEY")
         self.worker("import os, sys\nsys.stdin.buffer.read()\nprint(sorted(os.environ))\n")
-        out = await server.extract_markdown(PAGE, "https://docs.test/")
+        out = await extract.extract_markdown(PAGE, "https://docs.test/")
         self.assertNotIn("OCBOX_SEARCH_API_KEY", out)
         self.assertNotIn("PATH", out)
 
@@ -1161,29 +1166,29 @@ class ParserIsolation(unittest.IsolatedAsyncioTestCase):
 
     async def test_without_isolation_nothing_is_parsed(self):
         self.worker("import sys\nsys.exit(3)\n")
-        with self.assertLogs(server.log, "WARNING") as logs:
-            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/guide?token=abc"))
+        with self.assertLogs(base.log, "WARNING") as logs:
+            self.assertIsNone(await extract.extract_markdown(PAGE, "https://docs.test/guide?token=abc"))
         self.assertIn("isolation not available", logs.output[0])
         self.assertNotIn("abc", logs.output[0])
 
     async def test_crashed_worker_is_none(self):
         self.worker("import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n")
-        with self.assertLogs(server.log, "WARNING"):
-            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/"))
+        with self.assertLogs(base.log, "WARNING"):
+            self.assertIsNone(await extract.extract_markdown(PAGE, "https://docs.test/"))
 
     async def test_worker_that_does_not_read_its_input(self):
         self.worker("import sys\nsys.exit(1)\n")
-        with self.assertLogs(server.log, "WARNING"):
-            self.assertIsNone(await server.extract_markdown("x" * 2_000_000, "https://docs.test/"))
+        with self.assertLogs(base.log, "WARNING"):
+            self.assertIsNone(await extract.extract_markdown("x" * 2_000_000, "https://docs.test/"))
 
     async def test_hanging_worker_is_stopped(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         pidfile = os.path.join(d, "pid")
         self.worker(f"import os, time\nopen({pidfile!r}, 'w').write(str(os.getpid()))\ntime.sleep(600)\n")
-        server.EXTRACT_TIMEOUT = 1.0
-        with self.assertLogs(server.log, "WARNING") as logs:
-            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/"))
+        extract.EXTRACT_TIMEOUT = 1.0
+        with self.assertLogs(base.log, "WARNING") as logs:
+            self.assertIsNone(await extract.extract_markdown(PAGE, "https://docs.test/"))
         self.assertIn("took longer", logs.output[0])
         with open(pidfile) as f:
             pid = int(f.read())
@@ -1192,16 +1197,16 @@ class ParserIsolation(unittest.IsolatedAsyncioTestCase):
 
     async def test_endless_output_is_stopped(self):
         self.worker("import sys\nwhile True:\n    sys.stdout.write('x' * 65536)\n")
-        server.EXTRACT_MAX_OUT = 200_000
-        with self.assertLogs(server.log, "WARNING") as logs:
-            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/"))
+        extract.EXTRACT_MAX_OUT = 200_000
+        with self.assertLogs(base.log, "WARNING") as logs:
+            self.assertIsNone(await extract.extract_markdown(PAGE, "https://docs.test/"))
         self.assertIn("parser stopped", logs.output[0])
 
     async def test_the_fetcher_itself_has_no_parser(self):
         self.assertFalse(hasattr(server, "trafilatura"))  # the fetcher itself has no parser
         self.worker("import sys\nsys.exit(1)\n")
-        with self.assertLogs(server.log, "WARNING"):
-            self.assertIsNone(await server.extract_markdown(PAGE, "https://docs.test/"))
+        with self.assertLogs(base.log, "WARNING"):
+            self.assertIsNone(await extract.extract_markdown(PAGE, "https://docs.test/"))
 
     def test_fetcher_process_is_closed_to_its_workers(self):
         # a process of the same user cannot read the environment of one that
@@ -1302,10 +1307,10 @@ class Egress(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(port, self.egress.NOT_WEB_PORTS)
         # the fetcher reports it like a blocked address
         sock = __import__("socket").socket()
-        async with server.http_client(egress=self.addr) as client:
-            t = server.Target(url="http://docs.test:25/", host="docs.test", port=25, ip="93.184.216.34")
-            with self.assertRaises(server.Blocked) as cm:
-                await client.send(server.pinned_request(client, t))
+        async with web.http_client(egress=self.addr) as client:
+            t = web.Target(url="http://docs.test:25/", host="docs.test", port=25, ip="93.184.216.34")
+            with self.assertRaises(base.Blocked) as cm:
+                await client.send(web.pinned_request(client, t))
             self.assertIn("port 25", str(cm.exception))
         sock.close()
 
@@ -1324,10 +1329,10 @@ class Egress(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(setattr, self.egress, "_resolve", real)
         self.egress._resolve = lambda host, port: (
             ["93.184.216.34", "2606:4700::1"] if host == "docs.test" else real(host, port))
-        ips = await asyncio.to_thread(server._resolve_egress, self.addr, "docs.test", 80)
+        ips = await asyncio.to_thread(web._resolve_egress, self.addr, "docs.test", 80)
         self.assertEqual(ips, ["93.184.216.34", "2606:4700::1"])
         with self.assertRaises(OSError):
-            await asyncio.to_thread(server._resolve_egress, self.addr, "no-such-host.invalid", 80)
+            await asyncio.to_thread(web._resolve_egress, self.addr, "no-such-host.invalid", 80)
 
     async def test_resolve_names_no_private_address(self):
         """A name of the local network gets no address back, also not next
@@ -1345,23 +1350,23 @@ class Egress(unittest.IsolatedAsyncioTestCase):
             for ip in ("10.1.2.3", "192.168.1.7", "fd00::7", "127.0.0.1", "93.184.216.34"):
                 self.assertNotIn(ip.encode(), answer, name)
             with self.assertRaises(OSError) as cm:
-                await asyncio.to_thread(server._resolve_egress, self.addr, name, 443)
+                await asyncio.to_thread(web._resolve_egress, self.addr, name, 443)
             self.assertIn("non-public", str(cm.exception))
 
     async def test_fetcher_is_blocked_by_the_egress(self):
         # the fetcher's own check is skipped here (a pinned request straight
         # to 127.0.0.1): the egress refuses on its own
-        async with server.http_client(egress=self.addr) as client:
-            t = server.Target(url=f"http://docs.test:{self.origin}/x", host="docs.test", port=self.origin, ip="127.0.0.1")
-            with self.assertRaises(server.Blocked) as cm:
-                await client.send(server.pinned_request(client, t))
+        async with web.http_client(egress=self.addr) as client:
+            t = web.Target(url=f"http://docs.test:{self.origin}/x", host="docs.test", port=self.origin, ip="127.0.0.1")
+            with self.assertRaises(base.Blocked) as cm:
+                await client.send(web.pinned_request(client, t))
             self.assertIn("non-public address 127.0.0.1", str(cm.exception))
 
     async def test_fetcher_connects_through_the_egress(self):
         self.egress.public = lambda ip: True  # the origin of this test is local
-        async with server.http_client(egress=self.addr) as client:
-            t = server.Target(url=f"http://docs.test:{self.origin}/x", host="docs.test", port=self.origin, ip="127.0.0.1")
-            resp = await client.send(server.pinned_request(client, t))
+        async with web.http_client(egress=self.addr) as client:
+            t = web.Target(url=f"http://docs.test:{self.origin}/x", host="docs.test", port=self.origin, ip="127.0.0.1")
+            resp = await client.send(web.pinned_request(client, t))
             self.assertEqual(resp.text, f"origin saw docs.test:{self.origin} /x")
 
     async def test_origin_that_does_not_answer(self):
@@ -1370,10 +1375,10 @@ class Egress(unittest.IsolatedAsyncioTestCase):
         sock.bind(("127.0.0.1", 0))
         closed = sock.getsockname()[1]
         sock.close()
-        async with server.http_client(egress=self.addr) as client:
-            t = server.Target(url=f"http://docs.test:{closed}/", host="docs.test", port=closed, ip="127.0.0.1")
+        async with web.http_client(egress=self.addr) as client:
+            t = web.Target(url=f"http://docs.test:{closed}/", host="docs.test", port=closed, ip="127.0.0.1")
             with self.assertRaises(httpx.ConnectError):
-                await client.send(server.pinned_request(client, t))
+                await client.send(web.pinned_request(client, t))
 
 
 async def start_web():
@@ -1385,6 +1390,18 @@ async def start_web():
     while not web.started:
         await asyncio.sleep(0.02)
     return web, serving, web.servers[0].sockets[0].getsockname()[1]
+
+
+class Image(unittest.TestCase):
+    def test_every_module_is_in_the_image(self):
+        """The Dockerfile names the files it copies, so a new module that is
+        not on that line is missing in the container only."""
+        here = os.path.dirname(os.path.abspath(server.__file__))
+        with open(os.path.join(here, "Dockerfile"), encoding="utf-8") as f:
+            copied = [line.split()[1:-1] for line in f if line.startswith("COPY ") and line.rstrip().endswith(" /app/")]
+        self.assertEqual(len(copied), 1, "one COPY line for the Python files")
+        modules = sorted(name for name in os.listdir(here) if name.endswith(".py") and not name.startswith("test_"))
+        self.assertEqual(sorted(copied[0]), modules)
 
 
 class WebServerBounds(unittest.IsolatedAsyncioTestCase):
