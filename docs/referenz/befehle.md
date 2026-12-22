@@ -19,7 +19,7 @@
 | `ocbox approvals` | Anfragen der Web-Tools in diesem Terminal freigeben (statt im Dialog, siehe [Freigabe auf dem Host](../sicherheit/web-freigabe.md)) |
 | `ocbox approvals test` | Zeigt einen Beispiel-Freigabedialog und gibt Antwort und Dialogart aus. Es wird nichts abgerufen |
 | `ocbox project` | Variante, Allowlist und Image des aktuellen Projekts anzeigen (eigenes Image gebaut? freigegeben? wartet ein Entwurf?) |
-| `ocbox project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile`, `config` und `allowlist.txt` (mit den Paket-Registries der Variante) anlegen, siehe [Eigenes Image pro Projekt](../anleitungen/projekt-image.md) |
+| `ocbox project init [variante]` | `.sandbox/` mit vorbereitetem `Dockerfile`, `config` und `allowlist.txt` (die Paket-Registries stehen auskommentiert darin) anlegen, siehe [Eigenes Image pro Projekt](../anleitungen/projekt-image.md) |
 | `ocbox project apply` | Den Entwurf der KI aus `.sandbox/draft/` übernehmen: zeigt die Änderungen, fragt einmal, gibt Hosts frei und baut das Image, siehe [Mit der KI erstellen](../anleitungen/projekt-image.md#mit-der-ki-erstellen) |
 | `ocbox build --project` | Image des Projekts neu bauen, ohne Docker-Cache (z.B. für frische Paketversionen) |
 | `ocbox pull [variante]` | Proxy, Fetcher, LLM-Gateway und alle lokal vorhandenen Image-Varianten (oder eine bestimmte) aus der Registry holen, siehe [Images aktualisieren](../anleitungen/images-aktualisieren.md) |

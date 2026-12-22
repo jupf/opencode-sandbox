@@ -8,7 +8,7 @@ Was die Sandbox nicht abdeckt oder nicht kann. Der Schutz von Git und Editor hat
 
 ## Suchanbieter
 
-`research_search` kennt Tavily, Brave, Exa und Kagi. Jeder weitere Anbieter braucht einen kleinen Adapter im Fetcher (`SEARCH_URLS`, `SEARCH_REQUEST`, `SEARCH_RESULTS` in `fetch/server.py`). Die Endpoints sind fest, eine selbst gehostete Suche (z.B. SearXNG im internen Netz) geht nicht, weil der Fetcher private IPs blockt.
+`research_search` kennt Tavily, Brave, Exa und Kagi. Jeder weitere Anbieter braucht einen kleinen Adapter im Fetcher (`SEARCH_URLS`, `SEARCH_REQUEST`, `SEARCH_RESULTS` in `fetch/providers.py`). Die Endpoints sind fest, eine selbst gehostete Suche (z.B. SearXNG im internen Netz) geht nicht, weil der Fetcher private IPs blockt.
 
 ## Modelle begrenzen
 

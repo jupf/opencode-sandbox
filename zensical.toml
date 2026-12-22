@@ -11,6 +11,8 @@ pitch/
 /entwicklung.md
 /garantien.md
 /ideen.md
+/schnittstellen.md
+/entscheidungen.md
 """
 extra_css = ["stylesheets/extra.css"]
 nav = [
@@ -59,11 +61,17 @@ nav = [
   ] },
   { "Entwicklung" = [
     { "Überblick" = "entwicklung/index.md" },
-    { "Build-Konfiguration" = "entwicklung/build.md" },
-    { "Veröffentlichen per CI" = "entwicklung/ci.md" },
-    { "Abhängigkeiten" = "entwicklung/abhaengigkeiten.md" },
-    { "Der Wrapper (Go)" = "entwicklung/wrapper.md" },
-    { "Was getestet ist" = "entwicklung/getestet.md" },
+    { "Bauen und veröffentlichen" = [
+      { "Build-Konfiguration" = "entwicklung/build.md" },
+      { "Veröffentlichen per CI" = "entwicklung/ci.md" },
+      { "Abhängigkeiten" = "entwicklung/abhaengigkeiten.md" },
+    ] },
+    { "Aufbau und Tests" = [
+      { "Entscheidungen" = "entwicklung/entscheidungen.md" },
+      { "Schnittstellen" = "entwicklung/schnittstellen.md" },
+      { "Der Wrapper (Go)" = "entwicklung/wrapper.md" },
+      { "Was getestet ist" = "entwicklung/getestet.md" },
+    ] },
     { "Diese Doku" = "entwicklung/doku.md" },
     { "Ideen" = "entwicklung/ideen.md" },
   ] },

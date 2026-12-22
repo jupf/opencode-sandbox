@@ -3,7 +3,7 @@
 Reicht keine Variante, bringt das Projekt ein eigenes Dockerfile mit, das auf der Variante aufsetzt:
 
 ```bash
-ocbox project init java      # legt .sandbox/Dockerfile, .sandbox/config (variant=java) und .sandbox/allowlist.txt (Registries für Java und Python) an
+ocbox project init java      # legt .sandbox/Dockerfile, .sandbox/config (variant=java) und .sandbox/allowlist.txt (ohne Einträge, die Registries auskommentiert) an
 ```
 
 ```dockerfile

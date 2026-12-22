@@ -2,6 +2,8 @@
 
 `ocbox` ist ein einzelnes, statisch gelinktes Go-Binary ohne Abhängigkeiten außer der Standardbibliothek. Es ruft die `docker`-CLI auf, deshalb gelten Docker-Desktop-Kontexte, `DOCKER_HOST` und Registry-Logins wie gewohnt. Die Config-Vorlagen stecken im Binary, `ocbox setup` braucht also keinen Repo-Checkout.
 
+## Bauen und prüfen
+
 Bauen ohne lokales Go:
 
 ```bash
@@ -20,9 +22,16 @@ Release-Binaries für Linux und Windows (je amd64/arm64) inklusive `SHA256SUMS` 
 make docker-dist
 ```
 
-Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`. `make build-windows` baut `bin/ocbox.exe`. `make vet` prüft auch den Windows-Build.
+Mit lokalem Go gehen dieselben Ziele ohne `docker-`-Präfix: `make build`, `make test`, `make dist`.
+`make build-windows` baut `bin/ocbox.exe`.
+`make vet` prüft auch den Windows-Build.
+`make lint` sucht, was `go vet` nicht ansieht: `staticcheck` für beide Go-Module, auch für die Windows-Dateien, und `ruff` für die Python-Dateien mit den Regeln aus `ruff.toml`.
+`staticcheck` wird dafür nach `bin/tools` gebaut, `ruff` läuft im Image aus `tools/Dockerfile` (`make lint RUFF=ruff` nimmt ein installiertes).
+Eine Stelle, an der eine Regel bewusst nicht gilt, trägt `//lint:ignore <Regel> <Grund>`.
 
-**`ocbox.exe` unter Windows bauen (ohne `make`):** Im Repo-Ordner `install.cmd` ausführen. Ohne eingesetzte Download-URL baut es aus dem Checkout, mit Go für Windows, falls installiert, sonst in einem `golang`-Container von Docker Desktop. Es setzt Version (`git describe`) und Architektur und ruft danach `bin\ocbox.exe setup` auf (`--no-setup`: nur bauen). Eine Team-Registry kommt mit `set OCBOX_DEFAULT_REGISTRY=<registry>` davor ins Binary.
+## `ocbox.exe` unter Windows bauen
+
+Im Repo-Ordner `install.cmd` ausführen. Ohne eingesetzte Download-URL baut es aus dem Checkout, mit Go für Windows, falls installiert, sonst in einem `golang`-Container von Docker Desktop. Es setzt Version (`git describe`) und Architektur und ruft danach `bin\ocbox.exe setup` auf (`--no-setup`: nur bauen). Eine Team-Registry kommt mit `set OCBOX_DEFAULT_REGISTRY=<registry>` davor ins Binary.
 
 Von Hand, mit Go für Windows (`winget install GoLang.Go`):
 
@@ -38,11 +47,17 @@ docker run --rm -v "${PWD}:/src" -w /src -e GOOS=windows -e GOARCH=amd64 -e GOFL
 
 In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-windows`, die Datei liegt dann unter `\\wsl.localhost\<Distro>\…\bin\ocbox.exe`. Für eine Team-Registry kommt `-X github.com/jupf/opencode-sandbox/internal/oc.DefaultRegistry=<registry>` mit in `-ldflags`. Ohne eingebaute Registry setzt man `OCBOX_REGISTRY` in den Settings.
 
-**Plattformen:** Linux (inkl. WSL2) und Windows (Docker Desktop). Alles Plattformspezifische steckt in `internal/oc/platform_linux.go` bzw. `platform_windows.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die Prüfung des Arbeitsordners, die `--user`-Argumente und der Start von `docker`. Dazu kommen unter Windows `taskdialog_windows.go` und `dialog_windows.go` (Freigabe-Dialog über `comctl32.dll`, ersatzweise `user32.dll`) und `setup_windows.go` (der Windows-Teil von `ocbox setup`/`ocbox uninstall`, Registry über `advapi32.dll`). Der gemeinsame Ablauf von `ocbox setup` steht in `setup.go`. Alles nur mit der Standardbibliothek (`syscall`). Die reinen Windows-Pfadfunktionen liegen ohne Build-Tag in `winpath.go`, ihre Tests laufen also auch unter Linux. Die CI führt alle Tests zusätzlich auf einem Windows-Runner aus. macOS kompiliert, `ocbox` verweigert dort aber den Start.
+## Plattformen
 
-**Skills:** `image/opencode/skills/sandbox/SKILL.md` erklärt der KI die Sandbox und alle `ocbox`-Kommandos, `sandbox-image/SKILL.md` den Entwurf des Projekt-Images. Ein neues oder umbenanntes Kommando gehört auch dorthin. `TestSandboxSkillKnowsAllCommands` schlägt fehl, wenn ein Kommando aus `ocbox help` im Skill fehlt.
+Linux (inkl. WSL2) und Windows (Docker Desktop). Alles Plattformspezifische steckt in `internal/oc/platform_linux.go` bzw. `platform_windows.go`: Config-Pfade, die Abbildung Host-Pfad → Container-Pfad, die Prüfung des Arbeitsordners, die `--user`-Argumente und der Start von `docker`. Dazu kommen unter Windows `taskdialog_windows.go` und `dialog_windows.go` (Freigabe-Dialog über `comctl32.dll`, ersatzweise `user32.dll`) und `setup_windows.go` (der Windows-Teil von `ocbox setup`/`ocbox uninstall`, Registry über `advapi32.dll`). Der gemeinsame Ablauf von `ocbox setup` steht in `setup.go`. Alles nur mit der Standardbibliothek (`syscall`). Die reinen Windows-Pfadfunktionen liegen ohne Build-Tag in `winpath.go`, ihre Tests laufen also auch unter Linux. Die CI führt alle Tests zusätzlich auf einem Windows-Runner aus. macOS kompiliert, `ocbox` verweigert dort aber den Start.
 
-**Meldungen:** Alles, was `ocbox` über einen Zustand sagt, ist eine `Message` (`internal/oc/message.go`) und hat denselben Aufbau, siehe [Meldungen und was zu tun ist](../referenz/meldungen.md). Gebaut wird sie mit `note("…").at(…).do("…").why("warnings")`.
+## Skills
+
+`image/opencode/skills/sandbox/SKILL.md` erklärt der KI die Sandbox und alle `ocbox`-Kommandos, `sandbox-image/SKILL.md` den Entwurf des Projekt-Images. Ein neues oder umbenanntes Kommando gehört auch dorthin. `TestSandboxSkillKnowsAllCommands` schlägt fehl, wenn ein Kommando aus `ocbox help` im Skill fehlt.
+
+## Meldungen
+
+Alles, was `ocbox` über einen Zustand sagt, ist eine `Message` (`internal/oc/message.go`) und hat denselben Aufbau, siehe [Meldungen und was zu tun ist](../referenz/meldungen.md). Gebaut wird sie mit `note("…").at(…).do("…").why("warnings")`.
 
 - **Erste Zeile:** Sie beginnt mit dem, was los ist, nie mit einer Zahl, einem Pfad oder einem Namen. Eine Anzahl steht am Ende in Klammern (`counted`). Ihre ersten zwei, drei Wörter unterscheiden sie von jeder anderen Meldung. Ohne ihre Werte passt sie mit dem Vorsatz (`ocbox: warning: `) in 80 Spalten.
 - **Darunter:** `at` nimmt je Zeile einen Pfad, Host oder Namen. `shown` macht Pfade relativ zum gestarteten Ordner und nimmt unsichtbare Zeichen heraus, `most` kürzt lange Listen. Ein Hinweis steht nie hinter einem Gedankenstrich in der ersten Zeile, er ist die Zeile `do:`. `why` nennt eine Seite aus `helpPages`, die die Meldung mit ihren ersten Wörtern aufführt.
@@ -50,13 +65,28 @@ In cmd statt `${PWD}` `%cd%` schreiben. Aus der WSL geht auch `make build-window
 - **Ausgeben:** `a.warn` ist eine Sicherheitswarnung vor dem Start (der Start wartet auf Enter, wenn der Ordner sie zum ersten Mal zeigt), `a.caution` jede andere Warnung, `a.tell` ein Hinweis mit mehr als einer Zeile, `a.info` einer mit einer Zeile.
 - **Tests:** `TestMessageFirstLines` liest den Quelltext und hält jede neue Meldung an die Regeln der ersten Zeile. `TestWhyLeadsToThePage` prüft die Seite hinter `why:`. Die Zeilen von `ocbox doctor` und `ocbox status` sind Tabellen (`Bezeichnung: Zustand`) und keine Meldungen.
 
-**Zwei Ausgaben:** Auf die Standardausgabe geht, wonach ein Befehl gefragt wurde: `status`, `doctor` mit seinem Urteil, `allowlist`, `blocked`, `forward` ohne Port, `homes`, `project`, `version`, `help`, `completion` und die Logs. Dafür gibt es `a.say` (eine Zeile) und `a.report` (eine Meldung). Alles andere geht auf die Fehlerausgabe: Hinweise, Warnungen, Rückfragen, Fehler und alles rund um eine Session, deren Standardausgabe OpenCode gehört. So hat `ocbox doctor > datei` das Urteil in der Datei, und `ocbox -- run "…" > datei` nur die Antwort von OpenCode.
+## Zwei Ausgaben
 
-**Aufrufe und Hilfe:** Ein Wort, das ein Befehl nicht kennt, ist ein Fehler mit der Aufrufzeile des Befehls (`usageError`). Für Befehle, die nicht jedes Argument selbst ansehen, steht die Höchstzahl in `maxArgs` (`internal/oc/app.go`). Die Aufrufzeile ist der erste Absatz der Hilfe des Befehls in `commandHelp` (`internal/oc/help.go`). Die Übersicht und jede Hilfeseite passen in 80 Spalten (`TestHelpWidth`). `helpPages` sind Seiten von `ocbox help <wort>`, die kein Befehl sind, bisher `warnings`. In Hilfe und Meldungen heißt „web tools“, was der Benutzer bedient (Dialog, `ocbox approvals`), und „fetcher“ nur der Container (`status`, `doctor`, `fetchlog`).
+Auf die Standardausgabe geht, wonach ein Befehl gefragt wurde: `status`, `doctor` mit seinem Urteil, `allowlist`, `blocked`, `forward` ohne Port, `homes`, `project`, `version`, `help`, `completion` und die Logs. Dafür gibt es `a.say` (eine Zeile) und `a.report` (eine Meldung). Alles andere geht auf die Fehlerausgabe: Hinweise, Warnungen, Rückfragen, Fehler und alles rund um eine Session, deren Standardausgabe OpenCode gehört. So hat `ocbox doctor > datei` das Urteil in der Datei, und `ocbox -- run "…" > datei` nur die Antwort von OpenCode.
 
-**Wartezeiten:** Ein Schritt, der länger still sein kann, läuft in `a.slow("…", f)`: Dauert er länger als zwei Sekunden, sagt eine Zeile, was `ocbox` gerade tut. Das sind die Suche nach Git-Repos im Ordner und die Frage an die Registry nach neueren Images. Die Suche nach Git-Repos läuft beim Start und am Ende je einmal, ihr Ergebnis nutzen alle Prüfungen dieser Phase (`gitWalk` in `internal/oc/gitscan.go`).
+## Aufrufe und Hilfe
 
-**Settings:** Die `settings`-Datei hat das Format `KEY=value` und wird geparst, nicht ausgeführt. Unbekannte Schlüssel ergeben eine Warnung. Umgebungsvariablen (`OCBOX_*`) haben Vorrang. Welche davon den Rechner schützen, steht in `guardSettings` (`internal/oc/settings.go`): Weicht eine solche Variable von der Datei ab, nennt sie der Start einer Session, siehe [Was für eine Session gilt](../sicherheit/session.md#was-für-eine-session-gilt). Eine neue Einstellung dieser Art gehört in die Liste.
+Ein Wort, das ein Befehl nicht kennt, ist ein Fehler mit der Aufrufzeile des Befehls (`usageError`). Für Befehle, die nicht jedes Argument selbst ansehen, steht die Höchstzahl in `maxArgs` (`internal/oc/app.go`). Die Aufrufzeile ist der erste Absatz der Hilfe des Befehls in `commandHelp` (`internal/oc/help.go`). Die Übersicht und jede Hilfeseite passen in 80 Spalten (`TestHelpWidth`). `helpPages` sind Seiten von `ocbox help <wort>`, die kein Befehl sind, bisher `warnings`. In Hilfe und Meldungen heißt „web tools“, was der Benutzer bedient (Dialog, `ocbox approvals`), und „fetcher“ nur der Container (`status`, `doctor`, `fetchlog`).
+
+## Wartezeiten
+
+Ein Schritt, der länger still sein kann, läuft in `a.slow("…", f)`: Dauert er länger als zwei Sekunden, sagt eine Zeile, was `ocbox` gerade tut. Das sind die Suche nach Git-Repos im Ordner und die Frage an die Registry nach neueren Images. Die Suche nach Git-Repos läuft beim Start und am Ende je einmal, ihr Ergebnis nutzen alle Prüfungen dieser Phase (`gitWalk` in `internal/oc/gitscan.go`).
+
+## Settings
+
+Die `settings`-Datei hat das Format `KEY=value` und wird geparst, nicht ausgeführt.
+Unbekannte Schlüssel ergeben eine Warnung.
+Ebenso ein Schlüssel, der für einen einzelnen Start gedacht ist und nur aus der Umgebung gelesen wird (`envOnly`, bisher `OCBOX_VARIANT`).
+Umgebungsvariablen (`OCBOX_*`) haben Vorrang.
+Jede Einstellung steht einmal in der Tabelle `settings` (`internal/oc/settings.go`): Schlüssel, Standard, wie ihr Wert gelesen wird.
+Schützt sie den Rechner, hat ihr Eintrag ein `guard`: Weicht eine solche Variable von der Datei ab, nennt sie der Start einer Session, siehe [Was für eine Session gilt](../sicherheit/session.md#was-für-eine-session-gilt).
+`TestSettingsAreDocumented` verlangt jede Einstellung der Tabelle in `config/settings.example` mit ihrem Standard und auf der Seite [Konfiguration](../referenz/konfiguration.md).
+Was in der Vorlage bewusst fehlt, steht mit Grund in `settingsNotInTemplate`.
 
 ## Image-Tags und Registry
 

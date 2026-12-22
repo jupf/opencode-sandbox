@@ -84,7 +84,7 @@ Als Webseite mit Suche: **<https://jupf.github.io/opencode-sandbox/>**. Dieselbe
 | Anleitungen | [Hosts freigeben](docs/anleitungen/allowlist.md), [Freigabe-Dialog](docs/anleitungen/web-freigabe.md), [Image-Varianten](docs/anleitungen/varianten.md), [Eigenes Image](docs/anleitungen/projekt-image.md), [Wenn etwas nicht geht](docs/anleitungen/fehlersuche.md) |
 | Nachschlagen | [Befehle](docs/referenz/befehle.md), [Konfiguration](docs/referenz/konfiguration.md), [Meldungen](docs/referenz/meldungen.md) |
 | Sicherheit | [Architektur im Überblick](docs/sicherheit/index.md), [Garantien und Nicht-Garantien](docs/sicherheit/garantien.md), [Bekannte Grenzen](docs/sicherheit/grenzen.md) |
-| Entwicklung | [Repo-Checkout](docs/entwicklung/index.md), [Build-Konfiguration](docs/entwicklung/build.md), [Veröffentlichen per CI](docs/entwicklung/ci.md), [Was getestet ist](docs/entwicklung/getestet.md), [Ideen](docs/entwicklung/ideen.md) |
+| Entwicklung | [Repo-Checkout](docs/entwicklung/index.md), [Build-Konfiguration](docs/entwicklung/build.md), [Veröffentlichen per CI](docs/entwicklung/ci.md), [Entscheidungen](docs/entwicklung/entscheidungen.md), [Schnittstellen](docs/entwicklung/schnittstellen.md), [Was getestet ist](docs/entwicklung/getestet.md), [Ideen](docs/entwicklung/ideen.md) |
 
 ## Sicherheit
 

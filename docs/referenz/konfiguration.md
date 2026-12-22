@@ -3,7 +3,7 @@
 Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). `ocbox setup` (ruft auch der Installer auf) legt fehlende Dateien aus Vorlagen an und überschreibt nichts. Für eine frische Datei die alte umbenennen und `ocbox setup` erneut ausführen.
 
 - `env`: `OCBOX_LLM_API_KEY`, der API-Key des LLM-Servers. Er landet nur im LLM-Gateway, nicht in der Sandbox, siehe [LLM-Gateway](../sicherheit/llm-gateway.md). Dazu optional die Websuche für `research_search`: `OCBOX_SEARCH_PROVIDER` (`tavily`, `brave`, `exa` oder `kagi`) und `OCBOX_SEARCH_API_KEY`, der API-Key dieses Anbieters. In der Vorlage sind beide leer, `ocbox setup` fragt danach. Beide landen nur im Fetcher-Container, nicht in der Sandbox. Fehlt eins davon (oder ist der Anbieter unbekannt), bietet der Fetcher `research_search` gar nicht an, das Tool steht dann nicht im Kontext des Agenten. `ocbox doctor` zeigt, ob die Suche an ist. Eine Änderung wirkt beim nächsten Start von `ocbox`, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken).
-- `settings` (Format `KEY=value`, Umgebungsvariablen `OCBOX_*` haben Vorrang). Die wichtigsten Schlüssel:
+- `settings` (Format `KEY=value`, Umgebungsvariablen `OCBOX_*` haben Vorrang). Die Schlüssel:
     - `OCBOX_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](../anleitungen/varianten.md)
     - `OCBOX_MEMORY`, `OCBOX_CPUS`, `OCBOX_PIDS`: Ressourcen der Sandbox. Swap bekommt sie zu `OCBOX_MEMORY` nicht dazu. `OCBOX_PIDS` ist die Höchstzahl der Prozesse und Threads (Standard `4096`)
     - `OCBOX_TMP_SIZE`: Größe von `/tmp` und von `/var/tmp` in der Sandbox (Standard `4g` je Ordner). Beide liegen im Arbeitsspeicher und zählen zu `OCBOX_MEMORY`
@@ -20,7 +20,15 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
     - `OCBOX_UPDATE_CHECK=0`: beim Start nicht nach neueren Images fragen, siehe [Images aktualisieren](../anleitungen/images-aktualisieren.md)
     - `OCBOX_FETCH=0`: die Web-Tools abschalten (kein Fetcher, kein Dialog)
     - `OCBOX_REGISTRY`: leer für lokal gebaute Images. Ein `ocbox` mit eingebauter Registry nimmt sonst nur diese, eine andere ist ein Fehler. Siehe [Image-Tags und Registry](../entwicklung/wrapper.md#image-tags-und-registry)
+    - `OCBOX_REPO`: der Repo-Checkout, aus dem `ocbox build` die Images baut. `ocbox setup` trägt ihn ein, wenn es aus einem Checkout läuft
 - `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Managed Config](../sicherheit/managed-config.md).
+
+## Nur in der Umgebung
+
+Diese Variablen gelten nicht in `settings`:
+
+- `OCBOX_VARIANT`: Image-Variante für einen einzelnen Start, siehe [Image-Varianten](../anleitungen/varianten.md)
+- `OCBOX_CONFIG_DIR` und `OCBOX_DATA_DIR`: ein anderer Config- bzw. Datenordner. Der Start nennt sie, siehe [Was für eine Session gilt](../sicherheit/session.md#was-für-eine-session-gilt)
 
 ## Modelle
 
