@@ -3,7 +3,7 @@
 | Befehl | Zweck |
 |---|---|
 | `ocbox` | OpenCode im aktuellen Verzeichnis |
-| `ocbox -- <argumente>` | Dasselbe, alles hinter `--` geht an OpenCode: `ocbox -- -c`, `ocbox -- -m <modell>`, `ocbox -- run "…"`, `ocbox -- --help` (die Hilfe von OpenCode). Siehe [Was an OpenCode geht](#was-an-opencode-geht) |
+| `ocbox -- <argumente>` | Dasselbe, alles hinter `--` geht an OpenCode: `ocbox -- -c`, `ocbox -- run "…"`, `ocbox -- run -m <modell> "…"`, `ocbox -- --help` (die Hilfe von OpenCode). Siehe [Was an OpenCode geht](#was-an-opencode-geht) |
 | `ocbox --variant <variante>` | Eine andere Image-Variante für diesen einen Start, vor allen anderen Argumenten: `ocbox --variant node -- -c` |
 | `ocbox help <befehl>` / `ocbox <befehl> --help` | Ein Befehl im Einzelnen, mit Beispielen. `ocbox help` ist die Übersicht, `ocbox help warnings` erklärt die Warnungen. Alle Seiten passen in ein Terminal mit 80 Spalten |
 | `ocbox shell` | Bash in derselben Sandbox (Debugging, Builds ausprobieren) |
@@ -40,7 +40,7 @@
 Die Regel ist fest und hängt nicht davon ab, welche Wörter und Optionen `ocbox` gerade kennt:
 
 - **Alles vor `--` gehört `ocbox`.** Kennt `ocbox` ein Wort oder eine Option nicht, ist das ein Fehler, und es startet keine Session. Das gilt für Tippfehler (`ocbox statsu`), für Befehle und Optionen von OpenCode (`ocbox run`, `ocbox -c`) und für Pfade. Die Fehlermeldung nennt den Aufruf mit `--`. Auch ein Wort zu viel hinter einem Befehl ist ein Fehler (`ocbox doctor --fix`, `ocbox up extra`): Der Befehl läuft dann nicht, die Meldung zeigt seinen Aufruf.
-- **Alles nach `--` geht an OpenCode:** `ocbox -- -c`, `ocbox -- -m selfhosted/<schlüssel>`, `ocbox -- run "…"`, `ocbox -- models`, `ocbox -- --help`.
+- **Alles nach `--` geht an OpenCode:** `ocbox -- -c`, `ocbox -- run "…"`, `ocbox -- run -m selfhosted/<schlüssel> "…"`, `ocbox -- models`, `ocbox -- --help`.
 
 Ein anderer Ordner als der aktuelle geht nur mit `ocbox open <ordner>`.
 

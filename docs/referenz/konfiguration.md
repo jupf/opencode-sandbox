@@ -24,7 +24,7 @@ Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sa
 
 ## Modelle
 
-LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](../entwicklung/build.md). Im laufenden OpenCode wechselt man das Modell mit `/models` oder `ocbox -- -m selfhosted/<schlüssel>`.
+LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](../entwicklung/build.md). Im laufenden OpenCode wechselt man das Modell mit `/models`. Reicht der Kontext eines Modells nicht, hilft ein zweiter Eintrag mit größerem Limit, siehe [Mehr Kontext bei Bedarf](../entwicklung/build.md#grosser-kontext).
 
 ## Prüfen mit `ocbox doctor`
 
