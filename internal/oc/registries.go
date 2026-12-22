@@ -5,9 +5,12 @@ import (
 	"strings"
 )
 
-// The proxy image allows no package registry. `ocbox project init` lists
-// the registries of the project's image variant in .sandbox/allowlist.txt,
-// where the project asks for them and the user agrees once.
+// The proxy image allows no package registry, and a new project asks for
+// none: what a session installs into the system is gone with its container,
+// so packages belong into the project image (.sandbox/Dockerfile), which the
+// host builds. `ocbox project init` lists the registries in
+// .sandbox/allowlist.txt as comments, for a project that needs one at run
+// time all the same: whoever removes the "# " asks for it.
 type registryGroup struct {
 	Name     string
 	Variants []string // nil: every variant (the tool is in the base image)
@@ -34,7 +37,8 @@ func RegistryHosts(variant string) []string {
 }
 
 // RegistryBlock is the part of the allowlist.txt template with the
-// registries: those of the variant as entries, the others commented out.
+// registries, all of them commented out; a group whose tools the variant
+// does not have says so.
 func RegistryBlock(variant string) string {
 	var b strings.Builder
 	for _, g := range registryGroups {
@@ -45,10 +49,7 @@ func RegistryBlock(variant string) string {
 		}
 		b.WriteString("\n")
 		for _, h := range g.Hosts {
-			if !on {
-				b.WriteString("# ")
-			}
-			b.WriteString(h + "\n")
+			b.WriteString("# " + h + "\n")
 		}
 	}
 	return b.String()

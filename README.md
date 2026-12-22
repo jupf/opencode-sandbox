@@ -82,6 +82,8 @@ Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, si
 | [Garantien](docs/garantien.md) | Was die Sandbox zusagt und was ausdrücklich nicht, als Tabelle mit Verweisen ins Konzept |
 | [Konzept](docs/konzept.md) | Netzwerk und Proxy, Recherche mit Freigabe auf dem Host, Managed Config und Policies, bekannte Grenzen |
 | [Entwicklung](docs/entwicklung.md) | Repo-Checkout und eigene Builds, Veröffentlichen per CI, der Go-Wrapper, was getestet ist, Repo-Struktur |
+| [Schnittstellen](docs/schnittstellen.md) | Was Wrapper, Proxy, Fetcher, LLM-Gateway und Image miteinander vereinbaren: Namen, Dateien, Umgebungsvariablen |
+| [Entscheidungen](docs/entscheidungen.md) | Was mit Absicht so ist, mit technischem Grund und Fundstelle |
 | [Ideen](docs/ideen.md) | Ports zum Host, signierte Releases, Signatur für Windows |
 
 ## Sicherheit
