@@ -114,6 +114,8 @@ Den Ablauf eines Starts teilt `App.Run` (`internal/oc/run.go`) in vier Schritte:
 ## Regeln für Doku und Texte
 
 - **Die Doku beschreibt den Ist-Zustand.** Keine Geschichte, kein „nicht mehr“, keine Hinweise zum Umstieg. Es gibt keine Rückwärtskompatibilität zu pflegen: keine Aliase, keine alten Namen.
+- **Jede Aussage hat einen Ort.** `docs/konzept.md` erklärt, was die Sandbox tut und warum. `docs/getting-started.md` sagt, was der Benutzer tut und sieht. `README.md` und `docs/garantien.md` fassen zusammen und verweisen dorthin, sie erklären nichts ein zweites Mal. Neue Einzelheiten kommen an den Ort, nicht in die Zusammenfassung.
+- **Verweise und zitierte Meldungen prüft ein Test:** `TestDocLinksLead` verlangt zu jedem Verweis die Datei und den Abschnitt, `TestDocMessagesExist` zu jeder Meldung der Tabelle in `docs/getting-started.md` den Text im Code.
 - **Eine geänderte Zusage** ändert `docs/konzept.md`, die Tabelle in `docs/garantien.md` und, wenn sie die KI betrifft, den Skill.
 - **Nichts Internes und nichts Persönliches** in Code, Doku, Commits und Pull Requests: keine echten Hostnamen, Adressen oder Schlüssel (Beispiele heißen `*.example.internal`), nichts über Personen, Teams oder deren Arbeitsumgebung. Gründe sind technisch formuliert. `make hooks` schaltet den Secret-Scan vor jedem Commit ein.
 - **Begriffe:** „Web-Tools“ heißt, was der Benutzer bedient (Dialog, `ocbox approvals`), „Fetcher“ nur der Container. Suchanbieter werden allgemein genannt, ein bestimmter nur, wo es um ihn geht.

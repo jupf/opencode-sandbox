@@ -121,7 +121,8 @@ LLM_DEFAULT_MODEL=coder
 
 ## Veröffentlichen per CI
 
-Die Idee: Eine Person (oder die CI) baut Images und Binary mit den Team-Einstellungen (LLM-URL, Firmen-CA, Allowlist) und veröffentlicht sie. Alle anderen installieren mit einem Befehl, siehe [Getting Started](getting-started.md).
+Wie ein Team-Build zu den Benutzern kommt, steht unter [Installation](getting-started.md#installation).
+Hier steht, wie er entsteht.
 
 In `ci/` liegen drei Beispiele, die dasselbe tun: `ocbox` testen und bauen, die Images bauen und pushen, Binary und Installer veröffentlichen.
 
