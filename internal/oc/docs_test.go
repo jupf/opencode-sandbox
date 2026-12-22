@@ -154,7 +154,7 @@ func TestDocFilesExist(t *testing.T) {
 // The user guide lists the messages of ocbox with what they mean. A message
 // that was reworded or removed would stay in that table.
 func TestDocMessagesExist(t *testing.T) {
-	page := docPages(t)["docs/referenz/meldungen.md"]
+	page := docPages(t)["docs/reference/messages.md"]
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestDocMessagesExist(t *testing.T) {
 	}
 	_, table, ok := strings.Cut(page, "| Meldung von `ocbox` |")
 	if !ok {
-		t.Fatal("docs/referenz/meldungen.md: no table of the messages")
+		t.Fatal("docs/reference/messages.md: no table of the messages")
 	}
 	table, _, _ = strings.Cut(table, "\n\n")
 	row := regexp.MustCompile("(?m)^\\| `([^`]+)` \\|")
@@ -194,7 +194,7 @@ func TestDocMessagesExist(t *testing.T) {
 			found = strings.Contains(source.String(), `"`+strings.Join(words, " ")+" %")
 		}
 		if !found {
-			t.Errorf("docs/referenz/meldungen.md names the message %q, the source has none that begins with %q", m[1], text)
+			t.Errorf("docs/reference/messages.md names the message %q, the source has none that begins with %q", m[1], text)
 		}
 	}
 }

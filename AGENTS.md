@@ -1,12 +1,12 @@
 # Arbeiten an diesem Repo
 
-Für KI-Agenten und Menschen, die hier Code oder Doku ändern. Diese Datei ist der Einstieg: was es gibt, wie man prüft, was zu einer Änderung dazugehört. Die Tiefe steht in der Doku unter `docs/`, für die Arbeit am Repo vor allem in [Entwicklung](docs/entwicklung/index.md).
+Für KI-Agenten und Menschen, die hier Code oder Doku ändern. Diese Datei ist der Einstieg: was es gibt, wie man prüft, was zu einer Änderung dazugehört. Die Tiefe steht in der Doku unter `docs/`, für die Arbeit am Repo vor allem in [Entwicklung](docs/development/index.md).
 
 Nicht zu verwechseln mit `image/opencode/AGENTS.md`: Jene Datei enthält die Hinweise für die KI in einer Sandbox-Session und kommt ins Image.
 
 ## Was das ist
 
-`ocbox` startet OpenCode in einem Docker-Container. Gemountet ist nur der Projektordner, ins Netz geht es nur über einen Allowlist-Proxy, Web-Abrufe gibt ein Mensch auf dem Host frei, der Key des LLM-Servers liegt nur im Gateway. Was die Sandbox zusagt, steht in [Garantien und Nicht-Garantien](docs/sicherheit/garantien.md), wie sie gebaut ist und warum, auf den Seiten ab [Architektur im Überblick](docs/sicherheit/index.md). Jede Änderung wird daran gemessen.
+`ocbox` startet OpenCode in einem Docker-Container. Gemountet ist nur der Projektordner, ins Netz geht es nur über einen Allowlist-Proxy, Web-Abrufe gibt ein Mensch auf dem Host frei, der Key des LLM-Servers liegt nur im Gateway. Was die Sandbox zusagt, steht in [Garantien und Nicht-Garantien](docs/security/guarantees.md), wie sie gebaut ist und warum, auf den Seiten ab [Architektur im Überblick](docs/security/index.md). Jede Änderung wird daran gemessen.
 
 ## Die Teile
 
@@ -23,9 +23,9 @@ Nicht zu verwechseln mit `image/opencode/AGENTS.md`: Jene Datei enthält die Hin
 | `docs/` | die Doku, `zensical.toml` baut daraus die Webseite | Markdown |
 | `tools/Dockerfile` | Sammelstelle gepinnter Tool-Images, wird nie gebaut | |
 
-Was die Teile miteinander vereinbaren (Namen, Dateien, Umgebungsvariablen), steht in [Schnittstellen](docs/entwicklung/schnittstellen.md). Ändert sich eine Seite eines Vertrags, gehört die andere in denselben Pull Request.
+Was die Teile miteinander vereinbaren (Namen, Dateien, Umgebungsvariablen), steht in [Schnittstellen](docs/development/interfaces.md). Ändert sich eine Seite eines Vertrags, gehört die andere in denselben Pull Request.
 
-Warum manches bewusst so ist, steht in [Entscheidungen](docs/entwicklung/entscheidungen.md). Vor einer „Verbesserung“ dort nachsehen.
+Warum manches bewusst so ist, steht in [Entscheidungen](docs/development/decisions.md). Vor einer „Verbesserung“ dort nachsehen.
 
 ## Prüfen
 
@@ -73,7 +73,7 @@ Ohne dass sich eine Datei geändert hat, einen grünen Lauf nicht wiederholen.
 2. `commandHelp` und die Übersicht (`internal/oc/help.go`), alles in 80 Spalten
 3. Vervollständigung (`internal/oc/completion.go`), für alle vier Shells
 4. `image/opencode/skills/sandbox/SKILL.md`, sonst schlägt `TestSandboxSkillKnowsAllCommands` fehl
-5. Doku: die Tabelle in `docs/referenz/befehle.md`
+5. Doku: die Tabelle in `docs/reference/commands.md`
 6. Ergebnis eines Befehls auf die Standardausgabe (`a.say`, `a.report`), alles andere auf die Fehlerausgabe
 
 ### Neue Einstellung (`OCBOX_*`)
@@ -82,7 +82,7 @@ Ohne dass sich eine Datei geändert hat, einen grünen Lauf nicht wiederholen.
 2. Schützt sie den Rechner oder bestimmt sie, welche Images laufen: im Eintrag auch `guard`. Dann zeigt der Start, wenn die Umgebung sie anders setzt als die Datei
    Gilt sie für einen einzelnen Start und soll deshalb nicht in der Datei stehen: `envOnly` mit dem Hinweis, was die Datei stattdessen hat
 3. `config/settings.example`, auskommentiert mit ihrem Standard
-4. Doku: `docs/referenz/konfiguration.md`, bei einer Schutzfunktion auch die Seite zum Thema unter `docs/sicherheit/` und die Tabelle in `docs/sicherheit/garantien.md`
+4. Doku: `docs/reference/configuration.md`, bei einer Schutzfunktion auch die Seite zum Thema unter `docs/security/` und die Tabelle in `docs/security/guarantees.md`
 5. Wenn die KI in der Sandbox sie kennen sollte: `image/opencode/skills/sandbox/SKILL.md`
 6. Was beim Bauen feststeht (LLM-URL, Modelle, Adressbereich), ist keine Einstellung des Benutzers, sondern steht in `build.conf` und kommt ins Image
 
@@ -117,10 +117,10 @@ Den Ablauf eines Starts teilt `App.Run` (`internal/oc/run.go`) in vier Schritte:
 ## Regeln für Doku und Texte
 
 - **Die Doku beschreibt den Ist-Zustand.** Keine Geschichte, kein „nicht mehr“, keine Hinweise zum Umstieg. Es gibt keine Rückwärtskompatibilität zu pflegen: keine Aliase, keine alten Namen.
-- **Jede Aussage hat einen Ort.** `docs/sicherheit/` erklärt, was die Sandbox tut und warum, eine Seite pro Thema. `docs/einstieg/` und `docs/anleitungen/` sagen, was der Benutzer tut und sieht. `docs/referenz/` zählt Befehle, Einstellungen und Meldungen auf. `docs/entwicklung/` ist für die Arbeit am Repo. `README.md`, die Startseite `docs/index.md`, `docs/sicherheit/index.md` und `docs/sicherheit/garantien.md` fassen zusammen und verweisen dorthin, sie erklären nichts ein zweites Mal. Neue Einzelheiten kommen an den Ort, nicht in die Zusammenfassung.
-- **Eine neue Seite** gehört in `nav` in `zensical.toml`. Was die Webseite sonst vom Markdown verlangt, steht in [Diese Doku](docs/entwicklung/doku.md).
-- **Verweise und zitierte Meldungen prüft ein Test:** `TestDocLinksLead` verlangt zu jedem Verweis die Datei und den Abschnitt, `TestDocMessagesExist` zu jeder Meldung der Tabelle in `docs/referenz/meldungen.md` den Text im Code.
-- **Eine geänderte Zusage** ändert die Seite zum Thema unter `docs/sicherheit/`, die Tabelle in `docs/sicherheit/garantien.md` und, wenn sie die KI betrifft, den Skill.
+- **Jede Aussage hat einen Ort.** `docs/security/` erklärt, was die Sandbox tut und warum, eine Seite pro Thema. `docs/getting-started/` und `docs/guides/` sagen, was der Benutzer tut und sieht. `docs/reference/` zählt Befehle, Einstellungen und Meldungen auf. `docs/development/` ist für die Arbeit am Repo. `README.md`, die Startseite `docs/index.md`, `docs/security/index.md` und `docs/security/guarantees.md` fassen zusammen und verweisen dorthin, sie erklären nichts ein zweites Mal. Neue Einzelheiten kommen an den Ort, nicht in die Zusammenfassung.
+- **Eine neue Seite** gehört in `nav` in `zensical.toml`. Was die Webseite sonst vom Markdown verlangt, steht in [Diese Doku](docs/development/docs.md).
+- **Verweise und zitierte Meldungen prüft ein Test:** `TestDocLinksLead` verlangt zu jedem Verweis die Datei und den Abschnitt, `TestDocMessagesExist` zu jeder Meldung der Tabelle in `docs/reference/messages.md` den Text im Code.
+- **Eine geänderte Zusage** ändert die Seite zum Thema unter `docs/security/`, die Tabelle in `docs/security/guarantees.md` und, wenn sie die KI betrifft, den Skill.
 - **Nichts Internes und nichts Persönliches** in Code, Doku, Commits und Pull Requests: keine echten Hostnamen, Adressen oder Schlüssel (Beispiele heißen `*.example.internal`), nichts über Personen, Teams oder deren Arbeitsumgebung. Gründe sind technisch formuliert. `make hooks` schaltet den Secret-Scan vor jedem Commit ein.
 - **Begriffe:** „Web-Tools“ heißt, was der Benutzer bedient (Dialog, `ocbox approvals`), „Fetcher“ nur der Container. Suchanbieter werden allgemein genannt, ein bestimmter nur, wo es um ihn geht.
 - **Ein Satz pro Zeile** in neuen und geänderten Absätzen der Doku, damit ein Diff den geänderten Satz zeigt.

@@ -191,7 +191,7 @@ func TestSettingsAreDocumented(t *testing.T) {
 		return string(data)
 	}
 	template := read("config", "settings.example")
-	docs := read("docs", "referenz", "konfiguration.md")
+	docs := read("docs", "reference", "configuration.md")
 	source := read("internal", "oc", "settings.go")
 
 	// KEY=value lines of the template, commented out or not
@@ -220,7 +220,7 @@ func TestSettingsAreDocumented(t *testing.T) {
 			t.Errorf("config/settings.example shows %s=%s, the default is %s", st.key, value, st.def)
 		}
 		if !regexp.MustCompile(`\b` + st.key + `\b`).MatchString(docs) {
-			t.Errorf("%s is not in docs/referenz/konfiguration.md", st.key)
+			t.Errorf("%s is not in docs/reference/configuration.md", st.key)
 		}
 		// the field in Settings names its key in the comment
 		if !regexp.MustCompile(`// ` + st.key + `\b`).MatchString(source) {

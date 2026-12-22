@@ -64,7 +64,7 @@ jobs:
             echo
             sed 's/^/- /' "$changes"
             echo
-            echo "Vor dem Merge (siehe docs/entwicklung/abhaengigkeiten.md):"
+            echo "Vor dem Merge (siehe docs/development/dependencies.md):"
             echo "- CI starten: hier im Pull Request „Approve workflows to run“ klicken, nach jeder Aktualisierung neu."
             echo "- OpenCode: Changelog der neuen Version lesen (CHANGELOG.md im Repo anomalyco/opencode), vor allem Breaking Changes zu Config, Policies, Permissions und Netz. Die CI prüft Policies und Isolation mit echten Sessions."
             echo "- Go: \`make vet test\` mit der neuen Version, die CI tut das."
