@@ -20,7 +20,7 @@ Andere Teile schreiben sie aus.
 | `ocbox-proxy`, Port 3128 | Proxy, als `HTTP_PROXY` jeder Session | `proxy/squid.conf`, `image/` (Maven, Java) |
 | `ocbox-llm`, Port 8080 | LLM-Gateway, `baseURL` des Providers | `image/opencode/managed.jsonc`, `llm/` |
 | `ocbox-fetch`, Port 8000, Pfad `/mcp` | Fetcher als MCP-Server `research` | `image/opencode/managed.jsonc`, `fetch/server.py` |
-| `ocbox-fetch-egress`, Port 8001 | Weg des Fetchers nach außen | `fetch/egress.py`, `fetch/server.py` (`OCBOX_FETCH_EGRESS`) |
+| `ocbox-fetch-egress`, Port 8001 | Weg des Fetchers nach außen | `fetch/egress.py`, `fetch/web.py` (`OCBOX_FETCH_EGRESS`) |
 | `ocbox-egress`, `ocbox-fetch-net` | Netze der Infrastruktur | nur im Wrapper |
 | `selfhosted` | ID des Providers in OpenCode | `image/opencode/managed.jsonc`, `image/opencode/set-models.sh` |
 
@@ -43,12 +43,12 @@ Labels, an denen `ocbox` seine Container, Netze, Volumes und Images erkennt, ste
 |---|---|---|---|
 | Freigabe: `docker exec -i ocbox-fetch python -I /app/approve_bridge.py`, eine JSON-Zeile pro Nachricht | Fetcher fragt, `ocbox` antwortet | beide | Protokoll im Kopf von `fetch/approve_bridge.py`, Gegenseite `internal/oc/approvals.go` |
 | Wer fragt: Adresse des Aufrufers | Fetcher (`client`) | `ProjectForIP` findet über das Session-Netz das Label `ocbox-sandbox-project` | `internal/oc/approvals.go` |
-| Umgebung des Fetchers: `OCBOX_FETCH_EGRESS`, `OCBOX_LLM_HOST`, `APPROVE_SEARCH_RESULTS` | `App.Up` | `fetch/server.py` | `internal/oc/infra.go` |
+| Umgebung des Fetchers: `OCBOX_FETCH_EGRESS`, `OCBOX_LLM_HOST`, `APPROVE_SEARCH_RESULTS` | `App.Up` | `fetch/web.py`, `fetch/server.py` | `internal/oc/infra.go` |
 | Such-Key und Anbieter: `OCBOX_SEARCH_API_KEY`, `OCBOX_SEARCH_PROVIDER` aus der env-Datei des Benutzers | `splitEnvFiles` nach `<DataDir>/run/fetch.env` (nur an den Fetcher, nie an die Sandbox) | `fetch/server.py` | `internal/oc/llmenv.go` |
-| Stand der Freigaben: `/tmp/approvals-status.json` im Container | `fetch/server.py` (`STATUS_FILE`) | `ocbox status` über `docker exec … cat` | `internal/oc/sessions.go` |
+| Stand der Freigaben: `/tmp/approvals-status.json` im Container | `fetch/approval.py` (`STATUS_FILE`) | `ocbox status` über `docker exec … cat` | `internal/oc/sessions.go` |
 | Log des Fetchers | `fetch/server.py` | `ocbox fetchlog`, Zusammenfassung am Ende einer Session | `internal/oc/sessions.go` |
 
-Die übrigen Umgebungsvariablen des Fetchers (`APPROVE_*`, `FETCH_MAX_BYTES`, `EGRESS_*` und weitere) setzt niemand von außen, sie haben ihre Standardwerte am Anfang von `fetch/server.py` und `fetch/egress.py`.
+Die übrigen Umgebungsvariablen des Fetchers (`APPROVE_*`, `FETCH_MAX_BYTES`, `EGRESS_*` und weitere) setzt niemand von außen, sie haben ihre Standardwerte in der Datei unter `fetch/`, die sie liest.
 
 ## Wrapper und LLM-Gateway
 
