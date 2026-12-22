@@ -36,7 +36,7 @@ Du läufst in einem Docker-Container, den der Nutzer auf seinem Rechner mit `ocb
 | Kommando | Zweck |
 |---|---|
 | `ocbox` | OpenCode im aktuellen Ordner starten |
-| `ocbox -- <argumente>` | Alles dahinter geht an OpenCode: `ocbox -- -c` (weitermachen), `ocbox -- -m selfhosted/<modell>`, `ocbox -- run "…"`, `ocbox -- --help`. Alles vor `--` gehört `ocbox`: ein unbekanntes Wort oder eine unbekannte Option (`ocbox -c`) ist ein Fehler und startet keine Session |
+| `ocbox -- <argumente>` | Alles dahinter geht an OpenCode: `ocbox -- -c` (weitermachen), `ocbox -- run "…"`, `ocbox -- run -m selfhosted/<modell> "…"`, `ocbox -- --help`. Alles vor `--` gehört `ocbox`: ein unbekanntes Wort oder eine unbekannte Option (`ocbox -c`) ist ein Fehler und startet keine Session |
 | `ocbox --variant <variante>` | Eine andere Image-Variante für diesen einen Start, vor allen anderen Argumenten |
 | `ocbox help <befehl>` | Einen Befehl im Einzelnen erklären, auch als `ocbox <befehl> --help`. `ocbox help warnings` erklärt die Warnungen von `ocbox` |
 | `ocbox shell` | Bash in derselben Sandbox, z.B. zum Ausprobieren |
@@ -84,4 +84,4 @@ Sie liegen unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-san
 - „OpenCode erreicht das Modell nicht“: `ocbox doctor`, die Zeile `LLM server:` nennt den Grund und den Handgriff (meist der Key in `env` oder `ocbox restart`).
 - „Git geht hier nicht“: Wurde `ocbox` in einem Unterordner des Repos gestartet, ist `.git` nicht eingehängt. In der Git-Wurzel starten.
 - „Was bedeutet diese Meldung von `ocbox`?“: Die erste Zeile sagt, was los ist, darunter stehen eingerückt die betroffenen Pfade oder Hosts, die Zeile `do:` nennt den Handgriff. Steht darunter `why: ocbox help warnings`, erklärt diese Hilfeseite den Grund.
-- „Modell wechseln“: `/models` in OpenCode oder `ocbox -- -m selfhosted/<schlüssel>`.
+- „Modell wechseln“: `/models` in OpenCode, für einen einzelnen Auftrag `ocbox -- run -m selfhosted/<schlüssel> "…"`.
