@@ -1,64 +1,123 @@
-# Freigabe auf dem Host
+# Approval on the host
 
-Der Fetcher ist aus der Sandbox über `http://ocbox-fetch:8000/mcp` erreichbar, sonst könnte OpenCode ihn nicht nutzen. Eine Rückfrage nur in OpenCode wäre deshalb keine Sperre: Das Shell-Tool (oder ein `postinstall`-Skript) könnte den Endpoint direkt per `curl` aufrufen. Deshalb fragt der Fetcher selbst, und zwar den Menschen auf dem Host:
+The fetcher can be reached from the sandbox at `http://ocbox-fetch:8000/mcp`, otherwise OpenCode could not use it.
+A question only in OpenCode would therefore be no lock: the shell tool (or a `postinstall` script) could call the endpoint directly with `curl`.
+That is why the fetcher itself asks, and it asks the human on the host:
 
-![Ablauf einer Web-Freigabe: Der Fetcher fragt erst auf dem Host, dann löst er den Namen auf und holt die Seite.](../images/web-approval.svg)
+![How a web approval works: The fetcher first asks on the host, then it resolves the name and gets the page.](../images/web-approval.svg)
 
-Das Bild zeigt eine einzelne Seite. Bei einer Suche steht der Suchbegriff im Dialog, und ihre Treffer liest dieselbe Session danach eine Weile ohne neue Frage, siehe [Weniger Fragen](#weniger-fragen).
+The picture shows a single page.
+For a search, the search term is in the dialog, and the same session then reads its results for a while without a new question, see [Fewer questions](#fewer-questions).
 
-## Ablauf einer Freigabe
+## How an approval works
 
-Vor jedem Abruf, noch **vor der DNS-Auflösung**, schickt der Fetcher die URL an `ocbox` auf dem Host (bei einer Suche den Suchbegriff). Die DNS-Auflösung kommt bewusst danach, sonst könnte schon ein Lookup von `<daten>.angreifer.example` Daten verraten.
+Before every fetch, even **before the DNS resolution**, the fetcher sends the URL to `ocbox` on the host (for a search, the search term).
+The DNS resolution comes after that on purpose, otherwise a mere lookup of `<data>.attacker.example` could give data away.
 
-Der Weg dorthin: `ocbox` startet `docker exec -i ocbox-fetch python -I /app/approve_bridge.py` (`-I`: keine Module aus dem aktuellen Ordner oder aus `PYTHON*`-Variablen). Das Skript verbindet stdin/stdout mit einem Unix-Socket im `/tmp` des Fetcher-Containers. Das kann nur, wer Docker auf dem Host bedienen darf. Die Sandbox hat weder den Docker-Socket noch Zugriff auf dieses `/tmp`.
+The way there: `ocbox` starts `docker exec -i ocbox-fetch python -I /app/approve_bridge.py` (`-I`: no modules from the current folder or from `PYTHON*` variables).
+The script connects stdin/stdout with a Unix socket in the `/tmp` of the fetcher container.
+Only someone who may use Docker on the host can do this.
+The sandbox has neither the Docker socket nor access to this `/tmp`.
 
-## Weiterleitungen
+## Redirects
 
-Leitet eine Seite auf einen anderen Origin weiter (anderer Host, Port oder Schema, also auch https → http), wird erneut gefragt. Nur http → https auf demselben Host geht ohne neue Frage durch.
+If a page redirects to another origin (another host, port or scheme, so also https → http), the fetcher asks again.
+Only http → https on the same host passes without a new question.
 
-## Warten statt ablehnen
+## Waiting instead of denying
 
-Das ist wie bei den Rückfragen in OpenCode selbst: Eine Anfrage wartet, bis jemand antwortet. Das gilt auch, wenn gerade kein `ocbox` läuft (sie wartet dann, bis eins startet), und hinter einer schon offenen Frage (es kommt immer nur ein Dialog). Wer kurz weg ist, findet den Dialog bei der Rückkehr vor, und der Agent hat nicht in der Zwischenzeit aufgegeben.
+This works like the questions in OpenCode itself: a request waits until somebody answers.
+This also applies if no `ocbox` is running at the moment (it then waits until one starts), and behind a question that is already open (there is only one dialog at a time).
+If you are away for a moment, the dialog is there when you come back, and the agent has not given up in the meantime.
 
-Erst nach 11 Stunden (knapp unter dem 12-Stunden-Tool-Timeout von OpenCode, `APPROVE_TIMEOUT` im Fetcher) gibt der Fetcher auf und schließt den Dialog. Der Agent bekommt dann eine eigene Meldung: `NO_ANSWER` („Nutzer war nicht da, keine Ablehnung, später erneut versuchen oder nachfragen“). Ein Klick auf „Deny“ ergibt dagegen `DENIED` („nicht erneut versuchen“), unzulässige URLs ergeben `BLOCKED`.
+Only after 11 hours (just below the 12-hour tool timeout of OpenCode, `APPROVE_TIMEOUT` in the fetcher) does the fetcher give up and close the dialog.
+The agent then gets a separate message: `NO_ANSWER` ("the user was not there, not a denial, try again later or ask").
+A click on "Deny", in contrast, gives `DENIED` ("do not try again"), and URLs that are not permitted give `BLOCKED`.
 
-<a id="weniger-fragen"></a>
+## Fewer questions
 
-## Weniger Fragen
+Research is one search and a handful of pages.
+One dialog per page gets you used to clicking "Allow" without reading.
+Therefore:
 
-Eine Recherche ist eine Suche und eine Handvoll Seiten. Ein Dialog pro Seite gewöhnt einem an, „Allow“ zu klicken, ohne zu lesen. Deshalb:
+- **Results of an approved search** are read by the same session for 5 minutes without a new question (`RESULT_TTL`).
+    The search dialog announces this ("Includes: reading the pages this search returns").
+    The reason: these URLs come from the search provider, not from the AI, so they cannot carry data from the project.
+    It applies only to exactly the URLs returned.
+    Excluded are URLs with a query string and URLs whose host was already in the search term, also as a parent domain or subdomain (then the AI would have chosen the destination).
+    A redirect to another origin still asks.
+    What remains: the AI chooses which of the results it reads, and the operator of the page sees the fetch.
+    `OCBOX_FETCH_SEARCH_RESULTS=0` in `settings` turns this off (takes effect after `ocbox down` and `ocbox up`), then every fetch asks.
+- **Combined dialog:** If several fetches of the same session are waiting, the dialog of the first names up to 5 more with their full URL ("Also waiting", `APPROVE_BATCH`) and gets a third button "Allow all N".
+    For each further one it also says whether its host is new.
+    "Allow" applies only to the first URL, and so does "Deny", the others then ask one by one.
+    Searches never get into a combined dialog.
+    In `ocbox approvals` it is the answer `a`.
+- **New host:** Above the host it says whether the session has been allowed to read from there before ("new in this session", "allowed 3 times before in this session").
+    A new host deserves the closer look.
+- **Over with the session:** Both the free results and the count apply only to the session that asked.
+    The fetcher does not recognize it by the address alone, because Docker gives the address of an ended session to the next one.
+    So it also remembers the number of the network interface that a request came through: every session has its own network, and the kernel does not assign a number twice.
+    If the interface is gone, it forgets everything that belongs to it.
 
-- **Treffer einer freigegebenen Suche** liest dieselbe Session 5 Minuten lang ohne neue Frage (`RESULT_TTL`). Der Suchdialog kündigt das an („Includes: reading the pages this search returns“). Der Grund: Diese URLs stammen vom Suchanbieter, nicht von der KI, sie können also keine Daten aus dem Projekt tragen. Es gilt nur für genau die gelieferten URLs. Ausgenommen sind URLs mit Query-String und URLs, deren Host schon im Suchbegriff stand, auch als Über- oder Unterdomain (dann hätte die KI das Ziel gewählt). Eine Weiterleitung auf einen anderen Origin fragt weiterhin. Was bleibt: Die KI wählt, welchen der Treffer sie liest, und der Betreiber der Seite sieht den Abruf. `OCBOX_FETCH_SEARCH_RESULTS=0` in `settings` schaltet das ab (wirkt nach `ocbox down` und `ocbox up`), dann fragt jeder Abruf.
-- **Sammeldialog:** Warten mehrere Abrufe derselben Session, nennt der Dialog des ersten bis zu 5 weitere mit voller URL („Also waiting“, `APPROVE_BATCH`) und bekommt einen dritten Button „Allow all N“. Auch bei jeder weiteren steht, ob ihr Host neu ist. „Allow“ gilt nur für die erste URL, „Deny“ ebenfalls, die übrigen fragen dann einzeln. Suchen kommen nie in einen Sammeldialog. In `ocbox approvals` ist es die Antwort `a`.
-- **Neuer Host:** Über dem Host steht, ob die Session von dort schon etwas lesen durfte („new in this session“, „allowed 3 times before in this session“). Ein neuer Host verdient den genaueren Blick.
-- **Mit der Session vorbei:** Beides, die freien Treffer und die Zählung, gilt nur für die Session, die gefragt hat. An der Adresse allein erkennt der Fetcher sie nicht, denn Docker gibt die Adresse einer beendeten Session der nächsten. Er merkt sich deshalb dazu die Nummer der Netzwerkschnittstelle, über die eine Anfrage kam: Jede Session hat ihr eigenes Netz, und der Kernel vergibt eine Nummer nicht zweimal. Ist die Schnittstelle weg, vergisst er alles, was zu ihr gehört.
+## Order of requests
 
-## Reihenfolge
+Every session has its own queue.
+The fetcher stays with a session as long as it has further requests, but at most 3 in a row (`APPROVE_STREAK`), then it is the turn of the next session with waiting requests.
+So you stay in the same context, and no session can push the others aside for good.
+At most 10 requests wait per session (`APPROVE_MAX_WAITING`), further ones get `BLOCKED` at once.
 
-Jede Session hat ihre eigene Warteschlange. Der Fetcher bleibt bei einer Session, solange sie weitere Anfragen hat, aber höchstens 3 hintereinander (`APPROVE_STREAK`), dann kommt die nächste Session mit wartenden Anfragen dran. So bleibt man im selben Kontext, und keine Session kann die anderen dauerhaft verdrängen. Pro Session warten höchstens 10 Anfragen (`APPROVE_MAX_WAITING`), weitere bekommen sofort `BLOCKED`.
+## The dialog on Linux
 
-## Der Dialog unter Linux
+`ocbox` shows a **zenity dialog** (in WSL through WSLg, `sudo apt install zenity`).
+The layout corresponds to the Windows dialog: at the top, in large type, is the kind of request with the project ("Read a web page?  –  shop" in blue, "Search the web?  –  shop" in purple), below it, indented, the host, URL and project path or the search term.
+At the bottom, small and gray, it says how many requests are still waiting ("2 more from this project, 1 from other projects waiting").
+The window title (also in the taskbar) names the kind and the project.
+Values from the sandbox are escaped for the Pango markup, so they cannot format anything themselves.
+`ocbox` determines the project from the IP of the asking sandbox (label `ocbox-sandbox-project` on the session container).
 
-`ocbox` zeigt einen **zenity-Dialog** (unter WSL über WSLg, `sudo apt install zenity`). Das Layout entspricht dem Windows-Dialog: Oben steht groß die Art der Anfrage mit dem Projekt („Read a web page?  –  shop“ blau, „Search the web?  –  shop“ lila), darunter eingerückt Host, URL und Projektpfad bzw. Suchbegriff. Unten steht klein und grau, wie viele Anfragen noch warten („2 more from this project, 1 from other projects waiting“). Der Fenstertitel (auch in der Taskleiste) nennt Art und Projekt. Werte aus der Sandbox werden für die Pango-Formatierung escaped, können also selbst nichts formatieren. Das Projekt ermittelt `ocbox` aus der IP der anfragenden Sandbox (Label `ocbox-sandbox-project` am Session-Container).
+The dialog takes no keyboard input: it appears while the user is typing in the TUI, and an Enter for the prompt would otherwise deny the request.
+zenity has no switch for this.
+`ocbox` therefore remembers which window had the keyboard focus before the dialog and gives it back there as soon as the dialog gets it.
+If no window had it (under WSLg the keyboard is with a Windows program, on an X server without a window manager it follows the mouse pointer), `ocbox` sets the focus to "none" as long as the dialog is open: X then discards the keys.
+The root window does not work for this, because X passes its keys on to the window under the mouse pointer.
+It looks every 100 ms, and in between a key press can get through.
+A click on the buttons works without focus.
 
-Der Dialog nimmt keine Tastatureingaben an: Er erscheint, während der Nutzer in der TUI tippt, und ein Enter für den Prompt würde sonst die Anfrage ablehnen. zenity hat dafür keinen Schalter. `ocbox` merkt sich deshalb, welches Fenster vor dem Dialog den Tastaturfokus hatte, und gibt ihn dorthin zurück, sobald der Dialog ihn bekommt. Hatte ihn kein Fenster (unter WSLg liegt die Tastatur bei einem Windows-Programm, auf einem X-Server ohne Fenstermanager folgt sie dem Mauszeiger), setzt `ocbox` den Fokus auf „keines“, solange der Dialog offen ist: X verwirft die Tasten dann. Das Root-Fenster taugt dafür nicht, denn X reicht dessen Tasten an das Fenster unter dem Mauszeiger weiter. Es schaut alle 100 ms nach, dazwischen kann ein Tastendruck durchkommen. Ein Klick auf die Buttons funktioniert ohne Fokus.
+This needs `xdotool` and X11 mode.
+If one of them is missing (no `xdotool`, no X11 server, `OCBOX_DIALOG_POSITION=0`), the dialog is an ordinary window: Enter and Esc deny, Tab and Enter allow.
+`ocbox doctor` marks this case with `(!)` and names what is missing.
+With `OCBOX_DIALOG_KEYBOARD=1`, the focus stays with the dialog, and the default button is "Deny".
 
-Das braucht `xdotool` und den X11-Modus. Fehlt eines davon (kein `xdotool`, kein X11-Server, `OCBOX_DIALOG_POSITION=0`), ist der Dialog ein gewöhnliches Fenster: Enter und Esc lehnen ab, Tab und Enter erlauben. `ocbox doctor` markiert diesen Fall mit `(!)` und nennt, was fehlt. Mit `OCBOX_DIALOG_KEYBOARD=1` bleibt der Fokus beim Dialog, Standard-Button ist „Deny“.
+Because the dialog does not get the focus, nothing brings it to the front either: `ocbox` therefore raises it above the other windows every second (with a newer `xdotool` also as "always on top") and sets the urgency hint for the taskbar.
+If a request has waited for 30 seconds, the session rings the terminal bell once (`OCBOX_DIALOG_BELL=0` turns this off).
 
-Weil der Dialog den Fokus nicht bekommt, holt ihn auch nichts nach vorn: `ocbox` holt ihn deshalb jede Sekunde über die anderen Fenster (mit neuerem `xdotool` zusätzlich als „immer im Vordergrund“) und setzt den Dringlichkeits-Hinweis für die Taskleiste. Wartet eine Anfrage 30 Sekunden, läutet die Session einmal die Terminal-Glocke (`OCBOX_DIALOG_BELL=0` schaltet das ab).
+With `xdotool` (`sudo apt install xdotool`), the dialog opens where you last moved it.
+`ocbox` then starts it through X11 (XWayland, included with WSLg) and remembers the position in `~/.local/share/opencode-sandbox/run/dialog-position`.
+If no part of it is on the screen anymore (monitor unplugged), the window manager places it.
+If it sticks out almost completely, `ocbox` moves it back far enough that the title bar, a third of the width and a third of the height are visible.
+If it is half moved out, it stays where it is.
+X11 does not know the Windows taskbar under WSLg, so the dialog can be partly behind it at the bottom.
+Under pure Wayland, an app may neither read nor set its window position, so without `xdotool` WSLg places the dialog.
 
-Mit `xdotool` (`sudo apt install xdotool`) öffnet sich der Dialog dort, wo man ihn zuletzt hingeschoben hat. `ocbox` startet ihn dann über X11 (XWayland, bei WSLg dabei) und merkt sich die Position in `~/.local/share/opencode-sandbox/run/dialog-position`. Liegt kein Teil davon mehr auf dem Bildschirm (Monitor abgesteckt), platziert ihn der Fenstermanager. Ragt er fast ganz heraus, schiebt `ocbox` ihn so weit zurück, dass Titelleiste, ein Drittel der Breite und ein Drittel der Höhe sichtbar sind. Halb herausgeschoben bleibt er, wo er ist. Die Windows-Taskleiste kennt X11 unter WSLg nicht, der Dialog kann also unten teilweise dahinter liegen. Unter reinem Wayland darf eine App ihre Fensterposition weder lesen noch setzen, ohne `xdotool` platziert deshalb WSLg den Dialog.
+Tested with 125 % Windows scaling under WSLg: sharp.
+From 200 %, X11 windows can look blurry (XWayland is scaled up, not tested).
+Then `GDK_SCALE=2` in the shell environment helps, or you turn the mode off with `OCBOX_DIALOG_POSITION=0` in `settings`.
 
-Mit 125 % Windows-Skalierung unter WSLg getestet: scharf. Ab 200 % können X11-Fenster unscharf wirken (XWayland wird hochskaliert, nicht getestet). Dann hilft `GDK_SCALE=2` in der Shell-Umgebung, oder man schaltet den Modus mit `OCBOX_DIALOG_POSITION=0` in `settings` ab. 
+On Linux/WSL, no Windows processes (PowerShell or the like) are started.
+On native Windows, `ocbox.exe` shows the dialog itself, see [Differences on Windows](windows.md).
 
-Unter Linux/WSL werden keine Windows-Prozesse (PowerShell o.ä.) gestartet. Unter nativem Windows zeigt `ocbox.exe` den Dialog selbst, siehe [Windows](windows.md).
+## Without a dialog
 
-## Ohne Dialog
+Without a dialog (no zenity, no WSLg) you approve in a second terminal with `ocbox approvals`.
+If several `ocbox` processes are running, the fetcher asks the one that connected last, so `ocbox approvals` takes over as long as it runs.
 
-Ohne Dialog (kein zenity, kein WSLg) gibt man in einem zweiten Terminal mit `ocbox approvals` frei. Laufen mehrere `ocbox`-Prozesse, fragt der Fetcher den zuletzt verbundenen, `ocbox approvals` übernimmt also, solange es läuft.
+## Cancellation and log
 
-## Abbruch und Log
+If OpenCode cancels the call, the dialog disappears, too.
+Every decision is in the log (`ocbox fetchlog`), and `ocbox doctor` shows how requests are approved.
+URLs are there without query values and fragment (`?token=…`), with a short hash of the full URL, search terms only as length and hash: query strings often carry tokens.
+The proxy also logs without the query (`strip_query_terms`), with HTTPS only host and port anyway.
+The logs of the proxy and the fetcher are limited to 3 × 10 MB.
 
-Bricht OpenCode den Aufruf ab, verschwindet der Dialog ebenfalls. Jede Entscheidung steht im Log (`ocbox fetchlog`), `ocbox doctor` zeigt, wie freigegeben wird. URLs stehen dort ohne Query-Werte und Fragment (`?token=…`), dazu ein kurzer Hash der vollen URL, Suchbegriffe nur als Länge und Hash: Query-Strings tragen oft Tokens. Der Proxy loggt ebenfalls ohne Query (`strip_query_terms`), bei HTTPS ohnehin nur Host und Port. Die Logs von Proxy und Fetcher sind auf 3 × 10 MB begrenzt.
-
-In OpenCode selbst fragen die Web-Tools nicht noch einmal (`allow` in der Managed Config), damit man nicht doppelt bestätigt.
+In OpenCode itself, the web tools do not ask again (`allow` in the managed config), so that you do not confirm twice.

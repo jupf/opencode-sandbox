@@ -1,35 +1,35 @@
-# Architektur im Überblick
+# Architecture overview
 
-Jede Session läuft in einem eigenen Container an einem eigenen internen Netz.
-Dieses Netz hat keine Route nach außen.
-Alles, was die Sandbox draußen erreicht, geht durch einen von drei Containern, und jeder prüft etwas anderes.
+Every session runs in its own container on its own internal network.
+This network has no route to the outside.
+Everything the sandbox reaches outside goes through one of three containers, and each of them checks something different.
 
-![Netzaufbau: Die Sandbox hängt in einem internen Netz. Nach draußen führen nur LLM-Gateway, Proxy und Fetcher.](../images/network.svg)
+![Network layout: The sandbox is attached to an internal network. Only the LLM gateway, the proxy and the fetcher lead outside.](../images/network.svg)
 
-| Weg | Wofür | Was er prüft | Einzelheiten |
+| Way | What for | What it checks | Details |
 |---|---|---|---|
-| LLM-Gateway | Anfragen an das Modell | Endpunkt, Token der Session und Inhalt. Den Key setzt erst das Gateway ein. | [LLM-Gateway](llm-gateway.md) |
-| Proxy | Programme wie `npm`, `pip` oder `curl` | Host und Port gegen die Allowlist, auch den Namen im TLS-Handshake | [Proxy und Allowlist](proxy.md) |
-| Fetcher | Webseiten lesen und im Web suchen | Freigabe auf dem Host, danach nur öffentliche Adressen | [Freigabe auf dem Host](web-approval.md), [Der Fetcher](fetcher.md) |
+| LLM gateway | Requests to the model | Endpoint, token of the session and content. Only the gateway inserts the key. | [LLM gateway](llm-gateway.md) |
+| Proxy | Programs such as `npm`, `pip` or `curl` | Host and port against the allowlist, also the name in the TLS handshake | [Proxy and allowlist](proxy.md) |
+| Fetcher | Reading web pages and searching the web | Approval on the host, after that only public addresses | [Approval on the host](web-approval.md), [The fetcher](fetcher.md) |
 
-Proxy, Fetcher und Gateway laufen einmal pro Rechner und hängen in den Netzen aller laufenden Sessions.
-Die Sessions selbst sehen sich nicht.
+The proxy, the fetcher and the gateway run once per computer and are attached to the networks of all running sessions.
+The sessions themselves do not see each other.
 
-Nicht im Bild ist der einzige Weg zu `localhost` des Rechners: Mit `ocbox forward <port>` holt man einzelne Ports in die Sandbox, siehe [Ports des Rechners](ports.md).
+Not in the picture is the only way to `localhost` of your computer: with `ocbox forward <port>` you bring single ports into the sandbox, see [Host ports](ports.md).
 
-## Was in der Sandbox liegt
+## What is in the sandbox
 
-- **Der gestartete Ordner**, schreibbar.
-  Read-only sind darin die Stellen, die Git auf dem Host ausführt, und `.sandbox/` bis auf den Entwurfsordner, siehe [Was der Host später ausführt](git-and-editor.md) und [Projekt-Images](project-images.md).
-- **Das Home des Projekts** mit Verläufen und Caches, von anderen Projekten getrennt, siehe [Home und Daten](home-and-data.md).
-- **Ein Token für das LLM-Gateway**, das nur in dieser Session gilt.
-  Der Key des LLM-Servers und der des Suchanbieters liegen nicht dort.
+- **The start folder**, writable.
+    Read-only in it are the places that git runs on the host, and `.sandbox/` except for the draft folder, see [What the host runs later](git-and-editor.md) and [Project images](project-images.md).
+- **The home of the project** with history and caches, separate from other projects, see [Home and data](home-and-data.md).
+- **A token for the LLM gateway** that is valid only in this session.
+    The keys of the LLM server and of the search provider are not there.
 
-## Weiterlesen
+## Further reading
 
-- [Garantien und Nicht-Garantien](guarantees.md): die Zusagen und ihre Grenzen als Tabelle
-- [Bedrohungsmodell](threat-model.md): wogegen die Sandbox schützt und worauf sie sich verlässt
-- [Netzwerk-Konzept](network.md): warum es drei Wege gibt
-- [Bekannte Grenzen und offene Punkte](limits.md): was sie nicht abdeckt oder nicht kann
-- [Entscheidungen](../development/decisions.md): was mit Absicht so ist und warum
-- [Schnittstellen zwischen den Teilen](../development/interfaces.md): was Wrapper, Proxy, Fetcher, Gateway und Image miteinander vereinbaren
+- [Guarantees and non-guarantees](guarantees.md): the guarantees and their limits as a table
+- [Threat model](threat-model.md): what the sandbox protects against and what it relies on
+- [Network design](network.md): why there are three ways
+- [Known limits and open points](limits.md): what it does not cover or cannot do
+- [Decisions](../development/decisions.md): what is deliberately the way it is, and why
+- [Interfaces between the parts](../development/interfaces.md): what the wrapper, proxy, fetcher, gateway and image agree on with each other

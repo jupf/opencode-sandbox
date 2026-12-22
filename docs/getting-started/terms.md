@@ -1,20 +1,26 @@
-# Begriffe
+# Terms
 
-| Begriff | Bedeutung |
+| Term | Meaning |
 |---|---|
-| Projekt | Die Git-Wurzel des Ordners, in dem `ocbox` gestartet wird, ohne Git der Ordner selbst. Am Projekt hängen Sandbox-Home, Allowlist und Projekt-Image. Eingehängt wird trotzdem nur der Ordner, in dem man startet, siehe [Projekt und gestarteter Ordner](#projekt-und-gestarteter-ordner) |
-| Sandbox-Session | Ein Lauf von `ocbox` bzw. `ocbox shell`: ein Container mit eigenem Netz. Nicht zu verwechseln mit der Sitzung in OpenCode, die `ocbox -- -c` fortsetzt |
-| Image-Variante | Welches Sandbox-Image läuft: `base`, `node`, `java`, `dotnet`, `full`, `browser` |
-| Projekt-Image | Ein eigenes Image des Projekts aus `.sandbox/Dockerfile`, das auf einer Image-Variante aufsetzt |
-| Sandbox-Home | `/home/dev` im Container, pro Projekt getrennt: OpenCode-Verläufe und Paket-Caches |
-| Allowlist-Eintrag | Ein Host, den Programme in der Sandbox über den Proxy erreichen dürfen: `ocbox allow` |
-| Host-Anfrage des Projekts | Hosts, die ein Repo in `.sandbox/allowlist.txt` vorschlägt. Sie gelten erst nach einem „y“ im Terminal |
-| Web-Tools | `research_fetch` und `research_search`, der einzige Weg der KI ins freie Web |
-| Web-Freigabe | Die Antwort im Dialog (oder in `ocbox approvals`) auf eine Anfrage der Web-Tools |
-| Image-Freigabe | Das „y“ im Terminal, bevor `ocbox` ein neues oder geändertes Projekt-Image baut |
+| Project | The git root of the folder `ocbox` is started in, without git the folder itself. The sandbox home, the allowlist and the project image belong to the project. Still, only the folder you start in is mounted, see [Project and start folder](#project-and-start-folder) |
+| Sandbox session | One run of `ocbox` or `ocbox shell`: a container with its own network. Not to be confused with the session in OpenCode, which `ocbox -- -c` continues |
+| Image variant | Which sandbox image runs: `base`, `node`, `java`, `dotnet`, `full`, `browser` |
+| Project image | The project's own image, built from `.sandbox/Dockerfile` on top of an image variant |
+| Sandbox home | `/home/dev` in the container, separate for each project: OpenCode history and package caches |
+| Allowlist entry | A host that programs in the sandbox may reach through the proxy: `ocbox allow` |
+| Host request of the project | Hosts that a repo suggests in `.sandbox/allowlist.txt`. They apply only after a "y" in the terminal |
+| Web tools | `research_fetch` and `research_search`, the AI's only way to the open web |
+| Web approval | The answer in the dialog (or in `ocbox approvals`) to a request of the web tools |
+| Image approval | The "y" in the terminal before `ocbox` builds a new or changed project image |
 
-## Projekt und gestarteter Ordner
+## Project and start folder
 
-`ocbox` hängt nur den Ordner ein, in dem es gestartet wird. Sandbox-Home, Allowlist und Projekt-Image gehören dagegen zum Projekt, also zur Git-Wurzel. Startet man in einem Unterordner eines Repos (`repo/src`), sieht die Sandbox nur diesen Unterordner: Es gibt dort kein `.git`, Git funktioniert in der Sandbox nicht, und die KI kann keine Entwürfe nach `.sandbox/draft/` schreiben. `ocbox` sagt das beim Start. Für die Arbeit mit Git startet man in der Git-Wurzel.
+`ocbox` mounts only the folder it is started in.
+The sandbox home, the allowlist and the project image, however, belong to the project, that is, to the git root.
+If you start in a subfolder of a repo (`repo/src`), the sandbox sees only this subfolder: there is no `.git` in it, git does not work in the sandbox, and the AI cannot write drafts to `.sandbox/draft/`.
+`ocbox` says so at the start.
+To work with git, start in the git root.
 
-`ocbox allow <host>` in einem Ordner ohne Git gilt nur für Sessions, die genau dort starten. `ocbox` weist darauf hin. Für alle Projekte nimmt man `ocbox allow -g`.
+In a folder without git, `ocbox allow <host>` applies only to sessions that start exactly there.
+`ocbox` points this out.
+For all projects, use `ocbox allow -g`.

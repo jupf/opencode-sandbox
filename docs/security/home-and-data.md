@@ -1,29 +1,44 @@
-# Home und Daten
+# Home and data
 
-Wo Verläufe, Caches, Keys und Logs liegen und wie lange.
+Where history, caches, keys and logs are, and for how long.
 
-## Home pro Projekt
+## One home per project
 
-`/home/dev` ist pro Projekt getrennt (Projekt = Git-Wurzel, sonst der Ordner): unter Linux ein Ordner `~/.local/share/opencode-sandbox/homes/<projekt>-<hash>` (nur für den eigenen Benutzer lesbar), unter Windows ein Docker-Volume `ocbox-home-<projekt>-<hash>`. Ein gemeinsames Home würde jedem Projekt die OpenCode-Datenbank mit den Verläufen aller anderen Projekte zeigen, Plugins/Agents/Commands in `~/.config/opencode` und Shell-rc-Dateien wären für alle künftigen Sessions schreibbar, und Caches, die beim Lesen nicht neu geprüft werden (`~/.m2`, Gradle, `~/.nuget/packages`), ließen sich vergiften. Der Preis: Pakete werden pro Projekt neu geladen und belegen mehrfach Platz. `ocbox homes` zeigt die Homes, `ocbox homes rm` löscht eins.
+`/home/dev` is separate for each project (project = git root, otherwise the folder): on Linux a folder `~/.local/share/opencode-sandbox/homes/<project>-<hash>` (readable only for your own user), on Windows a Docker volume `ocbox-home-<project>-<hash>`.
+A shared home would show every project the OpenCode database with the history of all other projects, plugins/agents/commands in `~/.config/opencode` and shell rc files would be writable for all future sessions, and caches that are not checked again when read (`~/.m2`, Gradle, `~/.nuget/packages`) could be poisoned.
+The price: packages are downloaded again for each project and take up space several times.
+`ocbox homes` shows the homes, `ocbox homes rm` deletes one.
 
-In das Home mountet `ocbox` zwei Dateien, die `opencode.jsonc` des Benutzers und die `.gitconfig`. Liegt an einer der beiden Stellen ein Symlink, den eine frühere Session angelegt hat, startet unter Linux keine Session: Docker würde ihm folgen und die Datei im Container woanders einhängen, z.B. über der Managed Config.
+`ocbox` mounts two files into the home, the user's `opencode.jsonc` and the `.gitconfig`.
+If there is a symlink in one of the two places that an earlier session created, no session starts on Linux: Docker would follow it and mount the file elsewhere in the container, for example over the managed config.
 
-Innerhalb eines Projekts bleibt das Home, was es ist: ein Ort, an dem etwas liegen bleibt. Aus `~/.config/opencode` lädt OpenCode in jeder Session Agents, Commands, Plugins, Skills und eine `AGENTS.md`. Was eine Prompt-Injection den Agenten dort ablegen lässt, wirkt in der nächsten Session des Projekts weiter und kann dort wieder um Freigaben bitten. Die Grenze nach außen ändert das nicht.
+Within a project, the home remains what it is: a place where something stays behind.
+In every session, OpenCode loads agents, commands, plugins, skills and an `AGENTS.md` from `~/.config/opencode`.
+What a prompt injection makes the agent put there keeps working in the next session of the project and can ask for approvals there again.
+This does not change the boundary to the outside.
 
-`ocbox` macht es sichtbar: Es merkt sich neben dem Home (für die Sandbox nicht erreichbar) Pfad und Hash jeder Datei dieses Ordners und meldet am Ende einer Session, welche neu oder geändert sind. Dasselbe prüft es bei jedem Start, für den Fall, dass eine Session ohne ihre Schlussprüfungen endete oder noch läuft. Gemeldet wird einmal, danach gilt der neue Stand. Sieht `ocbox` ein Home zum ersten Mal, merkt es sich nur den Stand. Nicht verglichen werden `node_modules` (Pakete, die ein Plugin nachlädt), Dateien jenseits der ersten 2000 und die `opencode.jsonc` des Benutzers, die read-only darüber gemountet ist. Gelesen wird nur innerhalb des Homes. Ein Symlink zählt mit seinem Ziel als Text: Was dahinter liegt, vergleicht `ocbox` nicht, und die Meldung nennt ihn mit Ziel und diesem Hinweis. Unter Windows liegt das Home in einem Docker-Volume, das `ocbox` ohne einen eigenen Container nicht lesen kann: Dort gibt es diese Meldung nicht.
+`ocbox` makes it visible: next to the home (not reachable for the sandbox), it remembers the path and hash of every file in this folder and reports at the end of a session which ones are new or changed.
+It checks the same at every start, in case a session ended without its final checks or is still running.
+It reports once, after that the new state is the reference.
+If `ocbox` sees a home for the first time, it only remembers the state.
+It does not compare `node_modules` (packages that a plugin loads), files beyond the first 2000 and the user's `opencode.jsonc`, which is mounted read-only on top.
+It reads only within the home.
+A symlink is compared by its target as text: `ocbox` does not compare what is behind it, and the message names it with its target and this note.
+On Windows, the home is in a Docker volume that `ocbox` cannot read without starting a container for it: this message does not exist there.
 
-## Was liegen bleibt
+## What stays behind
 
-Config-Ordner ist `~/.config/opencode-sandbox`, Datenordner `~/.local/share/opencode-sandbox` (unter Windows `%APPDATA%\opencode-sandbox` und `%LOCALAPPDATA%\opencode-sandbox`). Die Dateien mit Keys und Tokens darin sind unter Linux nur für den eigenen Benutzer lesbar.
+The config folder is `~/.config/opencode-sandbox`, the data folder `~/.local/share/opencode-sandbox` (on Windows `%APPDATA%\opencode-sandbox` and `%LOCALAPPDATA%\opencode-sandbox`).
+On Linux, the files with keys and tokens in them are readable only for your own user.
 
-| Was | Wo | Wie lange |
+| What | Where | How long |
 |---|---|---|
-| Keys (LLM-Server, Suchanbieter) | `env` im Config-Ordner | bis man sie dort löscht oder bis `ocbox uninstall --all` |
-| Kopien der Keys für LLM-Gateway und Fetcher | `run/` im Datenordner und die beiden Container | bis `ocbox uninstall` |
-| Token einer Session, Zahl ihrer Anfragen | `run/` im Datenordner | bis zum Ende der Session, nach einem Abbruch bis zum nächsten Start |
-| Verläufe von OpenCode, Caches, alles andere aus dem Home der Sandbox | Home des Projekts | bis `ocbox homes rm` oder `ocbox uninstall --all` |
-| Ordner, Netz und Zeiten jeder Session | `session-history/` im Datenordner | 7 Tage, dann bis zum nächsten Start |
-| Freigaben: Hosts, Ports, Projekt-Images | Config-Ordner, Projekt-Images im Datenordner | bis man sie zurücknimmt oder bis `ocbox uninstall --all` |
-| Angefragte Hosts, bei HTTP mit Pfad (Proxy), URLs ohne Query-Werte (Fetcher), Pfade der LLM-Anfragen ohne Inhalt (Gateway) | Logs der Container in Docker | höchstens 30 MB je Container, bis er ersetzt wird |
-| Prompts und Antworten | beim LLM-Server und im Home des Projekts, nicht im Gateway | bestimmt der LLM-Server bzw. `ocbox homes rm` |
-| Ausgabe der Session im Terminal | nirgends | |
+| Keys (LLM server, search provider) | `env` in the config folder | until you delete them there or until `ocbox uninstall --all` |
+| Copies of the keys for the LLM gateway and the fetcher | `run/` in the data folder and the two containers | until `ocbox uninstall` |
+| Token of a session, number of its requests | `run/` in the data folder | until the end of the session, after an abort until the next start |
+| History of OpenCode, caches, everything else from the home of the sandbox | Home of the project | until `ocbox homes rm` or `ocbox uninstall --all` |
+| Folder, network and times of every session | `session-history/` in the data folder | 7 days, then until the next start |
+| Approvals: hosts, ports, project images | Config folder, project images in the data folder | until you take them back or until `ocbox uninstall --all` |
+| Requested hosts, for HTTP with the path (proxy), URLs without query values (fetcher), paths of the LLM requests without content (gateway) | Logs of the containers in Docker | at most 30 MB per container, until it is replaced |
+| Prompts and answers | at the LLM server and in the home of the project, not in the gateway | decided by the LLM server or `ocbox homes rm` |
+| Output of the session in the terminal | nowhere | |

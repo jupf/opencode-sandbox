@@ -1,46 +1,81 @@
-# Konfiguration
+# Configuration
 
-Alles liegt unter `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`). `ocbox setup` (ruft auch der Installer auf) legt fehlende Dateien aus Vorlagen an und überschreibt nichts. Für eine frische Datei die alte umbenennen und `ocbox setup` erneut ausführen.
+Everything is under `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\`).
+`ocbox setup` (the installer calls it, too) creates missing files from templates and overwrites nothing.
+For a fresh file, rename the old one and run `ocbox setup` again.
 
-- `env`: `OCBOX_LLM_API_KEY`, der API-Key des LLM-Servers. Er landet nur im LLM-Gateway, nicht in der Sandbox, siehe [LLM-Gateway](../security/llm-gateway.md). Dazu optional die Websuche für `research_search`: `OCBOX_SEARCH_PROVIDER` (`tavily`, `brave`, `exa` oder `kagi`) und `OCBOX_SEARCH_API_KEY`, der API-Key dieses Anbieters. In der Vorlage sind beide leer, `ocbox setup` fragt danach. Beide landen nur im Fetcher-Container, nicht in der Sandbox. Fehlt eins davon (oder ist der Anbieter unbekannt), bietet der Fetcher `research_search` gar nicht an, das Tool steht dann nicht im Kontext des Agenten. `ocbox doctor` zeigt, ob die Suche an ist. Eine Änderung wirkt beim nächsten Start von `ocbox`, siehe [Wann Einstellungen wirken](#wann-einstellungen-wirken).
-- `settings` (Format `KEY=value`, Umgebungsvariablen `OCBOX_*` haben Vorrang). Die Schlüssel:
-    - `OCBOX_DEFAULT_VARIANT`: Image-Variante, siehe [Varianten](../guides/variants.md)
-    - `OCBOX_MEMORY`, `OCBOX_CPUS`, `OCBOX_PIDS`: Ressourcen der Sandbox. Swap bekommt sie zu `OCBOX_MEMORY` nicht dazu. `OCBOX_PIDS` ist die Höchstzahl der Prozesse und Threads (Standard `4096`)
-    - `OCBOX_TMP_SIZE`: Größe von `/tmp` und von `/var/tmp` in der Sandbox (Standard `4g` je Ordner). Beide liegen im Arbeitsspeicher und zählen zu `OCBOX_MEMORY`
-    - `OCBOX_NETWORK_POOL`: Adressbereich der Docker-Netze von `ocbox`, z.B. `10.213.0.0/16`, statt des Bereichs aus den Images. `docker` überlässt die Wahl Docker. Siehe [Adressbereich der Netze](../security/network.md#adressbereich)
-    - `OCBOX_DOCKER_ARGS`: zusätzliche `docker run`-Argumente, z.B. Umgebungsvariablen (`-e FOO=bar`). Werte mit Leerzeichen in Anführungszeichen: `OCBOX_DOCKER_ARGS='-e "FOO=a b"'`. Die Argumente stehen bei jedem Start in der Statuszeile. Nehmen sie der Sandbox einen Teil weg (`--privileged`, `--cap-add`, `-v`, `--network`, `--security-opt` und ähnliche), warnt `ocbox` beim Start, und `ocbox doctor` prüft mit ihnen
-    - `OCBOX_GITCONFIG`: Was die Sandbox von der Git-Konfiguration des Hosts bekommt. `safe` (Standard) Name, E-Mail, Zeilenenden (`core.autocrlf`) und weitere harmlose Einstellungen, `full` die ganze System- und Benutzerkonfiguration, `none` nichts. Warum, steht unter [Bekannte Grenzen](../security/limits.md#geheimnisse-in-der-sandbox)
-    - `OCBOX_GIT_SCAN=0`: nur das eigene `.git` des Projekts schützen und nicht nach weiteren und neuen Repos im Ordner suchen (z.B. bei sehr großen Ordnern auf langsamen Laufwerken)
-    - `OCBOX_EDITOR_READONLY=1`: `.vscode/` und `.idea/` im Projektordner sind in der Sandbox read-only, siehe [Einstellungen des Editors](../security/git-and-editor.md#einstellungen-des-editors)
-    - `OCBOX_CASE_SENSITIVE=0`: auf Windows-Laufwerken beim Start keine (leeren) Ordner case-sensitiv stellen, siehe [Projekte unter `C:\`](../getting-started/windows.md#projekte-unter-c)
-    - `OCBOX_DIALOG_POSITION=0`: Dialog nicht an der letzten Position öffnen (Linux: nicht über X11)
-    - `OCBOX_DIALOG_BELL=0`: keine Terminal-Glocke, wenn eine Web-Anfrage 30 Sekunden auf eine Antwort wartet
-    - `OCBOX_DIALOG_KEYBOARD=1`: Der Dialog lässt sich auch per Tastatur beantworten, „Deny“ ist der Standard-Button. Ohne die Einstellung geht es nur mit der Maus, siehe [Der Freigabe-Dialog](../guides/approval-dialog.md)
-    - `OCBOX_FETCH_SEARCH_RESULTS=0`: Auch die Treffer einer erlaubten Suche fragen einzeln, siehe [Der Freigabe-Dialog](../guides/approval-dialog.md)
-    - `OCBOX_UPDATE_CHECK=0`: beim Start nicht nach neueren Images fragen, siehe [Images aktualisieren](../guides/updating-images.md)
-    - `OCBOX_FETCH=0`: die Web-Tools abschalten (kein Fetcher, kein Dialog)
-    - `OCBOX_REGISTRY`: leer für lokal gebaute Images. Ein `ocbox` mit eingebauter Registry nimmt sonst nur diese, eine andere ist ein Fehler. Siehe [Image-Tags und Registry](../development/wrapper.md#image-tags-und-registry)
-    - `OCBOX_REPO`: der Repo-Checkout, aus dem `ocbox build` die Images baut. `ocbox setup` trägt ihn ein, wenn es aus einem Checkout läuft
-- `opencode.jsonc`: nur persönliche bzw. Team-Einstellungen (Agents, Commands, Permissions). Provider und Modelle sind im Image festgelegt, siehe [Managed Config](../security/managed-config.md).
+- `env`: `OCBOX_LLM_API_KEY`, the API key of the LLM server.
+    It ends up only in the LLM gateway, not in the sandbox, see [LLM gateway](../security/llm-gateway.md).
+    Optionally also the web search for `research_search`: `OCBOX_SEARCH_PROVIDER` (`tavily`, `brave`, `exa` or `kagi`) and `OCBOX_SEARCH_API_KEY`, the API key of this provider.
+    Both are empty in the template, `ocbox setup` asks for them.
+    Both end up only in the fetcher container, not in the sandbox.
+    If one of them is missing (or the provider is unknown), the fetcher does not offer `research_search` at all, and the tool is then not in the agent's context.
+    `ocbox doctor` shows whether the search is on.
+    A change takes effect at the next start of `ocbox`, see [When settings take effect](#when-settings-take-effect).
+- `settings` (format `KEY=value`, environment variables `OCBOX_*` take precedence).
+    The keys:
+    - `OCBOX_DEFAULT_VARIANT`: image variant, see [Image variants](../guides/variants.md)
+    - `OCBOX_MEMORY`, `OCBOX_CPUS`, `OCBOX_PIDS`: resources of the sandbox.
+        It gets no swap on top of `OCBOX_MEMORY`.
+        `OCBOX_PIDS` is the maximum number of processes and threads (default `4096`)
+    - `OCBOX_TMP_SIZE`: size of `/tmp` and of `/var/tmp` in the sandbox (default `4g` for each folder).
+        Both are kept in memory and count towards `OCBOX_MEMORY`
+    - `OCBOX_NETWORK_POOL`: address range of the Docker networks of `ocbox`, for example `10.213.0.0/16`, instead of the range from the images.
+        `docker` leaves the choice to Docker.
+        See [Address range of the networks](../security/network.md#address-range-of-the-networks)
+    - `OCBOX_DOCKER_ARGS`: additional `docker run` arguments, for example environment variables (`-e FOO=bar`).
+        Put values with spaces in quotes: `OCBOX_DOCKER_ARGS='-e "FOO=a b"'`.
+        The arguments are in the status line at every start.
+        If they take a part of the sandbox away (`--privileged`, `--cap-add`, `-v`, `--network`, `--security-opt` and similar), `ocbox` warns at the start, and `ocbox doctor` checks with them
+    - `OCBOX_GITCONFIG`: what the sandbox gets of the host's git configuration.
+        `safe` (default) is name, email, line endings (`core.autocrlf`) and other harmless settings, `full` the whole system and user configuration, `none` nothing.
+        Why is explained under [Known limits](../security/limits.md#secrets-in-the-sandbox)
+    - `OCBOX_GIT_SCAN=0`: protect only the project's own `.git` and do not look for further and new repos in the folder (for example with very large folders on slow drives)
+    - `OCBOX_EDITOR_READONLY=1`: `.vscode/` and `.idea/` in the project folder are read-only in the sandbox, see [Editor settings](../security/git-and-editor.md#editor-settings)
+    - `OCBOX_CASE_SENSITIVE=0`: on Windows drives, do not make (empty) folders case-sensitive at the start, see [Projects under `C:\`](../getting-started/windows.md#projects-under-c)
+    - `OCBOX_DIALOG_POSITION=0`: do not open the dialog at its last position (Linux: not through X11)
+    - `OCBOX_DIALOG_BELL=0`: no terminal bell when a web request has waited 30 seconds for an answer
+    - `OCBOX_DIALOG_KEYBOARD=1`: the dialog can also be answered with the keyboard, "Deny" is the default button.
+        Without the setting it works only with the mouse, see [The approval dialog](../guides/approval-dialog.md)
+    - `OCBOX_FETCH_SEARCH_RESULTS=0`: ask one by one for the results of an approved search, too, see [The approval dialog](../guides/approval-dialog.md)
+    - `OCBOX_UPDATE_CHECK=0`: do not ask for newer images at the start, see [Updating images](../guides/updating-images.md)
+    - `OCBOX_FETCH=0`: turn the web tools off (no fetcher, no dialog)
+    - `OCBOX_REGISTRY`: empty for images built locally.
+        Apart from that, an `ocbox` with a built-in registry accepts only this one, any other is an error.
+        See [Image tags and registry](../development/wrapper.md#image-tags-and-registry)
+    - `OCBOX_REPO`: the repo checkout from which `ocbox build` builds the images.
+        `ocbox setup` enters it when it runs from a checkout
+- `opencode.jsonc`: only personal or team settings (agents, commands, permissions).
+    Provider and models are fixed in the image, see [Managed config](../security/managed-config.md).
 
-## Nur in der Umgebung
+## Only in the environment
 
-Diese Variablen gelten nicht in `settings`:
+These variables have no effect in `settings`:
 
-- `OCBOX_VARIANT`: Image-Variante für einen einzelnen Start, siehe [Image-Varianten](../guides/variants.md)
-- `OCBOX_CONFIG_DIR` und `OCBOX_DATA_DIR`: ein anderer Config- bzw. Datenordner. Der Start nennt sie, siehe [Was für eine Session gilt](../security/session.md#was-für-eine-session-gilt)
+- `OCBOX_VARIANT`: image variant for a single start, see [Image variants](../guides/variants.md)
+- `OCBOX_CONFIG_DIR` and `OCBOX_DATA_DIR`: another config or data folder.
+    The start names them, see [What applies to a session](../security/session.md#what-applies-to-a-session)
 
-## Modelle
+## Models
 
-LLM-URL und Modelle sind Teil des Images (Managed Config), nicht der Settings. Images aus der Team-Registry bringen sie mit. Wer selbst baut, trägt die URL in `build.conf` und die Modelle in `image/opencode/models.jsonc` im Repo ein, siehe [Build-Konfiguration](../development/build.md). Im laufenden OpenCode wechselt man das Modell mit `/models`. Reicht der Kontext eines Modells nicht, hilft ein zweiter Eintrag mit größerem Limit, siehe [Mehr Kontext bei Bedarf](../development/build.md#grosser-kontext).
+The LLM URL and the models are part of the image (managed config), not of the settings.
+Images from the team registry bring them along.
+If you build yourself, enter the URL in `build.conf` and the models in `image/opencode/models.jsonc` in the repo, see [Build configuration](../development/build.md).
+In a running OpenCode you switch the model with `/models`.
+If the context of a model is not enough, a second entry with a larger limit helps, see [More context when needed](../development/build.md#more-context-when-needed).
 
-## Prüfen mit `ocbox doctor`
+## Checking with `ocbox doctor`
 
-`ocbox doctor` zeigt, ob alles passt: Isolation, ob der Proxy den Namen im TLS-Handshake prüft, ob der LLM-Server über das LLM-Gateway erreichbar ist und den Key annimmt, ob `OCBOX_LLM_API_KEY` gesetzt ist, ob die Registry neuere Images hat und wie Web-Anfragen freigegeben werden. Mit einem Fehler endet es nur, wenn die Isolation nicht hält. Probleme mit dem LLM-Server markiert es mit `(!)` und nennt den Handgriff, z.B. den Key in `env` prüfen.
+`ocbox doctor` shows whether everything is right: the isolation, whether the proxy checks the name in the TLS handshake, whether the LLM server is reachable through the LLM gateway and accepts the key, whether `OCBOX_LLM_API_KEY` is set, whether the registry has newer images and how web requests are approved.
+It ends with an error only if the isolation does not hold.
+It marks problems with the LLM server with `(!)` and says what to do, for example check the key in `env`.
 
-## Wann Einstellungen wirken
+## When settings take effect
 
-- `settings` und `opencode.jsonc` liest `ocbox` bei jedem Start einer Session.
-- Die Keys in `env` (LLM-Server, Websuche), `OCBOX_FETCH_SEARCH_RESULTS` und neue Images betreffen Proxy, Fetcher und LLM-Gateway, die über Sessions hinweg laufen. `ocbox` merkt beim Start, dass sie mit einem älteren Stand laufen, und startet sie selbst neu, wenn gerade keine Session läuft.
-- `ocbox forward` und `ocbox unforward` gelten ab der nächsten Session des Projekts.
-- Läuft eine Session, bleiben sie, weil ein Neustart deren Downloads und wartende Web-Anfragen abbricht. `ocbox` sagt das in einer Zeile. Dann nach den Sessions `ocbox restart`, oder einfach warten: Der nächste Start ohne laufende Session erledigt es.
+- `ocbox` reads `settings` and `opencode.jsonc` at every start of a session.
+- The keys in `env` (LLM server, web search), `OCBOX_FETCH_SEARCH_RESULTS` and new images concern the proxy, the fetcher and the LLM gateway, which run across sessions.
+    At the start, `ocbox` notices that they run with an older state and restarts them itself if no session is running.
+- `ocbox forward` and `ocbox unforward` take effect from the next session of the project on.
+- If a session is running, they stay, because a restart would break off its downloads and waiting web requests.
+    `ocbox` says so in one line.
+    Then run `ocbox restart` after the sessions, or just wait: the next start without a running session takes care of it.

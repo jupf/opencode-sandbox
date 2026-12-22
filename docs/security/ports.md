@@ -1,13 +1,34 @@
-# Ports des Rechners
+# Host ports
 
-Das Netz der Session hat keinen Weg zum Rechner. Einzelne Ports von dessen `localhost` holt `ocbox forward <port>` in die Sandbox eines Projekts, ohne dieses Netz zu ändern. Es ist der einzige Weg dorthin: Über die Allowlist und den Proxy ist `localhost` des Rechners nicht erreichbar, auch nicht unter dem Namen `host.docker.internal`, siehe [Der Rechner selbst](proxy.md#rechner-nur-ueber-forward). Die Liste liegt im Config-Ordner (`forward/<projekt>-<hash>.txt`) und wird nur von `ocbox` auf dem Host geschrieben. Aus dem Projektordner heraus lässt sich kein Port anfragen.
+The network of the session has no way to the computer.
+`ocbox forward <port>` brings single ports of its `localhost` into the sandbox of a project without changing this network.
+It is the only way there: through the allowlist and the proxy, `localhost` of the computer cannot be reached, not even under the name `host.docker.internal`, see [The computer itself](proxy.md#the-computer-itself).
+The list is in the config folder (`forward/<project>-<hash>.txt`) and is written only by `ocbox` on the host.
+No port can be requested from within the project folder.
 
-- **Zwei Hilfscontainer pro Session**, beide aus dem Image des LLM-Gateways mit dessen Programm im Modus `ports`, ohne dessen `env`-Datei und ohne Tokens, ohne Capabilities, mit Read-only-Root:
-    - `<container>-ports-in` teilt sich den Netz-Namespace der Sandbox (`--network container:<container>`) und lauscht dort auf `127.0.0.1:<port>`. Er ist ein eigener Container: Der Agent sieht seinen Prozess nicht, kann ihn nicht beenden und nicht auf ein anderes Ziel richten.
-    - `<container>-ports-out` verbindet sich mit `<port>` auf `localhost` des Rechners. Läuft Docker direkt auf dem Rechner, hängt er dafür im Netz des Hosts und erreicht auch Dienste, die nur an `127.0.0.1` lauschen. Mit Docker Desktop hängt er an Dockers Standardnetz und nimmt den Namen `host.docker.internal`.
-- **Dazwischen liegt kein Netz:** Die beiden treffen sich in Unix-Sockets (`<port>.sock`) in einem Volume, das nur sie einhängen. Es ist ein tmpfs und verschwindet mit der Session. Der äußere Container nimmt keine Verbindung aus einem Netz an, und der innere hat kein anderes Netz als die Sandbox.
-- **Nur die genannten Ports:** Das Ziel steht fest auf der Kommandozeile des äußeren Containers, die Sandbox kann es nicht wählen. Ein anderer Port des Rechners ist aus der Sandbox so unerreichbar wie ohne Weiterleitung.
-- **Start und Ende:** Die Hilfscontainer starten, sobald der Container der Session läuft, und werden mit ihr entfernt. Reste einer abgebrochenen Session räumt das nächste `ocbox` weg. Dabei entfernt es nur Container und Volumes, die den Namen tragen, den `ocbox` ihnen für die Session gegeben hat. Das Label allein reicht nicht, weil ein Image es an seinen Container weitergibt.
-- **Protokoll:** Der äußere Container zählt pro Port die Verbindungen und die Bytes je Richtung. `ocbox` stoppt ihn am Ende der Session, liest die Zahlen aus seinem Log und nennt sie in einer Zeile (`host ports used: …`). Inhalte werden nicht aufgezeichnet. Die Zahlen sind die einzige Spur dessen, was über einen Port lief: Proxy-, Recherche- und Gateway-Log sehen diese Verbindungen nicht.
-- **Welcher Rechner:** `ocbox` erkennt Docker Desktop an dessen Namen in `docker info`. Bei jedem anderen Docker hängt der äußere Container im Netz des Rechners, auf dem der Docker-Daemon läuft. Ist das eine VM (Rancher Desktop, Colima, OrbStack, Docker in einer WSL-Distribution) oder ein entfernter Rechner (`DOCKER_HOST`), dann ist der Port der von deren `localhost`, nicht der des eigenen Rechners.
-- **Grenze:** Der Port ist so mächtig wie der Dienst dahinter. Was dieser Dienst kann und erreicht, kann über ihn auch der Agent. Führt der Dienst Code aus dem Projektordner aus (Dev-Server mit Hot Reload, ein Container, der den Projektordner einhängt), dann schreibt der Agent diesen Code, löst ihn über den Port aus und liest die Antwort: Hat der Dienst Internetzugang, Zugangsdaten in seiner Umgebung oder weitere Volumes, hat der Agent sie damit auch, an Allowlist und Freigabe-Dialog vorbei. Dagegen hilft nur, was man vor dem Dienst selbst einrichtet, etwa ein internes Docker-Netz für den Dev-Stack.
+- **Two helper containers per session**, both from the image of the LLM gateway with its program in `ports` mode, without its `env` file and without tokens, without capabilities, with a read-only root:
+    - `<container>-ports-in` shares the network namespace of the sandbox (`--network container:<container>`) and listens there on `127.0.0.1:<port>`.
+        It is a separate container: the agent does not see its process, cannot end it and cannot point it at another destination.
+    - `<container>-ports-out` connects to `<port>` on `localhost` of the computer.
+        If Docker runs directly on the computer, it is attached to the host's network for that and also reaches services that listen only on `127.0.0.1`.
+        With Docker Desktop, it is attached to Docker's default network and uses the name `host.docker.internal`.
+- **There is no network in between:** The two meet in Unix sockets (`<port>.sock`) in a volume that only they mount.
+    It is a tmpfs and disappears with the session.
+    The outer container accepts no connection from a network, and the inner one has no other network than the sandbox.
+- **Only the named ports:** The destination is fixed on the command line of the outer container, the sandbox cannot choose it.
+    Another port of the computer is as unreachable from the sandbox as without forwarding.
+- **Start and end:** The helper containers start as soon as the container of the session is running and are removed with it.
+    Remains of an aborted session are cleared away by the next `ocbox`.
+    It removes only containers and volumes that carry the name `ocbox` gave them for the session.
+    The label alone is not enough, because an image passes it on to its container.
+- **Log:** The outer container counts the connections and the bytes in each direction per port.
+    `ocbox` stops it at the end of the session, reads the numbers from its log and names them in one line (`host ports used: …`).
+    Contents are not recorded.
+    The numbers are the only trace of what went over a port: the logs of the proxy, the web tools and the gateway do not see these connections.
+- **Which computer:** `ocbox` recognizes Docker Desktop by its name in `docker info`.
+    With any other Docker, the outer container is attached to the network of the computer that the Docker daemon runs on.
+    If that is a VM (Rancher Desktop, Colima, OrbStack, Docker in a WSL distribution) or a remote computer (`DOCKER_HOST`), the port is the one of its `localhost`, not of your own computer.
+- **Limit:** The port is as powerful as the service behind it.
+    What this service can do and reach, the agent can do and reach through it, too.
+    If the service runs code from the project folder (dev server with hot reload, a container that mounts the project folder), the agent writes this code, triggers it through the port and reads the answer: if the service has internet access, credentials in its environment or further volumes, the agent has them, too, past the allowlist and the approval dialog.
+    The only help against this is what you set up in front of the service yourself, for example an internal Docker network for the dev stack.

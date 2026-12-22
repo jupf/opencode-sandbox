@@ -109,6 +109,22 @@ func TestDocLinksLead(t *testing.T) {
 	}
 }
 
+// The documentation is English. AGENTS.md, commits and pull requests are not,
+// so a German sentence slips into it easily.
+func TestDocsAreEnglish(t *testing.T) {
+	german := regexp.MustCompile(`(?i)\b(?:auch|dem|der|eine?|ist|kein|nicht|oder|und|wird)\b`)
+	for name, page := range docPages(t) {
+		if name == "AGENTS.md" || strings.HasPrefix(name, "docs/pitch/") {
+			continue
+		}
+		for i, line := range strings.Split(docLink.ReplaceAllString(page, "]"), "\n") {
+			if word := german.FindString(line); word != "" {
+				t.Errorf("%s:%d: %q looks German, the documentation is English", name, i+1, word)
+			}
+		}
+	}
+}
+
 // The pages name source files and what is in them. A file that was renamed or
 // split would leave its old name in the text.
 func TestDocFilesExist(t *testing.T) {
@@ -170,7 +186,7 @@ func TestDocMessagesExist(t *testing.T) {
 		}
 		source.Write(data)
 	}
-	_, table, ok := strings.Cut(page, "| Meldung von `ocbox` |")
+	_, table, ok := strings.Cut(page, "| Message from `ocbox` |")
 	if !ok {
 		t.Fatal("docs/reference/messages.md: no table of the messages")
 	}

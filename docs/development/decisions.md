@@ -1,60 +1,60 @@
-# Entscheidungen
+# Decisions
 
-Was hier steht, ist mit Absicht so und kein Versehen.
-Jede Zeile nennt die Entscheidung, ihren technischen Grund und die Stelle, an der sie umgesetzt oder beschrieben ist.
-Wer eine davon ändern will, ändert zuerst diese Seite im selben Pull Request und begründet es dort.
-Eine neue Entscheidung dieser Art bekommt hier eine Zeile.
+What is listed here is deliberately the way it is.
+Every row names the decision, its technical reason and the place where it is implemented or described.
+Whoever wants to change one of them changes this page first, in the same pull request, and gives the reason there.
+A new decision of this kind gets a row here.
 
-## Aufbau
+## Structure
 
-| Entscheidung | Grund | Wo |
+| Decision | Reason | Where |
 |---|---|---|
-| `ocbox` und das LLM-Gateway nutzen nur die Go-Standardbibliothek | Beide stehen zwischen Agent und Rechner bzw. Key. Jedes fremde Modul wäre Code an dieser Stelle, der geprüft und aktuell gehalten werden müsste | `go.mod`, `llm/go.mod` |
-| `ocbox` ruft die `docker`-CLI auf, nicht die API der Engine | Kontexte, `DOCKER_HOST`, Docker Desktop und Registry-Logins gelten so wie beim Benutzer, ohne eigenen Client | `internal/oc/docker.go` |
-| Linux (auch WSL2) und Windows mit Docker Desktop, macOS nicht | Die Prüfungen des Arbeitsordners, die Mounts und der Dialog sind je Plattform geschrieben und getestet. Ohne diese Arbeit gäbe es die Zusagen dort nicht | `internal/oc/platform_*.go` |
-| Linux und Windows verhalten sich gleich | Dialog, Installation und Befehle sind dieselben, Unterschiede stehen einzeln in der Doku | [Windows](../security/windows.md) |
-| Unter Windows startet `ocbox` keine PowerShell und keine Hilfsprozesse | Skript-Hosts, die ein anderes Programm startet, fallen bei Virenscannern und EDR auf. Dialog, Registry und PATH gehen im Prozess über Systemaufrufe | `internal/oc/dialog_windows.go`, `taskdialog_windows.go`, `setup_windows.go` |
-| Unter Windows liegt das Home der Sandbox in einem Docker-Volume, unter Linux in einem Ordner | SQLite-Datenbanken (OpenCode) gehen auf Bind-Mounts über die Dateifreigabe von Docker Desktop kaputt | `internal/oc/platform_windows.go`, `home.go` |
-| Keine Rückwärtskompatibilität | Status Prototyp. Alte Namen, Aliase und Umstiegshilfen wären Code und Doku ohne Nutzer | [Startseite](../index.md) |
+| `ocbox` and the LLM gateway use only the Go standard library | Both stand between the agent and the computer or the key. Every third-party module would be code in this place that has to be checked and kept current | `go.mod`, `llm/go.mod` |
+| `ocbox` calls the `docker` CLI, not the API of the engine | Contexts, `DOCKER_HOST`, Docker Desktop and registry logins apply just as they do for the user, without a separate client | `internal/oc/docker.go` |
+| Linux (also WSL2) and Windows with Docker Desktop, not macOS | The checks of the working folder, the mounts and the dialog are written and tested per platform. Without this work, the guarantees would not exist there | `internal/oc/platform_*.go` |
+| Linux and Windows behave the same | Dialog, installation and commands are the same, differences are listed one by one in the documentation | [Windows](../security/windows.md) |
+| On Windows, `ocbox` starts no PowerShell and no helper processes | Script hosts that another program starts attract the attention of virus scanners and EDR. Dialog, registry and PATH are handled in the process through system calls | `internal/oc/dialog_windows.go`, `taskdialog_windows.go`, `setup_windows.go` |
+| On Windows, the sandbox home is in a Docker volume, on Linux in a folder | SQLite databases (OpenCode) get corrupted on bind mounts through the file sharing of Docker Desktop | `internal/oc/platform_windows.go`, `home.go` |
+| No backward compatibility | The status is prototype. Old names, aliases and migration aids would be code and documentation without benefit | [Start page](../index.md) |
 
-## Netz
+## Network
 
-| Entscheidung | Grund | Wo |
+| Decision | Reason | Where |
 |---|---|---|
-| Jede Session hat ein eigenes internes Netz | Eine Session erreicht keine andere und über das Netz nicht den Host | [Netz pro Session](../security/network.md#netz-pro-session), `internal/oc/network.go` |
-| Die eingebaute Allowlist des Proxys ist leer, auch ohne Paket-Registries | Was eine Session ins System installiert, ist mit dem Container weg und müsste bei jedem Start neu geholt werden. Werkzeuge und Pakete gehören deshalb ins Projekt-Image (`.sandbox/Dockerfile`), das der Host baut, ohne dass der Agent daran beteiligt ist. Eine Registry auf der Allowlist ist die Ausnahme für wechselnde Werkzeuge, die jemand pro Projekt freigibt und sieht, denn sie ist auch ein Weg nach außen. `ocbox project init` nennt die Registries deshalb nur als Kommentar | `proxy/allowlist.d/00-base.txt`, [Projekt-Images](../security/project-images.md), `internal/oc/registries.go` |
-| Ein Eintrag ohne Port gilt nur für 80 und 443 | Ein Hostname soll nicht jeden Dienst auf diesem Host öffnen. Andere Ports stehen ausdrücklich da | `internal/oc/allowlist.go`, `proxy/squid.conf` |
-| Der Proxy verbindet nie zu Loopback, Link-Local und den eigenen Netzen | Ein Name auf der Allowlist darf nicht auf den Host oder die Infrastruktur zeigen können | `blocked_dst` in `proxy/squid.conf` |
-| Den Host erreicht die Sandbox nur über `ocbox forward`, Port für Port | Die Liste schreibt nur `ocbox` auf dem Host, nichts im Projektordner kann einen Port hinzufügen | [Ports des Rechners](../security/ports.md), `internal/oc/forward.go` |
-| Der LLM-Server steht nicht auf der Allowlist | Am Gateway vorbei hätte die Sandbox einen Weg zum Server ohne dessen Prüfungen | [LLM-Gateway](../security/llm-gateway.md), `internal/oc/llmhost.go` |
+| Every session has its own internal network | A session reaches no other session, and it does not reach the host over the network | [One network per session](../security/network.md#one-network-per-session), `internal/oc/network.go` |
+| The built-in allowlist of the proxy is empty, also without package registries | What a session installs into the system is gone with the container and would have to be fetched again at every start. Tools and packages therefore belong in the project image (`.sandbox/Dockerfile`), which the host builds without the agent taking part. A registry on the allowlist is the exception for changing tools that someone approves and sees per project, because it is also a way out. That is why `ocbox project init` names the registries only as comments | `proxy/allowlist.d/00-base.txt`, [Project images](../security/project-images.md), `internal/oc/registries.go` |
+| An entry without a port applies only to 80 and 443 | A host name should not open every service on this host. Other ports are written out | `internal/oc/allowlist.go`, `proxy/squid.conf` |
+| The proxy never connects to loopback, link-local and its own networks | A name on the allowlist must not be able to point to the host or the infrastructure | `blocked_dst` in `proxy/squid.conf` |
+| The sandbox reaches the host only through `ocbox forward`, port by port | Only `ocbox` on the host writes the list, nothing in the project folder can add a port | [Host ports](../security/ports.md), `internal/oc/forward.go` |
+| The LLM server is not on the allowlist | Past the gateway, the sandbox would have a way to the server without the gateway's checks | [LLM gateway](../security/llm-gateway.md), `internal/oc/llmhost.go` |
 
-## Web-Tools
+## Web tools
 
-| Entscheidung | Grund | Wo |
+| Decision | Reason | Where |
 |---|---|---|
-| Die Freigabe passiert im Fetcher und auf dem Host, nicht in OpenCode | Der MCP-Endpunkt ist aus der Sandbox erreichbar. Eine Rückfrage im Client ließe sich mit `curl` umgehen | [Freigabe auf dem Host](../security/web-approval.md), `fetch/approval.py` |
-| Die eingebauten Tools `webfetch` und `websearch` von OpenCode sind gesperrt | Der Fetcher ist der einzige Weg ins Web, sonst gäbe es einen zweiten ohne Freigabe | `image/opencode/managed.jsonc` |
-| Auch Hosts der Allowlist brauchen im Fetcher eine Freigabe | Der Fetcher holt mit anderen Regeln als der Proxy. Eine Ausnahme wäre ein zweiter Maßstab | `fetch/server.py` |
-| Der Key des Suchanbieters liegt nur im Fetcher, der des LLM-Servers nur im Gateway | Mit dem Key in der Sandbox könnte der Agent die API selbst aufrufen, bei Suchanbietern auch beliebige Seiten abrufen | `splitEnvFiles` in `internal/oc/llmenv.go` |
-| Bei mehreren Sessions bleibt der Dialog bis zu drei Fragen bei einer Session, kein Reihum | Wer antwortet, bleibt im Zusammenhang einer Recherche und entscheidet nicht blind im Wechsel | `APPROVE_STREAK` in `fetch/approval.py` |
-| Der Dialog ist ohne weitere Einstellung nur mit der Maus zu bedienen | Eine Taste, die gerade für ein anderes Fenster gedacht war, darf nichts freigeben | `OCBOX_DIALOG_KEYBOARD`, `internal/oc/approvals.go` |
-| Eine Anfrage wartet, statt nach kurzer Zeit abgelehnt zu werden | Wie die Rückfragen in OpenCode. Eine Ablehnung nach Zeit würde zum schnellen Klicken erziehen | [Freigabe auf dem Host](../security/web-approval.md) |
+| The approval happens in the fetcher and on the host, not in OpenCode | The MCP endpoint is reachable from the sandbox. A question in the client could be bypassed with `curl` | [Approval on the host](../security/web-approval.md), `fetch/approval.py` |
+| The built-in tools `webfetch` and `websearch` of OpenCode are blocked | The fetcher is the only way to the web, otherwise there would be a second one without approval | `image/opencode/managed.jsonc` |
+| Hosts on the allowlist need an approval in the fetcher, too | The fetcher fetches with other rules than the proxy. An exception would be a second standard | `fetch/server.py` |
+| The key of the search provider is only in the fetcher, the key of the LLM server only in the gateway | With the key in the sandbox, the agent could call the API itself, with search providers also fetch any page | `splitEnvFiles` in `internal/oc/llmenv.go` |
+| With several sessions, the dialog stays with one session for up to three questions, no round robin | Whoever answers stays in the context of one piece of research and does not decide blindly in alternation | `APPROVE_STREAK` in `fetch/approval.py` |
+| Without further settings, the dialog can be operated only with the mouse | A key press that was meant for another window must not approve anything | `OCBOX_DIALOG_KEYBOARD`, `internal/oc/approvals.go` |
+| A request waits instead of being denied after a short time | Like the questions in OpenCode. A denial after some time would train people to click quickly | [Approval on the host](../security/web-approval.md) |
 
-## Build und Verteilung
+## Build and distribution
 
-| Entscheidung | Grund | Wo |
+| Decision | Reason | Where |
 |---|---|---|
-| Was beim Bauen feststeht, steht in `build.conf` und im Image, nicht in den Settings | Wer Images zieht, braucht keine LLM-URL und keine Modelle. Und die Settings eines Benutzers können den Weg zum Server nicht umlenken | [Build-Konfiguration](build.md) |
-| Die Version der Images ist nicht einstellbar, sie hängt am Binary | Ein Image einer anderen Version hätte eine andere Managed Config, andere Skills oder einen anderen Vertrag mit dem Gateway | `imageTag` in `internal/oc/settings.go` |
-| Ein Binary mit eingebauter Registry nimmt keine andere | Die Images sind die Grenze der Sandbox. Eine Variable in der Umgebung darf sie nicht austauschen | `checkRegistry` in `internal/oc/settings.go` |
-| Settings werden geparst, nie ausgeführt | Eine Datei, die eine Shell einliest, wäre ein Weg, Code auf dem Host zu starten | `ParseSettings` in `internal/oc/settings.go` |
-| Alles von außen ist gepinnt, Updates kommen mit drei Tagen Abstand und werden von Hand gemergt | Ein kompromittiertes Release fällt meist in den ersten Tagen auf. Ein automatischer Merge brächte es ungesehen ins Image | [Abhängigkeiten und Dependabot](dependencies.md) |
-| Der Fetcher installiert nur fertige Wheels aus einem Lockfile mit Hashes | Beim Build läuft kein Setup-Skript eines Pakets, und ein ausgetauschtes Paket bricht den Build ab | `fetch/Dockerfile`, `fetch/requirements.txt` |
-| Dieses Repo veröffentlicht selbst nichts, `ci/` enthält nur Beispiele | Registry, Ablage und Team-Einstellungen sind je Einsatz verschieden und gehören nicht in ein allgemeines Repo | `ci/` |
+| What is fixed at build time is in `build.conf` and in the image, not in the settings | Whoever pulls images needs no LLM URL and no models. And the settings of a user cannot redirect the way to the server | [Build configuration](build.md) |
+| The version of the images cannot be set, it depends on the binary | An image of another version would have a different managed config, different skills or a different contract with the gateway | `imageTag` in `internal/oc/settings.go` |
+| A binary with a built-in registry takes no other | The images are the boundary of the sandbox. A variable in the environment must not replace them | `checkRegistry` in `internal/oc/settings.go` |
+| Settings are parsed, never executed | A file that a shell reads would be a way to start code on the host | `ParseSettings` in `internal/oc/settings.go` |
+| Everything from outside is pinned, updates come with a delay of three days and are merged by hand | A compromised release is mostly noticed in the first days. An automatic merge would bring it into the image unseen | [Dependencies and Dependabot](dependencies.md) |
+| The fetcher installs only ready-made wheels from a lock file with hashes | No setup script of a package runs during the build, and a replaced package aborts the build | `fetch/Dockerfile`, `fetch/requirements.txt` |
+| This repo itself publishes nothing, `ci/` contains only examples | Registry, download location and team settings differ per deployment and do not belong in a general repo | `ci/` |
 
-## Projekt
+## Project
 
-| Entscheidung | Grund | Wo |
+| Decision | Reason | Where |
 |---|---|---|
-| Der Agent schreibt Änderungen an `.sandbox/` nur als Entwurf nach `.sandbox/draft/` | Aus `.sandbox/` baut der Host ein Image und liest Freigaben. Übernommen wird erst nach einem Blick auf den Diff | `internal/oc/draft.go`, [Projekt-Images](../security/project-images.md) |
-| Keine Unterstützung für Devcontainer | Deren Features laufen beim Build als root mit Netz, und ein Editor, der sich in den Container hängt, reicht Zugangsdaten und Ports durch. Beides hebt Zusagen auf | [Was der Schutz nicht umfasst](../security/git-and-editor.md#was-der-schutz-nicht-umfasst) |
+| The agent writes changes to `.sandbox/` only as a draft to `.sandbox/draft/` | From `.sandbox/`, the host builds an image and reads approvals. It is applied only after a look at the diff | `internal/oc/draft.go`, [Project images](../security/project-images.md) |
+| No support for dev containers | Their features run as root with network access during the build, and an editor that attaches to the container passes through credentials and ports. Both undo guarantees | [What the protection does not cover](../security/git-and-editor.md#what-the-protection-does-not-cover) |

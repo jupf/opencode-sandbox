@@ -1,33 +1,43 @@
 # Installation
 
-Für Linux und die WSL. Unter Windows ohne eigene WSL-Distribution geht es mit [Docker Desktop](windows.md).
+For Linux and WSL.
+On Windows without a WSL distribution of your own, use [Docker Desktop](windows.md).
 
-Eine Person (oder die CI) baut Images und Binary mit den Team-Einstellungen (LLM-URL, Firmen-CA, Allowlist) und veröffentlicht sie, siehe [Veröffentlichen per CI](../development/ci.md). Alle anderen installieren mit einem Befehl.
+One person (or CI) builds the images and the binary with the team's settings (LLM URL, company CA, allowlist) and publishes them, see [Publishing with CI](../development/ci.md).
+Everyone else installs with one command.
 
-## Voraussetzungen
+## Prerequisites
 
-| Was | Wofür | Installation (Debian/Ubuntu, auch WSL) |
+| What | What for | Installation (Debian/Ubuntu, also WSL) |
 |---|---|---|
-| Docker | Pflicht. Docker Engine unter Linux, oder Docker Desktop mit aktivierter WSL-Integration und dann **in der WSL** | – |
-| `curl` | Pflicht für den Installer | `sudo apt install curl` |
-| `zenity` | Empfohlen: Freigabe-Dialog für die Web-Tools (Abruf und Websuche). Ohne zenity gibt man mit `ocbox approvals` in einem zweiten Terminal frei | `sudo apt install zenity` |
-| `xdotool` | Empfohlen: Der Dialog öffnet sich dort, wo man ihn zuletzt hingeschoben hat, und nimmt keine Tastatureingaben an, siehe [Der Freigabe-Dialog](../guides/approval-dialog.md) | `sudo apt install xdotool` |
-| WSLg | Unter WSL für den Dialog. Bei WSL2 unter Windows 11 bzw. mit dem Store-WSL standardmäßig dabei, Test: `echo $WAYLAND_DISPLAY` | `wsl --update` |
-| Go ≥ 1.26 | Nur zum Bauen aus dem Repo, sonst geht es auch per Docker (`make docker-build`) | – |
+| Docker | Required. Docker Engine on Linux, or Docker Desktop with WSL integration turned on, and then **in WSL** | – |
+| `curl` | Required for the installer | `sudo apt install curl` |
+| `zenity` | Recommended: the approval dialog for the web tools (fetching pages and web search). Without zenity you approve with `ocbox approvals` in a second terminal | `sudo apt install zenity` |
+| `xdotool` | Recommended: the dialog opens where you last moved it and takes no keyboard input, see [The approval dialog](../guides/approval-dialog.md) | `sudo apt install xdotool` |
+| WSLg | For the dialog in WSL. Included by default with WSL2 on Windows 11 or with the WSL from the Store, test: `echo $WAYLAND_DISPLAY` | `wsl --update` |
+| Go ≥ 1.26 | Only for building from the repo, which also works with Docker (`make docker-build`) | – |
 
-Kurz: `sudo apt install curl zenity xdotool`. Die Pakete heißen unter Arch (`sudo pacman -S curl zenity xdotool`) und Fedora (`sudo dnf install curl zenity xdotool`) genauso.
+In short: `sudo apt install curl zenity xdotool`.
+The packages have the same names on Arch (`sudo pacman -S curl zenity xdotool`) and Fedora (`sudo dnf install curl zenity xdotool`).
 
-## Installieren
+## Installing
 
 ```bash
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 ```
 
-Das Skript lädt `ocbox` für die CPU-Architektur, prüft die SHA256-Checksumme und ruft dann [`ocbox setup`](#was-ocbox-setup-macht) auf, genau wie unter Windows. Die Checksumme liegt auf derselben Ablage wie das Programm: Sie erkennt einen kaputten Download, keinen ausgetauschten. Aus einem Repo-Checkout baut es `ocbox` stattdessen selbst. `--no-pull` lässt das Ziehen der Images weg (`curl … | bash -s -- --no-pull`), `OCBOX_INSTALL_DIR` ändert den Zielordner.
+The script downloads `ocbox` for your CPU architecture, checks the SHA256 checksum and then calls [`ocbox setup`](#what-ocbox-setup-does), just like on Windows.
+The checksum is in the same place as the program: it detects a corrupted download, not a tampered one.
+From a repo checkout, the script builds `ocbox` itself instead.
+`--no-pull` skips pulling the images (`curl … | bash -s -- --no-pull`), `OCBOX_INSTALL_DIR` changes the target folder.
 
-`ocbox setup` fragt im Terminal nach dem API-Key des LLM-Servers und bietet danach die Websuche an: Anbieter wählen, dann dessen Key eingeben (Keys bleiben unsichtbar, Enter überspringt jede Frage). Hat es die Images aus der Registry geholt, prüft es die Installation am Ende mit `ocbox doctor`. Steht dort `all good`, im Projekt `ocbox` starten. Was dann passiert, steht unter [Die erste Session](first-session.md). Wer die Frage überspringt, trägt den Key später in `~/.config/opencode-sandbox/env` ein (siehe [Konfiguration](../reference/configuration.md)) und ruft `ocbox doctor` selbst auf.
+`ocbox setup` asks in the terminal for the API key of the LLM server and then offers the web search: choose a provider, then enter its key (keys stay invisible, Enter skips any question).
+If it has pulled the images from the registry, it checks the installation at the end with `ocbox doctor`.
+If that says `all good`, start `ocbox` in your project.
+What happens then is described under [Your first session](first-session.md).
+If you skip the question, enter the key later in `~/.config/opencode-sandbox/env` (see [Configuration](../reference/configuration.md)) and run `ocbox doctor` yourself.
 
-Wer Skripte nicht ungelesen ausführen will:
+If you do not want to run scripts unread:
 
 ```bash
 curl -fsSLO https://files.example.internal/opencode-sandbox/install.sh
@@ -37,25 +47,54 @@ curl -fsSLO https://files.example.internal/opencode-sandbox/install.sh
 less install.sh && bash install.sh
 ```
 
-Das Skript läuft erst los, wenn es komplett heruntergeladen ist. Bricht die Verbindung ab, wird kein halbes Skript ausgeführt.
+The script starts only once it has been downloaded completely.
+If the connection breaks, no partial script is run.
 
-## Was `ocbox setup` macht
+## What `ocbox setup` does
 
-`ocbox setup` ist auf allen Plattformen derselbe Schritt. Installer (`install.sh`, `install.cmd`, Doppelklick auf `ocbox.exe`) besorgen nur das Binary und rufen ihn auf. Alles passiert für den eigenen Benutzer, ohne Admin-Rechte, und ein erneuter Aufruf mit einem neueren `ocbox` aktualisiert:
+`ocbox setup` is the same step on all platforms.
+The installers (`install.sh`, `install.cmd`, a double-click on `ocbox.exe`) only get the binary and call it.
+Everything happens for your own user, without admin rights, and running it again with a newer `ocbox` updates the installation:
 
-1. `ocbox` kopiert sich nach `~/.local/bin/ocbox` (Windows: `%LOCALAPPDATA%\Programs\opencode-sandbox\ocbox.exe`). Das klappt auch, während eine Session läuft.
-2. Damit man es findet: Unter Linux prüft `ocbox`, ob der Ordner im `PATH` ist, und sagt sonst, was zu tun ist. Unter Windows trägt es den Ordner in den Benutzer-PATH ein und legt den Kontextmenü-Eintrag „Open OpenCode sandbox here“ an.
-3. Fehlende Config-Dateien werden aus Vorlagen angelegt, nichts wird überschrieben. Unter Linux kommt die [Tab-Vervollständigung](../reference/commands.md#tab-vervollständigung) für bash und fish dazu.
-4. Läuft `ocbox` aus einem Repo-Checkout (`<repo>/bin/ocbox`), merkt es sich den Checkout als `OCBOX_REPO` in `settings`, damit `ocbox build` ihn findet. Ein `setup` aus einem anderen Checkout ersetzt den Eintrag.
-5. Ist eine Registry eingebaut und kommt `ocbox` nicht aus einem Checkout, zieht es die Images (`--no-pull` lässt das weg). Aus einem Checkout baut man sie mit `ocbox build`.
-6. Es prüft Docker und den Freigabe-Dialog (Linux: `zenity`, `xdotool`) und nennt, was fehlt, mit dem Installationsbefehl der Distribution.
-7. Steht in `env` noch kein API-Key für den LLM-Server, fragt es im Terminal danach und trägt ihn ein. Ist die Websuche noch nicht eingerichtet (Anbieter oder Key leer), fragt es nach dem Anbieter (`tavily`, `brave`, `exa` oder `kagi`, als Name oder Nummer) und dessen Key und trägt beide ein. Keys bleiben bei der Eingabe unsichtbar, Enter überspringt jede Frage, die Suche bleibt dann aus. Ohne Terminal fragt es nicht.
-8. Hat es die Images geholt, läuft `ocbox doctor`. Zum Schluss nennt es die Schritte, die noch fehlen. Mit Images aus der Team-Registry ist das meist nur noch der Start. Steht bei einem eigenen Build noch keine LLM-URL in `build.conf`, nennt es diesen Schritt. Fehlt `image/opencode/models.jsonc`, nennt es auch diesen Schritt. Liegt in `image/certs/` kein Zertifikat, erinnert es daran, dass eigene Root-Zertifikate (Firmen-CA) dorthin gehören. Danach folgen `ocbox build` und `ocbox doctor`. Am Ende verweist es auf `ocbox help`, unter Windows außerdem auf die Zeile für die Tab-Vervollständigung in PowerShell.
+1. `ocbox` copies itself to `~/.local/bin/ocbox` (Windows: `%LOCALAPPDATA%\Programs\opencode-sandbox\ocbox.exe`).
+    This works even while a session is running.
+2. On Linux, `ocbox` checks whether this folder is in the `PATH` and otherwise says what to do.
+    On Windows, it adds the folder to the user's PATH and creates the context menu entry "Open OpenCode sandbox here".
+3. Missing config files are created from templates, nothing is overwritten.
+    On Linux, [tab completion](../reference/commands.md#tab-completion) for bash and fish is added.
+4. If `ocbox` runs from a repo checkout (`<repo>/bin/ocbox`), it remembers the checkout as `OCBOX_REPO` in `settings`, so that `ocbox build` finds it.
+    A `setup` from another checkout replaces the entry.
+5. If a registry is built in and `ocbox` does not come from a checkout, it pulls the images (`--no-pull` skips this).
+    From a checkout, you build them with `ocbox build`.
+6. It checks Docker and the approval dialog (Linux: `zenity`, `xdotool`) and names what is missing, with the install command of the distribution.
+7. If `env` has no API key for the LLM server yet, it asks for it in the terminal and enters it.
+    If the web search is not set up yet (provider or key empty), it asks for the provider (`tavily`, `brave`, `exa` or `kagi`, as a name or number) and its key and enters both.
+    Keys stay invisible while you type, Enter skips any question, and the search then stays off.
+    Without a terminal it does not ask.
+8. If it has pulled the images, `ocbox doctor` runs.
+    Finally it names the steps that are still missing.
+    With images from the team registry, that is usually just starting `ocbox`.
+    If a build of your own has no LLM URL in `build.conf` yet, it names this step.
+    If `image/opencode/models.jsonc` is missing, it names this step, too.
+    If there is no certificate in `image/certs/`, it reminds you that your own root certificates (company CA) belong there.
+    Then come `ocbox build` and `ocbox doctor`.
+    At the end it points to `ocbox help`, on Windows also to the line for tab completion in PowerShell.
 
 ## Updates
 
-`ocbox update` holt das neueste Release von derselben Ablage wie der Installer, prüft die SHA256-Checksumme und ruft dessen `ocbox setup` auf. Das ersetzt das installierte `ocbox` (unter Windows auch während einer Session) und zieht die Images der neuen Version (`--no-pull`: nicht jetzt). `ocbox update --check` fragt nur die Registry, ob es ein neueres Release gibt. Das tut `ocbox` auch selbst beim Start, höchstens einmal am Tag (`newer ocbox release`). Denselben Installer-Befehl noch einmal auszuführen geht weiterhin. Ein `ocbox`, das aus dem Checkout gebaut wurde, kennt keine Ablage: Dort aktualisiert man den Checkout und baut neu. Ein Release von `ocbox` startet nur die Images, die mit ihm veröffentlicht wurden: Eine neue OpenCode-Version oder ein neu gebautes Image kommt also mit dem nächsten `ocbox`, siehe [Images aktualisieren](../guides/updating-images.md).
+`ocbox update` gets the newest release from the same place as the installer, checks the SHA256 checksum and calls its `ocbox setup`.
+That replaces the installed `ocbox` (on Windows even during a session) and pulls the images of the new version (`--no-pull`: not now).
+`ocbox update --check` only asks the registry whether there is a newer release.
+`ocbox` also does this by itself at the start, at most once a day (`newer ocbox release`).
+Running the same installer command again works, too.
+An `ocbox` built from a checkout has no such place: update the checkout and build again.
+A release of `ocbox` starts only the images published with it: a new OpenCode version or a rebuilt image therefore comes with the next `ocbox`, see [Updating images](../guides/updating-images.md).
 
-## Deinstallation
+## Uninstalling
 
-`ocbox uninstall` löscht `~/.local/bin/ocbox` und beendet Proxy, Fetcher und LLM-Gateway samt den Kopien der Keys, die sie bekommen haben. Läuft noch eine Session, bleiben sie, und `ocbox` nennt den Befehl für später. Config (mit den Keys in `env`), Daten und die Homes der Projekte (`ocbox homes`) bleiben liegen. `ocbox uninstall --all` entfernt auch sie, dazu Netze und Images der Sandbox: Es zeigt vorher, was es löschen würde, und fragt einmal. In Ordnern, die `OCBOX_CONFIG_DIR` oder `OCBOX_DATA_DIR` nennt, löscht es nur, was von `ocbox` stammt. Die Projekte selbst fasst es nicht an.
+`ocbox uninstall` deletes `~/.local/bin/ocbox` and stops the proxy, the fetcher and the LLM gateway, along with the copies of the keys they were given.
+If a session is still running, they stay, and `ocbox` names the command for later.
+Config (with the keys in `env`), data and the homes of the projects (`ocbox homes`) stay.
+`ocbox uninstall --all` removes them, too, and also the networks and images of the sandbox: it first shows what it would delete and asks once.
+In folders named by `OCBOX_CONFIG_DIR` or `OCBOX_DATA_DIR`, it deletes only what comes from `ocbox`.
+It does not touch the projects themselves.

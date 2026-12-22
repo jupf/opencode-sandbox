@@ -1,9 +1,9 @@
-# Eigenes Image pro Projekt
+# A custom image per project
 
-Reicht keine Variante, bringt das Projekt ein eigenes Dockerfile mit, das auf der Variante aufsetzt:
+If no variant is enough, the project brings its own Dockerfile that builds on top of the variant:
 
 ```bash
-ocbox project init java      # legt .sandbox/Dockerfile, .sandbox/config (variant=java) und .sandbox/allowlist.txt (ohne Einträge, die Registries auskommentiert) an
+ocbox project init java      # creates .sandbox/Dockerfile, .sandbox/config (variant=java) and .sandbox/allowlist.txt (no entries, the registries as comments)
 ```
 
 ```dockerfile
@@ -14,22 +14,50 @@ RUN apt-get update && apt-get install -y --no-install-recommends graphviz \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-- `ocbox` setzt `OCBOX_BASE` auf das Image der Variante und baut beim Start. Das Image heißt `opencode-sandbox-project:<projekt>-<hash>`. Der Hash geht über alle Dateien in `.sandbox/` (ohne `config` und `allowlist.txt`) und die ID des Basis-Images. Neu gebaut wird also nur, wenn sich das Dockerfile, eine Datei daneben oder das Basis-Image ändert (z.B. nach `ocbox pull`). Ältere Images des Projekts räumt `ocbox` danach weg.
-- Build-Context ist `.sandbox/` (ohne `config` und `allowlist.txt`). Dateien für `COPY` legt man also dorthin. Symlinks sind nicht erlaubt.
-- Der Build läuft als root. Die Session läuft danach wie immer als eigener Benutzer.
-- Ein Dockerfile ohne Build-Schritte (nur `ARG`, `FROM` und Kommentare, wie die Vorlage) ignoriert `ocbox` mit einer Warnung und nimmt das Image der Variante.
-- **Freigabe:** Vor dem ersten Build und nach jeder Änderung zeigt `ocbox` im Terminal, was sich seit der letzten Freigabe geändert hat, und fragt `Build this image? [y/N]`. Ohne Terminal (z.B. in einem Skript) startet nichts, dann einmal `ocbox build --project` im Terminal aufrufen. Warum, steht unter [Projekt-Images](../security/project-images.md).
-- `/etc/opencode` (Managed Config), `opencode`, Entrypoint und Startbefehl setzt `ocbox` nach dem Build wieder auf den Stand des Basis-Images. Änderungen daran im Dockerfile wirken nicht.
-- Downloads während des Builds laufen **nicht** über die Allowlist, sondern direkt über die Docker-Engine.
+- `ocbox` sets `OCBOX_BASE` to the image of the variant and builds at the start.
+    The image is called `opencode-sandbox-project:<project>-<hash>`.
+    The hash covers all files in `.sandbox/` (without `config` and `allowlist.txt`) and the ID of the base image.
+    So it is rebuilt only if the Dockerfile, a file next to it or the base image changes (for example after `ocbox pull`).
+    `ocbox` then removes older images of the project.
+- The build context is `.sandbox/` (without `config` and `allowlist.txt`), so put files for `COPY` there.
+    Symlinks are not allowed.
+- The build runs as root.
+    The session then runs as your own user, as always.
+- `ocbox` ignores a Dockerfile without build steps (only `ARG`, `FROM` and comments, like the template) with a warning and uses the image of the variant.
+- **Approval:** Before the first build and after every change, `ocbox` shows in the terminal what has changed since the last approval and asks `Build this image? [y/N]`.
+    Without a terminal (for example in a script) nothing starts, then run `ocbox build --project` once in a terminal.
+    The reasons are explained under [Project images](../security/project-images.md).
+- After the build, `ocbox` sets `/etc/opencode` (managed config), `opencode`, the entrypoint and the start command back to the state of the base image.
+    Changes to them in the Dockerfile have no effect.
+- Downloads during the build do **not** go through the allowlist but directly through the Docker engine.
 
-## Mit der KI erstellen
+## Creating it with the AI
 
-In der Session ist `.sandbox/` read-only. Die KI kann es lesen, aber nicht ändern. Dafür gibt es den Entwurfsordner `.sandbox/draft/`, der in der Session schreibbar ist:
+In the session, `.sandbox/` is read-only.
+The AI can read it but not change it.
+For that there is the draft folder `.sandbox/draft/`, which is writable in the session:
 
-1. Die KI legt dort die Dateien ab, die neu sind oder sich ändern sollen (`Dockerfile`, `allowlist.txt`, `config`, Dateien für `COPY`), mit denselben Pfaden wie in `.sandbox/`. Wie das geht, weiß sie aus dem Skill `sandbox-image` im Image.
-2. Im Projektordner `ocbox project apply` ausführen. `ocbox` zeigt alle Änderungen auf einmal und fragt `Apply these changes (and allow …, build the image)? [y/N]`. Bei mehreren Dateien steht oben die Liste der Dateien, darunter folgt jede Datei in ihrem eigenen Abschnitt. Im Terminal ist der Diff farbig: Dateinamen als Balken, neue Zeilen grün, entfernte rot, Dockerfile-Anweisungen und Kommentare hervorgehoben (`NO_COLOR=1` schaltet die Farben ab). Das `Dockerfile` steht immer vollständig da. Von anderen Dateien zeigt der Diff höchstens 200 Zeilen und von Binärdateien nichts, solche Dateien listet `ocbox` am Ende unter `!!! Not shown in full`. Die sollte man vor dem „y“ selbst ansehen.
-3. Vor der Frage prüft `ocbox`, ob das Basis-Image der Variante da ist, die nach dem Übernehmen gilt (der Entwurf kann sie in `config` ändern). Fehlt es, übernimmt `ocbox` nichts, der Entwurf bleibt stehen und die Meldung nennt `ocbox build <variante>` (mit Registry holt `ocbox` das Image vorher). Nach einem „y“ kopiert `ocbox` die Dateien nach `.sandbox/`, gibt die Hosts, die die Frage genannt hat, für das Projekt frei, merkt sich das Image als freigegeben und baut es sofort. Der nächste Start fragt deshalb nicht noch einmal. Der Entwurf ist danach leer.
-4. Die Ausgabe des Builds steht in `.sandbox/draft/build.log`, die letzte Zeile beginnt mit `RESULT:`. Die KI kann sie lesen und bei einem Fehler einen neuen Entwurf schreiben.
-5. `ocbox` neu starten (z.B. `ocbox -- -c`), erst dann läuft die Session mit dem neuen Image.
+1. The AI puts the files there that are new or should change (`Dockerfile`, `allowlist.txt`, `config`, files for `COPY`), with the same paths as in `.sandbox/`.
+    It knows how to do this from the skill `sandbox-image` in the image.
+2. Run `ocbox project apply` in the project folder.
+    `ocbox` shows all changes at once and asks `Apply these changes (and allow …, build the image)? [y/N]`.
+    With several files, the list of files is at the top, and below it each file follows in its own section.
+    In the terminal the diff is colored: file names as bars, new lines green, removed lines red, Dockerfile instructions and comments highlighted (`NO_COLOR=1` turns the colors off).
+    The `Dockerfile` is always there in full.
+    Of other files the diff shows at most 200 lines, and of binary files nothing.
+    `ocbox` lists such files at the end under `!!! Not shown in full`.
+    Look at these yourself before the "y".
+3. Before the question, `ocbox` checks whether the base image is there for the variant that applies afterwards (the draft can change it in `config`).
+    If it is missing, `ocbox` applies nothing, the draft stays, and the message names `ocbox build <variant>` (with a registry, `ocbox` gets the image first).
+    After a "y", `ocbox` copies the files to `.sandbox/`, allows the hosts named in the question for the project, remembers the image as approved and builds it at once.
+    The next start therefore does not ask again.
+    The draft is empty afterwards.
+4. The output of the build is in `.sandbox/draft/build.log`, the last line begins with `RESULT:`.
+    The AI can read it and write a new draft if there is an error.
+5. Restart `ocbox` (for example `ocbox -- -c`), only then does the session run with the new image.
 
-Beim Start in der Projektwurzel legt `ocbox` `.sandbox/draft/` mit einer `.gitignore` (`*`) an, falls es fehlt. Git sieht davon nichts. Wartet ein Entwurf, weist `ocbox` beim Start darauf hin. Löschen kann ein Entwurf nichts, eine Datei in `.sandbox/` entfernt man selbst. Symlinks im Entwurf lehnt `ocbox` ab, und alles, was `ocbox` im Entwurf liest, schreibt oder löscht (auch `build.log`), bleibt in diesem Ordner, selbst wenn die KI während der Rückfrage einen Ordner darin gegen einen Symlink tauscht.
+When you start in the project root, `ocbox` creates `.sandbox/draft/` with a `.gitignore` (`*`) if it is missing.
+Git sees nothing of it.
+If a draft is waiting, `ocbox` points this out at the start.
+A draft cannot delete anything: to remove a file from `.sandbox/`, delete it yourself.
+`ocbox` rejects symlinks in the draft, and everything that `ocbox` reads, writes or deletes in the draft (including `build.log`) stays in this folder, even if the AI swaps a folder in it for a symlink while the question is open.

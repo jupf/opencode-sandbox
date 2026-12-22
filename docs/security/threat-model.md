@@ -1,9 +1,17 @@
-# Bedrohungsmodell
+# Threat model
 
-Wogegen die Sandbox schützen soll und worauf sie sich verlässt:
+What the sandbox should protect against and what it relies on:
 
-- **Der Angreifer ist der Agent selbst.** Er führt beliebige Shell-Kommandos aus und kann durch eine Prompt-Injection gesteuert sein: aus einer Webseite, einem Paket, einer Datei im Repo oder einem Tool-Ergebnis. Auch ein Repo, das man klont und in der Sandbox öffnet, gilt als nicht vertrauenswürdig.
-- **Geschützt werden** der Rechner des Nutzers (Dateien außerhalb des Projekts, Dienste auf dem Host, Codeausführung außerhalb der Sandbox), andere Projekte (Code, Verläufe, Caches) und der Weg nach draußen: Code und Geheimnisse sollen den Rechner nicht ohne Zutun des Nutzers verlassen.
-- **Vertraut wird** dem Docker-Daemon und dem Kernel als Grenze des Containers, den Images (Basis-Images per Digest, Downloads per Hash), dem eigenen LLM-Server und dem Nutzer, der Freigaben liest, bevor er sie bestätigt. Dazu gehören auch die Registry, aus der `ocbox pull` die Images nach Tag holt, und die Ablage, von der `ocbox` installiert wird: Wer in die Registry schreiben kann, bestimmt Sandbox, Proxy, Fetcher und LLM-Gateway. Ein Binary mit eingebauter Registry holt nur aus dieser (oder nimmt lokal gebaute Images), und ein Release startet nur die Images seiner eigenen Version. Wer die Ablage ändern kann, tauscht Programm und Checksumme zusammen aus, denn die Installer holen beide vom selben Ort. Die Checksumme erkennt einen kaputten Download, keinen ausgetauschten.
-- **Was der Agent sehen und ändern darf:** den gemounteten Projektordner mit allem darin (auch `.env`-Dateien dort), sein Home pro Projekt, das Token für das [LLM-Gateway](llm-gateway.md) (nicht den Key des LLM-Servers) und die harmlosen Einstellungen aus der Git-Konfiguration (Name, E-Mail, Zeilenenden). Was im Projektordner liegt, kann er verändern. Was der Host später daraus ausführt, ist nur teilweise geschützt, siehe [Bekannte Grenzen](git-and-editor.md).
-- **Nicht abgedeckt:** Abfluss über erlaubte Kanäle (freigegebene URLs, Hosts der Allowlist und Dienste, die beim selben CDN unter derselben Adresse laufen, der LLM-Server) und alles, was der Nutzer auf dem Host aus dem Projekt startet.
+- **The attacker is the agent itself.**
+    It runs any shell command and can be controlled by a prompt injection: from a web page, a package, a file in the repo or a tool result.
+    A repo that you clone and open in the sandbox is not considered trustworthy either.
+- **What is protected:** the user's computer (files outside the project, services on the host, code execution outside the sandbox), other projects (code, history, caches) and the way out: code and secrets should not leave the computer without the user's involvement.
+- **What is trusted:** the Docker daemon and the kernel as the boundary of the container, the images (base images by digest, downloads by hash), your own LLM server and the user, who reads approvals before confirming them.
+    This also includes the registry from which `ocbox pull` gets the images by tag, and the location from which `ocbox` is installed: whoever can write to the registry controls the sandbox, the proxy, the fetcher and the LLM gateway.
+    A binary with a built-in registry pulls only from that one (or takes images built locally), and a release starts only the images of its own version.
+    Whoever can change the download location replaces the program and the checksum together, because the installers get both from the same place.
+    The checksum detects a corrupted download, not a tampered one.
+- **What the agent may see and change:** the mounted project folder with everything in it (including `.env` files there), its home per project, the token for the [LLM gateway](llm-gateway.md) (not the key of the LLM server) and the harmless settings from the git configuration (name, email, line endings).
+    It can change everything in the project folder.
+    What the host later runs from there is only partly protected, see [What the host runs later](git-and-editor.md).
+- **Not covered:** leaks through permitted channels (approved URLs, hosts on the allowlist and services that run at the same CDN under the same address, the LLM server) and everything the user starts on the host from the project.

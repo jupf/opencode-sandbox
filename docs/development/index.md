@@ -1,74 +1,77 @@
-# Entwicklung
+# Development
 
-Für alle, die am Repo arbeiten, eigene Images bauen oder die Verteilung im Team einrichten.
+For everyone who works on the repo, builds their own images or sets up the distribution in a team.
 
-Wer Code oder Doku ändert, beginnt mit [AGENTS.md](https://github.com/jupf/opencode-sandbox/blob/main/AGENTS.md): Prüfbefehle, Checklisten für neue Kommandos, Einstellungen und Meldungen, Regeln für Texte.
-Was die Teile miteinander vereinbaren, steht in [Schnittstellen](interfaces.md), was mit Absicht so ist, in [Entscheidungen](decisions.md).
+If you change code or documentation, start with [AGENTS.md](https://github.com/jupf/opencode-sandbox/blob/main/AGENTS.md) (in German): commands for checking, checklists for new commands, settings and messages, rules for texts.
+What the parts agree on with each other is in [Interfaces](interfaces.md), what is deliberately the way it is in [Decisions](decisions.md).
 
-## Repo-Checkout
+## Repo checkout
 
 ```bash
 git clone <repo> ~/opencode-sandbox && ~/opencode-sandbox/install.sh
 ```
 
-Aus einem Checkout heraus baut `install.sh` das Binary selbst, mit lokalem Go oder in einem `golang`-Container, und ruft `bin/ocbox setup` auf. Das trägt `OCBOX_REPO` in die Settings ein, damit `ocbox build` den Checkout findet. Danach:
+From a checkout, `install.sh` builds the binary itself, with a local Go or in a `golang` container, and calls `bin/ocbox setup`.
+That enters `OCBOX_REPO` into the settings, so that `ocbox build` finds the checkout.
+After that:
 
-- `build.conf.example` nach `build.conf` kopieren (git-ignored) und `LLM_BASE_URL` (z.B. `https://llm.example.internal/v1`) eintragen, bei einem Endpoint mit Anthropic-API auch `LLM_API=anthropic`, außerdem `image/opencode/models.example.jsonc` nach `models.jsonc` kopieren und die Modelle anpassen, siehe [Build-Konfiguration](build.md)
-- `env` und `opencode.jsonc` wie unter [Konfiguration](../reference/configuration.md)
+- copy `build.conf.example` to `build.conf` (git-ignored) and enter `LLM_BASE_URL` (for example `https://llm.example.internal/v1`), for an endpoint with the Anthropic API also `LLM_API=anthropic`, and copy `image/opencode/models.example.jsonc` to `models.jsonc` and adjust the models, see [Build configuration](build.md)
+- `env` and `opencode.jsonc` as described under [Configuration](../reference/configuration.md)
 
 ```bash
 ocbox build full
 ```
 
-Firmen-CA (nur nötig bei TLS-Inspection durch Firewall/Proxy oder internen Zertifikaten): die Root-CA als `*.crt` nach `image/certs/` legen, **bevor** gebaut wird. `ocbox build` kopiert sie auch nach `fetch/certs/`.
+Company CA (needed only with TLS inspection by a firewall/proxy or with internal certificates): put the root CA as `*.crt` into `image/certs/` **before** you build.
+`ocbox build` also copies it to `fetch/certs/`.
 
-Die `modelID` in `models.jsonc` muss zu dem passen, was der Server unter `/v1/models` liefert.
+The `modelID` in `models.jsonc` must match what the server delivers under `/v1/models`.
 
-Danach im Projekt starten:
+Then start it in your project:
 
 ```bash
-cd ~/projekte/mein-projekt && ocbox
+cd ~/projects/my-project && ocbox
 ```
 
-## Repo-Struktur
+## Repo structure
 
 ```
-AGENTS.md                    Einstieg für die Arbeit am Repo (KI-Agenten und Menschen): Prüfbefehle, Checklisten, Regeln; CLAUDE.md verweist darauf
-cmd/ocbox/                      Wrapper (main)
-internal/oc/                 Wrapper-Logik + Tests (platform_*.go = Plattform-Teil, *_windows.go = Windows)
-Makefile                     build / test / lint / dist (build, test und dist auch per docker-*)
-install.sh                   Installer (curl | bash von der Datei-Ablage, oder Build aus dem Checkout)
-install.cmd                  Installer für Windows (Download von der Datei-Ablage, oder Build aus dem Checkout)
-image/                       Sandbox-Image (Varianten als Build-Targets)
-  opencode/managed.jsonc     Managed Config → /etc/opencode/opencode.jsonc
-  opencode/AGENTS.md         Hinweise für die KI in jeder Session (Netzfehler) → /etc/opencode/AGENTS.md
-  opencode/skills/           Skills für die KI (sandbox, sandbox-image, sandbox-browser) → /etc/opencode/skills
-  browser/                   Playwright MCP (package.json + Lockfile) und link-browsers.sh für die Variante browser
-  java/                      JDK-Truststore + Proxy, Maven settings.xml
-  certs/                     Firmen-CA (*.crt, git-ignored)
-proxy/                       Squid + Allowlist
-fetch/                       Recherche-MCP-Server (Python), eigener Container
-  server.py                  die Tools fetch und search, was eine Session schon durfte, der MCP-Server
-  approval.py                Freigabe auf dem Host: Warteschlangen je Session, Bridge, Status
-  web.py                     welche URLs gelten, Auflösen und Anpinnen der Adresse, Größen- und Zeichensatzgrenzen
-  extract.py                 startet je Seite extract_worker.py (HTML-Parser als eigener Prozess)
-  providers.py               Suchanbieter: Endpoint, Anfrage, Ergebnisse
-  base.py                    Log und Ablehnungen (Blocked, Denied, NoAnswer)
-  approve_bridge.py          Bridge für die Host-Freigabe (docker exec)
-  egress.py                  Weg des Fetchers nach außen, eigener Container
-  test_server.py             Unit-Tests
-llm/                         LLM-Gateway (Go, eigenes Modul): setzt den Key des LLM-Servers ein; im Modus `ports` die Weiterleitung von Ports des Rechners (`ports.go`), im Modus `probe` der Lauscher für die Host-Prüfung von `ocbox doctor` (`probe.go`), im Modus `usage` die Zahl der Anfragen pro Session für `ocbox status` (`limits.go`); Grenzen für Speicher und Verbindungen (`buffer.go`); Unit-Tests
-config/                      Vorlagen für ~/.config/opencode-sandbox/ und .sandbox/ (ocbox project init), ins Binary eingebettet
-ci/github-actions.example.yml  Tests, Images → ghcr.io, ocbox + Installer → GitHub Release
-ci/gitlab-ci.example.yml     Tests, Images → Registry, ocbox + Installer → Datei-Ablage (GitLab CI)
-ci/Jenkinsfile.example       dasselbe als Jenkins-Pipeline (mit Smoke-Test)
-docs/                        diese Doku, zensical.toml baut daraus die Webseite (docs/pitch: Folien, nicht auf der Webseite)
-tools/docs/                  Lockfile von Zensical
-tools/Dockerfile             gepinnte Tool-Images (golang, gitleaks, ruff, docker), nur für Dependabot, wird nicht gebaut
-ruff.toml                    Regeln für ruff (Python-Dateien in fetch/ und scripts/)
-.github/dependabot.yml       Updates der gepinnten Images, Actions und Pakete
-.github/workflows/docs.yml   baut die Webseite und veröffentlicht sie auf GitHub Pages
-.github/workflows/update-pins.yml  wöchentlich OpenCode, sqlcmd (mit Hashes), Go-Version und die Pins in ci/ (scripts/update-pins.sh)
+AGENTS.md                    entry point for work on the repo (AI agents and humans): commands for checking, checklists, rules; CLAUDE.md points to it
+cmd/ocbox/                   wrapper (main)
+internal/oc/                 wrapper logic + tests (platform_*.go = platform part, *_windows.go = Windows)
+Makefile                     build / test / lint / dist (build, test and dist also with docker-*)
+install.sh                   installer (curl | bash from the download location, or build from the checkout)
+install.cmd                  installer for Windows (download from the download location, or build from the checkout)
+image/                       sandbox image (variants as build targets)
+  opencode/managed.jsonc     managed config → /etc/opencode/opencode.jsonc
+  opencode/AGENTS.md         instructions for the AI in every session (network errors) → /etc/opencode/AGENTS.md
+  opencode/skills/           skills for the AI (sandbox, sandbox-image, sandbox-browser) → /etc/opencode/skills
+  browser/                   Playwright MCP (package.json + lock file) and link-browsers.sh for the variant browser
+  java/                      JDK truststore + proxy, Maven settings.xml
+  certs/                     company CA (*.crt, git-ignored)
+proxy/                       Squid + allowlist
+fetch/                       research MCP server (Python), separate container
+  server.py                  the tools fetch and search, what a session was already allowed, the MCP server
+  approval.py                approval on the host: queues per session, bridge, state
+  web.py                     which URLs are permitted, resolving and pinning the address, limits for size and character set
+  extract.py                 starts extract_worker.py per page (HTML parser as a separate process)
+  providers.py               search providers: endpoint, request, results
+  base.py                    log and rejections (Blocked, Denied, NoAnswer)
+  approve_bridge.py          bridge for the approval on the host (docker exec)
+  egress.py                  the fetcher's way out, separate container
+  test_server.py             unit tests
+llm/                         LLM gateway (separate Go module): inserts the key of the LLM server; in `ports` mode the forwarding of ports of the computer (`ports.go`), in `probe` mode the listener for the host check of `ocbox doctor` (`probe.go`), in `usage` mode the number of requests per session for `ocbox status` (`limits.go`); limits for memory and connections (`buffer.go`); unit tests
+config/                      templates for ~/.config/opencode-sandbox/ and .sandbox/ (ocbox project init), embedded in the binary
+ci/github-actions.example.yml  tests, images → ghcr.io, ocbox + installers → GitHub Release
+ci/gitlab-ci.example.yml     tests, images → registry, ocbox + installers → download location (GitLab CI)
+ci/Jenkinsfile.example       the same as a Jenkins pipeline (with a smoke test)
+docs/                        this documentation, zensical.toml builds the website from it (docs/pitch: slides, not on the website)
+tools/docs/                  lock file of Zensical
+tools/Dockerfile             pinned tool images (golang, gitleaks, ruff, docker), only for Dependabot, never built
+ruff.toml                    rules for ruff (Python files in fetch/ and scripts/)
+.github/dependabot.yml       updates of the pinned images, actions and packages
+.github/workflows/docs.yml   builds the website and publishes it on GitHub Pages
+.github/workflows/update-pins.yml  weekly OpenCode, sqlcmd (with hashes), Go version and the pins in ci/ (scripts/update-pins.sh)
 LICENSE                      MIT
-SECURITY.md                  Sicherheitslücken privat melden
+SECURITY.md                  report vulnerabilities privately
 ```

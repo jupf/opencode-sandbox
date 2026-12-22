@@ -1,12 +1,12 @@
 # Arbeiten an diesem Repo
 
-Für KI-Agenten und Menschen, die hier Code oder Doku ändern. Diese Datei ist der Einstieg: was es gibt, wie man prüft, was zu einer Änderung dazugehört. Die Tiefe steht in der Doku unter `docs/`, für die Arbeit am Repo vor allem in [Entwicklung](docs/development/index.md).
+Für KI-Agenten und Menschen, die hier Code oder Doku ändern. Diese Datei ist der Einstieg: was es gibt, wie man prüft, was zu einer Änderung dazugehört. Die Tiefe steht in der Doku unter `docs/`, für die Arbeit am Repo vor allem in [Development](docs/development/index.md).
 
 Nicht zu verwechseln mit `image/opencode/AGENTS.md`: Jene Datei enthält die Hinweise für die KI in einer Sandbox-Session und kommt ins Image.
 
 ## Was das ist
 
-`ocbox` startet OpenCode in einem Docker-Container. Gemountet ist nur der Projektordner, ins Netz geht es nur über einen Allowlist-Proxy, Web-Abrufe gibt ein Mensch auf dem Host frei, der Key des LLM-Servers liegt nur im Gateway. Was die Sandbox zusagt, steht in [Garantien und Nicht-Garantien](docs/security/guarantees.md), wie sie gebaut ist und warum, auf den Seiten ab [Architektur im Überblick](docs/security/index.md). Jede Änderung wird daran gemessen.
+`ocbox` startet OpenCode in einem Docker-Container. Gemountet ist nur der Projektordner, ins Netz geht es nur über einen Allowlist-Proxy, Web-Abrufe gibt ein Mensch auf dem Host frei, der Key des LLM-Servers liegt nur im Gateway. Was die Sandbox zusagt, steht in [Guarantees and non-guarantees](docs/security/guarantees.md), wie sie gebaut ist und warum, auf den Seiten ab [Architecture overview](docs/security/index.md). Jede Änderung wird daran gemessen.
 
 ## Die Teile
 
@@ -20,12 +20,12 @@ Nicht zu verwechseln mit `image/opencode/AGENTS.md`: Jene Datei enthält die Hin
 | `config/` | Vorlagen für Settings und `.sandbox/`, ins Binary eingebettet | |
 | `scripts/` | Tests mit echten Containern, Pflege der Pins | Bash |
 | `ci/` | drei CI-Beispiele zum Veröffentlichen, laufen in diesem Repo nicht | |
-| `docs/` | die Doku, `zensical.toml` baut daraus die Webseite | Markdown |
+| `docs/` | die Doku, `zensical.toml` baut daraus die Webseite | Markdown, englisch |
 | `tools/Dockerfile` | Sammelstelle gepinnter Tool-Images, wird nie gebaut | |
 
-Was die Teile miteinander vereinbaren (Namen, Dateien, Umgebungsvariablen), steht in [Schnittstellen](docs/development/interfaces.md). Ändert sich eine Seite eines Vertrags, gehört die andere in denselben Pull Request.
+Was die Teile miteinander vereinbaren (Namen, Dateien, Umgebungsvariablen), steht in [Interfaces](docs/development/interfaces.md). Ändert sich eine Seite eines Vertrags, gehört die andere in denselben Pull Request.
 
-Warum manches bewusst so ist, steht in [Entscheidungen](docs/development/decisions.md). Vor einer „Verbesserung“ dort nachsehen.
+Warum manches bewusst so ist, steht in [Decisions](docs/development/decisions.md). Vor einer „Verbesserung“ dort nachsehen.
 
 ## Prüfen
 
@@ -59,7 +59,7 @@ Ohne dass sich eine Datei geändert hat, einen grünen Lauf nicht wiederholen.
 
 - **Keine fremden Go-Module**, in beiden Modulen. Neue Python-Pakete nur über `fetch/requirements.in` und `make fetch-lock`.
 - **Alles von außen ist gepinnt** (Images mit Digest, Actions mit Commit-SHA, Downloads mit SHA256). Ein neues Tool-Image kommt als `FROM`-Zeile nach `tools/Dockerfile`.
-- **Kommentare** sind englisch und nennen den Grund, nicht das Was. Doku, Commits und Pull Requests sind deutsch.
+- **Kommentare** sind englisch und nennen den Grund, nicht das Was.
 - **Eine Datei pro Thema** in `internal/oc`: `app.go` enthält `App`, die Ausgabe und die Verteilung der Befehle, ein Befehl steht in der Datei seines Themas (`run.go`, `infra.go`, `allowcmd.go`, `build.go`, `doctor.go`). Was kein eigenes Thema hat, kommt nicht nach `app.go`, sondern in eine neue Datei.
 - **Tests liegen neben dem Code**, in der Datei mit dem Namen der Quelldatei (`forward_test.go` zu `forward.go`), nie in einer Datei, die nach einem Review oder einem Pull Request heißt. Abläufe mit Docker testet das falsche `docker` aus `internal/oc/fakedocker_test.go` (`newFakeDocker(t).on(prefix, exit, out)`).
 - **Regeln als Tests:** Was zwischen zwei Dateien gleich bleiben muss, bekommt einen Test, der beide liest. Vorbilder: `TestSandboxSkillKnowsAllCommands`, `TestMessageFirstLines`, `TestHelpWidth`, `TestSettingsAreDocumented`, `TestBuildArgumentsAreKnownEverywhere`.
@@ -116,14 +116,16 @@ Den Ablauf eines Starts teilt `App.Run` (`internal/oc/run.go`) in vier Schritte:
 
 ## Regeln für Doku und Texte
 
-- **Die Doku beschreibt den Ist-Zustand.** Keine Geschichte, kein „nicht mehr“, keine Hinweise zum Umstieg. Es gibt keine Rückwärtskompatibilität zu pflegen: keine Aliase, keine alten Namen.
+- **Sprache:** Die Doku ist englisch (`docs/`, `README.md`, `SECURITY.md`), `TestDocsAreEnglish` achtet darauf. Deutsch sind diese Datei, die Skills, Commits und Pull Requests, dazu die Folien unter `docs/pitch/`.
+- **Die Doku beschreibt den Ist-Zustand.** Keine Geschichte, kein „no longer“, keine Hinweise zum Umstieg. Es gibt keine Rückwärtskompatibilität zu pflegen: keine Aliase, keine alten Namen.
 - **Jede Aussage hat einen Ort.** `docs/security/` erklärt, was die Sandbox tut und warum, eine Seite pro Thema. `docs/getting-started/` und `docs/guides/` sagen, was der Benutzer tut und sieht. `docs/reference/` zählt Befehle, Einstellungen und Meldungen auf. `docs/development/` ist für die Arbeit am Repo. `README.md`, die Startseite `docs/index.md`, `docs/security/index.md` und `docs/security/guarantees.md` fassen zusammen und verweisen dorthin, sie erklären nichts ein zweites Mal. Neue Einzelheiten kommen an den Ort, nicht in die Zusammenfassung.
-- **Eine neue Seite** gehört in `nav` in `zensical.toml`. Was die Webseite sonst vom Markdown verlangt, steht in [Diese Doku](docs/development/docs.md).
+- **Eine neue Seite** gehört in `nav` in `zensical.toml`. Was die Webseite sonst vom Markdown verlangt, steht in [This documentation](docs/development/docs.md).
 - **Verweise und zitierte Meldungen prüft ein Test:** `TestDocLinksLead` verlangt zu jedem Verweis die Datei und den Abschnitt, `TestDocMessagesExist` zu jeder Meldung der Tabelle in `docs/reference/messages.md` den Text im Code.
 - **Eine geänderte Zusage** ändert die Seite zum Thema unter `docs/security/`, die Tabelle in `docs/security/guarantees.md` und, wenn sie die KI betrifft, den Skill.
 - **Nichts Internes und nichts Persönliches** in Code, Doku, Commits und Pull Requests: keine echten Hostnamen, Adressen oder Schlüssel (Beispiele heißen `*.example.internal`), nichts über Personen, Teams oder deren Arbeitsumgebung. Gründe sind technisch formuliert. `make hooks` schaltet den Secret-Scan vor jedem Commit ein.
-- **Begriffe:** „Web-Tools“ heißt, was der Benutzer bedient (Dialog, `ocbox approvals`), „Fetcher“ nur der Container. Suchanbieter werden allgemein genannt, ein bestimmter nur, wo es um ihn geht.
-- **Ein Satz pro Zeile** in neuen und geänderten Absätzen der Doku, damit ein Diff den geänderten Satz zeigt.
+- **Begriffe:** „web tools“ heißt, was der Benutzer bedient (Dialog, `ocbox approvals`), „fetcher“ nur der Container. Suchanbieter werden allgemein genannt, ein bestimmter nur, wo es um ihn geht.
+- **Dasselbe Wort für dieselbe Sache:** Einen Host der Allowlist erlaubt man („allow“), Abrufe, Suchen und Images gibt man frei („approve“). Der Proxy weist ab („denied“), Gateway und Fetcher lehnen ab („rejected“). Eine Zusage ist eine „guarantee“, der gestartete Ordner der „start folder“, die Git-Wurzel die „git root“, der Rechner des Benutzers „your computer“ oder „the host“, das Home einer Session das „sandbox home“.
+- **Ein Satz pro Zeile** in der Doku, damit ein Diff den geänderten Satz zeigt.
 
 ## Pull Requests
 

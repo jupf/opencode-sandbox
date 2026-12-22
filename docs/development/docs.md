@@ -1,34 +1,34 @@
-# Diese Doku
+# This documentation
 
-Die Seiten sind Markdown unter `docs/`, [Zensical](https://zensical.org) baut daraus die Webseite.
-Was für die Texte gilt und in welchen Ordner eine Aussage gehört, steht in [AGENTS.md](https://github.com/jupf/opencode-sandbox/blob/main/AGENTS.md#regeln-für-doku-und-texte).
-Hier steht nur, was die Webseite dazu braucht.
+The pages are Markdown under `docs/`, and [Zensical](https://zensical.org) builds the website from them.
+What applies to the texts and which folder a statement belongs in is described in [AGENTS.md](https://github.com/jupf/opencode-sandbox/blob/main/AGENTS.md#regeln-für-doku-und-texte) (in German).
+Here is only what the website needs.
 
 ```bash
-make docs          # nach site/ bauen, eine Warnung bricht ab
-make docs-serve    # Vorschau auf http://localhost:8000, baut bei Änderungen neu
+make docs          # build to site/, a warning aborts
+make docs-serve    # preview on http://localhost:8000, rebuilds on changes
 ```
 
-Beides braucht Python ≥ 3.11 und legt Zensical in `.venv-docs/` ab.
-Die Versionen stehen mit Hashes in `tools/docs/requirements.txt`, dem Lockfile zu `requirements.in` daneben.
-`make docs-lock` erneuert es.
+Both need Python ≥ 3.11 and put Zensical into `.venv-docs/`.
+The versions are in `tools/docs/requirements.txt` with hashes, the lock file for `requirements.in` next to it.
+`make docs-lock` renews it.
 
-Der Workflow `.github/workflows/docs.yml` baut die Seiten in jedem Pull Request.
-Nach einem Merge auf `main` veröffentlicht er sie auf GitHub Pages.
-In den Einstellungen des Repos muss dafür unter Pages als Quelle „GitHub Actions“ gewählt sein.
+The workflow `.github/workflows/docs.yml` builds the pages in every pull request.
+After a merge to `main`, it publishes them on GitHub Pages.
+For that, "GitHub Actions" must be selected as the source under Pages in the settings of the repo.
 
-## Seiten schreiben
+## Writing pages
 
-- **Navigation:** Eine neue Seite gehört in `nav` in `zensical.toml`, sonst findet sie nur die Suche.
-- **Links** zeigen auf die Markdown-Datei (`../security/proxy.md#tls-name`), dann gehen sie auch auf GitHub.
-  Eine Datei außerhalb von `docs/` ist keine Seite, dorthin führt die volle Adresse auf GitHub.
-- **Verschachtelte Listen** mit vier Leerzeichen einrücken und vor jeder Liste eine Zeile frei lassen.
-  Sonst zeigt die Webseite sie anders als GitHub.
-- **Senkrechter Strich in Tabellen:** Im Code einer Tabelle braucht GitHub `\|`, die Webseite zeigt den Backslash mit an.
-  Solche Beispiele auf zwei aufteilen oder umschreiben.
-- **Nichts von fremden Servern:** Die Seiten laden keine Schriften und Skripte aus dem Netz.
+- **Navigation:** A new page belongs in `nav` in `zensical.toml`, otherwise only the search finds it.
+- **Links** point to the Markdown file (`../security/proxy.md#name-in-the-tls-handshake`), then they also work on GitHub.
+    A file outside `docs/` is not a page, the full address on GitHub leads there.
+- **Nested lists** are indented with four spaces, and there is an empty line before every list.
+    Otherwise the website shows them differently from GitHub.
+- **Vertical bar in tables:** In the code of a table, GitHub needs `\|`, and the website also shows the backslash.
+    Split such examples into two or rewrite them.
+- **Nothing from other servers:** The pages load no fonts and scripts from the network.
 
-## Grafiken
+## Diagrams
 
-Die Grafiken sind SVG-Dateien in `docs/images/`, von Hand lesbar und mit Farben für helle und dunkle Darstellung (`prefers-color-scheme`).
-Eine Farbe hat überall dieselbe Bedeutung: Gelb ist die Sandbox, Grün, was sie einschränkt, Violett, was der Benutzer entscheidet.
+The diagrams are SVG files in `docs/images/`, readable by hand and with colors for light and dark display (`prefers-color-scheme`).
+A color means the same everywhere: yellow is the sandbox, green what restricts it, purple what the user decides.

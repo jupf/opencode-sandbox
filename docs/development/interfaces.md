@@ -1,81 +1,81 @@
-# Schnittstellen zwischen den Teilen
+# Interfaces between the parts
 
-Der Wrapper `ocbox`, der Proxy, der Fetcher, das LLM-Gateway und das Sandbox-Image sind in Go, Python, Shell und Squid-Config getrennt geschrieben.
-Was sie miteinander vereinbaren, prüft kein Compiler.
-Diese Seite nennt jede Vereinbarung, wer sie schreibt, wer sie liest und wo sie definiert ist.
-Wer eine Seite ändert, ändert die andere im selben Pull Request.
+The wrapper `ocbox`, the proxy, the fetcher, the LLM gateway and the sandbox image are written separately in Go, Python, shell and Squid config.
+No compiler checks what they agree on with each other.
+This page names every agreement, who writes it, who reads it and where it is defined.
+Whoever changes one side changes the other in the same pull request.
 
-Die genauen Formate stehen im Code an der genannten Stelle, nicht hier.
-Den Zusammenhang prüft `scripts/test-isolation.sh` mit echten Containern (CI-Job `isolation`), einzelne Verträge auch ein Unit-Test.
+The exact formats are in the code at the named place, not here.
+`scripts/test-isolation.sh` checks how it all works together with real containers (CI job `isolation`), a unit test also checks some of the contracts.
 
-## Namen
+## Names
 
-Die Namen der Container und Netze stehen als Konstanten am Anfang von `internal/oc/sandbox.go`.
-Andere Teile schreiben sie aus.
+The names of the containers and networks are constants at the beginning of `internal/oc/sandbox.go`.
+Other parts write them out.
 
-| Name | Bedeutung | Steht außerdem in |
+| Name | Meaning | Is also in |
 |---|---|---|
-| `ocbox-proxy`, Port 3128 | Proxy, als `HTTP_PROXY` jeder Session | `proxy/squid.conf`, `image/` (Maven, Java) |
-| `ocbox-llm`, Port 8080 | LLM-Gateway, `baseURL` des Providers | `image/opencode/managed.jsonc`, `llm/` |
-| `ocbox-fetch`, Port 8000, Pfad `/mcp` | Fetcher als MCP-Server `research` | `image/opencode/managed.jsonc`, `fetch/server.py` |
-| `ocbox-fetch-egress`, Port 8001 | Weg des Fetchers nach außen | `fetch/egress.py`, `fetch/web.py` (`OCBOX_FETCH_EGRESS`) |
-| `ocbox-egress`, `ocbox-fetch-net` | Netze der Infrastruktur | nur im Wrapper |
-| `selfhosted` | ID des Providers in OpenCode | `image/opencode/managed.jsonc`, `image/opencode/set-models.sh` |
+| `ocbox-proxy`, port 3128 | proxy, as `HTTP_PROXY` of every session | `proxy/squid.conf`, `image/` (Maven, Java) |
+| `ocbox-llm`, port 8080 | LLM gateway, `baseURL` of the provider | `image/opencode/managed.jsonc`, `llm/` |
+| `ocbox-fetch`, port 8000, path `/mcp` | fetcher as the MCP server `research` | `image/opencode/managed.jsonc`, `fetch/server.py` |
+| `ocbox-fetch-egress`, port 8001 | the fetcher's way out | `fetch/egress.py`, `fetch/web.py` (`OCBOX_FETCH_EGRESS`) |
+| `ocbox-egress`, `ocbox-fetch-net` | networks of the infrastructure | only in the wrapper |
+| `selfhosted` | ID of the provider in OpenCode | `image/opencode/managed.jsonc`, `image/opencode/set-models.sh` |
 
-Labels, an denen `ocbox` seine Container, Netze, Volumes und Images erkennt, stehen bei ihrer Verwendung: `ocbox-sandbox-project`, `ocbox-sandbox-session-net`, `ocbox-version`, `ocbox-opencode-version` (`sandbox.go`), `ocbox-config` (`infra.go`), `ocbox-ports` (`forward.go`), `ocbox-sandbox-home` (`home.go`), `ocbox-network-pool` (`netpool.go`), `ocbox-sandbox-project-image` (`project.go`).
-`ocbox-opencode-version` setzt `image/Dockerfile`, `ocbox-version` setzen die CI-Beispiele in `ci/` bei einem Release.
+Labels by which `ocbox` recognizes its containers, networks, volumes and images are where they are used: `ocbox-sandbox-project`, `ocbox-sandbox-session-net`, `ocbox-version`, `ocbox-opencode-version` (`sandbox.go`), `ocbox-config` (`infra.go`), `ocbox-ports` (`forward.go`), `ocbox-sandbox-home` (`home.go`), `ocbox-network-pool` (`netpool.go`), `ocbox-sandbox-project-image` (`project.go`).
+`image/Dockerfile` sets `ocbox-opencode-version`, the CI examples in `ci/` set `ocbox-version` for a release.
 
-## Wrapper und Proxy
+## Wrapper and proxy
 
-| Was | Schreibt | Liest | Definiert in |
+| What | Written by | Read by | Defined in |
 |---|---|---|---|
-| Allowlist des Benutzers und pro Projekt: `<ConfigDir>/allowlist.d/*.txt`, `projects/<key>.txt` | `ocbox allow`, `ocbox project apply` | `proxy/reload-allowlist.sh` unter `/etc/squid/allowlist.user.d` | `internal/oc/allowlist.go`, `projectallow.go` |
-| Session zu Projekt: `<DataDir>/run/sessions/<container>.txt` | `registerSession`, Inhalt von `SessionEntry` | `proxy/reload-allowlist.sh` unter `/etc/squid/sessions` | `internal/oc/projectallow.go` |
-| Neu laden: `docker exec ocbox-proxy reload-allowlist` | `reloadProxyErr` | `proxy/reload-allowlist.sh`, Ausgabe und Exit-Code | `internal/oc/infra.go` |
-| Welche Einträge gültig sind | `NormalizeHost` | `normalize` im Skript | beide prüfen selbst; `allowentry_test.go` liest `squid.conf`, `projectallow_test.go` führt das Skript aus |
-| Log des Proxys (`logformat sandbox`) | `proxy/squid.conf` | `parseBlockedHits` für `ocbox blocked` und die Zusammenfassung am Ende | `internal/oc/sessions.go`, `allowlist.go` |
+| Allowlist of the user and per project: `<ConfigDir>/allowlist.d/*.txt`, `projects/<key>.txt` | `ocbox allow`, `ocbox project apply` | `proxy/reload-allowlist.sh` under `/etc/squid/allowlist.user.d` | `internal/oc/allowlist.go`, `projectallow.go` |
+| Session to project: `<DataDir>/run/sessions/<container>.txt` | `registerSession`, content from `SessionEntry` | `proxy/reload-allowlist.sh` under `/etc/squid/sessions` | `internal/oc/projectallow.go` |
+| Reload: `docker exec ocbox-proxy reload-allowlist` | `reloadProxyErr` | `proxy/reload-allowlist.sh`, output and exit code | `internal/oc/infra.go` |
+| Which entries are valid | `NormalizeHost` | `normalize` in the script | both check for themselves; `allowentry_test.go` reads `squid.conf`, `projectallow_test.go` runs the script |
+| Log of the proxy (`logformat sandbox`) | `proxy/squid.conf` | `parseBlockedHits` for `ocbox blocked` and the summary at the end | `internal/oc/sessions.go`, `allowlist.go` |
 
-## Wrapper und Fetcher
+## Wrapper and fetcher
 
-| Was | Schreibt | Liest | Definiert in |
+| What | Written by | Read by | Defined in |
 |---|---|---|---|
-| Freigabe: `docker exec -i ocbox-fetch python -I /app/approve_bridge.py`, eine JSON-Zeile pro Nachricht | Fetcher fragt, `ocbox` antwortet | beide | Protokoll im Kopf von `fetch/approve_bridge.py`, Gegenseite `internal/oc/approvals.go` |
-| Wer fragt: Adresse des Aufrufers | Fetcher (`client`) | `ProjectForIP` findet über das Session-Netz das Label `ocbox-sandbox-project` | `internal/oc/approvals.go` |
-| Umgebung des Fetchers: `OCBOX_FETCH_EGRESS`, `OCBOX_LLM_HOST`, `APPROVE_SEARCH_RESULTS` | `App.Up` | `fetch/web.py`, `fetch/server.py` | `internal/oc/infra.go` |
-| Such-Key und Anbieter: `OCBOX_SEARCH_API_KEY`, `OCBOX_SEARCH_PROVIDER` aus der env-Datei des Benutzers | `splitEnvFiles` nach `<DataDir>/run/fetch.env` (nur an den Fetcher, nie an die Sandbox) | `fetch/providers.py`, `fetch/server.py` | `internal/oc/llmenv.go` |
-| Stand der Freigaben: `/tmp/approvals-status.json` im Container | `fetch/approval.py` (`STATUS_FILE`) | `ocbox status` über `docker exec … cat` | `internal/oc/sessions.go` |
-| Log des Fetchers | `fetch/approval.py` (die Entscheidungen) und die übrigen Module in `fetch/` | `ocbox fetchlog`, Zusammenfassung am Ende einer Session | `internal/oc/sessions.go` |
+| Approval: `docker exec -i ocbox-fetch python -I /app/approve_bridge.py`, one JSON line per message | the fetcher asks, `ocbox` answers | both | protocol in the head of `fetch/approve_bridge.py`, other side `internal/oc/approvals.go` |
+| Who asks: address of the caller | fetcher (`client`) | `ProjectForIP` finds the label `ocbox-sandbox-project` through the session network | `internal/oc/approvals.go` |
+| Environment of the fetcher: `OCBOX_FETCH_EGRESS`, `OCBOX_LLM_HOST`, `APPROVE_SEARCH_RESULTS` | `App.Up` | `fetch/web.py`, `fetch/server.py` | `internal/oc/infra.go` |
+| Search key and provider: `OCBOX_SEARCH_API_KEY`, `OCBOX_SEARCH_PROVIDER` from the user's env file | `splitEnvFiles` to `<DataDir>/run/fetch.env` (only to the fetcher, never to the sandbox) | `fetch/providers.py`, `fetch/server.py` | `internal/oc/llmenv.go` |
+| State of the approvals: `/tmp/approvals-status.json` in the container | `fetch/approval.py` (`STATUS_FILE`) | `ocbox status` through `docker exec … cat` | `internal/oc/sessions.go` |
+| Log of the fetcher | `fetch/approval.py` (the decisions) and the other modules in `fetch/` | `ocbox fetchlog`, summary at the end of a session | `internal/oc/sessions.go` |
 
-Die übrigen Umgebungsvariablen des Fetchers (`APPROVE_*`, `FETCH_MAX_BYTES`, `EGRESS_*` und weitere) setzt niemand von außen, sie haben ihre Standardwerte in der Datei unter `fetch/`, die sie liest.
+Nobody sets the other environment variables of the fetcher (`APPROVE_*`, `FETCH_MAX_BYTES`, `EGRESS_*` and more) from outside, they have their default values in the file under `fetch/` that reads them.
 
-## Wrapper und LLM-Gateway
+## Wrapper and LLM gateway
 
-| Was | Schreibt | Liest | Definiert in |
+| What | Written by | Read by | Defined in |
 |---|---|---|---|
-| Build-Einstellungen im Image: `OCBOX_LLM_UPSTREAM`, `OCBOX_LLM_SERVER_TOOLS`, `OCBOX_LLM_STRICT`, `OCBOX_NETWORK_POOL` | `llm/Dockerfile` aus `build.conf` | Gateway beim Start, `ocbox` über `docker image inspect` (`llmImageEnv`) | `llm/Dockerfile`, `internal/oc/llmenv.go`, `netpool.go` |
-| Key des LLM-Servers: `<DataDir>/run/llm.env` | `splitEnvFiles` aus der env-Datei des Benutzers | Gateway (`OCBOX_LLM_API_KEY`) | `internal/oc/llmenv.go`, `llm/main.go` |
-| Token einer Session: `<DataDir>/run/llm-sessions/<container>.txt` mit Token, Subnetz und Limits | `llmSession`, `LLMLimits.fields` | Gateway unter `/run/ocbox-llm/sessions`, lehnt unbekannte Felder ab | `internal/oc/llmsession.go`, `llm/sessions.go` |
-| Zahl der Anfragen: `<DataDir>/run/llm-counts/<container>.txt` | Gateway unter `/run/ocbox-llm/counts` | `ocbox status` über `docker exec ocbox-llm /ocbox-llm usage`, `ocbox` löscht nur | `llm/limits.go`, `internal/oc/sessions.go` |
-| Grund einer Ablehnung: Antwort-Header `X-Ocbox-Llm` | Gateway | `ocbox doctor` (Skript in `doctor.go`) | `llm/main.go` |
-| Betriebsarten des Binarys `/ocbox-llm`: ohne Argument Gateway, `ports`, `probe`, `usage` | `ocbox forward` (`forward.go`), `ocbox doctor` (`hostProbe`), `ocbox status` | `llm/main.go` | `llm/ports.go`, `probe.go`, `limits.go` |
+| Build settings in the image: `OCBOX_LLM_UPSTREAM`, `OCBOX_LLM_SERVER_TOOLS`, `OCBOX_LLM_STRICT`, `OCBOX_NETWORK_POOL` | `llm/Dockerfile` from `build.conf` | the gateway at its start, `ocbox` through `docker image inspect` (`llmImageEnv`) | `llm/Dockerfile`, `internal/oc/llmenv.go`, `netpool.go` |
+| Key of the LLM server: `<DataDir>/run/llm.env` | `splitEnvFiles` from the user's env file | gateway (`OCBOX_LLM_API_KEY`) | `internal/oc/llmenv.go`, `llm/main.go` |
+| Token of a session: `<DataDir>/run/llm-sessions/<container>.txt` with token, subnet and limits | `llmSession`, `LLMLimits.fields` | gateway under `/run/ocbox-llm/sessions`, rejects unknown fields | `internal/oc/llmsession.go`, `llm/sessions.go` |
+| Number of requests: `<DataDir>/run/llm-counts/<container>.txt` | gateway under `/run/ocbox-llm/counts` | `ocbox status` through `docker exec ocbox-llm /ocbox-llm usage`, `ocbox` only deletes | `llm/limits.go`, `internal/oc/sessions.go` |
+| Reason for a rejection: response header `X-Ocbox-Llm` | gateway | `ocbox doctor` (script in `doctor.go`) | `llm/main.go` |
+| Modes of the binary `/ocbox-llm`: without an argument gateway, `ports`, `probe`, `usage` | `ocbox forward` (`forward.go`), `ocbox doctor` (`hostProbe`), `ocbox status` | `llm/main.go` | `llm/ports.go`, `probe.go`, `limits.go` |
 
-## Wrapper und Sandbox-Image
+## Wrapper and sandbox image
 
-| Was | Schreibt | Liest | Definiert in |
+| What | Written by | Read by | Defined in |
 |---|---|---|---|
-| Argumente von `docker run`: Mounts, Grenzen, Proxy-Variablen, Benutzer | `BuildRunArgs` | `image/entrypoint.sh`, OpenCode | `internal/oc/sandbox.go` |
-| Token als `OCBOX_LLM_API_KEY`: `<DataDir>/run/llm-tokens/<container>.env`, nach der env-Datei des Benutzers | `llmSession` | Provider in `image/opencode/managed.jsonc` | `internal/oc/llmsession.go` |
-| Config des Benutzers und der Session: `opencode.jsonc`, `OPENCODE_CONFIG_CONTENT` | `ocbox` | OpenCode, die Managed Config unter `/etc/opencode` gewinnt | `internal/oc/sandbox.go` |
-| Modelle und Provider | `ocbox build` prüft `models.jsonc` und `build.conf` | `image/opencode/set-models.sh` setzt sie beim Build ein | `internal/oc/settings.go`, Tests in `models_test.go` lesen `image/Dockerfile` |
-| Kommandos und Varianten, die die KI kennt | `ocCommands`, `Variants` | `image/opencode/skills/*/SKILL.md` | `internal/oc/skills_test.go` hält beide gleich |
-| Projekt: `.sandbox/config`, `Dockerfile`, `allowlist.txt`, `draft/` | Benutzer, in `draft/` der Agent | `ocbox` beim Start und bei `ocbox project apply` | `internal/oc/project.go`, `draft.go`, Vorlagen in `config/` |
+| Arguments of `docker run`: mounts, limits, proxy variables, user | `BuildRunArgs` | `image/entrypoint.sh`, OpenCode | `internal/oc/sandbox.go` |
+| Token as `OCBOX_LLM_API_KEY`: `<DataDir>/run/llm-tokens/<container>.env`, after the user's env file | `llmSession` | provider in `image/opencode/managed.jsonc` | `internal/oc/llmsession.go` |
+| Config of the user and of the session: `opencode.jsonc`, `OPENCODE_CONFIG_CONTENT` | `ocbox` | OpenCode, the managed config under `/etc/opencode` wins | `internal/oc/sandbox.go` |
+| Models and provider | `ocbox build` checks `models.jsonc` and `build.conf` | `image/opencode/set-models.sh` inserts them at build time | `internal/oc/settings.go`, tests in `models_test.go` read `image/Dockerfile` |
+| Commands and variants that the AI knows | `ocCommands`, `Variants` | `image/opencode/skills/*/SKILL.md` | `internal/oc/skills_test.go` keeps both the same |
+| Project: `.sandbox/config`, `Dockerfile`, `allowlist.txt`, `draft/` | user, in `draft/` the agent | `ocbox` at the start and with `ocbox project apply` | `internal/oc/project.go`, `draft.go`, templates in `config/` |
 
-## Build und CI
+## Build and CI
 
-| Was | Steht in |
+| What | Is in |
 |---|---|
-| Namen der Build-Einstellungen | `build.conf.example`, `BuildConfKeys` und `GatewayConfKeys` (`internal/oc/settings.go`), `ARG` in den Dockerfiles, Variablen in `ci/` |
-| Tags der Images | `imageTag`, `sideTag` (`internal/oc/settings.go`), `ocbox build`, `ci/` |
-| Tool-Images | `tools/Dockerfile`, gelesen von `Makefile`, `install.cmd`, CI und Pre-Commit-Hook |
-| Platzhalter `__OCBOX_DOWNLOAD_URL__` | `install.sh`, `install.cmd`, ersetzt von `make installers` |
-| Namen der Release-Dateien `ocbox-<os>-<arch>`, `SHA256SUMS` | `Makefile` (`dist`), `install.sh`, `install.cmd`, `internal/oc/selfupdate.go` |
+| Names of the build settings | `build.conf.example`, `BuildConfKeys` and `GatewayConfKeys` (`internal/oc/settings.go`), `ARG` in the Dockerfiles, variables in `ci/` |
+| Tags of the images | `imageTag`, `sideTag` (`internal/oc/settings.go`), `ocbox build`, `ci/` |
+| Tool images | `tools/Dockerfile`, read by `Makefile`, `install.cmd`, CI and the pre-commit hook |
+| Placeholder `__OCBOX_DOWNLOAD_URL__` | `install.sh`, `install.cmd`, replaced by `make installers` |
+| Names of the release files `ocbox-<os>-<arch>`, `SHA256SUMS` | `Makefile` (`dist`), `install.sh`, `install.cmd`, `internal/oc/selfupdate.go` |

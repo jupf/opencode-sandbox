@@ -1,26 +1,52 @@
-# Regeln einer Session
+# Session rules
 
-Was beim Start einer Session gilt, was `ocbox` dazu anzeigt und welche Ordner es nie einhängt.
+What applies at the start of a session, what `ocbox` shows about it and which folders it never mounts.
 
-## Was für eine Session gilt
+## What applies to a session
 
-Die Regeln einer Sandbox lassen sich von außen ändern: mit zusätzlichen Docker-Argumenten, mit Einstellungen aus der Umgebung, mit dem Benutzer, der `ocbox` startet. `ocbox` verbietet das nicht, zeigt es aber bei jedem Start.
+The rules of a sandbox can be changed from outside: with additional Docker arguments, with settings from the environment, with the user who starts `ocbox`.
+`ocbox` does not forbid this but shows it at every start.
 
-- **Statuszeile:** Die letzte Zeile vor der Übergabe an OpenCode nennt Projekt, Image, die Zahl der Hosts des Projekts, die Ports des Rechners und den Weg der Web-Freigaben, und nur wenn es zutrifft die Docker-Argumente, die Einstellungen aus der Umgebung und den Lauf als root (`internal/oc/status.go`). Sie bleibt nach der Session im Terminal stehen. Namen aus dem Dateisystem stehen dort ohne Steuerzeichen.
-- **Zusätzliche Docker-Argumente** (`OCBOX_DOCKER_ARGS`) hängt `ocbox` hinter die eigenen. `--privileged`, `--cap-add`, `--security-opt`, `-v`, `--mount`, `--use-api-socket`, `--network`, `--pid`, `--device`, `--user`, `--add-host`, `--publish`, `--label`, `--tmpfs`, `--entrypoint` und verwandte nehmen der Sandbox einen Teil weg: Rechte, Namensräume, Dateien und Geräte des Rechners, den Zugang zu Docker selbst, Wege am Proxy vorbei, Teile des Images wie die Managed Config, die Labels, an denen `ocbox` eine Session erkennt. Steht eine davon in den Argumenten, warnt der Start. Der Wert wird nicht bewertet, `--network none` wird genannt wie `--network host`. Zusammengezogene Kurzoptionen (`-itv /:/host`) werden Buchstabe für Buchstabe gelesen.
-- **Einstellungen aus der Umgebung** gewinnen gegen die Datei `settings`. Eine Variable kann aus einer Datei des Projekts stammen: Die Terminal-Einstellungen eines Editors (`terminal.integrated.env` in `.vscode/settings.json`) setzen sie für jedes Terminal, das der Editor öffnet. Kommt eine Einstellung, die den Rechner schützt oder bestimmt, welche Images laufen, aus der Umgebung und weicht von der Datei ab, warnt der Start und nennt sie mit ihrem Wert: `OCBOX_DOCKER_ARGS`, `OCBOX_GIT_SCAN`, `OCBOX_CASE_SENSITIVE`, `OCBOX_EDITOR_READONLY`, `OCBOX_GITCONFIG`, `OCBOX_DIALOG_KEYBOARD`, `OCBOX_FETCH_SEARCH_RESULTS`, `OCBOX_REGISTRY`, `OCBOX_REPO` (aus diesem Checkout baut `ocbox build` die Images), dazu `OCBOX_CONFIG_DIR` und `OCBOX_DATA_DIR`, die bestimmen, wo `settings`, Listen und Keys liegen.
-- **Start als root:** Unter Linux läuft die Sandbox mit der Benutzer-ID des Aufrufers. Mit `sudo ocbox` oder in einer WSL-Distribution, deren Standardbenutzer root ist, ist das die 0. Capabilities hat der Prozess trotzdem keine, ein Ausbruch über eine Lücke in Kernel oder Runtime landete aber als root auf dem Rechner. Der Start warnt.
-- **Warten auf Enter:** Die drei Warnungen laufen über denselben Weg wie die anderen vor dem Start. Zeigt ein Ordner sie zum ersten Mal oder ändern sie sich, wartet der Start auf Enter.
-- **`ocbox doctor`** startet seinen Prüfcontainer mit denselben zusätzlichen Argumenten wie eine Session, nennt sie und markiert die riskanten mit `(!)`. Es nennt auch die Einstellungen aus der Umgebung und den Lauf als root. Die Zeile `requests to the model:` sagt, welche Anfragen das LLM-Gateway weiterreicht. Das hängt an zwei Einstellungen beim Build seines Images (`LLM_SERVER_TOOLS`, `LLM_STRICT`), die sonst nirgends zu sehen sind.
-- **Session ohne Schlussprüfung:** Wird `ocbox` hart beendet (Terminal geschlossen, `kill -9`, Rechner aus), läuft der Container weiter, und die Prüfungen am Ende der Session finden nie statt: offener Rebase, Ordner ohne Groß-/Kleinschreibung, neu angelegte Editor-Ordner. `ocbox` schreibt deshalb beim Start in den Eintrag der Session (`session-history/<container>.json` im Datenordner), was diese Prüfungen brauchen, und am Ende, dass sie gelaufen sind. Der nächste Start im selben Ordner findet einen Eintrag ohne diesen Vermerk, dessen Container nicht mehr läuft, holt die Prüfungen nach und sagt das in einer Zeile. Neue Git-Repos meldet ohnehin jeder Start. Was der Proxy in jener Session abgewiesen hat, zeigt `ocbox blocked`. Ein Eintrag, der jünger als 30 Sekunden ist, gilt als Session, die gerade in einem anderen Terminal startet.
-- **`ocbox down`** stoppt Proxy, Fetcher und LLM-Gateway auch dann, wenn Sessions laufen, und sagt dann, wie viele jetzt ohne Netz und Modell sind.
+- **Status line:** The last line before the handover to OpenCode names the project, the image, the number of hosts of the project, the ports of the computer and the way of the web approvals, and only where they apply the Docker arguments, the settings from the environment and running as root (`internal/oc/status.go`).
+    It stays in the terminal after the session.
+    Names from the file system are shown there without control characters.
+- **Additional Docker arguments** (`OCBOX_DOCKER_ARGS`) are appended by `ocbox` after its own.
+    `--privileged`, `--cap-add`, `--security-opt`, `-v`, `--mount`, `--use-api-socket`, `--network`, `--pid`, `--device`, `--user`, `--add-host`, `--publish`, `--label`, `--tmpfs`, `--entrypoint` and related ones take a part of the sandbox away: privileges, namespaces, files and devices of the computer, access to Docker itself, ways past the proxy, parts of the image such as the managed config, the labels by which `ocbox` recognizes a session.
+    If one of them is in the arguments, the start warns.
+    The value is not judged, `--network none` is named just like `--network host`.
+    Combined short options (`-itv /:/host`) are read letter by letter.
+- **Settings from the environment** win over the file `settings`.
+    A variable can come from a file of the project: the terminal settings of an editor (`terminal.integrated.env` in `.vscode/settings.json`) set it for every terminal that the editor opens.
+    If a setting that protects the computer or decides which images run comes from the environment and differs from the file, the start warns and names it with its value: `OCBOX_DOCKER_ARGS`, `OCBOX_GIT_SCAN`, `OCBOX_CASE_SENSITIVE`, `OCBOX_EDITOR_READONLY`, `OCBOX_GITCONFIG`, `OCBOX_DIALOG_KEYBOARD`, `OCBOX_FETCH_SEARCH_RESULTS`, `OCBOX_REGISTRY`, `OCBOX_REPO` (`ocbox build` builds the images from this checkout), and also `OCBOX_CONFIG_DIR` and `OCBOX_DATA_DIR`, which decide where `settings`, lists and keys are.
+- **Started as root:** On Linux, the sandbox runs with the user ID of the caller.
+    With `sudo ocbox` or in a WSL distribution whose default user is root, that is 0.
+    The process still has no capabilities, but an escape through a hole in the kernel or the runtime would land on the computer as root.
+    The start warns.
+- **Waiting for Enter:** The three warnings go the same way as the others before the start.
+    If a folder shows them for the first time or they change, the start waits for Enter.
+- **`ocbox doctor`** starts its check container with the same additional arguments as a session, names them and marks the risky ones with `(!)`.
+    It also names the settings from the environment and running as root.
+    The line `requests to the model:` says which requests the LLM gateway passes on.
+    This depends on two settings at the build of its image (`LLM_SERVER_TOOLS`, `LLM_STRICT`) that cannot be seen anywhere else.
+- **Session without a final check:** If `ocbox` is ended hard (terminal closed, `kill -9`, computer off), the container keeps running, and the checks at the end of the session never take place: unfinished rebase, folders that ignore letter case, newly created editor folders.
+    At the start, `ocbox` therefore writes into the record of the session (`session-history/<container>.json` in the data folder) what these checks need, and at the end that they have run.
+    The next start in the same folder finds a record without this note whose container is no longer running, catches up on the checks and says so in one line.
+    New git repos are reported by every start anyway.
+    What the proxy denied in that session is shown by `ocbox blocked`.
+    A record younger than 30 seconds counts as a session that is just starting in another terminal.
+- **`ocbox down`** stops the proxy, the fetcher and the LLM gateway even while sessions are running, and then says how many of them are now without network and model.
 
-## Gesperrte Arbeitsordner
+## Blocked working folders
 
-`ocbox` mountet nur den aktuellen Ordner (Symlinks aufgelöst) und verweigert Ordner, die nie in eine Sandbox gehören: `/`, `/home`, `/root`, `/mnt`, `/tmp`, `/var`, `/opt`, `/srv`, `/media` selbst (Unterordner wie `/srv/repo` gehen) sowie Systemordner samt allem darunter: `/run` und `/var/run` (dort liegt `docker.sock`, wer ihn hat, steuert Docker und ist draußen), `/proc`, `/sys`, `/dev`, `/boot`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib*`, `/var/lib/docker`, `/var/lib/containerd`, `/mnt/wsl`, `/mnt/wslg`.
+`ocbox` mounts only the current folder (symlinks resolved) and refuses folders that never belong in a sandbox: `/`, `/home`, `/root`, `/mnt`, `/tmp`, `/var`, `/opt`, `/srv`, `/media` themselves (subfolders such as `/srv/repo` work), and system folders with everything below them: `/run` and `/var/run` (`docker.sock` is there, whoever has it controls Docker and is outside), `/proc`, `/sys`, `/dev`, `/boot`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib*`, `/var/lib/docker`, `/var/lib/containerd`, `/mnt/wsl`, `/mnt/wslg`.
 
-Dazu das eigene Home, die Ordner, in denen es liegt, und darin die Ordner mit Schlüsseln, Einstellungen und Programmen, auch wenn `$HOME` ein Symlink ist: `.ssh`, `.config`, `.gnupg`, `.docker`, `.kube`, `.aws`, `.azure`, `.password-store`, `.m2`, `.mozilla`, `.local/share/keyrings` und `.local/bin` (dort liegt `ocbox` selbst). Gesperrt sind auch die Ordner darüber, etwa `~/.local`.
+Also your own home, the folders above it, and in it the folders with keys, settings and programs, even if `$HOME` is a symlink: `.ssh`, `.config`, `.gnupg`, `.docker`, `.kube`, `.aws`, `.azure`, `.password-store`, `.m2`, `.mozilla`, `.local/share/keyrings` and `.local/bin` (`ocbox` itself is there).
+The folders above them are blocked, too, for example `~/.local`.
 
-In der WSL gelten auf den Windows-Laufwerken unter `/mnt/<buchstabe>` dieselben Sperren wie für `ocbox.exe`: `C:\Users`, jedes Benutzerprofil selbst, dieselben Ordner und `AppData` darin und die Systemordner (`Windows`, `Program Files`, `Program Files (x86)`, `ProgramData`). Eine WSL-Shell, die in einer Windows-Konsole mit `wsl` gestartet wird, steht im Benutzerprofil. Projekte in einem Unterordner des Profils gehen. Hängen die Laufwerke woanders (`[automount] root` in `/etc/wsl.conf`), erkennt `ocbox` sie nicht als Windows-Laufwerke.
+In WSL, the same blocks as for `ocbox.exe` apply to the Windows drives under `/mnt/<letter>`: `C:\Users`, every user profile itself, the same folders and `AppData` in it, and the system folders (`Windows`, `Program Files`, `Program Files (x86)`, `ProgramData`).
+A WSL shell started with `wsl` in a Windows console is in the user profile.
+Projects in a subfolder of the profile work.
+If the drives are mounted elsewhere (`[automount] root` in `/etc/wsl.conf`), `ocbox` does not recognize them as Windows drives.
 
-Auf allen Plattformen sperrt `ocbox` außerdem seinen Config- und Datenordner, was darunter liegt und was sie enthält, auch wenn sie mit `OCBOX_CONFIG_DIR`/`OCBOX_DATA_DIR` woanders liegen: Dort stehen Allowlists, die Freigaben der Projekt-Images und die Homes aller Projekte. Für Windows-Pfade siehe [Windows](../getting-started/windows.md).
+On all platforms, `ocbox` also blocks its config and data folders, what is below them and what contains them, even if `OCBOX_CONFIG_DIR`/`OCBOX_DATA_DIR` put them elsewhere: allowlists, the approvals of the project images and the homes of all projects are there.
+For Windows paths see [Windows](../getting-started/windows.md).

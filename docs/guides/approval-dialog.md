@@ -1,14 +1,39 @@
-# Der Freigabe-Dialog
+# The approval dialog
 
-Die Web-Tools fragen mit einem Dialog auf dem eigenen Bildschirm, außerhalb des Terminals: oben die Art der Anfrage und das Projekt, darunter Host und vollständige URL bzw. der Suchbegriff, unten wie viele Anfragen noch warten.
+The web tools ask with a dialog on your own screen, outside the terminal: at the top the kind of request and the project, below it the host and the full URL or the search term, at the bottom how many requests are still waiting.
 
-- **Lesen, dann klicken.** Über die URL selbst (Pfad, Query) könnten Daten aus dem Projekt nach draußen gehen. „Allow“ ruft die Seite ab, „Deny“ sagt der KI, dass sie es nicht noch einmal versuchen soll.
-- **Eine Suche, dann ihre Treffer.** Wer eine Websuche erlaubt, erlaubt damit auch das Lesen der Seiten, die diese Suche liefert. Der Suchdialog sagt das („Includes: …“). Alle anderen Seiten fragen einzeln. `OCBOX_FETCH_SEARCH_RESULTS=0` schaltet das ab.
-- **Mehrere auf einmal.** Warten mehrere Seiten desselben Projekts, zeigt der Dialog sie zusammen („Also waiting“), mit einem Button „Allow all N“. „Allow“ gilt nur für die oberste URL.
-- **Neuer Host?** Über dem Host steht, ob das Projekt in dieser Session schon von dort gelesen hat („new in this session“), bei mehreren Seiten auch bei jeder weiteren. Bei einem neuen Host genauer hinsehen.
-- **Nur mit der Maus.** Der Dialog erscheint, während man tippt. Damit ein Enter, das für OpenCode gedacht war, keine Anfrage ablehnt, nimmt er keine Tastatureingaben an. Unter Windows gilt das für Enter, Leertaste, Esc und Alt+F4. Unter Linux gibt `ocbox` den Tastaturfokus an das vorherige Fenster zurück, das braucht `xdotool` und den X11-Modus (`OCBOX_DIALOG_POSITION` nicht auf 0). Ohne `xdotool` und im einfachen Meldungsfenster unter Windows funktioniert die Tastatur weiter. `OCBOX_DIALOG_KEYBOARD=1` schaltet die Tastatur bewusst ein, „Deny“ ist dann der Standard-Button.
-- **Er wartet.** Eine Anfrage läuft nicht ab. Wer kurz weg ist, findet den Dialog bei der Rückkehr vor.
-- **Im Vordergrund.** Der Dialog bleibt über den anderen Fenstern (Linux: mit `xdotool`). Wartet eine Anfrage 30 Sekunden, läutet `ocbox` einmal die Glocke des Terminals, in dem die Session läuft. Viele Terminals markieren dann den Tab. `OCBOX_DIALOG_BELL=0` schaltet das ab. `ocbox status` zeigt, bei welcher Session Anfragen warten.
-- **Kein Dialog?** `ocbox approvals` in einem zweiten Terminal beantwortet die Anfragen dort. `ocbox approvals test` zeigt einen Beispieldialog, `ocbox doctor` nennt die Art des Dialogs.
+- **Read, then click.**
+    The URL itself (path, query) could carry data from the project out.
+    "Allow" fetches the page, "Deny" tells the AI not to try it again.
+- **A search, then its results.**
+    If you approve a web search, you also approve reading the pages that this search returns.
+    The search dialog says so ("Includes: …").
+    For all other pages, it asks one by one.
+    `OCBOX_FETCH_SEARCH_RESULTS=0` turns this off.
+- **Several at once.**
+    If several pages of the same project are waiting, the dialog shows them together ("Also waiting"), with a button "Allow all N".
+    "Allow" applies only to the topmost URL.
+- **New host?**
+    Above the host it says whether the project has already read from there in this session ("new in this session"), with several pages also for each further one.
+    Look more closely at a new host.
+- **Mouse only.**
+    The dialog appears while you type.
+    So that an Enter meant for OpenCode does not deny a request, it takes no keyboard input.
+    On Windows, this applies to Enter, Space, Esc and Alt+F4.
+    On Linux, `ocbox` gives the keyboard focus back to the previous window, which needs `xdotool` and X11 mode (`OCBOX_DIALOG_POSITION` not set to 0).
+    Without `xdotool` and in the simple message window on Windows, the keyboard still works.
+    `OCBOX_DIALOG_KEYBOARD=1` turns the keyboard on deliberately, "Deny" is then the default button.
+- **It waits.**
+    A request does not expire.
+    If you are away for a moment, the dialog is there when you come back.
+- **In the foreground.**
+    The dialog stays above the other windows (Linux: with `xdotool`).
+    If a request has waited for 30 seconds, `ocbox` rings the bell once in the terminal the session runs in.
+    Many terminals then mark the tab.
+    `OCBOX_DIALOG_BELL=0` turns this off.
+    `ocbox status` shows in which session requests are waiting.
+- **No dialog?**
+    `ocbox approvals` in a second terminal answers the requests there.
+    `ocbox approvals test` shows a sample dialog, and `ocbox doctor` names the kind of dialog.
 
-Die Einzelheiten (Suchtreffer, Warteschlange, Weiterleitungen, Logs) stehen unter [Freigabe auf dem Host](../security/web-approval.md).
+The details (search results, queue, redirects, logs) are under [Approval on the host](../security/web-approval.md).

@@ -1,81 +1,160 @@
-# LLM-Gateway
+# LLM gateway
 
-OpenCode muss den LLM-Server nutzen können, der Agent soll dessen API-Key aber nicht in die Hand bekommen: Einen Key, den er lesen kann, kann er über eine freigegebene URL oder einen Allowlist-Host mitgeben, und der Key gilt dann überall. Deshalb spricht die Sandbox nicht mit dem LLM-Server, sondern mit dem Container `ocbox-llm`:
+OpenCode must be able to use the LLM server, but the agent should not get hold of its API key: a key that it can read, it can pass along through an approved URL or a host on the allowlist, and the key then works everywhere.
+So the sandbox does not talk to the LLM server but to the container `ocbox-llm`:
 
-![Weg einer LLM-Anfrage: Das Gateway prüft Pfad, Token, Limits und Inhalt, dann ersetzt es das Token durch den Key.](../images/llm-request.svg)
+![How an LLM request is handled: The gateway checks path, token, limits and content, then it replaces the token with the key.](../images/llm-request.svg)
 
-Zusätzlich gelten [Grenzen für Größe und Menge](#llm-bounds). Mit `LLM_SERVER_TOOLS=1` entfällt die Prüfung des Inhalts, siehe [Keine Werkzeuge des Servers](#server-tools).
+In addition, [size and volume limits](#size-and-volume-limits) apply.
+With `LLM_SERVER_TOOLS=1`, the check of the content is dropped, see [No server-side tools](#no-server-side-tools).
 
-## Weg einer Anfrage
+## How a request is handled
 
-Die Managed Config nennt als `baseURL` fest `http://ocbox-llm:8080/v1`. Das Gateway reicht die Anfrage an den LLM-Server weiter und setzt dabei den Key ein. Die URL des Servers steht nur im Gateway-Image (`LLM_BASE_URL` aus `build.conf` bzw. der CI), der Key nur in dessen Umgebung (`ocbox` teilt die `env`-Datei auf: LLM-Key ans Gateway, Such-Key an den Fetcher, der Rest an die Sandbox).
+The managed config names `http://ocbox-llm:8080/v1` as the fixed `baseURL`.
+The gateway passes the request on to the LLM server and inserts the key.
+The server's URL is only in the gateway image (`LLM_BASE_URL` from `build.conf` or CI), the key only in its environment (`ocbox` splits the `env` file: LLM key to the gateway, search key to the fetcher, the rest to the sandbox).
 
-## Token statt Key
+## Token instead of key
 
-In der Sandbox steht unter `OCBOX_LLM_API_KEY` ein Token. Jede Session bekommt ein eigenes: `ocbox` würfelt es beim Start, gibt es dem Container mit und schreibt es zusammen mit dem Netz der Session in eine Datei, die nur das Gateway liest (`~/.local/share/opencode-sandbox/run/llm-sessions/`, nur für den eigenen Benutzer lesbar, das Gateway läuft deshalb unter dessen Kennung). Das Gateway nimmt ein Token nur aus dem Netz seiner Session an und ersetzt es durch den Key, als `Authorization: Bearer` oder `x-api-key`, je nachdem, wie der Client es schickt. Am Ende der Session löscht `ocbox` die Datei, das Token gilt dann nicht mehr. Ein Token, das der Agent in eine Datei des Projekts schreibt, einer Webseite mitgibt oder einer anderen Session zuspielt, ist dort wertlos, ebenso auf dem Host und in den anderen Containern. Die Dateien liegen auf dem Host, ein neu gestartetes Gateway kennt die laufenden Sessions also weiter.
+In the sandbox, `OCBOX_LLM_API_KEY` holds a token.
+Every session gets its own: `ocbox` generates it at random at the start, gives it to the container and writes it, together with the network of the session, to a file that only the gateway reads (`~/.local/share/opencode-sandbox/run/llm-sessions/`, readable only for your own user, which is why the gateway runs under that user's ID).
+The gateway accepts a token only from the network of its session and replaces it with the key, as `Authorization: Bearer` or `x-api-key`, depending on how the client sends it.
+At the end of the session, `ocbox` deletes the file, and the token is no longer valid.
+A token that the agent writes to a file of the project, gives to a web page or passes to another session is worthless there, and also on the host and in the other containers.
+The files are on the host, so a restarted gateway still knows the running sessions.
 
-## Nur LLM-Endpunkte
+## Only LLM endpoints
 
-Durchgereicht werden `POST` auf `chat/completions`, `completions`, `responses`, `embeddings`, `messages` und `messages/count_tokens` sowie `GET` auf `models` und `models/<id>` (eine ID darf Schrägstriche enthalten, `org/name`). Alles andere beantwortet das Gateway selbst mit 403, auch jede Anfrage, die das Protokoll wechseln will (`Upgrade`, also WebSocket oder h2c): Nach einem solchen Wechsel wäre die Verbindung ein Tunnel zum Server, an der Pfadliste vorbei. Schlüsselverwaltung, Dateien oder Admin-Seiten desselben Servers (z.B. bei LiteLLM) erreicht der Agent mit dem Key des Nutzers also nicht. Der Pfad muss wörtlich passen, `..` oder kodierte Schrägstriche kommen nicht durch.
+The gateway passes through `POST` to `chat/completions`, `completions`, `responses`, `embeddings`, `messages` and `messages/count_tokens`, and `GET` to `models` and `models/<id>` (an ID may contain slashes, `org/name`).
+It answers everything else itself with 403, including every request that wants to switch the protocol (`Upgrade`, that is, WebSocket or h2c): after such a switch, the connection would be a tunnel to the server, past the list of paths.
+So with the user's key the agent does not reach the key management, files or admin pages of the same server (for example with LiteLLM).
+The path must match literally, `..` or encoded slashes do not get through.
 
-<a id="llm-bounds"></a>
+## Size and volume limits
 
-## Grenzen für Größe und Menge
+All sessions share one gateway with 512 MB of memory.
+So that a sandbox does not block it or bring it down for the others, these limits apply:
 
-Alle Sessions teilen sich ein Gateway mit 512 MB Speicher. Damit eine Sandbox es nicht für die anderen blockiert oder beendet, gilt:
+- A request has at most 32 MB (otherwise 413) and at most 500,000 JSON values (otherwise 403).
+    Its body must be there completely after two minutes, otherwise it ends with 408, and the connection is closed.
+- At most 32 requests per address and 256 in total are open at the same time, every further one gets 429 at once.
+- The bodies that the gateway is currently checking or sending to the server take up at most 96 MB together, those of one session at most 48 MB.
+    What no longer fits gets 429, and OpenCode tries again by itself.
+    What the server already has no longer counts, so a long answer takes up nothing.
+- An address holds at most 64 connections, all together 512.
+    The gateway closes every further one at once.
 
-- Eine Anfrage hat höchstens 32 MB (sonst 413) und höchstens 500.000 JSON-Werte (sonst 403). Ihr Body muss nach zwei Minuten vollständig da sein, sonst endet sie mit 408 und die Verbindung wird geschlossen.
-- Gleichzeitig offen sind höchstens 32 Anfragen je Adresse und 256 insgesamt, jede weitere bekommt sofort 429.
-- Die Bodys, die das Gateway gerade prüft oder an den Server schickt, belegen zusammen höchstens 96 MB, die einer Session höchstens 48 MB. Was nicht mehr hineinpasst, bekommt 429, und OpenCode versucht es von sich aus erneut. Was der Server hat, zählt nicht mehr mit, eine lange Antwort belegt also nichts.
-- Eine Adresse hält höchstens 64 Verbindungen, alle zusammen 512. Jede weitere schließt das Gateway sofort.
+## Only what an LLM client needs
 
-## Nur was ein LLM-Client braucht
+Of the headers of a request, the gateway passes on only those that describe the content and the API version (`Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, `anthropic-version`, `anthropic-beta`, `OpenAI-Beta`, `Idempotency-Key`), plus the key.
+All others stay in the gateway, including those with which a server in front of the model (for example LiteLLM) chooses the destination or account of a request.
+The query is not passed on.
 
-Von den Headern einer Anfrage gehen nur die weiter, die Inhalt und API-Version beschreiben (`Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, `anthropic-version`, `anthropic-beta`, `OpenAI-Beta`, `Idempotency-Key`), dazu der Key. Alle anderen bleiben im Gateway, auch solche, mit denen ein Server vor dem Modell (z.B. LiteLLM) Ziel oder Konto einer Anfrage wählt. Die Query wird nicht weitergereicht.
+## No server-side tools
 
-<a id="server-tools"></a>
+Some LLM servers do something themselves if the request asks for it: they search the web, fetch a URL, talk to an MCP server or load an image from an address.
+Any process in the sandbox can build such a request, and the answer would come back without an approval on the host.
+The gateway therefore reads the body of every request and passes it on only if
 
-## Keine Werkzeuge des Servers
+- it is exactly one JSON object in which no key occurs twice (a server could read the other one),
+- its tools are ones that the client runs itself: function tools of the OpenAI API (`"type": "function"`) and tools of the Anthropic API with an `input_schema`.
+    Everything else under `tools` (`web_search`, `web_fetch`, `code_execution`, `mcp` and so on) is run by the server,
+- it names no MCP servers (`mcp_servers`) and sets no option that makes the server search or sends it elsewhere: `web_search_options`, `api_base`, `base_url`, `api_key`, `user_config` and `extra_body` (through these, LiteLLM accepts the destination and credentials from the client), `plugins` (OpenRouter), `search_parameters` (xAI), `data_sources` (Azure) and `enable_search` (Alibaba).
+    The gateway rejects these keys even if they are merely there, also empty or with `false`: a server can react to the key alone (for OpenAI, `"web_search_options": {}` means "search with the defaults").
+    Letter case does not matter here,
+- nothing further inside sends the server elsewhere either, for example in `metadata`: the gateway rejects `user_config`, `extra_body`, `model_list`, `litellm_params` and `litellm_embedding_config` in any place.
+    Under a key that ends in `api_base`, `host`, `endpoint`, `api_key`, `secret`, `secret_key`, `public_key`, `credentials`, `ad_token` or `identity_token` (`aws_bedrock_runtime_endpoint`, `langfuse_host`), there must be no text.
+    `metadata` is an object, not a text that the server would read as JSON.
+    `fallbacks` is a list of model names: LiteLLM also accepts whole requests there, with their own destination and tools,
+- it names no model that searches the web by itself, not under `models` or `fallbacks` either.
+    Known names are recognized: the endings `:online`, `-online` and `-search`, and `search-preview`, `search-api`, `deep-research`, `sonar` and `compound` as part of the name.
+    The gateway also rejects an address as a model name,
+- images, audio, video and files are in the request as data (`data:` URL, Base64), not as an address that the server would fetch.
+    For this, the gateway searches the whole request, not only the places where the OpenAI and the Anthropic API expect a block: a server in front of the model may read more than they do.
+    In every place this rule applies: under a key that ends in `url`, `urls`, `uri` or `uris` (`image_url`, `fileUri`, `baseURL`), there is only a `data:` URL.
+    Under `file_id`, `file_ids` and `file_data`, there is an ID or data, nothing with a scheme such as `https:` or `gs:`.
+    `image`, `audio`, `video`, `document` and `file` are, as text, not an address.
+    The exception is what the model has called a tool with (`input` of a `tool_use` block, `arguments` of a function call): `research_fetch` is called with a URL, and no server reads a block there.
+    For the descriptions of the tools (`tools`), the rule above applies.
 
-Manche LLM-Server tun auf Wunsch der Anfrage selbst etwas: Sie suchen im Web, rufen eine URL ab, sprechen einen MCP-Server an oder laden ein Bild von einer Adresse. Jeder Prozess in der Sandbox kann eine solche Anfrage bauen, und die Antwort käme ohne Freigabe auf dem Host zurück. Das Gateway liest deshalb den Body jeder Anfrage und reicht sie nur weiter, wenn
-
-- sie genau ein JSON-Objekt ist, in dem kein Schlüssel doppelt vorkommt (ein Server könnte den anderen lesen),
-- ihre Tools solche sind, die der Client selbst ausführt: Funktions-Tools der OpenAI-API (`"type": "function"`) und Tools der Anthropic-API mit `input_schema`. Alles andere unter `tools` (`web_search`, `web_fetch`, `code_execution`, `mcp` und so weiter) führt der Server aus,
-- sie keine MCP-Server nennt (`mcp_servers`) und keine Einstellung setzt, die den Server suchen lässt oder woandershin schickt: `web_search_options`, `api_base`, `base_url`, `api_key`, `user_config` und `extra_body` (LiteLLM nimmt darüber Ziel und Zugangsdaten vom Client an), `plugins` (OpenRouter), `search_parameters` (xAI), `data_sources` (Azure) und `enable_search` (Alibaba). Diese Schlüssel lehnt das Gateway schon ab, wenn sie nur dastehen, auch leer oder mit `false`: Ein Server kann auf den Schlüssel allein reagieren (`"web_search_options": {}` heißt bei OpenAI „suche mit den Standardwerten“). Groß- und Kleinschreibung ist dabei egal,
-- auch weiter innen nichts den Server woandershin schickt, z.B. in `metadata`: `user_config`, `extra_body`, `model_list`, `litellm_params` und `litellm_embedding_config` lehnt das Gateway an jeder Stelle ab. Unter einem Schlüssel, der auf `api_base`, `host`, `endpoint`, `api_key`, `secret`, `secret_key`, `public_key`, `credentials`, `ad_token` oder `identity_token` endet (`aws_bedrock_runtime_endpoint`, `langfuse_host`), darf kein Text stehen. `metadata` ist ein Objekt, kein Text, den der Server als JSON lesen würde. `fallbacks` ist eine Liste von Modellnamen: LiteLLM nimmt dort auch ganze Anfragen mit eigenem Ziel und eigenen Tools,
-- sie kein Modell nennt, das von sich aus im Web sucht, auch nicht unter `models` oder `fallbacks`. Erkannt werden bekannte Namen: die Endungen `:online`, `-online` und `-search`, dazu `search-preview`, `search-api`, `deep-research`, `sonar` und `compound` als Teil des Namens. Eine Adresse als Modellname lehnt das Gateway auch ab,
-- Bilder, Audio, Video und Dateien als Daten in der Anfrage stehen (`data:`-URL, Base64), nicht als Adresse, die der Server abrufen würde. Das Gateway sucht dafür die ganze Anfrage ab, nicht nur die Stellen, an denen die OpenAI- und die Anthropic-API einen Block erwarten: Ein Server vor dem Modell liest womöglich mehr als sie. An jeder Stelle gilt: Unter einem Schlüssel, der auf `url`, `urls`, `uri` oder `uris` endet (`image_url`, `fileUri`, `baseURL`), steht nur eine `data:`-URL. Unter `file_id`, `file_ids` und `file_data` steht eine Kennung oder Daten, nichts mit einem Schema wie `https:` oder `gs:`. `image`, `audio`, `video`, `document` und `file` sind als Text keine Adresse. Ausgenommen ist, womit das Modell ein Tool aufgerufen hat (`input` eines `tool_use`-Blocks, `arguments` eines Funktionsaufrufs): `research_fetch` wird mit einer URL aufgerufen, und kein Server liest dort einen Block. Für die Beschreibungen der Tools (`tools`) gilt die Regel darüber.
-
-Alles andere beantwortet es mit 403 und nennt die Stelle. Was OpenCode schickt, erfüllt das: Seine Tools sind Funktions-Tools, und ein angehängtes Bild schickt es als Daten. Wer die Werkzeuge des Servers nutzen will, setzt beim Build `LLM_SERVER_TOOLS=1` (`build.conf` bzw. CI). Der Schalter steht im Image des Gateways, aus der Sandbox lässt er sich nicht ändern. Dann ist der LLM-Server ein Weg ins Web ohne Freigabe.
+It answers everything else with 403 and names the place.
+What OpenCode sends passes this check: its tools are function tools, and it sends an attached image as data.
+If you want to use the server-side tools, set `LLM_SERVER_TOOLS=1` at build time (`build.conf` or CI).
+The switch is in the image of the gateway, it cannot be changed from the sandbox.
+The LLM server is then a way to the web without approval.
 
 <a id="llm-strict"></a>
 
-### Nur Bekanntes (`LLM_STRICT=1`)
+### Only what is known (`LLM_STRICT=1`)
 
-Die Listen oben nennen, was bekannt ist. Ein Server kann mehr, und jede neue Funktion wäre eine neue Lücke. `LLM_STRICT=1` beim Build dreht die Prüfung deshalb um: Das Gateway reicht dann nur Anfragen weiter, deren Schlüssel der obersten Ebene auf der Liste für den Endpunkt stehen und deren Blöcke einen Typ von der Liste haben (`strictKeys` und `strictTypes` in `llm/body.go`). Auf den Listen steht, was die OpenAI- und die Anthropic-API für einen Prompt dokumentieren, dazu übliche Einstellungen für Sampling und Reasoning. Nicht darauf stehen unter anderem gespeicherte Prompts und Konversationen des Servers, Anfragen im Hintergrund und Blöcke von Server-Werkzeugen. Der Preis: Eine Option, die eine neue Version von OpenCode oder ein `body`-Eintrag in `models.jsonc` schickt, wird abgelehnt, bis sie auf der Liste steht. Die Antwort nennt den Schlüssel bzw. den Typ. Der Modus ist deshalb nicht der Standard. Gedacht ist er für einen Server vor dem Modell, der selbst viel kann (LiteLLM, OpenRouter). OpenCode 2.6.6 kommt mit beiden APIs hindurch, siehe [Was getestet ist](../development/tested.md).
+The lists above name what is known.
+A server can do more, and every new function would be a new gap.
+`LLM_STRICT=1` at build time therefore turns the check around: the gateway then passes on only requests whose top-level keys are on the list for the endpoint and whose blocks have a type from the list (`strictKeys` and `strictTypes` in `llm/body.go`).
+On the lists is what the OpenAI and the Anthropic API document for a prompt, plus common settings for sampling and reasoning.
+Among other things, they do not contain stored prompts and conversations of the server, requests in the background and blocks of server tools.
+The price: an option that a new version of OpenCode or a `body` entry in `models.jsonc` sends is rejected until it is on the list.
+The answer names the key or the type.
+That is why the mode is not the default.
+It is meant for a server in front of the model that can do a lot itself (LiteLLM, OpenRouter).
+OpenCode 2.6.6 gets through with both APIs, see [What is tested](../development/tested.md).
 
-<a id="llm-limits"></a>
+## Limits of a session
 
-## Limits einer Session
+After the token and the network, the file of a session can name limits: `requests=<n>` (at most n requests to the model, that is, `POST`), `until=<time>` (RFC 3339, after that the gateway passes nothing through at all, not even a list of models) and `server-tools=0` (server-side tools are off for this session, even in an image with `LLM_SERVER_TOOLS=1`).
+Interactive sessions have no limits, their file names only the token and the network.
+If a limit is reached, the gateway answers with 402 and names the limit.
+OpenCode takes a 402 for a used-up quota and ends the run at once, without trying again (with 429 and 5xx it repeats for minutes, a 403 it reports as a problem with the key).
+Only what goes to the server is counted, a rejected request costs nothing.
+In a session with `requests`, every request stands for one answer: the gateway rejects more than 1 under `n`, `best_of`, `num_generations`, `num_return_sequences` or `candidate_count`, a list of several prompts (`completions`) and several models with a comma (LiteLLM) with 403.
+An answer that is still running at the deadline is broken off there.
 
-Die Datei einer Session kann hinter Token und Netz Limits nennen: `requests=<n>` (höchstens n Anfragen an das Modell, also `POST`), `until=<Zeitpunkt>` (RFC 3339, danach reicht das Gateway gar nichts mehr durch, auch keine Modell-Liste) und `server-tools=0` (Werkzeuge des Servers sind für diese Session aus, auch in einem Image mit `LLM_SERVER_TOOLS=1`). Interaktive Sessions haben keine Limits, ihre Datei nennt nur Token und Netz. Ist ein Limit erreicht, antwortet das Gateway mit 402 und nennt die Grenze. OpenCode hält eine 402 für ein verbrauchtes Kontingent und beendet den Lauf sofort, ohne es erneut zu versuchen (bei 429 und 5xx wiederholt es minutenlang, eine 403 meldet es als Problem mit dem Key). Gezählt wird nur, was an den Server geht, eine abgelehnte Anfrage kostet nichts. In einer Session mit `requests` steht jede Anfrage für eine Antwort: Mehr als 1 unter `n`, `best_of`, `num_generations`, `num_return_sequences` oder `candidate_count`, eine Liste mehrerer Prompts (`completions`) und mehrere Modelle mit Komma (LiteLLM) lehnt das Gateway mit 403 ab. Eine Antwort, die zur Frist noch läuft, bricht es dort ab.
+The gateway writes the counter of every session to a file before every request (`~/.local/share/opencode-sandbox/run/llm-counts/`, with a hash of the token, not the token itself).
+After a restart, it continues counting from there.
+If the counter cannot be written, it passes nothing more through for a session with `requests`.
+A field that the gateway does not know is not ignored, it then rejects every request of the session (so a gateway image that is older than `ocbox` loses no limit).
+How many requests every running session has sent to the model is shown by `ocbox status`, with limits also the maximum and the deadline.
+The gateway says this only on its own loopback (`docker exec ocbox-llm /ocbox-llm usage`), the sessions do not reach that.
 
-Den Zähler jeder Session schreibt das Gateway vor jeder Anfrage in eine Datei (`~/.local/share/opencode-sandbox/run/llm-counts/`, mit einem Hash des Tokens, nicht dem Token selbst). Nach einem Neustart zählt es dort weiter. Lässt sich der Zähler nicht schreiben, reicht es für eine Session mit `requests` nichts mehr durch. Ein Feld, das das Gateway nicht kennt, ignoriert es nicht, es lehnt dann jede Anfrage der Session ab (ein Gateway-Image, das älter ist als `ocbox`, verliert so kein Limit). Wie viele Anfragen jede laufende Session an das Modell geschickt hat, zeigt `ocbox status`, bei Limits mit Obergrenze und Frist. Das Gateway sagt es nur auf seinem eigenen Loopback (`docker exec ocbox-llm /ocbox-llm usage`), die Sessions erreichen das nicht.
+## No way around the gateway
 
-## Kein Weg am Gateway vorbei
+The LLM server does not belong on the proxy allowlist, neither globally nor for a project.
+Then the sandbox does not reach it with `curl`.
+If it were there, the sandbox would reach every path of the server through the proxy, without a key.
+So `ocbox allow` does not accept the host of the LLM server, not even as a domain or network that it belongs to, and a project cannot request it in `.sandbox/allowlist.txt`.
+If an entry is already in your own allowlist, `ocbox` names it as a warning before every session and `ocbox doctor` with `(!)`, each with the command that removes it.
+`ocbox build` warns if the team's allowlist (`proxy/allowlist.d/`) contains it.
+`ocbox` knows the host from the image of the gateway.
+It does not check an allowlist inside a proxy image that was pulled ready-made.
 
-Der LLM-Server gehört nicht auf die Proxy-Allowlist, weder global noch für ein Projekt. Dann erreicht ihn die Sandbox per `curl` nicht. Stünde er dort, erreichte sie über den Proxy jeden Pfad des Servers, ohne Key. Deshalb nimmt `ocbox allow` den Host des LLM-Servers nicht an, auch nicht als Domain oder Netz, in dem er liegt, und ein Projekt kann ihn in `.sandbox/allowlist.txt` nicht anfragen. Einen Eintrag, der schon in der eigenen Allowlist steht, nennt `ocbox` vor jeder Session als Warnung und `ocbox doctor` mit `(!)`, jeweils mit dem Befehl, der ihn entfernt. `ocbox build` warnt, wenn die Allowlist des Teams (`proxy/allowlist.d/`) ihn enthält. Den Host kennt `ocbox` aus dem Image des Gateways. Eine Allowlist in einem fertig gezogenen Proxy-Image prüft es nicht.
+`research_fetch` does not read from the LLM server either: `ocbox` tells the fetcher the host at the start (`OCBOX_LLM_HOST`, without a port), and the fetcher rejects it with `BLOCKED` without a dialog, on every port and also as the target of a redirect.
+Without a key and only with GET, the agent would get at most pages there that the server delivers without a key, but it would not need this way, and the dialog would ask about something you never want to approve.
+Only the name (or the address) from the gateway's URL is recognized, no other name of the same server.
+An LLM server in the local network is blocked for the fetcher anyway, because it does not fetch private addresses.
 
-Auch `research_fetch` liest nicht vom LLM-Server: `ocbox` gibt dem Fetcher den Host beim Start mit (`OCBOX_LLM_HOST`, ohne Port), und der Fetcher lehnt ihn ohne Dialog mit `BLOCKED` ab, auf jedem Port und auch als Ziel einer Weiterleitung. Ohne Key und nur mit GET käme der Agent dort zwar höchstens an Seiten, die der Server ohne Key ausliefert, aber er bräuchte den Weg nicht, und der Dialog fragte nach etwas, das man nie freigeben will. Erkannt wird nur der Name (oder die Adresse) aus der URL des Gateways, kein anderer Name desselben Servers. Ein LLM-Server im lokalen Netz ist für den Fetcher ohnehin gesperrt, weil er keine privaten Adressen abruft.
+## The gateway's network
 
-## Netz des Gateways
+Like the proxy, it is attached to `ocbox-egress` and goes directly to the server, without the proxy.
+It connects only to the one server from its image and follows no redirects.
+In the gateway, the name `host.docker.internal` points to the computer itself, for an LLM server that runs there.
+Like the fetcher, it gets your own root certificates at build time (`llm/certs/`, `ocbox build` copies them from `image/certs/`).
 
-Es hängt wie der Proxy an `ocbox-egress` und geht direkt zum Server, ohne den Proxy. Es verbindet sich nur mit dem einen Server aus seinem Image und folgt keinen Weiterleitungen. Der Name `host.docker.internal` zeigt im Gateway auf den Rechner selbst, für einen LLM-Server, der dort läuft. Eigene Root-Zertifikate bekommt es wie der Fetcher beim Build (`llm/certs/`, `ocbox build` kopiert sie aus `image/certs/`).
+## Hardening
 
-## Härtung
+A static Go program in an empty image (`scratch`), without capabilities, with `no-new-privileges` and a read-only root.
+It runs under the ID of the user who calls `ocbox` (like the sandbox), because it reads that user's token files.
+Only two folders are mounted: the one with the token files read-only and the one with the counters for writing.
+Answers are streamed through.
+For each request, the log (`docker logs ocbox-llm`) names the sender, method, path, status and duration, never headers or contents.
+Method and path are in quotation marks there, control characters are encoded.
 
-Ein statisches Go-Programm in einem leeren Image (`scratch`), ohne Capabilities, mit `no-new-privileges` und Read-only-Root. Es läuft unter der Kennung des Benutzers, der `ocbox` aufruft (wie die Sandbox), weil es dessen Token-Dateien liest. Gemountet sind nur zwei Ordner: der mit den Token-Dateien read-only und der mit den Zählern zum Schreiben. Antworten werden gestreamt durchgereicht. Das Log (`docker logs ocbox-llm`) nennt pro Anfrage Absender, Methode, Pfad, Status und Dauer, nie Header oder Inhalte. Methode und Pfad stehen dort in Anführungszeichen, Steuerzeichen sind kodiert.
+## What remains
 
-## Was bleibt
-
-Der Agent kann das Modell über das Gateway so viel nutzen, wie der Key erlaubt, und er kann über Prompts Daten an den LLM-Server schicken. Jeder Prozess in der Sandbox kann eine Anfrage an das Gateway selbst bauen. Die Prüfung des Bodys kennt die Werkzeuge und Adressfelder der OpenAI- und der Anthropic-API und die Einstellungen einiger Anbieter. Ein Server, der auf anderem Weg etwas abruft (ein Feld, das auf keiner Liste steht, ein Modell mit eingebauter Suche, dessen Name es nicht verrät, eine Regel in einem Server vor dem Modell), ist weiter ein Weg ins Web ohne Freigabe. `LLM_STRICT=1` schließt davon unbekannte Schlüssel der obersten Ebene und unbekannte Blocktypen aus, nicht aber ein solches Modell: Welche Modelle der Key nutzen darf, legt der Server fest. Mit `LLM_SERVER_TOOLS=1` gilt das für jeden Server mit eigenen Werkzeugen. Eine interaktive Session begrenzt das Gateway nicht, und Tokens oder Kosten zählt es bei keiner Session. Ein Budget kann nur der LLM-Server setzen (am Key). Wer auf dem Host die Dateien unter `run/` lesen kann (der eigene Benutzer und root), kennt den Key ohnehin, er steht in der `env`-Datei.
+The agent can use the model through the gateway as much as the key permits, and it can send data to the LLM server through prompts.
+Any process in the sandbox can build a request to the gateway itself.
+The check of the body knows the tools and address fields of the OpenAI and the Anthropic API and the settings of some providers.
+A server that fetches something in another way (a field that is on no list, a model with built-in search whose name does not reveal it, a rule in a server in front of the model) is still a way to the web without approval.
+Of these, `LLM_STRICT=1` rules out unknown top-level keys and unknown block types, but not such a model: which models the key may use is decided by the server.
+With `LLM_SERVER_TOOLS=1`, this applies to every server with its own tools.
+The gateway does not limit an interactive session, and it counts tokens or cost in no session.
+Only the LLM server can set a budget (on the key).
+Whoever can read the files under `run/` on the host (your own user and root) knows the key anyway, it is in the `env` file.

@@ -1,24 +1,42 @@
-# Die erste Session
+# Your first session
 
-`cd <projekt> && ocbox` startet OpenCode in der Sandbox. Der Reihe nach kann Folgendes kommen:
+`cd <project> && ocbox` starts OpenCode in the sandbox.
+This is what can come up, in this order:
 
-1. **Hinweise und Fragen im Terminal**, bevor OpenCode den Bildschirm übernimmt. Die meisten Starts haben keine davon.
-    - `Pull now? [y/N]`: Die Registry hat neuere Images, siehe [Images aktualisieren](../guides/updating-images.md).
-    - `Build this image? [y/N]`: Das Projekt bringt ein neues oder geändertes `.sandbox/Dockerfile` mit. `ocbox` zeigt den Inhalt bzw. die Änderung. Erst lesen, dann antworten, siehe [Eigenes Image pro Projekt](../guides/project-image.md).
-    - `Allow these hosts for this project? [y/N]`: Das Projekt schlägt in `.sandbox/allowlist.txt` Hosts vor, siehe [Allowlist pro Projekt](../guides/allowlist.md).
-    - `looking for git repositories in this folder …` oder `asking the registry for newer images …`: Ein Schritt dauert länger als zwei Sekunden, und `ocbox` sagt, was es gerade tut. Das kann die Suche nach Git-Repos in einem großen Ordner sein oder die tägliche Frage an die Registry.
-    - `Press Enter to start the session`: `ocbox` hat eine Sicherheitswarnung ausgegeben und wartet, damit man sie liest. Was sie bedeuten, steht unter [Meldungen und was zu tun ist](../reference/messages.md).
-    - **Die Statuszeile** kommt bei jedem Start als Letztes und bleibt nach der Session im Terminal stehen. Sie sagt, womit die Session läuft: `ocbox: shop · image: java · project allowlist (3) · host ports: 3000 · web tools: dialog`. Das sind Projekt, Image (mit `+ project image`, wenn das Projekt ein eigenes mitbringt), die Zahl der Hosts auf der Liste des Projekts, die Ports des Rechners und wie Web-Anfragen freigegeben werden (`dialog`, `ocbox approvals` oder `off`). Nur wenn es zutrifft, folgen `docker arguments: …` (aus `OCBOX_DOCKER_ARGS`), `from the environment: …` (die Namen der Einstellungen, die aus der Umgebung statt aus `settings` kommen, die Warnung darüber nennt die Werte) und `runs as root`.
-2. **OpenCode startet.** Modell wechseln mit `/models`. Die KI arbeitet im Projektordner, Programme wie `npm` oder `mvn` erreichen nur die Hosts der Allowlist.
-3. **Der Freigabe-Dialog** erscheint, sobald die KI eine Webseite lesen oder im Web suchen will, siehe [Der Freigabe-Dialog](../guides/approval-dialog.md).
-4. **Am Ende** der Session fasst `ocbox` zusammen, was liegen geblieben ist. Eine Session ohne Vorkommnisse endet ohne Ausgabe.
-    - Hosts, die der Proxy in dieser Session abgewiesen hat, mit den fertigen `ocbox allow`-Zeilen.
-    - Web-Anfragen, die abgelehnt wurden oder ohne Antwort blieben.
-    - Ein Entwurf der KI in `.sandbox/draft/`, mit dem Hinweis auf `ocbox project apply`.
-    - Warnungen, z.B. zu neuen Git-Repos, einem liegengelassenen Rebase oder neuen Dateien in der OpenCode-Konfiguration des Projekt-Homes.
+1. **Notices and questions in the terminal**, before OpenCode takes over the screen.
+    Most starts have none of them.
+    - `Pull now? [y/N]`: The registry has newer images, see [Updating images](../guides/updating-images.md).
+    - `Build this image? [y/N]`: The project brings a new or changed `.sandbox/Dockerfile`.
+        `ocbox` shows the content or the change.
+        Read it first, then answer, see [A custom image per project](../guides/project-image.md).
+    - `Allow these hosts for this project? [y/N]`: The project suggests hosts in `.sandbox/allowlist.txt`, see [Allowlist per project](../guides/allowlist.md).
+    - `looking for git repositories in this folder …` or `asking the registry for newer images …`: A step takes longer than two seconds, and `ocbox` says what it is doing.
+        This can be the search for git repos in a large folder or the daily question to the registry.
+    - `Press Enter to start the session`: `ocbox` has printed a security warning and waits so that you read it.
+        What the warnings mean is described under [Messages and what to do](../reference/messages.md).
+    - **The status line** comes last at every start and stays in the terminal after the session.
+        It says what the session runs with: `ocbox: shop · image: java · project allowlist (3) · host ports: 3000 · web tools: dialog`.
+        These are the project, the image (with `+ project image` if the project brings its own), the number of hosts on the project's list, the ports of your computer and how web requests are approved (`dialog`, `ocbox approvals` or `off`).
+        Only where they apply, these follow: `docker arguments: …` (from `OCBOX_DOCKER_ARGS`), `from the environment: …` (the names of the settings that come from the environment instead of `settings`, the warning about it names the values) and `runs as root`.
+2. **OpenCode starts.**
+    Switch the model with `/models`.
+    The AI works in the project folder, and programs such as `npm` or `mvn` reach only the hosts on the allowlist.
+3. **The approval dialog** appears as soon as the AI wants to read a web page or search the web, see [The approval dialog](../guides/approval-dialog.md).
+4. **At the end** of the session, `ocbox` sums up what was left behind.
+    A session without incidents ends without output.
+    - Hosts the proxy denied in this session, with the `ocbox allow` lines ready to use.
+    - Web requests that were denied or stayed without an answer.
+    - A draft of the AI in `.sandbox/draft/`, with a pointer to `ocbox project apply`.
+    - Warnings, for example about new git repos, an unfinished rebase or new files in the OpenCode configuration of the project home.
 
-**Was die KI lesen kann:** alles im eingehängten Ordner, auch `.env`-Dateien, lokale Konfiguration und die Git-Historie. `ocbox` sucht nicht nach Geheimnissen und warnt nicht davor. Zugangsdaten, die die KI nicht sehen soll, gehören nicht in den Projektordner. Nach außen kommt sie damit nur über die Allowlist und über Web-Anfragen, die man freigibt.
+**What the AI can read:** everything in the mounted folder, including `.env` files, local configuration and the git history.
+`ocbox` does not look for secrets and does not warn about them.
+Credentials the AI must not see do not belong in the project folder.
+It can send them out only through hosts on the allowlist and through web requests that you approve.
 
-## Fragen an die KI
+## Asking the AI
 
-Das Image bringt drei Skills mit, die OpenCode bei Bedarf lädt: `sandbox` (wie die Sandbox funktioniert, Netz, Web-Tools, Grenzen und alle `ocbox`-Kommandos), `sandbox-image` (Projekt-Image, Variante und Hosts als Entwurf) und `sandbox-browser` (Web-Apps im Browser testen, in der Variante `browser`). Man kann die KI also direkt fragen, z.B. „Warum scheitert `npm install`?“ oder „Wie gebe ich einen Host frei?“, und bekommt die passenden `ocbox`-Kommandos. Ausführen muss man sie selbst auf dem Host, die KI kann `ocbox` nicht aufrufen. Mit `@sandbox` im Prompt lädt man einen Skill auch von Hand.
+The image comes with three skills that OpenCode loads when needed: `sandbox` (how the sandbox works, network, web tools, limits and all `ocbox` commands), `sandbox-image` (project image, variant and hosts as a draft) and `sandbox-browser` (testing web apps in the browser, in the `browser` variant).
+So you can ask the AI directly, for example "Why does `npm install` fail?" or "How do I allow a host?", and get the matching `ocbox` commands.
+You have to run them yourself on the host, the AI cannot call `ocbox`.
+With `@sandbox` in the prompt you load a skill by hand.

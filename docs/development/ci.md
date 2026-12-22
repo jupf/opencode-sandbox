@@ -1,26 +1,36 @@
-# Veröffentlichen per CI
+# Publishing with CI
 
-Wie ein Team-Build zu den Benutzern kommt, steht unter [Installation](../getting-started/installation.md).
-Hier steht, wie er entsteht.
+How a team build gets to the users is described under [Installation](../getting-started/installation.md).
+This page describes how it is made.
 
-In `ci/` liegen drei Beispiele, die dasselbe tun: `ocbox` testen und bauen, die Images bauen und pushen, Binary und Installer veröffentlichen.
+In `ci/` there are three examples that do the same: test and build `ocbox`, build and push the images, publish the binary and the installers.
 
-| Beispiel | Images | Binary + Installer | Adresse des Installers (Windows: `install.cmd` von derselben Stelle) |
+| Example | Images | Binary + installers | Address of the installer (Windows: `install.cmd` from the same place) |
 |---|---|---|---|
 | `ci/github-actions.example.yml` | ghcr.io | GitHub Release | `https://github.com/<owner>/<repo>/releases/latest/download/install.sh` |
-| `ci/gitlab-ci.example.yml` | beliebige Registry (GitLab, Harbor, Nexus, Artifactory, …) | Datei-Ablage per HTTP PUT (z.B. Nexus Raw, Artifactory Generic) | `<FILES_URL>/opencode-sandbox/install.sh` |
-| `ci/Jenkinsfile.example` | wie GitLab, mit Smoke-Test | wie GitLab | wie GitLab |
+| `ci/gitlab-ci.example.yml` | any registry (GitLab, Harbor, Nexus, Artifactory, …) | download location with HTTP PUT (for example Nexus Raw, Artifactory Generic) | `<FILES_URL>/opencode-sandbox/install.sh` |
+| `ci/Jenkinsfile.example` | like GitLab, with a smoke test | like GitLab | like GitLab |
 
-Dabei passiert:
+This is what happens:
 
-- Die Binaries `ocbox-linux-amd64`, `ocbox-linux-arm64`, `ocbox-windows-amd64.exe` und `ocbox-windows-arm64.exe` plus `SHA256SUMS` werden veröffentlicht (`…/ocbox/<version>/` und `…/ocbox/latest/`).
-- In `install.sh` und `install.cmd` wird die Download-URL eingesetzt (Platzhalter `__OCBOX_DOWNLOAD_URL__`, `make installers OCBOX_DOWNLOAD_URL=<url>`). Dieselbe URL kommt beim Bauen ins Binary (`make dist OCBOX_DOWNLOAD_URL=<url>`, Variable `DownloadURL`), damit `ocbox update` weiß, woher es das neueste Release holt. Sie muss `https://` sein und auf den Ordner des neuesten Releases zeigen (`…/latest/`).
-- Die Registry-Adresse kommt als `OCBOX_DEFAULT_REGISTRY` ins Binary, `ocbox pull` braucht also keine Settings.
-- Ein Release entsteht aus einem Git-Tag `vX.Y.Z`. Nur dann werden Binary und Installer veröffentlicht, und die Images bekommen zusätzlich die Version als Tag und als Label `ocbox-version`. Ganz am Ende bekommt das Proxy-Image des Releases den Tag `release`. Daran erkennt ein älteres `ocbox`, dass es ein neueres gibt. Ein Lauf ohne solchen Tag pusht nur die beweglichen Tags (`<variante>`, `latest`), siehe [Image-Tags und Registry](wrapper.md#image-tags-und-registry).
-- LLM-API, LLM-URL und Standardmodell (`LLM_API`, `LLM_BASE_URL`, `LLM_DEFAULT_MODEL`, dieselben Namen wie in `build.conf`, optional `LLM_SERVER_TOOLS`, `LLM_STRICT` und `NETWORK_POOL`), die Modelle (`MODELS_JSONC`, Inhalt von `models.jsonc`), CA und Team-Hosts für die Allowlist kommen aus CI-Variablen bzw. Secrets in die Images.
+- The binaries `ocbox-linux-amd64`, `ocbox-linux-arm64`, `ocbox-windows-amd64.exe` and `ocbox-windows-arm64.exe` plus `SHA256SUMS` are published (`…/ocbox/<version>/` and `…/ocbox/latest/`).
+- The download URL is inserted into `install.sh` and `install.cmd` (placeholder `__OCBOX_DOWNLOAD_URL__`, `make installers OCBOX_DOWNLOAD_URL=<url>`).
+    The same URL goes into the binary at build time (`make dist OCBOX_DOWNLOAD_URL=<url>`, variable `DownloadURL`), so that `ocbox update` knows where to get the newest release.
+    It must be `https://` and point to the folder of the newest release (`…/latest/`).
+- The registry address goes into the binary as `OCBOX_DEFAULT_REGISTRY`, so `ocbox pull` needs no settings.
+- A release is made from a git tag `vX.Y.Z`.
+    Only then are the binary and the installers published, and the images also get the version as a tag and as the label `ocbox-version`.
+    At the very end, the proxy image of the release gets the tag `release`.
+    By this, an older `ocbox` recognizes that there is a newer one.
+    A run without such a tag pushes only the moving tags (`<variant>`, `latest`), see [Image tags and registry](wrapper.md#image-tags-and-registry).
+- LLM API, LLM URL and default model (`LLM_API`, `LLM_BASE_URL`, `LLM_DEFAULT_MODEL`, the same names as in `build.conf`, optionally `LLM_SERVER_TOOLS`, `LLM_STRICT` and `NETWORK_POOL`), the models (`MODELS_JSONC`, content of `models.jsonc`), the CA and the team's hosts for the allowlist get into the images from CI variables or secrets.
 
-Die Datei-Ablage sollte ohne Login lesbar sein, sonst funktioniert der `curl`-Befehl nicht. Die Registry darf einen Login verlangen, dann `docker login <registry>` vor `ocbox pull`.
+The download location should be readable without a login, otherwise the `curl` command does not work.
+The registry may require a login, then run `docker login <registry>` before `ocbox pull`.
 
-Raw-URLs aus einem privaten Git-Repo (GitHub, GitLab) liefern ohne Token eine Login-Seite statt des Skripts. Deshalb veröffentlichen die Beispiele den Installer als Datei. Ohne CI geht es auch von Hand: `make dist`, `dist/*` irgendwo ablegen und den Installer mit `OCBOX_DOWNLOAD_URL=<url> bash install.sh` bzw. `set OCBOX_DOWNLOAD_URL=<url>` und `install.cmd` starten.
+Raw URLs from a private git repo (GitHub, GitLab) deliver a login page instead of the script without a token.
+That is why the examples publish the installer as a file.
+It also works by hand without CI: `make dist`, put `dist/*` somewhere and start the installer with `OCBOX_DOWNLOAD_URL=<url> bash install.sh`, or `set OCBOX_DOWNLOAD_URL=<url>` and `install.cmd`.
 
-**Achtung bei öffentlichen Registries:** Die Images enthalten die LLM-URL (Gateway) und die Allowlist des Teams. Für interne Setups die Pakete privat halten oder eine eigene Registry nehmen.
+**Careful with public registries:** The images contain the LLM URL (gateway) and the allowlist of the team.
+For internal setups, keep the packages private or use your own registry.

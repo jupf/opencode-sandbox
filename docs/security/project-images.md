@@ -1,10 +1,41 @@
-# Projekt-Images
+# Project images
 
-Ein Projekt kann mit `.sandbox/Dockerfile` ein eigenes Image auf Basis seiner Variante bauen lassen (Bedienung: [Eigenes Image pro Projekt](../guides/project-image.md)). Der Projektordner ist für den Agenten schreibbar, und der Build läuft auf der Docker-Engine des Hosts mit vollem Netz. Ein Dockerfile aus dem Projekt wird deshalb nie ohne den Benutzer gebaut:
+With `.sandbox/Dockerfile`, a project can have its own image, built on top of its variant (how to use it: [A custom image per project](../guides/project-image.md)).
+The agent can write to the project folder, and the build runs on the host's Docker engine with full network.
+A Dockerfile from the project is therefore never built without the user:
 
-- **Freigabe pro Inhalt:** `ocbox` hasht den Build-Context (alle Dateien in `.sandbox/` außer `config` und `allowlist.txt`). Für jeden neuen Hash zeigt es die Änderungen zur zuletzt freigegebenen Fassung (beim ersten Mal alles) und fragt im Terminal. Das `Dockerfile` zeigt es immer ganz. Was der Diff nicht vollständig zeigt (Binärdateien, neue Dateien über 200 Zeilen, zu große Änderungen), listet es am Ende eigens auf, damit eine Datei für `COPY` nicht ungesehen durchgeht. Die freigegebene Fassung liegt in `~/.local/share/opencode-sandbox/project-images/<projekt>-<hash>.json` (Windows: unter `%LOCALAPPDATA%\opencode-sandbox`). Das mountet keine Sandbox. Das gilt auch für Änderungen, die per `git pull` kommen.
-- **Gebaut wird, was geprüft wurde:** `ocbox` liest den Context einmal in den Speicher, hasht ihn, zeigt ihn und schickt genau diese Bytes als Tar an `docker build`. Eine Änderung zwischen Frage und Build kommt nicht ins Image. Symlinks werden abgelehnt, sie könnten Dateien von außerhalb hineinziehen.
-- **Read-only in der Session:** Liegt `.sandbox/` im gemounteten Ordner (Start in der Projektwurzel), mountet `ocbox` es read-only darüber und `.sandbox/draft/` schreibbar darauf. Fehlen die Ordner, legt `ocbox` sie vorher an. Der Agent kann `.sandbox/` also nicht ändern, nur Entwürfe schreiben. Übernommen werden die erst mit `ocbox project apply` auf dem Host: ein gemeinsamer Diff über alle Dateien, eine Frage, danach Freigabe des Images und der Hosts und sofortiger Build. Freigegeben ist der gezeigte Stand: Ändert sich `.sandbox/`, während die Frage offen ist, zeigt `ocbox` den neuen Stand vor dem Build und fragt noch einmal. Eine Änderung kommt so immer als bewusster Schritt des Benutzers und nie als Überraschung im Startdialog, auf die man aus Gewohnheit „y“ drückt. `.sandbox` und `draft` dürfen keine Symlinks sein, sonst würde `ocbox` dorthin schreiben, wohin sie zeigen. Im Entwurf selbst kann der Agent jederzeit Symlinks anlegen, auch während der Rückfrage. `ocbox` liest, schreibt und löscht dort deshalb nur über ein `os.Root` (Go), das keinem Symlink aus dem Ordner hinaus folgt. Ohne das hätte ein `build.log`, das auf `~/.bashrc` zeigt, diese Datei überschrieben (nachgestellt), und ein Unterordner, der während der Rückfrage zum Symlink auf `~/.ssh` wird, hätte beim Leeren des Entwurfs `~/.ssh/config` gelöscht. Dasselbe gilt beim Schreiben nach `.sandbox/` für Symlinks, die z.B. per `git pull` dorthin kommen. Der Entwurf ist nicht Teil des Build-Contexts.
-- **Policies bleiben:** Nach dem Projekt-Build hängt `ocbox` eine eigene Stufe an. Sie löscht `/etc/opencode` und kopiert Managed Config, `opencode`, `tini`, Entrypoint und `/etc/gitconfig` aus dem Basis-Image zurück, dazu `ENTRYPOINT` und `CMD`. `ocbox` startet OpenCode mit vollem Pfad (`/usr/local/bin/opencode`), denn ein `ENV PATH=…` aus dem Projekt-Dockerfile bleibt erhalten und könnte sonst ein anderes `opencode` davorstellen. Die Härtung beim Start (`--user`, `--cap-drop ALL`, `--read-only`, eigenes Netz, Proxy) setzt `ocbox` ohnehin selbst, ein Image kann daran nichts ändern. Die Stufe schützt vor einem Dockerfile, das die Vorgaben versehentlich überschreibt, nicht vor einem, das sie umgehen will: Sie läuft mit der Shell und dem `rm` des Projekt-Images, und `ENV`-Zeilen des Projekts bleiben erhalten. Ein Dockerfile, das `/bin/sh` ersetzt oder `LD_PRELOAD` setzt, bestimmt also mit, was der Entrypoint (ein Shell-Skript) und OpenCode tun. Dieses Dockerfile hat der Benutzer gelesen und freigegeben, und die Policies sind nur die zweite Linie hinter Netz und Mounts.
-- **Netz beim Build:** Der Build läuft nicht über die Allowlist. Dockers eingebauter Builder erlaubt meist auch `RUN --network=host` ohne Zusatzrecht, dann erreicht ein Build-Schritt auch Dienste auf `127.0.0.1` des Hosts. Auch deshalb gehört jedes Dockerfile vor der Freigabe gelesen.
-- **Grenze:** Was das Dockerfile installiert, läuft später in der Sandbox. Ein freigegebenes Image kann also Werkzeuge mitbringen, die der Agent nutzt. Der Weg nach außen bleibt trotzdem auf Proxy, Fetcher und LLM-Gateway beschränkt.
+- **Approval per content:** `ocbox` hashes the build context (all files in `.sandbox/` except `config` and `allowlist.txt`).
+    For every new hash, it shows the changes against the version approved last (the first time, everything) and asks in the terminal.
+    It always shows the `Dockerfile` in full.
+    What the diff does not show completely (binary files, new files over 200 lines, changes that are too large) it lists separately at the end, so that a file for `COPY` does not pass unseen.
+    The approved version is in `~/.local/share/opencode-sandbox/project-images/<project>-<hash>.json` (Windows: under `%LOCALAPPDATA%\opencode-sandbox`).
+    No sandbox mounts this.
+    This also applies to changes that come with a `git pull`.
+- **What was checked is what is built:** `ocbox` reads the context into memory once, hashes it, shows it and sends exactly these bytes as a tar to `docker build`.
+    A change between the question and the build does not get into the image.
+    Symlinks are rejected, they could pull in files from outside.
+- **Read-only in the session:** If `.sandbox/` is in the mounted folder (started in the project root), `ocbox` mounts it read-only on top and `.sandbox/draft/` writable on top of that.
+    If the folders are missing, `ocbox` creates them first.
+    So the agent cannot change `.sandbox/`, only write drafts.
+    These are applied only with `ocbox project apply` on the host: one common diff over all files, one question, then approval of the image and the hosts and an immediate build.
+    What is approved is the state shown: if `.sandbox/` changes while the question is open, `ocbox` shows the new state before the build and asks once more.
+    So a change always comes as a deliberate step of the user and never as a surprise in the start dialog, where you press "y" out of habit.
+    `.sandbox` and `draft` must not be symlinks, otherwise `ocbox` would write to where they point.
+    In the draft itself, the agent can create symlinks at any time, even while the question is open.
+    `ocbox` therefore reads, writes and deletes there only through an `os.Root` (Go), which follows no symlink out of the folder.
+    Without that, a `build.log` that points to `~/.bashrc` would have overwritten this file (reproduced), and a subfolder that becomes a symlink to `~/.ssh` while the question is open would have deleted `~/.ssh/config` when the draft is emptied.
+    The same applies when writing to `.sandbox/` for symlinks that get there, for example, with a `git pull`.
+    The draft is not part of the build context.
+- **Policies stay:** After the project build, `ocbox` appends its own stage.
+    It deletes `/etc/opencode` and copies the managed config, `opencode`, `tini`, the entrypoint and `/etc/gitconfig` back from the base image, plus `ENTRYPOINT` and `CMD`.
+    `ocbox` starts OpenCode with its full path (`/usr/local/bin/opencode`), because an `ENV PATH=…` from the project Dockerfile is kept and could otherwise put another `opencode` in front.
+    `ocbox` sets the hardening at the start (`--user`, `--cap-drop ALL`, `--read-only`, own network, proxy) itself anyway, an image can change nothing about it.
+    The stage protects against a Dockerfile that overwrites the settings by accident, not against one that wants to get around them: it runs with the shell and the `rm` of the project image, and `ENV` lines of the project are kept.
+    So a Dockerfile that replaces `/bin/sh` or sets `LD_PRELOAD` has a say in what the entrypoint (a shell script) and OpenCode do.
+    The user has read and approved this Dockerfile, and the policies are only the second line behind network and mounts.
+- **Network during the build:** The build does not go through the allowlist.
+    Docker's built-in builder usually also permits `RUN --network=host` without an extra right, and then a build step also reaches services on `127.0.0.1` of the host.
+    This is another reason to read every Dockerfile before you approve it.
+- **Limit:** What the Dockerfile installs runs in the sandbox later.
+    So an approved image can bring tools that the agent uses.
+    The way out still stays limited to the proxy, the fetcher and the LLM gateway.

@@ -1,67 +1,112 @@
-# Der Fetcher
+# The fetcher
 
-Der Container hinter den Web-Tools `research_fetch` und `research_search`. Wer einen Abruf erlaubt, steht unter [Freigabe auf dem Host](web-approval.md).
+The container behind the web tools `research_fetch` and `research_search`.
+Who allows a fetch is described under [Approval on the host](web-approval.md).
 
-## Bedrohungsmodell des Fetchers
+## Threat model of the fetcher
 
-Der Fetcher ist der einzige Container, der zugleich Anfragen aus der Sandbox annimmt, Inhalte aus dem ganzen Web verarbeitet und einen Weg ins öffentliche Netz hat. Er ist damit nicht nur ein Weg nach außen, sondern selbst ein Ziel.
+The fetcher is the only container that accepts requests from the sandbox, processes content from the whole web and has a way to the public network, all at once.
+So it is not only a way out but a target itself.
 
-### Was er hält
+### What it holds
 
-Den Key des Suchanbieters, den Socket, über den der Host Anfragen freigibt, den Weg ins öffentliche Netz und je eine Verbindung in das Netz jeder laufenden Session. Er sieht die URLs, Suchbegriffe und Seiteninhalte aller Projekte. Den Key des LLM-Servers, den Docker-Socket und Dateien des Hosts oder eines Projekts hat er nicht, gemountet ist nichts.
+The key of the search provider, the socket through which the host approves requests, the way to the public network and one connection to the network of each running session.
+It sees the URLs, search terms and page contents of all projects.
+It does not have the key of the LLM server, the Docker socket or files of the host or of a project, nothing is mounted.
 
-### Wer ihn angreift
+### Who attacks it
 
-- Der Agent. Der MCP-Endpoint ist ohne Anmeldung aus jeder Sandbox erreichbar, für jeden Prozess dort. Was von dort kommt (URLs, Suchbegriffe, MCP-Nachrichten), ist Eingabe eines Angreifers.
-- Jede Seite, die er holt, und jeder Server auf dem Weg dorthin (Weiterleitungen, Header, komprimierte Antworten, TLS).
-- Die Antwort des Suchanbieters: Titel, Auszüge und URLs stammen aus dem Web.
+- The agent.
+    The MCP endpoint can be reached without a login from every sandbox, for every process there.
+    What comes from there (URLs, search terms, MCP messages) is input from an attacker.
+- Every page it gets, and every server on the way there (redirects, headers, compressed answers, TLS).
+- The answer of the search provider: titles, excerpts and URLs come from the web.
 
-### Gegen den Agenten
+### Against the agent
 
-Die Freigabe sitzt im Fetcher und wird auf dem Host beantwortet, siehe [Freigabe auf dem Host](web-approval.md). Der Agent bestimmt nur URL oder Suchbegriff, nie Methode, Header oder Body. Welche Session fragt, liest der Fetcher aus der Absenderadresse, nicht aus der Anfrage. Länge von URL und Suchbegriff, Größe einer Anfrage, Verbindungen und wartende Anfragen pro Session und offene MCP-Sitzungen sind begrenzt.
+The approval sits in the fetcher and is answered on the host, see [Approval on the host](web-approval.md).
+The agent determines only the URL or the search term, never the method, headers or body.
+The fetcher reads which session is asking from the sender address, not from the request.
+The length of the URL and the search term, the size of a request, connections and waiting requests per session and open MCP sessions are limited.
 
-### Gegen Seiten und Server
+### Against pages and servers
 
-Private Adressen sind gesperrt, geprüft wird für die erste URL und jede Weiterleitung, verbunden wird mit genau der geprüften Adresse. Lokale Namen (`localhost`, `*.localhost`, `*.local`, `*.home.arpa`, `*.internal`, also auch `host.docker.internal`) lehnt er schon vor dem Dialog ab: Sie zeigen nie auf eine öffentliche Seite, und `localhost` im Fetcher ist nicht `localhost` der Sandbox, wo `ocbox forward` Ports hinlegt. Größe, Zeit und Zahl der Weiterleitungen sind begrenzt. Den Zeichensatz einer Seite nimmt er nur aus einer festen Liste (`CHARSETS`), sonst liest er sie als UTF-8, und eine mehrfach komprimierte Antwort lehnt er ab: Mit einem langsamen Decoder oder ein paar hundert Bytes, die sich zu Gigabytes entpacken, hielte sonst eine Seite die Recherche aller Projekte an. Das HTML liest ein eigener Prozess ohne Netz, ohne Key und ohne Zugriff auf den Freigabe-Socket, siehe [Parser im Fetcher](#parser-im-fetcher).
+Private addresses are blocked, the first URL and every redirect are checked, and it connects to exactly the address that was checked.
+It rejects local names (`localhost`, `*.localhost`, `*.local`, `*.home.arpa`, `*.internal`, so also `host.docker.internal`) even before the dialog: they never point to a public page, and `localhost` in the fetcher is not `localhost` of the sandbox, where `ocbox forward` puts ports.
+Size, time and the number of redirects are limited.
+It takes the character set of a page only from a fixed list (`CHARSETS`), otherwise it reads the page as UTF-8, and it rejects an answer that is compressed more than once: with a slow decoder or a few hundred bytes that unpack to gigabytes, one page could otherwise stop the research of all projects.
+The HTML is read by a separate process without network, without the key and without access to the approval socket, see [Parser in the fetcher](#parser-in-the-fetcher).
 
-### Härtung des Containers
+### Hardening of the container
 
-Er läuft als `nobody`, ohne Capabilities, mit `no-new-privileges`, Read-only-Root, einem `/tmp` im Speicher sowie Speicher- und Prozesslimit.
+It runs as `nobody`, without capabilities, with `no-new-privileges`, a read-only root, a `/tmp` in memory and limits on memory and processes.
 
-<a id="weg-des-fetchers-nach-aussen"></a>
+### The fetcher's way out
 
-### Weg des Fetchers nach außen
+The block on private addresses in the fetcher is code in the process that handles pages from the whole web.
+Whoever takes over the fetcher has already got past it.
+So the fetcher has no way to the network itself: its networks are all internal (the session networks and `ocbox-fetch-net`), without a route to the outside, without an address on the host and without DNS.
+It gets out only through the container `ocbox-fetch-egress`.
 
-Die Sperre privater Adressen im Fetcher ist Code in dem Prozess, der Seiten aus dem ganzen Web verarbeitet. Wer den Fetcher übernimmt, ist an ihr vorbei. Deshalb hat der Fetcher selbst keinen Weg ins Netz: Seine Netze sind alle intern (die Session-Netze und `ocbox-fetch-net`), ohne Route nach außen, ohne Adresse auf dem Host und ohne DNS. Nach außen kommt er nur über den Container `ocbox-fetch-egress`.
+- The container runs from the fetcher image, but with another, small program (`fetch/egress.py`, standard library only).
+    It does not get the `env` file, so it holds no search key, has no approval socket and is attached to no session network.
+    A sandbox does not reach it.
+- It can do two things: resolve a name and open a TCP tunnel to an address.
+    There is a tunnel only to an IP address, never to a name, and only if the address is public.
+    It rejects private ranges, the computer itself, link-local with the metadata endpoints, carrier NAT, multicast and IPv4 addresses of this kind wrapped in IPv6.
+    It accepts IPv6 only from the public range `2000::/3`.
+- The fetcher gets pages on the port that the URL names, so the tunnel is not limited to 80 and 443.
+    But the container rejects ports of services that are not the web: mail (25, 465, 587, IMAP, POP3), SSH and Telnet, DNS, FTP, file shares, LDAP, remote desktop and the usual ports of databases (`NOT_WEB_PORTS` in `fetch/egress.py`).
+    So a compromised fetcher can neither send mail nor talk to other people's SSH servers.
+    It still reaches any other port in the public network.
+- If a name has an address that is not public, the container names none of its addresses, only the reason.
+    So the fetcher does not learn where the names of the local network point.
+- "Public" is a property of the address, not of the way.
+    If the computer itself has a public address (a server in a data center) or the local network uses public address ranges, the tunnel reaches these destinations, too.
+- It checks at the moment of connecting and on the address it connects to.
+    Between check and connection there is no second name resolution that could return something else.
+- The fetcher still checks itself (all addresses of a name must be public) and connects through the tunnel to exactly the address that was checked.
+    TLS runs through the tunnel up to the server, so with HTTPS the container sees no content.
+- `ocbox doctor` ends with an error if the fetcher is attached to a network with a route to the outside, and marks it with `(!)` if the container is not running.
+    `ocbox` does not use a network named `ocbox-fetch-net` that is not internal: the start aborts.
 
-- Der Container läuft aus dem Fetcher-Image, aber mit einem anderen, kleinen Programm (`fetch/egress.py`, nur Standardbibliothek). Er bekommt die `env`-Datei nicht, hält also keinen Such-Key, hat keinen Freigabe-Socket und hängt in keinem Session-Netz. Eine Sandbox erreicht ihn nicht.
-- Er kann zwei Dinge: einen Namen auflösen und einen TCP-Tunnel zu einer Adresse öffnen. Einen Tunnel gibt es nur zu einer IP-Adresse, nie zu einem Namen, und nur, wenn die Adresse öffentlich ist. Private Bereiche, der Rechner selbst, Link-Local mit den Metadata-Endpoints, Carrier-NAT, Multicast und in IPv6 verpackte IPv4-Adressen dieser Art lehnt er ab. IPv6 nimmt er nur aus dem öffentlichen Bereich `2000::/3` an.
-- Der Fetcher ruft Seiten auf dem Port ab, den die URL nennt, der Tunnel ist deshalb nicht auf 80 und 443 beschränkt. Ports von Diensten, die nicht das Web sind, lehnt der Container aber ab: Mail (25, 465, 587, IMAP, POP3), SSH und Telnet, DNS, FTP, Dateifreigaben, LDAP, Remote-Desktop und die üblichen Ports von Datenbanken (`NOT_WEB_PORTS` in `fetch/egress.py`). Ein übernommener Fetcher kann so weder Mail verschicken noch fremde SSH-Server ansprechen. Jeden anderen Port im öffentlichen Netz erreicht er weiter.
-- Hat ein Name eine Adresse, die nicht öffentlich ist, nennt er keine seiner Adressen, nur den Grund. Wohin die Namen des lokalen Netzes zeigen, erfährt der Fetcher so nicht.
-- „Öffentlich“ ist eine Eigenschaft der Adresse, nicht des Weges. Hat der Rechner selbst eine öffentliche Adresse (ein Server im Rechenzentrum) oder nutzt das lokale Netz öffentliche Adressbereiche, erreicht der Tunnel auch diese Ziele.
-- Geprüft wird im Moment des Verbindens und an der Adresse, mit der verbunden wird. Zwischen Prüfung und Verbindung liegt keine zweite Namensauflösung, die etwas anderes liefern könnte.
-- Der Fetcher prüft weiter selbst (alle Adressen eines Namens müssen öffentlich sein) und verbindet sich über den Tunnel mit genau der geprüften Adresse. TLS läuft durch den Tunnel bis zum Server, der Container sieht bei HTTPS keinen Inhalt.
-- `ocbox doctor` endet mit einem Fehler, wenn der Fetcher in einem Netz mit Route nach außen hängt, und markiert es mit `(!)`, wenn der Container nicht läuft. Ein Netz mit dem Namen `ocbox-fetch-net`, das nicht intern ist, benutzt `ocbox` nicht: Der Start bricht ab.
+### If it is compromised anyway
 
-### Wenn er doch übernommen wird
+The attacker then has what the fetcher holds.
+They reach the public network without approval.
+They do not reach private addresses, the local network and services on the host directly.
+They can use the search key, read the requests of all projects and talk to the ports of the sandboxes in the session networks (dev servers, debuggers).
+They also see the proxy of the sandboxes and the LLM gateway there, but neither serves them: the proxy knows the addresses that the proxy, the fetcher and the gateway have in every session network, and denies requests from there before an allowlist applies.
+The gateway demands the token of the respective session, which is only in its sandbox.
+They can forge page contents and so control the agent.
+They get files of a project only if an agent sends them.
+They get onto the host only through a hole in Docker or in the kernel.
 
-Der Angreifer hat dann, was der Fetcher hält. Er erreicht das öffentliche Netz ohne Freigabe. Private Adressen, das lokale Netz und Dienste auf dem Host erreicht er auf direktem Weg nicht. Er kann den Such-Key benutzen, die Anfragen aller Projekte mitlesen und in den Session-Netzen die Ports der Sandboxen ansprechen (Dev-Server, Debugger). Den Proxy der Sandboxen und das LLM-Gateway sieht er dort ebenfalls, beide bedienen ihn nicht: Der Proxy kennt die Adressen, die Proxy, Fetcher und Gateway in jedem Session-Netz haben, und weist Anfragen von dort ab, bevor eine Allowlist greift. Das Gateway verlangt das Token der jeweiligen Session, das nur in deren Sandbox steht. Er kann Seiteninhalte fälschen und so den Agenten steuern. Dateien eines Projekts bekommt er nur, wenn ein Agent sie ihm schickt. Auf den Host kommt er nur über eine Lücke in Docker oder im Kernel.
+### What the fetcher does not check
 
-### Was der Fetcher nicht prüft
+The content of a page.
+Text from there can contain instructions to the agent (prompt injection).
+The boundary for that is the sandbox around the agent, not the fetcher.
 
-Den Inhalt einer Seite. Text von dort kann Anweisungen an den Agenten enthalten (Prompt-Injection). Die Grenze dafür ist die Sandbox um den Agenten, nicht der Fetcher.
+### Without the fetcher
 
-### Ohne Fetcher
+`OCBOX_FETCH=0` in `settings` does not start it.
+The sandbox then has no web tools, and everything described here does not apply.
 
-`OCBOX_FETCH=0` in `settings` startet ihn nicht. Die Sandbox hat dann keine Web-Tools, und alles hier Genannte entfällt.
+## Parser in the fetcher
 
-<a id="parser-im-fetcher"></a>
+The fetcher holds what a web page must not get: the key of the search provider, the socket through which the host approves requests, and through `ocbox-fetch-egress` a way to the public network.
+The HTML of a page is arbitrary content from outside, and the parser that reads it (trafilatura on lxml and libxml2, C code) is the largest piece of software that comes into contact with it.
+So it does not run in the fetcher: for every page, the fetcher starts a separate process (`fetch/extract_worker.py`), gives it the page on stdin and reads the text from stdout.
 
-## Parser im Fetcher
-
-Der Fetcher hält, was eine Webseite nicht bekommen darf: den Key des Suchanbieters, den Socket, über den der Host Anfragen freigibt, und über `ocbox-fetch-egress` einen Weg ins öffentliche Netz. Das HTML einer Seite ist beliebiger Inhalt von außen, und der Parser, der es liest (trafilatura auf lxml und libxml2, C-Code), ist das größte Stück Software, das damit in Berührung kommt. Er läuft deshalb nicht im Fetcher: Für jede Seite startet der Fetcher einen eigenen Prozess (`fetch/extract_worker.py`), gibt ihm die Seite auf stdin und liest den Text von stdout.
-
-- Bevor der Prozess das erste Byte der Seite liest, setzt er sich einen seccomp-Filter, der sich nicht mehr ablegen lässt. Er verweigert die Systemaufrufe für Sockets (also Netz und den Freigabe-Socket), für den Start von Programmen, für Signale an und Einblick in andere Prozesse und für das Löschen und Umbenennen von Dateien. In Dateien kann er nichts schreiben (`RLIMIT_FSIZE` 0), Speicher und CPU-Zeit sind begrenzt.
-- Der Prozess bekommt eine leere Umgebung. Der Fetcher macht sich für andere Prozesse seines Benutzers unlesbar (`PR_SET_DUMPABLE`), `/proc/<pid>/environ` mit dem Key und sein Speicher bleiben dem Parser verschlossen.
-- Der Fetcher liest höchstens 30 Sekunden und eine begrenzte Menge Text von einem Parser und beendet ihn danach. Stürzt der Parser ab, läuft er zu lange oder lässt sich der Filter nicht setzen, bekommt der Agent die Seite ungeparst, und im Log (`ocbox fetchlog`) steht der Grund. Ohne Filter wird nie geparst.
-- Der Filter ist eine Verbotsliste, keine Liste des Erlaubten: Lesen kann der Parser weiter alle Dateien, die der Benutzer des Fetchers lesen darf (im Fetcher-Image liegt dort nichts Geheimes). Was er zurückgibt, ist Text von einer fremden Seite und war das auch vorher. HTTP, TLS und das Entpacken der Antwort bleiben im Fetcher.
+- Before the process reads the first byte of the page, it sets itself a seccomp filter that can no longer be taken off.
+    The filter refuses the system calls for sockets (so network and the approval socket), for starting programs, for signals to and insight into other processes and for deleting and renaming files.
+    The process can write nothing into files (`RLIMIT_FSIZE` 0), memory and CPU time are limited.
+- The process gets an empty environment.
+    The fetcher makes itself unreadable for other processes of its user (`PR_SET_DUMPABLE`), so `/proc/<pid>/environ` with the key and its memory stay closed to the parser.
+- The fetcher reads for at most 30 seconds and a limited amount of text from a parser and then ends it.
+    If the parser crashes, runs too long or the filter cannot be set, the agent gets the page unparsed, and the log (`ocbox fetchlog`) has the reason.
+    Without the filter, nothing is ever parsed.
+- The filter is a list of what is forbidden, not of what is permitted: the parser can still read all files that the user of the fetcher may read (in the fetcher image there is nothing secret among them).
+    What it returns is text from a page of someone else, and that is what it was before.
+    HTTP, TLS and the unpacking of the answer stay in the fetcher.

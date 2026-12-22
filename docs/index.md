@@ -1,41 +1,39 @@
 # ocbox
 
-`ocbox` startet [OpenCode](https://opencode.ai) in einer Docker-Sandbox.
-Der Agent arbeitet am Projekt, sieht aber nur dessen Ordner und kommt nur auf Wegen ins Netz, die du kennst: Hosts, die du freigibst, Webseiten, die du einzeln erlaubst, und der LLM-Server deines Teams, ohne dessen Key.
+`ocbox` starts [OpenCode](https://opencode.ai) in a Docker sandbox.
+The agent works on your project, but it sees only the project's folder and reaches the network only in ways you know: hosts you allow, web pages you approve one by one, and your team's LLM server, without its key.
 
-![Netzaufbau: Die Sandbox hängt in einem internen Netz. Nach draußen führen nur LLM-Gateway, Proxy und Fetcher.](images/network.svg)
+![Network layout: The sandbox is attached to an internal network. Only the LLM gateway, the proxy and the fetcher lead outside.](images/network.svg)
 
-## Schnellstart
+## Quick start
 
-Unter Linux oder in der WSL, mit Docker und `sudo apt install curl zenity xdotool`:
+On Linux or in WSL, with Docker and `sudo apt install curl zenity xdotool`:
 
 ```bash
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 ```
 
 ```bash
-cd ~/projekte/mein-projekt && ocbox
+cd ~/projects/my-project && ocbox
 ```
 
-Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht.
-Unter Windows geht es auch [ohne WSL-Distribution](getting-started/windows.md).
+The address of the installer depends on where your team publishes it.
+On Windows it also works [without a WSL distribution](getting-started/windows.md).
 
-## Wo steht was?
+## Where to find what
 
-| Ich will … | Seite |
+| I want to … | Page |
 |---|---|
-| `ocbox` installieren | [Installation](getting-started/installation.md), [Windows](getting-started/windows.md) |
-| wissen, was beim ersten Start passiert | [Die erste Session](getting-started/first-session.md) |
-| einen Host freigeben, weil ein Build hängt | [Hosts freigeben](guides/allowlist.md) |
-| ein Werkzeug in der Sandbox haben, das fehlt | [Eigenes Image pro Projekt](guides/project-image.md) |
-| einen Fehler oder eine Warnung verstehen | [Wenn etwas nicht geht](guides/troubleshooting.md), [Meldungen](reference/messages.md) |
-| einen Befehl oder eine Einstellung nachschlagen | [Befehle](reference/commands.md), [Konfiguration](reference/configuration.md) |
-| wissen, was die Sandbox zusagt und was nicht | [Garantien und Nicht-Garantien](security/guarantees.md) |
-| verstehen, wie sie gebaut ist | [Architektur im Überblick](security/index.md) |
-| sie für ein Team einrichten | [Build-Konfiguration](development/build.md), [Veröffentlichen per CI](development/ci.md) |
-| etwas daran ändern | [Entwicklung](development/index.md), [Entscheidungen](development/decisions.md) |
+| install `ocbox` | [Installation](getting-started/installation.md), [Windows](getting-started/windows.md) |
+| know what happens at the first start | [Your first session](getting-started/first-session.md) |
+| allow a host because a build hangs | [Allowing hosts](guides/allowlist.md) |
+| add a tool that is missing in the sandbox | [A custom image per project](guides/project-image.md) |
+| understand an error or a warning | [Troubleshooting](guides/troubleshooting.md), [Messages](reference/messages.md) |
+| look up a command or a setting | [Commands](reference/commands.md), [Configuration](reference/configuration.md) |
+| know what the sandbox promises and what it does not | [Guarantees and non-guarantees](security/guarantees.md) |
+| understand how it is built | [Architecture overview](security/index.md) |
+| set it up for a team | [Build configuration](development/build.md), [Publishing with CI](development/ci.md) |
+| change something in it | [Development](development/index.md), [Decisions](development/decisions.md) |
 
-Die Doku ist deutsch, die Meldungen von `ocbox` und der Freigabe-Dialog sind englisch.
-
-Status: Prototyp.
-Was geprüft ist, steht unter [Was getestet ist](development/tested.md).
+Status: prototype.
+What has been checked is listed under [What is tested](development/tested.md).

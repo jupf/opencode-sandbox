@@ -1,27 +1,44 @@
-# Hosts freigeben
+# Allowing hosts
 
-`ocbox allow <host>` im Projektordner (oder einem Unterordner) gibt den Host nur für Sessions dieses Projekts frei. Projekt ist die Git-Wurzel, sonst der Ordner. `ocbox allow -g <host>` gilt für alle Projekte, z.B. für einen Repository-Manager. `ocbox allowlist` zeigt beide Listen, `ocbox project` die des Projekts.
+`ocbox allow <host>` in the project folder (or a subfolder) allows the host only for sessions of this project.
+The project is the git root, otherwise the folder.
+`ocbox allow -g <host>` applies to all projects, for example for a repository manager.
+`ocbox allowlist` shows both lists, `ocbox project` the one of the project.
 
-Ein Eintrag wirkt sofort: Den abgewiesenen Befehl in der Sandbox einfach wiederholen, ein Neustart ist nicht nötig. `ocbox blocked` zeigt, was gefehlt hat, samt den passenden `ocbox allow`-Zeilen. Die Namen dort stammen aus der Sandbox. Freigeben sollte man nur Hosts, die man kennt und die das Projekt braucht.
+An entry works at once: just repeat the denied command in the sandbox, a restart is not needed.
+`ocbox blocked` shows what was missing, along with the matching `ocbox allow` lines.
+The names there come from the sandbox.
+Allow only hosts that you know and that the project needs.
 
-Oft bittet der Agent um eine Freigabe ("bitte `ocbox allow cdn.example.com` ausführen"). `ocbox allow <host>` sagt deshalb unter jedem Eintrag, was der Proxy dazu gesehen hat:
+Often the agent asks you to allow a host ("please run `ocbox allow cdn.example.com`").
+That is why `ocbox allow <host>` says below each entry what the proxy has seen of it:
 
 ```
 ocbox: allowed for project shop: cdn.example.com
   blocked in the last 2h (14)
 ```
 
-Steht dort `not blocked in the last 2h: no session asked for it`, hat in dieser Zeit keine Session des Projekts nach dem Namen gefragt (mit `-g`: keine Session überhaupt). Das ist normal, wenn man einen Host im Voraus freigibt. Kam der Name vom Agenten, lohnt ein zweiter Blick: ein Tippfehler, oder ein Name, den er nur vermutet. Läuft der Proxy nicht, fehlt die Zeile.
+If it says `not blocked in the last 2h: no session asked for it`, no session of the project has asked for the name in that time (with `-g`: no session at all).
+That is normal if you allow a host in advance.
+If the name came from the agent, it is worth a second look: a typo, or a name it only assumes.
+If the proxy is not running, the line is missing.
 
-Eine Freigabe läuft nicht ab. `ocbox allowlist` zeigt hinter jedem eigenen Eintrag den Tag, an dem er dazukam (`# added 2026-12-10`), `ocbox disallow <host>` nimmt ihn wieder heraus.
+An allowed host does not expire.
+Next to each of your own entries, `ocbox allowlist` shows the day it was added (`# added 2026-12-10`), and `ocbox disallow <host>` removes it again.
 
-**Paket-Registries** (npm, PyPI, Maven Central, Gradle, NuGet) sind von Haus aus nicht freigegeben.
-Was eine Session ins System installiert, ist mit ihrem Container weg.
-Werkzeuge und Pakete, die ein Projekt immer braucht, gehören deshalb ins [Image des Projekts](project-image.md):
-Das baut der Rechner, und dort sind die Registries erreichbar.
-Braucht ein Projekt eine Registry trotzdem während der Session, etwa für wechselnde Werkzeuge, stehen sie nach `ocbox project init <variante>` auskommentiert in `.sandbox/allowlist.txt`: das `# ` vor den Zeilen entfernen.
-Ohne `.sandbox/` gibt man sie einzeln frei, z.B. `ocbox allow registry.npmjs.org`.
-Gibt es im Team einen Repository-Manager (Nexus, Artifactory, …), ist er der bessere Weg:
-Er steht einmal in `proxy/allowlist.d/` des Team-Builds, kein Projekt fragt mehr nach öffentlichen Registries, und er bietet nur Lesen an, siehe [Grenzen](../security/limits.md#paket-registries).
+**Package registries** (npm, PyPI, Maven Central, Gradle, NuGet) are not allowed by default.
+What a session installs into the system is gone with its container.
+Tools and packages that a project always needs therefore belong in the [image of the project](project-image.md): your computer builds it, and there the registries are reachable.
+If a project still needs a registry during the session, for example for changing tools, `ocbox project init <variant>` puts them into `.sandbox/allowlist.txt` as comments: remove the `# ` in front of the lines.
+Without `.sandbox/`, allow them one by one, for example `ocbox allow registry.npmjs.org`.
+If your team has a repository manager (Nexus, Artifactory, …), it is the better way: it is listed once in `proxy/allowlist.d/` of the team build, no project needs public registries then, and it allows only downloads, see [Known limits](../security/limits.md#package-registries).
 
-Braucht ein Projekt immer bestimmte Hosts, kann es sie in `.sandbox/allowlist.txt` vorschlagen (eine Zeile pro Host, Format wie bei `ocbox allow`). Das ist nur eine Anfrage: Beim nächsten Start zeigt `ocbox` die Hosts, die noch fehlen, und fragt `Allow these hosts for this project? [y/N]`. Erst dann landen sie in der Liste auf dem eigenen Rechner. Gefragt wird einmal pro Fassung der Datei. Einträge, die mehr öffnen als einen Host (`.com`, ein Netz größer als /16, ein Name ohne Punkt, `localhost`, `host.docker.internal`), übernimmt `ocbox` aus der Datei nie und nennt sie beim Start. Die ersten drei trägt, wer sie braucht, mit `ocbox allow` selbst ein. Für einen Port des Rechners gibt es `ocbox forward`. Steht beim selben Start auch die Freigabe eines Projekt-Images an, kommen beide in einer Frage: `Build this image and allow these hosts for this project? [y/N/i]`, mit `i` baut `ocbox` nur das Image. Warum das so ist, steht unter [Allowlist pro Projekt](../security/proxy.md#allowlist-pro-projekt).
+If a project always needs certain hosts, it can suggest them in `.sandbox/allowlist.txt` (one line per host, same format as for `ocbox allow`).
+This is only a request: at the next start, `ocbox` shows the hosts that are still missing and asks `Allow these hosts for this project? [y/N]`.
+Only then do they get onto the list on your own computer.
+It asks once per version of the file.
+Entries that open more than one host (`.com`, a network larger than /16, a name without a dot, `localhost`, `host.docker.internal`) are never added from the file, and `ocbox` names them at the start.
+If you need one of the first three, add it yourself with `ocbox allow`.
+For a port of your computer there is `ocbox forward`.
+If the same start also asks you to approve a project image, both come in one question: `Build this image and allow these hosts for this project? [y/N/i]`, with `i`, `ocbox` builds only the image.
+The reasons are explained under [Allowlist per project](../security/proxy.md#allowlist-per-project).

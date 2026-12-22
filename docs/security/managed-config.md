@@ -1,42 +1,72 @@
-# Managed Config und Policies
+# Managed config and policies
 
-Provider, Modelle, Web-Tools und die netzwerkrelevanten Regeln stehen in der **Managed Config** des Images (`image/opencode/managed.jsonc` → `/etc/opencode/opencode.jsonc`). Die API des LLM-Servers und die Modelle werden beim Build eingesetzt (`--build-arg LLM_API=…` und `LLM_DEFAULT_MODEL=…` aus `build.conf` bzw. CI-Variablen, die Modelle aus `image/opencode/models.jsonc`). Als URL steht dort fest das [LLM-Gateway](llm-gateway.md), die URL des Servers selbst (`LLM_BASE_URL`) kommt ins Gateway-Image. Beides steht danach in der Managed Config, keine User- oder Projekt-Config kann es ändern. `{env:…}`-Platzhalter sind in Managed Config nicht vorgesehen.
+Provider, models, web tools and the rules that matter for the network are in the **managed config** of the image (`image/opencode/managed.jsonc` → `/etc/opencode/opencode.jsonc`).
+The API of the LLM server and the models are inserted at build time (`--build-arg LLM_API=…` and `LLM_DEFAULT_MODEL=…` from `build.conf` or CI variables, the models from `image/opencode/models.jsonc`).
+The URL there is fixed to the [LLM gateway](llm-gateway.md), the URL of the server itself (`LLM_BASE_URL`) goes into the gateway image.
+Both are then in the managed config, no user or project config can change it.
+`{env:…}` placeholders are not provided for in the managed config.
 
-## Was Policies leisten
+## What policies achieve
 
-Sie binden den OpenCode-Prozess, den `ocbox` startet, und regeln, welche Tools das Modell dort nutzen darf. Eine Grenze gegen die Shell sind sie nicht: Der Agent kann in der Sandbox ein eigenes `opencode` mit eigener Konfiguration starten oder im Home eine eigene `~/.config/opencode` ablegen. Was er damit erreicht, begrenzen Netz (Proxy, Fetcher mit Freigabe) und Mounts, nicht die Policies. Eine Regel wie „kein `git push`“ in der Config hält also ein Modell davon ab, es versehentlich zu tun, aber keinen Agenten, der es darauf anlegt.
+They bind the OpenCode process that `ocbox` starts, and regulate which tools the model may use there.
+They are no boundary against the shell: in the sandbox, the agent can start its own `opencode` with its own configuration or put its own `~/.config/opencode` in the home.
+What it reaches with that is limited by the network (proxy, fetcher with approval) and the mounts, not by the policies.
+So a rule such as "no `git push`" in the config keeps a model from doing it by accident, but not an agent that is set on it.
 
-Policies sind harte allow/deny-Regeln, die letzte passende gewinnt. Policies aus der Managed Config werden zuletzt ausgewertet, ein `allow` in User- oder Projekt-Config hebt ein `deny` von dort also nicht auf. Die Tabelle zeigt, was OpenCode dem Modell verwehrt, nicht was die Sandbox verhindert: Jeder Prozess in der Sandbox kann dasselbe ohne OpenCode versuchen (eine URL über den Proxy abrufen, das LLM-Gateway direkt ansprechen, einen anderen Client starten) und scheitert dann an Netz, Mounts und Gateway oder gar nicht. Policies schützen vor Versehen und führen den Agenten. Getestet mit 2.5.0 und 2.6.6:
+Policies are hard allow/deny rules, the last matching one wins.
+Policies from the managed config are evaluated last, so an `allow` in a user or project config does not lift a `deny` from there.
+The table shows what OpenCode denies the model, not what the sandbox prevents: any process in the sandbox can try the same without OpenCode (fetch a URL through the proxy, talk to the LLM gateway directly, start another client) and then fails at the network, mounts and gateway, or not at all.
+Policies protect against accidents and guide the agent.
+Tested with 2.5.0 and 2.6.6:
 
-| Was | Wie | Ergebnis |
+| What | How | Result |
 |---|---|---|
-| Nur der eigene Provider | `provider.use`: `deny *`, dann `allow selfhosted` | ✅ Provider aus User-Config (`evil`) sind nicht sichtbar, `-m evil/m` gibt „Model unavailable“. Free-/Zen-Modelle sind weg. |
-| LLM-URL umbiegen | User-Config setzt `providers.selfhosted.settings.baseURL` | ✅ Die Managed Config gewinnt, es kommt kein Request beim fremden Server an. |
-| Policy per User/Projekt aushebeln | `allow` in `~/.config/…` und `opencode.json` im Projekt | ✅ Wirkt nicht. |
-| **Nur bestimmte Modelle** | `provider.use` mit `selfhosted/modell` | ❌ Keine Wirkung, die Resource ist nur die Provider-ID. User- **und Projekt**-Config können dem Provider `selfhosted` weitere `models` hinzufügen. |
-| Eingebaute Web-Tools aus | `tool.use` deny `webfetch:*`, `websearch.use` deny `*` | Ersetzt durch die Web-Tools des Fetchers (`research_fetch`, `research_search`), die auf dem Host freigegeben werden, unabhängig von `--auto`. `websearch` bekommt das Modell gar nicht angeboten. `webfetch` steht weiter in der Tool-Liste, jeder Aufruf endet aber mit „Blocked by configuration policy“ (OpenCode 2.6.6, Test in der CI) |
-| `--auto` ganz abschalten | `experimental.tool.auto` deny `*` | ⚠️ Das schaltet nicht das Flag ab, sondern lässt *jedes* Shell-Kommando fragen, auch ohne `--auto`. Damit ist die Autonomie in der Sandbox weg, deshalb ist es nicht aktiv. |
+| Only your own provider | `provider.use`: `deny *`, then `allow selfhosted` | ✅ Providers from the user config (`evil`) are not visible, `-m evil/m` gives "Model unavailable". Free/Zen models are gone. |
+| Redirect the LLM URL | The user config sets `providers.selfhosted.settings.baseURL` | ✅ The managed config wins, no request arrives at the other server. |
+| Get around a policy by user/project | `allow` in `~/.config/…` and `opencode.json` in the project | ✅ Has no effect. |
+| **Only certain models** | `provider.use` with `selfhosted/model` | ❌ No effect, the resource is only the provider ID. User **and project** config can add further `models` to the provider `selfhosted`. |
+| Built-in web tools off | `tool.use` deny `webfetch:*`, `websearch.use` deny `*` | Replaced by the web tools of the fetcher (`research_fetch`, `research_search`), which are approved on the host, regardless of `--auto`. The model is not offered `websearch` at all. `webfetch` is still in the tool list, but every call ends with "Blocked by configuration policy" (OpenCode 2.6.6, test in CI) |
+| Turn `--auto` off completely | `experimental.tool.auto` deny `*` | ⚠️ This does not turn off the flag but makes *every* shell command ask, even without `--auto`. That takes away the autonomy in the sandbox, so it is not active. |
 
-## Modelle begrenzen
+## Limiting models
 
-Weil die `baseURL` fest ist, können zusätzliche Modell-Einträge nur gegen den eigenen Server laufen. Die tatsächliche Modell-Allowlist ist also das, was der Server ausliefert. Sollen auf einem Server mehr Modelle laufen, als OpenCode nutzen darf, gehört die Begrenzung auf die Serverseite, z.B. ein Gateway wie LiteLLM mit API-Keys, die auf bestimmte Modelle beschränkt sind. Mit `OPENCODE_DISABLE_PROJECT_CONFIG=1` lassen sich Projekt-Configs ganz abschalten, dann kann auch kein Repo Modelle eintragen. Das kostet aber projektspezifische Agents und Commands und ist deshalb nicht aktiv.
+Because the `baseURL` is fixed, additional model entries can run only against your own server.
+So the actual model allowlist is what the server delivers.
+If more models run on a server than OpenCode may use, the limit belongs on the server side, for example a gateway such as LiteLLM with API keys that are restricted to certain models.
+With `OPENCODE_DISABLE_PROJECT_CONFIG=1`, project configs can be turned off completely, then no repo can enter models either.
+But this costs project-specific agents and commands and is therefore not active.
 
-## Hinweise in jeder Session
+## Instructions in every session
 
-Die Managed Config lädt `/etc/opencode/AGENTS.md` (`"instructions"`, Quelle `image/opencode/AGENTS.md`). OpenCode schickt den Text in jeder Session an das Modell. Er ist deshalb bewusst sehr kurz und sagt nur, was Netzfehler in der Sandbox bedeuten: Bei einem 403 des Proxys bittet der Agent um `ocbox allow <host>`. Bricht bei einem freigegebenen Host der TLS-Handshake ab, ist der Host nicht erreichbar oder der Proxy hat die Verbindung beendet (siehe [Name im TLS-Handshake](proxy.md#tls-name)), der Agent soll dann nicht nach einem Zertifikatsproblem suchen und die TLS-Prüfung nicht abschalten. Alles Weitere steht in den Skills.
+The managed config loads `/etc/opencode/AGENTS.md` (`"instructions"`, source `image/opencode/AGENTS.md`).
+OpenCode sends the text to the model in every session.
+It is therefore very short on purpose and only says what network errors in the sandbox mean: for a 403 of the proxy, the agent asks for `ocbox allow <host>`.
+If the TLS handshake breaks off for an allowed host, the host is not reachable or the proxy has ended the connection (see [Name in the TLS handshake](proxy.md#name-in-the-tls-handshake)), and the agent should then not look for a certificate problem and not turn off the TLS check.
+Everything else is in the skills.
 
-## Dateien in `/tmp`
+## Files in `/tmp`
 
-Die Managed Config erlaubt Lesen und Schreiben unter `/tmp` ohne Rückfrage (`external_directory`, `/tmp/*`). OpenCode legt dort lange Tool-Ausgaben ab (`/tmp/opencode`), der Agent seine Zwischendateien. `/tmp` ist ein tmpfs der Session (wie `/var/tmp`, beide mit der Größe `OCBOX_TMP_SIZE`), in das die Shell ohnehin schreibt. Für andere Ordner außerhalb des Projekts gilt weiter, was die User-Config sagt, in der Vorlage eine Rückfrage.
+The managed config permits reading and writing under `/tmp` without a question (`external_directory`, `/tmp/*`).
+OpenCode puts long tool outputs there (`/tmp/opencode`), the agent its intermediate files.
+`/tmp` is a tmpfs of the session (like `/var/tmp`, both with the size `OCBOX_TMP_SIZE`), which the shell writes to anyway.
+For other folders outside the project, what the user config says still applies, in the template a question.
 
-## Der gemountete Ordner
+## The mounted folder
 
-OpenCode zählt alles außerhalb des Ordners, in dem es läuft, als „external“, auch nach einem Wechsel mit `/cd`. Ist ein Workspace mit mehreren Repos gemountet und OpenCode in eines davon gewechselt, wären die benachbarten Repos sonst bei jedem Zugriff eine Rückfrage. `ocbox` gibt der Session deshalb in `OPENCODE_CONFIG_CONTENT` eine Regel mit, die `external_directory` für den gemounteten Ordner und alles darunter erlaubt (`<Ordner>/*`). OpenCode wendet diese Config nach User- und Projekt-Config an, ein „ask“ dort ändert daran nichts. Enthält der Pfad `*` oder `?`, entfällt die Regel, weil OpenCode die Zeichen als Platzhalter liest und damit auch andere Ordner frei wären.
+OpenCode counts everything outside the folder it runs in as "external", also after a change with `/cd`.
+If a workspace with several repos is mounted and OpenCode has changed into one of them, the neighboring repos would otherwise be a question at every access.
+`ocbox` therefore gives the session a rule in `OPENCODE_CONFIG_CONTENT` that permits `external_directory` for the mounted folder and everything below it (`<folder>/*`).
+OpenCode applies this config after the user and project config, an "ask" there does not change it.
+If the path contains `*` or `?`, the rule is dropped, because OpenCode reads these characters as wildcards and other folders would be open, too.
 
 ## Skills
 
-Die Managed Config nimmt `/etc/opencode/skills` in die Skill-Quellen auf (`"skills"`). Dort liegen `sandbox`, `sandbox-image` und `sandbox-browser` aus `image/opencode/skills/`. OpenCode zeigt dem Modell bei jedem Schritt nur ID und Beschreibung und lädt den Inhalt erst bei Bedarf über das `skill`-Tool (mit 2.6.6 für `sandbox` und `sandbox-image` geprüft: beide stehen in der Skill-Liste der Anfrage). Weil `ocbox` nach dem Projekt-Build `/etc/opencode` aus dem Basis-Image wiederherstellt, kann ein Projekt-Image die Skills nicht ändern.
+The managed config adds `/etc/opencode/skills` to the skill sources (`"skills"`).
+`sandbox`, `sandbox-image` and `sandbox-browser` from `image/opencode/skills/` are there.
+At every step, OpenCode shows the model only the ID and description and loads the content only when needed, through the `skill` tool (checked with 2.6.6 for `sandbox` and `sandbox-image`: both are in the skill list of the request).
+Because `ocbox` restores `/etc/opencode` from the base image after the project build, a project image cannot change the skills.
 
-## Weitere Regeln
+## Further rules
 
-Außerdem gesetzt: `experimental.permission.save` deny, d.h. kein „Allow always“ bei Rückfragen in OpenCode, und `integration.use opencode` deny. Das „Allow always“-Verhalten ist nicht interaktiv in der TUI getestet.
+Also set: `experimental.permission.save` deny, that is, no "Allow always" for questions in OpenCode, and `integration.use opencode` deny.
+The "Allow always" behavior is not tested interactively in the TUI.

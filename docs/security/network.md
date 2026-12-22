@@ -1,37 +1,77 @@
-# Netzwerk-Konzept
+# Network design
 
-Die Sperre und die Recherche lösen wir in drei Stufen:
+Blocking the network and still allowing research takes three steps:
 
-1. **Feste Allowlist** im Proxy-Image (`proxy/allowlist.d/`), zentral im Repo gepflegt. Sie ist für **Programme** im Container da und im Repo leer: Ein Team-Build trägt dort z.B. den Repository-Manager ein. Der LLM-Server steht nicht darauf, mit ihm spricht nur das [LLM-Gateway](llm-gateway.md). Paket-Registries stehen nicht darauf, jedes Projekt fragt in seiner `.sandbox/allowlist.txt` nach denen, die es braucht (siehe [Allowlist pro Projekt](../guides/allowlist.md)). Doku-Seiten stehen auch nicht darauf, die liest der Agent über den Fetcher.
-2. **Freigaben zur Laufzeit** über `ocbox allow <host>`: standardmäßig nur für das aktuelle Projekt, mit `-g` für alle. Das macht der Mensch auf dem Host. Der Agent kann die Allowlist nicht ändern, sie liegt read-only im Proxy, siehe [Allowlist pro Projekt](../guides/allowlist.md).
-3. **Recherche als Werkzeug statt Netzzugang**: Der MCP-Server `ocbox-fetch` ist der einzige Weg des Agenten ins Web. Die eingebauten Tools `webfetch` und `websearch` sind per Policy abgeschaltet.
-    - Der Fetcher bietet die Web-Tools `research_fetch` (liest beliebige *öffentliche* Seiten) und `research_search` (Websuche über die API eines Suchanbieters: Tavily, Brave, Exa oder Kagi, gewählt mit `OCBOX_SEARCH_PROVIDER`). Ist kein API-Key eingetragen, meldet der Fetcher nur `research_fetch` an, die Suche taucht dann weder als Tool noch in den Server-Hinweisen auf. Anbieter und API-Key stehen nur im Fetcher-Container (`ocbox` teilt die env-Datei auf), die API-Hosts stehen nicht auf der Proxy-Allowlist. So kann der Agent die Such-API nicht am Fetcher vorbei nutzen. Das ist wichtig, weil solche APIs meist auch beliebige URLs abrufen (z.B. der Extract-Endpoint von Tavily oder die Contents-API von Exa).
-    - Nur GET, keine eigenen Header oder Bodies, keine privaten IPs (keine internen Netze, keine Metadata-Endpoints), mit Größen- und Zeitlimit. Verbunden wird mit genau der geprüften IP (kein DNS-Rebinding).
-    - Die Sperre privater Adressen steht nicht nur im Fetcher: Er hat selbst keinen Weg ins Netz und verbindet sich über einen eigenen Container, der nur öffentliche Adressen zulässt, siehe [Weg des Fetchers nach außen](fetcher.md#weg-des-fetchers-nach-aussen).
-    - Das HTML einer Seite liest nicht der Fetcher selbst, sondern für jede Seite ein eigener Prozess, siehe [Parser im Fetcher](fetcher.md#parser-im-fetcher).
-    - Jeder Abruf und jede Suche muss **auf dem Host** freigegeben werden, siehe [Freigabe auf dem Host](web-approval.md). Die Prüfung sitzt im Fetcher selbst, nicht in OpenCode. Das gilt auch für Hosts auf der Proxy-Allowlist: Der Fetcher geht nicht über den Proxy und würde dessen Port-Regeln nicht kennen. Ohne eigene Frage liest eine Session nur die Seiten, die eine von ihr freigegebene Suche geliefert hat, siehe [Weniger Fragen](web-approval.md#weniger-fragen).
-    - So kann der Agent eine API-Doku lesen, aber per `curl` weder Code an beliebige Hosts schicken noch von dort Binaries holen. Für die Hosts der Allowlist gilt das nicht: Was dort erlaubt ist, kann er nutzen, siehe Paket-Registries unter [Bekannte Grenzen](limits.md#paket-registries).
+1. **Fixed allowlist** in the proxy image (`proxy/allowlist.d/`), maintained centrally in the repo.
+    It is there for **programs** in the container and is empty in the repo: a team build enters, for example, its repository manager there.
+    The LLM server is not on it, only the [LLM gateway](llm-gateway.md) talks to it.
+    Package registries are not on it, each project asks in its `.sandbox/allowlist.txt` for the ones it needs (see [Allowing hosts](../guides/allowlist.md)).
+    Documentation sites are not on it either, the agent reads them through the fetcher.
+2. **Allowing hosts at run time** with `ocbox allow <host>`: by default only for the current project, with `-g` for all.
+    A human does this on the host.
+    The agent cannot change the allowlist, it is read-only in the proxy, see [Allowing hosts](../guides/allowlist.md).
+3. **Research as a tool instead of network access**: The MCP server `ocbox-fetch` is the agent's only way to the web.
+    The built-in tools `webfetch` and `websearch` are turned off by policy.
+    - The fetcher offers the web tools `research_fetch` (reads any *public* page) and `research_search` (web search through the API of a search provider: Tavily, Brave, Exa or Kagi, chosen with `OCBOX_SEARCH_PROVIDER`).
+        If no API key is entered, the fetcher registers only `research_fetch`, and the search then appears neither as a tool nor in the server's instructions.
+        Provider and API key are only in the fetcher container (`ocbox` splits the env file), the API hosts are not on the proxy allowlist.
+        So the agent cannot use the search API past the fetcher.
+        This matters because such APIs usually also fetch any URL (for example the Extract endpoint of Tavily or the Contents API of Exa).
+    - Only GET, no custom headers or bodies, no private IPs (no internal networks, no metadata endpoints), with limits on size and time.
+        It connects to exactly the IP that was checked (no DNS rebinding).
+    - The block on private addresses is not only in the fetcher: it has no way to the network itself and connects through a separate container that allows only public addresses, see [The fetcher's way out](fetcher.md#the-fetchers-way-out).
+    - The HTML of a page is not read by the fetcher itself but by a separate process for each page, see [Parser in the fetcher](fetcher.md#parser-in-the-fetcher).
+    - Every fetch and every search must be approved **on the host**, see [Approval on the host](web-approval.md).
+        The check sits in the fetcher itself, not in OpenCode.
+        This also applies to hosts on the proxy allowlist: the fetcher does not go through the proxy and would not know its port rules.
+        Without a further question, a session reads only the pages that one of its approved searches has returned, see [Fewer questions](web-approval.md#fewer-questions).
+    - So the agent can read API documentation, but with `curl` it can neither send code to arbitrary hosts nor get binaries from there.
+        This does not apply to the hosts on the allowlist: it can use what is allowed there, see package registries under [Known limits](limits.md#package-registries).
 
-## Netz pro Session
+## One network per session
 
-Jede Session bekommt ein eigenes internes Netz (`<container>-net`, `--internal`), Proxy, Fetcher und LLM-Gateway werden beim Start der Session in dieses Netz gehängt und am Ende wieder abgekoppelt. Sessions sehen sich deshalb gegenseitig nicht: Ein Dev-Server, Debugger (`--inspect`, JDWP) oder eine Datenbank in Projekt A ist aus Projekt B nicht erreichbar. Das gilt auch über den Proxy, der in beiden Netzen hängt: Er verbindet sich mit keiner Adresse aus diesen Netzen, siehe [Wohin der Proxy nie verbindet](proxy.md#ziele-des-proxys).
+Every session gets its own internal network (`<container>-net`, `--internal`).
+The proxy, the fetcher and the LLM gateway are attached to this network at the start of the session and detached at the end.
+So the sessions do not see each other: a dev server, a debugger (`--inspect`, JDWP) or a database in project A cannot be reached from project B.
+This also holds through the proxy, which is attached to both networks: it does not connect to any address from these networks, see [Where the proxy never connects](proxy.md#where-the-proxy-never-connects).
 
-Das Netz wird mit `com.docker.network.bridge.inhibit_ipv4=true` angelegt, die Bridge hat damit keine IP auf dem Host. Ohne das wäre die Gateway-Adresse (z.B. `172.18.0.1`) der Host selbst, und jeder Dienst, der dort auf `0.0.0.0` lauscht, wäre aus der Sandbox erreichbar (mit Docker 29 nachgestellt). Die Option gilt nur für IPv4. Damit ein Daemon, der neuen Netzen standardmäßig IPv6 gibt (`default-network-opts`), dem Netz keine IPv6-Adresse auf dem Host gibt, legt `ocbox` es mit `--ipv6=false` an. `ocbox doctor` prüft weiterhin nur IPv4.
+The network is created with `com.docker.network.bridge.inhibit_ipv4=true`, so the bridge has no IP on the host.
+Without that, the gateway address (for example `172.18.0.1`) would be the host itself, and every service that listens there on `0.0.0.0` could be reached from the sandbox (reproduced with Docker 29).
+The option applies only to IPv4.
+So that a daemon that gives new networks IPv6 by default (`default-network-opts`) does not give the network an IPv6 address on the host, `ocbox` creates it with `--ipv6=false`.
+`ocbox doctor` still checks only IPv4.
 
-Ältere Docker-Versionen kennen die Option nicht. `ocbox doctor` prüft es deshalb selbst: Ein Hilfscontainer im Netz des Hosts (`--network host`, aus dem Image des LLM-Gateways im Modus `probe`) lauscht kurz auf allen Adressen, die Sandbox versucht die Bridge-Adressen ihres Netzes, und kommt eine Verbindung an, endet `ocbox doctor` mit einem Fehler. Der Hilfscontainer sitzt dort, wo die Bridges liegen, auch wenn Docker in einer VM läuft (Docker Desktop) oder auf einem anderen Rechner. Ein Lauscher im Prozess `ocbox` säße dort woanders, und die Prüfung meldete „nicht erreichbar“, was immer gilt. Kennt das Gateway-Image den Modus noch nicht, steht dort `not tested (!)`. Dasselbe gilt, wenn die Sandbox externe Namen auflösen kann.
+Older Docker versions do not know the option.
+`ocbox doctor` therefore checks it itself: a helper container in the host's network (`--network host`, from the image of the LLM gateway in `probe` mode) listens on all addresses for a moment, the sandbox tries the bridge addresses of its network, and if a connection arrives, `ocbox doctor` ends with an error.
+The helper container sits where the bridges are, even if Docker runs in a VM (Docker Desktop) or on another computer.
+A listener in the `ocbox` process would sit somewhere else there, and the check would report "not reachable", which is always true.
+If the gateway image does not know the mode yet, it says `not tested (!)` there.
+`ocbox doctor` also ends with an error if the sandbox can resolve external names.
 
-Welche Adressen Proxy, Fetcher und LLM-Gateway im Netz einer Session haben, steht in der Datei der Session, die der Proxy lädt. `ocbox` schreibt diese Adressen bei jedem Start für alle laufenden Sessions neu: Docker startet einen dieser Container nach einem Absturz selbst wieder, und er kann dabei eine andere Adresse bekommen. Netze von Sessions, die ohne Aufräumen beendet wurden, entfernt das nächste `ocbox`.
+Which addresses the proxy, the fetcher and the LLM gateway have in the network of a session is in the file of the session, which the proxy loads.
+`ocbox` rewrites these addresses for all running sessions at every start: Docker restarts one of these containers itself after a crash, and it can get another address then.
+Networks of sessions that ended without cleaning up are removed by the next `ocbox`.
 
-Ohne eigenen [Adressbereich](#adressbereich) begrenzt Docker die Zahl gleichzeitiger Sessions: Seine Bereiche reichen standardmäßig für rund 30 Bridge-Netze.
+Without a configured [address range](#address-range-of-the-networks), Docker limits the number of simultaneous sessions: its default ranges are enough for about 30 bridge networks.
 
-<a id="adressbereich"></a>
+## Address range of the networks
 
-## Adressbereich der Netze
+For new networks, Docker takes its own ranges, often `172.18.0.0/16` and the following.
+If a server of your own network is in one of them, the proxy and the LLM gateway do not reach it: they look for it in the Docker network (`no route to host`).
+`NETWORK_POOL` at build time ([Build configuration](../development/build.md#network-pool)) or `OCBOX_NETWORK_POOL` in the settings therefore sets another range.
 
-Docker nimmt für neue Netze eigene Bereiche, oft `172.18.0.0/16` und folgende. Liegt ein Server des eigenen Netzes in einem davon, erreichen ihn Proxy und LLM-Gateway nicht: Sie suchen ihn im Docker-Netz (`no route to host`). `NETWORK_POOL` beim Build ([Build-Konfiguration](../development/build.md#network-pool)) oder `OCBOX_NETWORK_POOL` in den Settings legt deshalb einen anderen Bereich fest.
-
-- `ocbox` legt alle seine Netze darin an: `ocbox-egress`, `ocbox-fetch-net` und das Netz jeder Session. Jedes ist ein `/28`. In ein `/24` passen damit 14 Sessions gleichzeitig, in ein `/16` rund 4000. Netze, die Docker schon kennt, lässt `ocbox` aus.
-- Ändert sich der Bereich, legt der nächste Start `ocbox-egress` und `ocbox-fetch-net` neu an. Läuft noch eine Session, bleibt es bis zu `ocbox restart` bei den alten Netzen, und `ocbox` sagt das. Das Netz einer laufenden Session bleibt, bis sie endet.
-- Erlaubt sind nur private Bereiche: Der Fetcher verbindet sich zu jeder öffentlichen Adresse, ein Session-Netz darf nicht darunter sein.
-- **Erkennen:** Erreicht das LLM-Gateway den LLM-Server nicht, zeigt `ocbox doctor` unter `LLM server, cause:` den Fehler aus dem Log des Gateways und vergleicht die Adresse darin mit allen Docker-Netzen. Liegt eins darüber, nennt es dieses Netz und was zu tun ist. Verglichen wird nur bei einem Fehler, der eine IPv4-Adresse nennt. Für interne Hosts der Allowlist gibt es diese Prüfung nicht, und Netze, die Docker nicht auflistet (das VM-Netz von Docker Desktop, ein VPN), sieht `ocbox` nicht.
-- **Was bleibt:** Dockers eigenes Netz `bridge` (oft `172.17.0.0/16`) und die Netze anderer Projekte legt `ocbox` nicht an und ändert sie nicht. Auch sie können Adressen des eigenen Netzes verdecken. Für sie gelten `bip` und `default-address-pools` in der Konfiguration von Docker (Docker Desktop: Settings → Docker Engine).
+- `ocbox` creates all its networks in it: `ocbox-egress`, `ocbox-fetch-net` and the network of each session.
+    Each is a `/28`.
+    So a `/24` holds 14 sessions at the same time, a `/16` about 4000.
+    `ocbox` leaves out networks that Docker already knows.
+- If the range changes, the next start recreates `ocbox-egress` and `ocbox-fetch-net`.
+    If a session is still running, the old networks stay until `ocbox restart`, and `ocbox` says so.
+    The network of a running session stays until it ends.
+- Only private ranges are permitted: the fetcher connects to any public address, and a session network must not be among them.
+- **Recognizing it:** If the LLM gateway does not reach the LLM server, `ocbox doctor` shows the error from the gateway's log under `LLM server, cause:` and compares the address in it with all Docker networks.
+    If one covers it, it names this network and what to do.
+    It compares only if the error names an IPv4 address.
+    For internal hosts on the allowlist there is no such check, and `ocbox` does not see networks that Docker does not list (the VM network of Docker Desktop, a VPN).
+- **What remains:** Docker's own network `bridge` (often `172.17.0.0/16`) and the networks of other projects are not created by `ocbox`, and it does not change them.
+    They, too, can cover addresses of your own network.
+    For them, `bip` and `default-address-pools` in the configuration of Docker decide (Docker Desktop: Settings → Docker Engine).
