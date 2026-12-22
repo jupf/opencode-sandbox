@@ -4,16 +4,7 @@ site_name = "ocbox"
 site_description = "OpenCode in einer Docker-Sandbox: Einstieg, Anleitungen, Befehle, Sicherheit und Architektur"
 site_url = "https://jupf.github.io/opencode-sandbox/"
 # no repo_url: with it every page asks api.github.com for stars and releases
-exclude_docs = """
-pitch/
-/getting-started.md
-/konzept.md
-/entwicklung.md
-/garantien.md
-/ideen.md
-/schnittstellen.md
-/entscheidungen.md
-"""
+exclude_docs = "pitch/"
 extra_css = ["stylesheets/extra.css"]
 nav = [
   { "Start" = "index.md" },
