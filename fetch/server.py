@@ -115,6 +115,7 @@ import httpcore
 import httpx
 import uvicorn
 from mcp.server.fastmcp import Context, FastMCP
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 MAX_BYTES = int(os.environ.get("FETCH_MAX_BYTES", 3 * 1024 * 1024))
 MAX_REDIRECTS = 5
@@ -149,6 +150,13 @@ RESULT_TTL = float(os.environ.get("RESULT_TTL", 5 * 60))  # seconds a search res
 RESULT_MAX = 200  # result URLs remembered per session
 MCP_MAX_SESSIONS = max(1, int(os.environ.get("MCP_MAX_SESSIONS", 200)))  # open MCP sessions, all sandboxes
 MCP_SESSION_IDLE = max(60.0, float(os.environ.get("MCP_SESSION_IDLE", 30 * 60)))  # seconds
+# A sandbox can open many connections and send a part of a request on each:
+# what the fetcher then holds in memory is at most MAX_CONNS * MAX_REQUEST.
+# An open MCP session keeps its first request as Python objects (many times
+# the bytes), so MCP_MAX_SESSIONS counts too.
+MAX_REQUEST = 16 * 1024  # bytes of an MCP request; a real one holds a URL (MAX_URL_LEN) or a query
+MAX_CONNS = 512  # open connections, all sandboxes
+MAX_CONNS_CLIENT = 64  # and from one address (every session has its own)
 SEARCH_URLS = {  # OCBOX_SEARCH_PROVIDER -> endpoint; adapters: SEARCH_REQUEST, SEARCH_RESULTS
     "tavily": "https://api.tavily.com/search",
     "brave": "https://api.search.brave.com/res/v1/web/search",
@@ -1248,6 +1256,7 @@ def build_server() -> FastMCP:
         # exhaust the container's memory.
         max_sessions=MCP_MAX_SESSIONS,
         session_idle_timeout=MCP_SESSION_IDLE,
+        max_request_body_size=MAX_REQUEST,
     )
     server.add_tool(fetch)
     if reason:
@@ -1256,6 +1265,23 @@ def build_server() -> FastMCP:
         server.add_tool(search)
         log.info("search tool on: provider %s", search_provider())
     return server
+
+
+class BoundedHTTP(H11Protocol):
+    """Closes a connection at once when its client or all clients together
+    have too many open (MAX_CONNS_CLIENT, MAX_CONNS)."""
+
+    def connection_made(self, transport: asyncio.Transport) -> None:
+        super().connection_made(transport)
+        host = self.client[0] if self.client else ""
+        same = sum(1 for c in self.connections if (c.client[0] if c.client else "") == host)
+        if len(self.connections) > MAX_CONNS or same > MAX_CONNS_CLIENT:
+            transport.abort()
+
+
+def web_config(server: FastMCP) -> uvicorn.Config:
+    return uvicorn.Config(server.streamable_http_app(), host=server.settings.host, port=server.settings.port,
+                          http=BoundedHTTP, log_level="warning")
 
 
 def hide_process() -> None:
@@ -1279,11 +1305,8 @@ async def main() -> None:
         sock_server = await asyncio.start_unix_server(approvals.handle_bridge, path=APPROVE_SOCKET)
     finally:
         os.umask(old)
-    mcp = build_server()
-    config = uvicorn.Config(mcp.streamable_http_app(), host=mcp.settings.host, port=mcp.settings.port,
-                            log_level="warning")
     async with sock_server:
-        await uvicorn.Server(config).serve()
+        await uvicorn.Server(web_config(build_server())).serve()
 
 
 if __name__ == "__main__":
