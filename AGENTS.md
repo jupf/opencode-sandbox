@@ -100,7 +100,10 @@ Alles, was `ocbox` über einen Zustand sagt, ist eine `Message` (`internal/oc/me
 
 ### Neue Prüfung am Ende einer Session
 
-Sie gehört an zwei Stellen: ans Ende von `App.Run` (`internal/oc/run.go`) und, wenn sie sich nachholen lässt, in `catchUp` (`internal/oc/sessions.go`) für Sessions, die ohne `ocbox` endeten. Was sie dafür wissen muss, kommt in `sessionRecord`.
+Sie ist ein Eintrag in `endChecks` (`internal/oc/endchecks.go`), an der Stelle, an der ihre Meldung erscheinen soll.
+Lässt sie sich nachholen, wenn eine Session ohne `ocbox` endete, bekommt der Eintrag `late: true`. Sonst sagt ein Kommentar am Eintrag, warum nicht.
+Was sie über die Session wissen muss, kommt in `sessionRecord` (`internal/oc/sessions.go`), nur das steht beim Nachholen zur Verfügung (`TestLateEndChecksNeedOnlyTheRecord`).
+Den Ablauf eines Starts teilt `App.Run` (`internal/oc/run.go`) in vier Schritte: `planSession`, `confirmStart`, `sessionOptions`, `runSession`.
 
 ### Änderung an Images oder Abhängigkeiten
 

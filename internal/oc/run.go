@@ -11,6 +11,10 @@ import (
 )
 
 // Run starts OpenCode (or bash) in a sandbox for the current directory.
+// It is four steps, each a function below: look at the place and decide what
+// the session gets (planSession), let the user see the warnings
+// (confirmStart), put the docker call together (sessionOptions), and run it
+// in a network of its own with the checks after it (runSession).
 func (a *App) Run(shell bool, args []string) error {
 	if !PlatformSupported {
 		return execDocker("", nil)
@@ -19,22 +23,71 @@ func (a *App) Run(shell bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	cwd, err := os.Getwd()
+	cwd, err := mountedDir()
 	if err != nil {
 		return err
+	}
+	p, err := a.planSession(d, cwd)
+	if err != nil {
+		return err
+	}
+	a.confirmStart(p, shell)
+	if err := a.Up(); err != nil {
+		return err
+	}
+	launch, err := a.sessionOptions(d, p, shell, args)
+	if err != nil {
+		return err
+	}
+	return a.runSession(d, p, launch)
+}
+
+// mountedDir is the directory the session mounts: the current one, without
+// symlinks.
+func mountedDir() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
 	}
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
 	} else if _, _, inWSL := ParseWSLPath(cwd); !inWSL {
-		return err
+		return "", err
 	}
+	return cwd, nil
+}
+
+// sessionPlan is what a start decided before anything runs: where the
+// session is, which image it gets, what is mounted over the project to
+// protect it, and what the checks after it compare with.
+type sessionPlan struct {
+	cwd, home, root string
+	image           string
+	hostPorts       []int
+	// mounts that protect the project; protect is all of them but the
+	// aliasMounts
+	projectMounts, editorMounts, protect, aliasMounts []string
+	// for the checks after the session
+	caseDirs, editorMissing []string
+	walk                    *gitWalk
+	scan                    *gitScan
+	// the start waits for Enter after these
+	warnedGit, caughtUp bool
+	// the approval dialog, or why there is none
+	ask      AskFunc
+	noDialog string
+}
+
+// planSession checks the place, says what the user has to know before the
+// session takes the screen, and ends with the status line.
+func (a *App) planSession(d *Docker, cwd string) (*sessionPlan, error) {
 	home, _ := os.UserHomeDir()
 	warning, err := checkWorkdir(cwd, home)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := checkOwnDirs(cwd, a.S.ConfigDir, a.S.DataDir); err != nil {
-		return err
+		return nil, err
 	}
 	if warning != nil {
 		a.warn(warning)
@@ -44,7 +97,7 @@ func (a *App) Run(shell bool, args []string) error {
 	caughtUp := a.catchUp(d, cwd)
 	if strings.Contains(ContainerPath(cwd), ":") {
 		// docker -v splits source:target:options at ':'
-		return note("docker cannot mount a path with ':' in it").at(cwd).do("rename the folder")
+		return nil, note("docker cannot mount a path with ':' in it").at(cwd).do("rename the folder")
 	}
 	root := ProjectRoot(cwd, ExecGit)
 	// what a session left in the home that OpenCode loads again now: said
@@ -56,19 +109,19 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	variant, err := PickVariant(a.S, root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	a.offerUpdate(d, variant)
 	base, err := a.baseImage(d, variant)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	image, err := a.projectImage(d, root, base, false)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := a.askProjectRequest(root, HomeKey(root)); err != nil {
-		return err
+		return nil, err
 	}
 	if llm, remove := a.llmHostAllowed(HomeKey(root)); len(remove) > 0 {
 		a.warn(note("the LLM server is on the allowlist, past the LLM gateway").at(llm).do("%s", strings.Join(remove, "; ")).why("warnings"))
@@ -85,17 +138,17 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	projectMounts, err := ProjectMounts(cwd, root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	walk := &gitWalk{a: a}
 	gitMounts, err := gitProtectMounts(cwd, ExecGit, a.S.GitScan, a.concurrentGitCheck(d, cwd), walk.find)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var editorMounts, editorMissing []string
 	if a.S.EditorReadOnly {
 		if editorMounts, editorMissing, err = EditorMounts(cwd); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if unused := unusedWorktreeConfigs(mountSources(gitMounts)); len(unused) > 0 {
@@ -128,27 +181,44 @@ func (a *App) Run(shell bool, args []string) error {
 		}
 	}
 	a.info("%s", status.line())
+	return &sessionPlan{cwd: cwd, home: home, root: root, image: image, hostPorts: hostPorts,
+		projectMounts: projectMounts, editorMounts: editorMounts, protect: protect, aliasMounts: aliasMounts,
+		caseDirs: caseDirs, editorMissing: editorMissing, walk: walk, scan: scan,
+		warnedGit: warnedGit, caughtUp: caughtUp, ask: ask, noDialog: noDialog}, nil
+}
+
+// confirmStart waits for Enter when the start said something the user has
+// to see.
+func (a *App) confirmStart(p *sessionPlan, shell bool) {
 	// OpenCode is about to take over the screen (and a window opened from
 	// Explorer closes with the session): a warning must be seen before.
 	// New git repositories always wait; the other warnings wait when this
 	// directory shows them for the first time, and not for a plain shell.
-	unseen, confirmed := a.unseenWarnings(HomeKey(cwd))
-	if (warnedGit || caughtUp || (unseen && !shell)) && a.interactive() {
+	unseen, confirmed := a.unseenWarnings(HomeKey(p.cwd))
+	if (p.warnedGit || p.caughtUp || (unseen && !shell)) && a.interactive() {
 		fmt.Fprint(a.Stderr, "Press Enter to start the session (Ctrl-C to stop). ")
 		_, _ = bufio.NewReader(a.stdin()).ReadString('\n')
 		confirmed()
 	}
-	if err := a.Up(); err != nil {
-		return err
-	}
+}
 
+// sessionLaunch is the docker call of a session, but for its network.
+type sessionLaunch struct {
+	opts       RunOptions
+	dockerPath string
+	prefix     []string
+}
+
+// sessionOptions puts the docker call together. The infrastructure runs.
+func (a *App) sessionOptions(d *Docker, p *sessionPlan, shell bool, args []string) (*sessionLaunch, error) {
+	cwd, home, root, image, protect, aliasMounts := p.cwd, p.home, p.root, p.image, p.protect, p.aliasMounts
 	homeDir, err := a.sandboxHome(d, root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	userConfig := filepath.Join(a.S.ConfigDir, "opencode.jsonc")
 	if _, err := os.Stat(userConfig); err != nil {
-		return note("the OpenCode config of ocbox is missing").at(userConfig).do("ocbox setup")
+		return nil, note("the OpenCode config of ocbox is missing").at(userConfig).do("ocbox setup")
 	}
 	opts := RunOptions{
 		Name:       ContainerName(cwd, os.Getpid()),
@@ -172,24 +242,33 @@ func (a *App) Run(shell bool, args []string) error {
 	// only, the LLM key to the LLM gateway only
 	sandboxEnv, _, err := a.splitEnvFiles()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	opts.EnvFile = sandboxEnv
 	if a.llmKey() == "" && !shell {
 		a.caution(note("no key for the LLM server: OpenCode cannot use it").at(a.llmKeyHint()).do("'ocbox doctor' checks the server"))
 	}
 	if opts.GitConfig, err = a.sandboxGitConfig(home, ExecGit); err != nil {
-		return err
+		return nil, err
 	}
 	if opts.GitConfig != "" && homesAreDirs {
 		if err := homeMountPoint(homeDir, HomeKey(root), ".gitconfig"); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	dockerPath, prefix, err := sandboxDocker(d, cwd, &opts)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return &sessionLaunch{opts: opts, dockerPath: dockerPath, prefix: prefix}, nil
+}
+
+// runSession gives the session its network, its token for the LLM gateway
+// and its record, runs it, and runs the checks after it.
+func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
+	cwd, root, hostPorts, projectMounts, editorMounts, protect := p.cwd, p.root, p.hostPorts, p.projectMounts, p.editorMounts, p.protect
+	caseDirs, editorMissing, ask, noDialog := p.caseDirs, p.editorMissing, p.ask, p.noDialog
+	opts, dockerPath, prefix := l.opts, l.dockerPath, l.prefix
 	// a network of its own: no other session can reach this one
 	pool, _, err := a.networkPool(d)
 	if err != nil {
@@ -215,9 +294,9 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	defer tokenDone()
 	opts.TokenFile = tokenFile
-	started := time.Now()
-	ended, checked := a.recordSession(sessionRecord{Container: opts.Name, Subnet: subnet, Key: HomeKey(root), Root: root,
-		Dir: cwd, CaseDirs: caseDirs, EditorMissing: editorMissing})
+	rec := sessionRecord{Container: opts.Name, Subnet: subnet, Key: HomeKey(root), Root: root, Start: time.Now(),
+		Dir: cwd, CaseDirs: caseDirs, EditorMissing: editorMissing}
+	ended, checked := a.recordSession(rec)
 	defer ended()
 	opts.Network = net
 	runArgs := append(prefix, BuildRunArgs(opts)...)
@@ -256,15 +335,10 @@ func (a *App) Run(shell bool, args []string) error {
 	}
 	ended()
 	tokenDone()
-	summed := a.sessionSummary(d, root, subnet, started)
-	walk.again()
-	warnedNew := scan.end(a, walk.find)
-	warnedRebase := a.warnUnfinishedGit(cwd, sessionGitDirs(cwd, a.S.GitScan, walk.find))
-	warnedCase := a.warnCaseLost(cwd, caseDirs)
-	warnedEditor := a.warnEditorDirs(cwd, editorMissing)
-	warnedHome := a.warnHomeConfig(root, "during this session", false)
+	p.walk.again()
+	warned := a.runEndChecks(&sessionEnd{d: d, rec: rec, find: p.walk.find, scan: p.scan}, false)
 	checked()
-	if (summed || forwardProblem != "" || warnedNew || warnedRebase || warnedCase || warnedEditor || warnedHome) && ownConsoleWindow() {
+	if (warned || forwardProblem != "") && ownConsoleWindow() {
 		// started from Explorer: the window closes when ocbox exits
 		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')

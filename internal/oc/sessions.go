@@ -45,10 +45,9 @@ const sessionHistoryKeep = 7 * 24 * time.Hour
 
 func sessionHistoryDir(dataDir string) string { return filepath.Join(dataDir, "session-history") }
 
-// recordSession notes the session (Start is set here). ended notes its end,
-// checked that the checks after it ran.
+// recordSession notes the session. ended notes its end, checked that the
+// checks after it ran.
 func (a *App) recordSession(rec sessionRecord) (ended, checked func()) {
-	rec.Start = time.Now()
 	write := func() { writeSessionRecord(a.S.DataDir, rec) }
 	write()
 	return func() {
@@ -81,9 +80,8 @@ const catchUpGrace = 30 * time.Second
 // closed, the computer went down. The container of such a session ran on
 // without ocbox, and what the checks would have said (a rebase left open
 // with commands of the sandbox in its todo list, folders that lost their
-// case-sensitivity, new editor settings) was never said. New git
-// repositories are found by the scan of every start anyway. Reports whether
-// it warned.
+// case-sensitivity, new editor settings) was never said. Which checks these
+// are, says endChecks. Reports whether it warned.
 func (a *App) catchUp(d *Docker, dir string) bool {
 	warned := false
 	for _, rec := range loadSessionRecords(a.S.DataDir) {
@@ -95,10 +93,9 @@ func (a *App) catchUp(d *Docker, dir string) bool {
 		}
 		a.tell(note("session ended without its end checks: checking now what it left").
 			at("started " + rec.Start.Format("2006-01-02 15:04")).do("what the proxy blocked: ocbox blocked"))
-		git := a.warnUnfinishedGit(dir, sessionGitDirs(dir, a.S.GitScan, FindGitDirs))
-		lost := a.warnCaseLost(dir, rec.CaseDirs)
-		editor := a.warnEditorDirs(dir, rec.EditorMissing)
-		warned = warned || git || lost || editor
+		if a.runEndChecks(&sessionEnd{d: d, rec: rec, find: FindGitDirs}, true) {
+			warned = true
+		}
 		rec.Checked = true
 		writeSessionRecord(a.S.DataDir, rec)
 	}
