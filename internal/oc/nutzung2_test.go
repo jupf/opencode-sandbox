@@ -684,12 +684,13 @@ func TestOpenPassesOnOnlyBehindDashes(t *testing.T) {
 	}
 }
 
-// `ocbox project init <variant>` asks for the registries of that variant in
-// allowlist.txt, the others stay as comments; the proxy image allows none.
-func TestProjectInitListsTheRegistriesOfTheVariant(t *testing.T) {
-	for variant, want := range map[string]string{
-		"java": "pypi.org files.pythonhosted.org repo.maven.apache.org repo1.maven.org plugins.gradle.org plugins-artifacts.gradle.org services.gradle.org downloads.gradle.org",
-		"":     "pypi.org files.pythonhosted.org", // the default variant of the test settings: base
+// `ocbox project init <variant>` asks for no registry: allowlist.txt lists
+// them all as comments and says which ones the variant has no tools for; the
+// proxy image allows none.
+func TestProjectInitListsTheRegistriesAsComments(t *testing.T) {
+	for variant, foreign := range map[string]string{
+		"java": "# Node (npm, pnpm, yarn) – not in the variant java",
+		"":     "# Java (Maven, Gradle) – not in the variant base", // the default variant of the test settings: base
 	} {
 		a, _ := newFakeDocker(t).app()
 		a.S.DefaultVariant = "base"
@@ -698,11 +699,16 @@ func TestProjectInitListsTheRegistriesOfTheVariant(t *testing.T) {
 			t.Fatal(err)
 		}
 		hosts, invalid, raw := ProjectRequest(root)
-		if strings.Join(hosts, " ") != want || len(invalid) != 0 {
+		if len(hosts) != 0 || len(invalid) != 0 {
 			t.Errorf("%q: hosts %v, invalid %v", variant, hosts, invalid)
 		}
-		if strings.Contains(string(raw), "__") || !strings.Contains(string(raw), "# registry.npmjs.org") {
+		if strings.Contains(string(raw), "__") || !strings.Contains(string(raw), foreign) || strings.Contains(string(raw), "# Python (pip, uv) –") {
 			t.Errorf("%q: template:\n%s", variant, raw)
+		}
+		for _, h := range RegistryHosts("full") {
+			if !strings.Contains(string(raw), "\n# "+h+"\n") {
+				t.Errorf("%q: %s is not in the template as a comment", variant, h)
+			}
 		}
 	}
 	if got := strings.Join(RegistryHosts("full"), " "); !strings.Contains(got, "api.nuget.org") || !strings.Contains(got, "registry.npmjs.org") {
