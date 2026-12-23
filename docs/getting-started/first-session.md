@@ -29,6 +29,9 @@ This is what can come up, in this order:
     - A draft of the AI in `.sandbox/draft/`, with a pointer to `ocbox project apply`.
     - Warnings, for example about new git repos, an unfinished rebase or new files in the OpenCode configuration of the sandbox home.
 
+**Closing the terminal** instead of leaving OpenCode ends the session at once.
+The next start in the same folder then shows the warnings, and `ocbox blocked` shows the denied hosts.
+
 **What the AI can read:** everything in the mounted folder, including `.env` files, local configuration and the git history.
 `ocbox` does not look for secrets and does not warn about them.
 Credentials the AI must not see do not belong in the project folder.

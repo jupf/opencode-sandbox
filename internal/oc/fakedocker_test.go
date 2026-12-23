@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // A fake docker CLI for the code that drives docker. The test binary plays
@@ -31,13 +32,18 @@ func TestMain(m *testing.M) {
 
 // fakeRule answers every call whose arguments (joined by spaces) start with
 // Prefix. ReadLines > 0: print Out, then read that many lines from stdin
-// into the call's log entry and exit (the approval bridge).
+// into the call's log entry and exit (the approval bridge). Until: the call
+// stays, like a session that runs, until a call that starts with it is in
+// the log; the file fakeWaiting says that it has begun to wait.
 type fakeRule struct {
 	Prefix    string `json:"prefix"`
 	Exit      int    `json:"exit"`
 	Out       string `json:"out"`
 	ReadLines int    `json:"read_lines"`
+	Until     string `json:"until"`
 }
+
+const fakeWaiting = "waiting"
 
 // fakeCall is one logged call.
 type fakeCall struct {
@@ -97,6 +103,14 @@ func runFakeDocker(dir string, args []string) int {
 			}
 		}
 	}
+	if rule.Until != "" {
+		_ = os.WriteFile(filepath.Join(dir, fakeWaiting), nil, 0o644)
+		for start := time.Now(); len(fakeCalls(dir, rule.Until)) == 0; time.Sleep(10 * time.Millisecond) {
+			if time.Since(start) > time.Minute {
+				return 98 // the test never made that call: do not stay for good
+			}
+		}
+	}
 	fmt.Fprint(os.Stdout, rule.Out)
 	switch {
 	case rule.ReadLines > 0:
@@ -137,6 +151,7 @@ type fakeDocker struct {
 	mu    sync.Mutex
 	rules []fakeRule
 	d     *Docker
+	over  chan struct{} // closed when the test ends
 }
 
 // newFakeDocker returns a Docker that runs the fake. Not for parallel tests
@@ -147,7 +162,8 @@ func newFakeDocker(t *testing.T) *fakeDocker {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeDocker{t: t, dir: t.TempDir()}
+	f := &fakeDocker{t: t, dir: t.TempDir(), over: make(chan struct{})}
+	t.Cleanup(func() { close(f.over) })
 	t.Setenv(fakeDockerEnv, f.dir)
 	// with -race every fake call would otherwise sleep 1 s before it exits
 	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
@@ -177,8 +193,26 @@ func (f *fakeDocker) save() {
 }
 
 // calls returns the logged calls whose arguments start with prefix ("" = all).
-func (f *fakeDocker) calls(prefix string) []fakeCall {
-	data, _ := os.ReadFile(filepath.Join(f.dir, "calls.log"))
+func (f *fakeDocker) calls(prefix string) []fakeCall { return fakeCalls(f.dir, prefix) }
+
+// waiting waits until a call with a rule that has Until has begun to wait,
+// and reports whether one has. For a goroutine next to the test: it gives up
+// when the test is over.
+func (f *fakeDocker) waiting() bool {
+	for {
+		if _, err := os.Stat(filepath.Join(f.dir, fakeWaiting)); err == nil {
+			return true
+		}
+		select {
+		case <-f.over:
+			return false
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+func fakeCalls(dir, prefix string) []fakeCall {
+	data, _ := os.ReadFile(filepath.Join(dir, "calls.log"))
 	var out []fakeCall
 	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		var c fakeCall

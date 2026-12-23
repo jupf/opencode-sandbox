@@ -76,12 +76,12 @@ func writeSessionRecord(dataDir string, rec sessionRecord) {
 const catchUpGrace = 30 * time.Second
 
 // catchUp runs the checks of a session end for earlier sessions in this
-// directory that never got to them: ocbox was killed, the terminal was
-// closed, the computer went down. The container of such a session ran on
-// without ocbox, and what the checks would have said (a rebase left open
-// with commands of the sandbox in its todo list, folders that lost their
-// case-sensitivity, new editor settings) was never said. Which checks these
-// are, says endChecks. Reports whether it warned.
+// directory that never got to them: the terminal was closed (runSession
+// leaves them to this start then), ocbox was killed, the computer went down.
+// What the checks would have said (a rebase left open with commands of the
+// sandbox in its todo list, folders that lost their case-sensitivity, new
+// editor settings) was never said. Which checks these are, says endChecks.
+// Reports whether it warned.
 func (a *App) catchUp(d *Docker, dir string) bool {
 	warned := false
 	for _, rec := range loadSessionRecords(a.S.DataDir) {

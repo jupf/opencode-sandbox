@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -170,7 +169,7 @@ func UserArgs() []string { return []string{"--user", "1000:1000"} }
 
 // execDocker: Windows has no exec(), docker runs as a child process.
 func execDocker(dockerPath string, args []string) error {
-	code, err := runDocker(dockerPath, args)
+	code, _, err := runDocker(dockerPath, args, func() {})
 	if err != nil {
 		return err
 	}
@@ -186,50 +185,15 @@ func isTerminal(f *os.File) bool {
 	return syscall.GetConsoleMode(syscall.Handle(f.Fd()), &mode) == nil
 }
 
-// runDocker starts docker as a child process and returns its exit code.
-// Ctrl+C reaches every process of the console, docker forwards it into the
-// container – ocbox ignores it. When the terminal window is closed, Windows
-// ends all its processes; ocbox removes the session container first, or it
-// would keep running without a terminal.
-func runDocker(dockerPath string, args []string) (int, error) {
-	cmd := exec.Command(dockerPath, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigs)
-	if err := cmd.Start(); err != nil {
-		return 1, err
-	}
-	name := argValue(args, "--name")
-	go func() {
-		for s := range sigs {
-			if s == syscall.SIGTERM && name != "" {
-				// dockerPath may be wsl.exe (see sandboxDocker)
-				if docker, err := exec.LookPath("docker"); err == nil {
-					_ = exec.Command(docker, "rm", "-f", name).Run()
-				}
-			}
-		}
-	}()
-	err := cmd.Wait()
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return ee.ExitCode(), nil
-	}
-	if err != nil {
-		return 1, err
-	}
-	return 0, nil
-}
+// sessionSignals are the signals ocbox catches while the docker call of a
+// session runs (runDocker). Ctrl+C reaches every process of the console,
+// docker forwards it into the container, and ocbox ignores it.
+var sessionSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 
-func argValue(args []string, flag string) string {
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == flag {
-			return args[i+1]
-		}
-	}
-	return ""
-}
+// endsSession: the terminal window was closed, or the user logs off or shuts
+// the computer down (Go makes SIGTERM of the three). Windows ends every
+// process of the console a few seconds later.
+func endsSession(s os.Signal) bool { return s == syscall.SIGTERM }
 
 var (
 	kernel32                  = syscall.NewLazyDLL("kernel32.dll")

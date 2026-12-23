@@ -18,6 +18,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     What arrives at the server is the key from the `env` file, never the token.
     `.git`, `.git/hooks`, `.git/commondir` and a `core.hooksPath` folder cannot be renamed or written to, neither can `config`, `hooks` and the hooks folder in a repo in the subfolder, nor the hooks folder when started in a linked worktree; a commit from the sandbox still arrives, and git on the host works normally with the `commondir` of `ocbox`.
     An unfinished rebase with an `exec` line is reported at the end of the session.
+    A session in a terminal that is closed leaves no container, also when the program in its foreground is stopped, and the next start in the folder runs its end checks and shows the rebase that it left.
     With a `.git/hooks` as a symlink, `ocbox` does not start.
     A repo that comes into being in the session is reported at the end and at the next start.
     A second session does not reach the port of the first.
@@ -204,6 +205,9 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     `LoadSettings` names only settings that come from the environment and differ from the file, and relocated folders.
     The start prints the status line and warns about risky arguments, settings from the environment and root, but not about harmless arguments.
     An entry of a session without an end whose container is no longer running leads to the end checks once at the next start; a running one, one that ended cleanly, one from another folder and one without a folder do not.
+    A signal that ends a session from outside (`internal/oc/run_test.go`, on Linux also with the real `SIGHUP` and `SIGTERM`) removes the container, once more while `docker` is still there, and also when `docker` ended before `ocbox` saw the signal.
+    The end checks do not run then, the record stays without their note, and the next start catches up on them.
+    Checked by hand with real containers (Docker 29 on Linux, in a pseudo-terminal): after `SIGTERM` the terminal is back in its normal mode, and a session without a terminal ends the same way.
     `ocbox down` names running sessions.
     `ocbox doctor` starts the helper container in the network of the host, gives its port and the additional arguments to the check container, rates a connection that arrived as an error and an image without the mode as `not tested (!)`.
     The line `requests to the model:` follows the build settings in the image of the gateway.
@@ -237,7 +241,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
 
 ## Windows
 
-- Windows 11 with Docker Desktop (by hand, with OpenCode in the TUI): `ocbox setup` by double-click and from the repo build, context menu, projects under `C:\` and in a WSL distribution, home volumes with two simultaneous sessions in the same folder (no corrupted database), cleanup when the terminal is closed, approval dialog as a task dialog (Allow, Deny, Close, cancellation by the agent closes it), its position and bringing it back from a missing monitor.
+- Windows 11 with Docker Desktop (by hand, with OpenCode in the TUI): `ocbox setup` by double-click and from the repo build, context menu, projects under `C:\` and in a WSL distribution, home volumes with two simultaneous sessions in the same folder (no corrupted database), approval dialog as a task dialog (Allow, Deny, Close, cancellation by the agent closes it), its position and bringing it back from a missing monitor.
 
 - Many repos in one folder (real Docker 29 on Linux, with the length limit of Windows set by hand): with 99 repos, three helper containers carry the 595 protection mounts.
     A container with these mounts can neither write to `config`, `hooks`, `commondir` and `config.worktree` of a repo nor rename its `.git` or the folder above, everything else stays writable, and the helpers are gone while the session still runs, without a change to the protection.
@@ -245,6 +249,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
 
 ## Not tested yet
 
+- A closed terminal window with `ocbox.exe`: that the session container is gone and that the next start catches up on the end checks (on Windows only the unit tests run).
 - Many repos in one folder with `ocbox.exe` and Docker Desktop (helper containers for the mounts), also with a project in a WSL distribution.
 - The protection against other spellings for `ocbox` in WSL under `/mnt/c` (with `ocbox.exe` and a project in an `ocbox casedir` folder it is checked on Windows 11, also for a repo in a subfolder).
 - The browser with OpenCode and a real model.

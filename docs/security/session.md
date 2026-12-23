@@ -28,9 +28,14 @@ The rules of a sandbox can be changed from outside: with additional Docker argum
     It also names the settings from the environment and running as root.
     The line `requests to the model:` says which requests the LLM gateway passes on.
     This depends on two settings at the build of its image (`LLM_SERVER_TOOLS`, `LLM_STRICT`) that cannot be seen anywhere else.
-- **Session without a final check:** If `ocbox` ends abruptly (terminal closed, `kill -9`, computer off), the container keeps running, and the checks at the end of the session never take place: unfinished rebase, folders that ignore letter case, newly created editor folders.
+- **Closed terminal:** If you close the terminal of a session, `ocbox` removes the session container at once (`docker rm -f`), and so it does when it is told to end (`SIGTERM`, on Windows also at logoff and shutdown).
+    The programs in the session end with it, without a signal that they could handle.
+    `ocbox` does not pass the signal on and wait: a program in the session that is stopped reacts to no signal, and the session would keep working without a terminal.
+    Nobody could read the checks at the end of the session then, so `ocbox` leaves them to the next start in the same folder.
+- **Session without a final check:** If `ocbox` itself ends abruptly (`kill -9`, computer off), the container keeps running, and the checks at the end of the session never take place: unfinished rebase, folders that ignore letter case, newly created editor folders.
     At the start, `ocbox` therefore writes into the record of the session (`session-history/<container>.json` in the data folder) what these checks need, and at the end that they have run.
     The next start in the same folder finds a record without this note whose container is no longer running, catches up on the checks and says so in one line.
+    This is also how the checks of a session with a closed terminal take place.
     New git repos are reported by every start anyway.
     What the proxy denied in that session is shown by `ocbox blocked`.
     A record younger than 30 seconds counts as a session that is just starting in another terminal.

@@ -3,10 +3,14 @@ package oc
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -344,7 +348,9 @@ func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 		checked()
 		return err
 	}
-	code, err := runDocker(dockerPath, runArgs)
+	// d and not dockerPath removes the container: for a project in a WSL
+	// distribution that one is wsl.exe (sandboxDocker)
+	code, closed, err := runDocker(dockerPath, runArgs, func() { _ = d.Quiet("rm", "-f", opts.Name) })
 	cancel() // no dialog or bell after the session
 	// what follows is ocbox speaking again: not in the colours, on the screen
 	// or behind the pending input the session left (terminal.go)
@@ -358,13 +364,19 @@ func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 	}
 	ended()
 	tokenDone()
-	p.walk.again()
-	warned := a.runEndChecks(&sessionEnd{d: d, rec: rec, find: p.walk.find, scan: p.scan}, false)
-	checked()
-	if (warned || forwardProblem != "") && ownConsoleWindow() {
-		// started from Explorer: the window closes when ocbox exits
-		fmt.Fprint(a.Stderr, "Press Enter to close this window.")
-		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	// Not after a session that was ended from outside: nobody reads the
+	// checks then, and Windows leaves ocbox only a few seconds. The record
+	// stays without the note that they ran, and the next start in this
+	// directory catches up on them (catchUp).
+	if !closed {
+		p.walk.again()
+		warned := a.runEndChecks(&sessionEnd{d: d, rec: rec, find: p.walk.find, scan: p.scan}, false)
+		checked()
+		if (warned || forwardProblem != "") && ownConsoleWindow() {
+			// started from Explorer: the window closes when ocbox exits
+			fmt.Fprint(a.Stderr, "Press Enter to close this window.")
+			_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+		}
 	}
 	if err != nil {
 		return err
@@ -373,6 +385,92 @@ func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 		return ExitCode(code)
 	}
 	return nil
+}
+
+// sessionNotify sends the signals of the platform to c until stop is called.
+// A variable for the tests.
+var sessionNotify = func(c chan os.Signal) (stop func()) {
+	signal.Notify(c, sessionSignals...)
+	return func() { signal.Stop(c) }
+}
+
+// removeAgain: how long runDocker waits for docker to end after it removed
+// the container, before it removes it once more.
+var removeAgain = time.Second
+
+// runDocker starts the docker call of a session as a child process (instead
+// of replacing ocbox), so that ocbox can keep serving approvals while the
+// session runs. It returns the exit code of docker.
+//
+// closed: the session had to end from outside. The terminal was closed, or
+// ocbox was told to end (endsSession of the platform says which signals
+// these are). ocbox does not pass such a signal on and wait: a program in the
+// session that is stopped reacts to none, and the session would work on
+// without a terminal. It calls remove, which takes the container away, on
+// every platform alike. The exit code is then that of a program the signal
+// ended (128 + its number), not that of docker, whose container was killed.
+func runDocker(dockerPath string, args []string, remove func()) (code int, closed bool, err error) {
+	cmd := exec.Command(dockerPath, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	sigs := make(chan os.Signal, 4)
+	stop := sessionNotify(sigs)
+	if err := cmd.Start(); err != nil {
+		stop()
+		return 1, false, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var end os.Signal          // the signal that ended the session
+	var again <-chan time.Time // nil: the session has not been told to end
+	for waiting := true; waiting; {
+		select {
+		case s := <-sigs:
+			if end != nil || !endsSession(s) {
+				continue
+			}
+			end = s
+			remove()
+			again = time.After(removeAgain)
+		case <-again:
+			// docker is still there: the signal came before the container
+			remove()
+			again = time.After(removeAgain)
+		case err = <-done:
+			waiting = false
+		}
+	}
+	// A closed terminal signals docker as well, and docker can be gone before
+	// ocbox has looked at its own signal. stop returns when what arrived is
+	// in sigs.
+	stop()
+	for pending := end == nil; pending; {
+		select {
+		case s := <-sigs:
+			if endsSession(s) {
+				end, pending = s, false
+			}
+		default:
+			pending = false
+		}
+	}
+	if end != nil {
+		// docker ended on its own, or right after the signal: the container
+		// may still be there, or the daemon may be about to start it
+		remove()
+		code = 1
+		if n, ok := end.(syscall.Signal); ok {
+			code = 128 + int(n)
+		}
+		return code, true, nil
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), false, nil
+	}
+	if err != nil {
+		return 1, false, err
+	}
+	return 0, false, nil
 }
 
 // checkOwnDirs refuses a working directory that is ocbox's config or data

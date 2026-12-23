@@ -7,16 +7,6 @@ import (
 	"testing"
 )
 
-func TestArgValue(t *testing.T) {
-	args := []string{"run", "--rm", "-it", "--name", "ocbox-app-1", "img"}
-	if got := argValue(args, "--name"); got != "ocbox-app-1" {
-		t.Errorf("argValue = %q", got)
-	}
-	if got := argValue([]string{"run", "--name"}, "--name"); got != "" {
-		t.Errorf("flag without value: %q", got)
-	}
-}
-
 func TestWindowsDefaultDirs(t *testing.T) {
 	lookup := env(map[string]string{"APPDATA": `C:\Users\me\AppData\Roaming`, "LOCALAPPDATA": `C:\Users\me\AppData\Local`})
 	if got, want := defaultConfigDir(lookup), filepath.Join(`C:\Users\me\AppData\Roaming`, "opencode-sandbox"); got != want {

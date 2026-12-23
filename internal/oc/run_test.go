@@ -5,7 +5,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // `ocbox open <dir>` passes on only what follows --, like ocbox itself.
@@ -98,6 +101,160 @@ func TestRunSession(t *testing.T) {
 		if files, _ := filepath.Glob(filepath.Join(dir, "*")); len(files) != 0 {
 			t.Errorf("token files left: %v", files)
 		}
+	}
+}
+
+// sessionSignalsFrom lets a test play the platform: what it sends to the
+// channel reaches the docker call of a session like a signal.
+func sessionSignalsFrom(t *testing.T) chan<- os.Signal {
+	t.Helper()
+	in := make(chan os.Signal, 4)
+	old := sessionNotify
+	t.Cleanup(func() { sessionNotify = old })
+	sessionNotify = func(c chan os.Signal) func() {
+		quit, gone := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(gone)
+			for {
+				select {
+				case s := <-in:
+					c <- s
+				case <-quit:
+					return
+				}
+			}
+		}()
+		return func() {
+			close(quit)
+			<-gone
+		}
+	}
+	return in
+}
+
+// A signal that ends the session from outside (terminal closed) removes the
+// container, and once more when docker is still there after that: the signal
+// can come before the container. Ctrl-C is not such a signal.
+func TestRunDockerRemovesTheContainer(t *testing.T) {
+	f := newFakeDocker(t).add(fakeRule{Prefix: "run ", Exit: 137, Until: "rm -f session"})
+	in := sessionSignalsFrom(t)
+	old := removeAgain
+	removeAgain = 10 * time.Millisecond
+	t.Cleanup(func() { removeAgain = old })
+	var removed atomic.Int32
+	remove := func() {
+		if removed.Add(1) > 1 { // the first time the container is not there yet
+			_ = f.d.Quiet("rm", "-f", "session")
+		}
+	}
+	go func() {
+		if !f.waiting() {
+			return
+		}
+		in <- os.Interrupt
+		time.Sleep(50 * time.Millisecond)
+		if n := removed.Load(); n != 0 {
+			t.Errorf("Ctrl-C removed the container (%d)", n)
+		}
+		in <- syscall.SIGTERM
+	}()
+	code, closed, err := runDocker(f.d.Path, []string{"run", "--name", "session"}, remove)
+	if err != nil || !closed || code != 128+int(syscall.SIGTERM) {
+		t.Errorf("runDocker = %d, %v, %v, want the exit code of the signal, true, nil", code, closed, err)
+	}
+	if n := removed.Load(); n < 2 {
+		t.Errorf("removed %d times, want it again while docker stays", n)
+	}
+}
+
+// docker can end before ocbox has looked at the signal that ended both.
+func TestRunDockerSeesTheSignalAfterDocker(t *testing.T) {
+	f := newFakeDocker(t).on("run ", 3, "")
+	removed := 0
+	code, closed, err := runDocker(f.d.Path, []string{"run", "--name", "session"}, func() { removed++ })
+	if err != nil || closed || code != 3 || removed != 0 {
+		t.Errorf("without a signal: %d, %v, %v, removed %d", code, closed, err, removed)
+	}
+	old := sessionNotify
+	t.Cleanup(func() { sessionNotify = old })
+	// the signal is in the channel when stop returns, as with signal.Stop
+	sessionNotify = func(c chan os.Signal) func() { return func() { c <- syscall.SIGTERM } }
+	code, closed, err = runDocker(f.d.Path, []string{"run", "--name", "session"}, func() { removed++ })
+	if err != nil || !closed || code != 128+int(syscall.SIGTERM) || removed != 1 {
+		t.Errorf("signal with the end: %d, %v, %v, removed %d", code, closed, err, removed)
+	}
+}
+
+// A session whose terminal was closed: its container is removed, and nobody
+// would read its end checks. They are left to the next start in the folder.
+func TestRunLeavesEndChecksOfAClosedSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the temp dir is below %LOCALAPPDATA%, which ocbox refuses to mount")
+	}
+	f := newFakeDocker(t)
+	f.on("network inspect -f {{range .IPAM.Config}}", 0, "172.30.0.0/16 \n").
+		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.30.0.2/16\nocbox-fetch 172.30.0.3/16\nocbox-llm 172.30.0.4/16\nocbox-app-1 172.30.0.5/16\n").
+		on("inspect -f {{.State.Running}}", 0, "true\n")
+	a, out := f.app()
+	a.S.Fetch = false
+	a.S.EditorReadOnly = true
+	os.WriteFile(filepath.Join(a.S.ConfigDir, "opencode.jsonc"), []byte("{}"), 0o644)
+	os.WriteFile(filepath.Join(a.S.ConfigDir, "env"), []byte("OCBOX_LLM_API_KEY=k\n"), 0o600)
+	proj, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Chdir(proj)
+	name := ContainerName(proj, os.Getpid())
+	// the session runs until its container is removed
+	f.add(fakeRule{Prefix: "run --rm", Exit: 137, Until: "rm -f " + name})
+	in := sessionSignalsFrom(t)
+	go func() {
+		if !f.waiting() {
+			return
+		}
+		// what the session leaves: an editor folder that was not there at its start
+		if err := os.Mkdir(filepath.Join(proj, ".vscode"), 0o755); err != nil {
+			t.Error(err)
+		}
+		in <- syscall.SIGTERM
+	}()
+	err := a.Run(true, nil)
+	if code, ok := err.(ExitCode); !ok || int(code) != 128+int(syscall.SIGTERM) {
+		t.Fatalf("want the exit code of the signal, got %v", err)
+	}
+	if len(f.calls("rm -f "+name)) == 0 {
+		t.Errorf("session container not removed: %v", f.calls(""))
+	}
+	if strings.Contains(out.String(), "editor settings") {
+		t.Errorf("end checks ran for nobody to read:\n%s", out)
+	}
+	recs := loadSessionRecords(a.S.DataDir)
+	if len(recs) != 1 || recs[0].Checked || recs[0].End.IsZero() {
+		t.Errorf("record of the session: %+v, want its end and no mark that the checks ran", recs)
+	}
+	// the rest of the session is cleaned up as after any other
+	if c := f.calls("network rm " + SessionNetwork(name)); len(c) != 1 {
+		t.Error("session network not removed")
+	}
+	for _, dir := range []string{llmSessionDir(a.S.DataDir), llmTokenDir(a.S.DataDir)} {
+		if files, _ := filepath.Glob(filepath.Join(dir, "*")); len(files) != 0 {
+			t.Errorf("token files left: %v", files)
+		}
+	}
+	// the next start says what that session left (the fake session ends at
+	// once now: the call it waits for is in the log)
+	out.Reset()
+	if code, ok := a.Run(true, nil).(ExitCode); !ok || code != 137 {
+		t.Fatalf("second start: %v", code)
+	}
+	for _, want := range []string{
+		"session ended without its end checks: checking now what it left\n",
+		"warning: editor settings created by the session\n  .vscode\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the next start lacks %q:\n%s", want, out)
+		}
+	}
+	if recs := loadSessionRecords(a.S.DataDir); len(recs) != 1 || !recs[0].Checked {
+		t.Errorf("record after a session that ended itself: %+v", recs)
 	}
 }
 

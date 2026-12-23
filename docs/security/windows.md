@@ -41,7 +41,9 @@ Before that, `ocbox` checks that this CLI talks to the same engine as Docker Des
 ## Processes
 
 `ocbox.exe` starts only `docker.exe`, for WSL projects also `wsl.exe`.
-If you close the terminal window, `ocbox` still removes the session container (`docker rm -f`), otherwise it would keep running without a terminal.
+If you close the terminal window, `ocbox` removes the session container as on Linux, see [What applies to a session](session.md#what-applies-to-a-session).
+Windows ends `ocbox` a few seconds after that.
+What `ocbox` has not cleaned up by then (the network and the token of the session), the next start removes.
 
 ## User in the container
 

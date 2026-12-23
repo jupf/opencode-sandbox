@@ -41,9 +41,9 @@ All guarantees hold under the assumptions of the [threat model](threat-model.md)
 |---|---|---|
 | Additional Docker arguments, protective settings from the environment, started as root | at every start | [What applies to a session](session.md#what-applies-to-a-session) |
 | New git repos that the agent created in the session | at the end of the session and at the next start | [What the host runs later](git-and-editor.md#new-repos-during-the-session) |
-| An unfinished rebase, cherry-pick or revert (including `exec` lines) | at the end of the session | [What the host runs later](git-and-editor.md#an-unfinished-rebase) |
+| An unfinished rebase, cherry-pick or revert (including `exec` lines) | at the end of the session, or at the next start after a session that ended without its checks | [What the host runs later](git-and-editor.md#an-unfinished-rebase), [What applies to a session](session.md#what-applies-to-a-session) |
 | New or changed files in `~/.config/opencode` of the sandbox home | at the end of the session and at the next start | [One home per project](home-and-data.md#one-home-per-project) |
-| A `.vscode/` or `.idea/` created in the session (with `OCBOX_EDITOR_READONLY=1`) | at the end of the session | [Editor settings](git-and-editor.md#editor-settings) |
+| A `.vscode/` or `.idea/` created in the session (with `OCBOX_EDITOR_READONLY=1`) | at the end of the session, or at the next start after a session that ended without its checks | [Editor settings](git-and-editor.md#editor-settings), [What applies to a session](session.md#what-applies-to-a-session) |
 | A protected git name that can also be reached under another spelling on the drive | at every start | [What the host runs later](git-and-editor.md#letter-case-and-short-names) |
 
 ## Non-guarantees
