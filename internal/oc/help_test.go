@@ -52,6 +52,7 @@ func TestHelpWidth(t *testing.T) {
 	var out strings.Builder
 	a := &App{S: defaultSettings(), Stdout: &out, Stderr: &out}
 	a.S.ConfigDir = "/home/someone/.config/ocbox"
+	a.S.Repo = "/src/opencode-sandbox" // with the command that needs a checkout
 	a.usage()
 	pages := map[string]string{"ocbox help": out.String()}
 	for c, text := range commandHelp {
@@ -90,7 +91,7 @@ func TestHelpPages(t *testing.T) {
 		if len(f.calls("")) != 0 {
 			t.Errorf("ocbox help %s called docker: %v", page, f.calls(""))
 		}
-		if !slices.Contains(helpTopics(), page) {
+		if !slices.Contains(helpTopics(false), page) {
 			t.Errorf("completion of 'ocbox help' lacks %q", page)
 		}
 		// as a first word it is no command and starts nothing

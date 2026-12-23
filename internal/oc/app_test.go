@@ -55,12 +55,12 @@ func TestNearCommand(t *testing.T) {
 		"pul": "", "run": "", "stats": "", "models": "", "serve": "", "-c": "", "./x": "", "status": "",
 		"sessions": "", "upgrade": "", "export": "", "shel": "shell", "aprovals": "approvals",
 	} {
-		if got := nearCommand(word); got != want {
+		if got := nearCommand(word, ocCommands); got != want {
 			t.Errorf("nearCommand(%q) = %q, want %q", word, got, want)
 		}
 	}
 	// every command of the completion tree is one ocbox handles itself
-	for _, c := range completionTree() {
+	for _, c := range completionTree(true) {
 		found := false
 		for _, k := range ocCommands {
 			found = found || k == c.Name

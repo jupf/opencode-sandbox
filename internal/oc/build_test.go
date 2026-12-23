@@ -89,8 +89,46 @@ func TestBuildRefusesBadConfigBeforeBuilding(t *testing.T) {
 		t.Errorf("unknown variant: %v", err)
 	}
 	a.S.Repo = t.TempDir()
-	if err := a.Build(nil); err == nil || !strings.Contains(err.Error(), "not an opencode-sandbox checkout") {
+	if err := a.Build(nil); err == nil || !strings.Contains(err.Error(), "repo checkout not found at OCBOX_REPO") {
 		t.Errorf("OCBOX_REPO elsewhere: %v", err)
+	}
+}
+
+// What `ocbox build` builds holds the key of the LLM server and enforces the
+// allowlist: a project must not be able to put its own Dockerfiles there.
+func TestBuildTakesNoCheckoutFromTheProject(t *testing.T) {
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	project := buildRepo(t, "LLM_BASE_URL=https://llm.example.internal/v1\n")
+	t.Chdir(project)
+	err := a.Main([]string{"build"})
+	if err == nil || !strings.Contains(err.Error(), "no checkout of the ocbox repo") || !strings.Contains(err.Error(), "ocbox project build") {
+		t.Errorf("the current folder counts as a checkout: %v", err)
+	}
+	// a relative path in the settings file names another folder everywhere
+	a.S.Repo = "."
+	if err := a.Main([]string{"build"}); err == nil || !strings.Contains(err.Error(), "repo checkout not found") {
+		t.Errorf("relative OCBOX_REPO: %v", err)
+	}
+	if len(f.calls("")) != 0 {
+		t.Errorf("docker was called: %v", f.calls(""))
+	}
+}
+
+// A message names only the commands that work with this installation.
+func TestImageAdvice(t *testing.T) {
+	a, _ := newFakeDocker(t).app()
+	for _, c := range []struct{ registry, repo, variant, want string }{
+		{"", "", "java", "docker load -i <file with the images of this ocbox>"},
+		{"reg.example/x", "", "java", "ocbox pull java"},
+		{"", "/src/ocbox", "java", "ocbox build java"},
+		{"", "/src/ocbox", "", "ocbox build"},
+		{"reg.example/x", "/src/ocbox", "", "ocbox pull or ocbox build"},
+	} {
+		a.S.Registry, a.S.Repo = c.registry, c.repo
+		if got := a.imageAdvice(c.variant); got != c.want {
+			t.Errorf("registry %q, checkout %q: %q, want %q", c.registry, c.repo, got, c.want)
+		}
 	}
 }
 

@@ -245,6 +245,7 @@ func TestProjectApplyNothing(t *testing.T) {
 func TestProjectApplyBaseImageMissing(t *testing.T) {
 	f, a, out, root := applyFixture(t, "y\n")
 	f.on("image inspect opencode-sandbox:browser", 1, "")
+	a.S.Repo = "/src/opencode-sandbox"
 	writeFile(t, filepath.Join(DraftDir(root), "config"), "variant=browser\n")
 	before := readString(t, filepath.Join(root, ProjectDir, "Dockerfile"))
 	err := a.ProjectApply(root)

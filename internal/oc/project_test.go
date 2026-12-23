@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -440,13 +441,40 @@ func TestProjectImageExistingTag(t *testing.T) {
 	if err != nil || got != tag || len(f.calls("build")) != 0 {
 		t.Errorf("image %q %v, builds %v", got, err, f.calls("build"))
 	}
-	// --project rebuilds without cache although the tag exists
+	// ocbox project build rebuilds without cache although the tag exists
 	saveApproval(a.S.DataDir, HomeKey(root), root, pc, time.Now())
 	if _, err := a.projectImage(f.d, root, "base:full", true); err != nil {
 		t.Fatal(err)
 	}
 	if b := f.calls("build"); len(b) != 2 || !hasArgs(b[0].Args, "--no-cache") {
 		t.Errorf("forced build: %v", b)
+	}
+}
+
+func TestProjectBuild(t *testing.T) {
+	f, a, root, pc := projectImageFixture(t)
+	f.on("image inspect -f {{.Id}} opencode-sandbox:full", 0, "sha256:base\n")
+	if err := saveApproval(a.S.DataDir, HomeKey(root), root, pc, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Skipf("git: %v %s", err, out)
+	}
+	t.Chdir(filepath.Join(root, ProjectDir))
+	if err := a.Main([]string{"project", "build"}); err != nil {
+		t.Fatal(err)
+	}
+	b := f.calls("build")
+	if len(b) != 2 || !hasArgs(b[0].Args, "--no-cache") || !hasArgs(b[0].Args, "--build-arg", "OCBOX_BASE=opencode-sandbox:full") {
+		t.Errorf("builds = %v", b)
+	}
+	if err := a.Main([]string{"project", "build", "java"}); err == nil || len(f.calls("build")) != 2 {
+		t.Errorf("one word too many: %v", err)
+	}
+	// without a Dockerfile there is nothing to build
+	t.Chdir(t.TempDir())
+	if err := a.Main([]string{"project", "build"}); err == nil || !strings.Contains(err.Error(), "ocbox project init") {
+		t.Errorf("no Dockerfile: %v", err)
 	}
 }
 

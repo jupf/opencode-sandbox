@@ -63,7 +63,6 @@ func (a *App) doctorTLSEntry(d *Docker, container, network string) (allowed, oth
 // tlsNameVerdict reads in the proxy log what became of the request of the
 // check: the lines of a CONNECT to allowed.
 func tlsNameVerdict(logs, allowed, other string) (verdict string, state int) {
-	const rebuild = " – the proxy image is too old or was not built from this version: ocbox build / ocbox pull, then ocbox restart"
 	cut, refused := false, false
 	for _, l := range strings.Split(logs, "\n") {
 		f := strings.Fields(l)
@@ -78,9 +77,9 @@ func tlsNameVerdict(logs, allowed, other string) (verdict string, state int) {
 		case strings.HasSuffix(f[2], "/403"):
 			refused = true // before the proxy had loaded the entry
 		case len(f) >= 8 && f[6] == "splice" && f[7] == other:
-			return "NOT ACTIVE (bad! the proxy passed on a TLS handshake that asked for another name than the allowlisted host of the tunnel)" + rebuild, tlsNameBad
+			return "NOT ACTIVE (bad! the proxy passed on a TLS handshake that asked for another name than the allowlisted host of the tunnel)", tlsNameBad
 		default:
-			return "NOT ACTIVE (bad! the proxy does not read the name in the TLS handshake of a tunnel)" + rebuild, tlsNameBad
+			return "NOT ACTIVE (bad! the proxy does not read the name in the TLS handshake of a tunnel)", tlsNameBad
 		}
 	}
 	switch {
@@ -101,6 +100,9 @@ func (a *App) doctorTLSName(d *Docker, allowed, other string, setupErr error) (v
 	for i := 0; ; i++ {
 		logs, _ := d.Output(true, "logs", "--since", "10m", ProxyName)
 		verdict, state = tlsNameVerdict(logs, allowed, other)
+		if state == tlsNameBad {
+			verdict += " – the proxy image is too old or was not built from this version: " + a.imageAdvice("") + ", then ocbox restart"
+		}
 		if state != tlsNameUntested || i >= 5 {
 			return verdict, state
 		}

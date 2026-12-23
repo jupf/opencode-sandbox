@@ -121,6 +121,7 @@ The `settings` file has the format `KEY=value` and is parsed, not executed.
 Unknown keys result in a warning.
 So does a key that is meant for a single start and is read only from the environment (`envOnly`, so far `OCBOX_VARIANT`).
 Environment variables (`OCBOX_*`) take precedence.
+The exception is a key that only the file sets (`fileOnly`, so far `OCBOX_REPO`): the variable results in a warning and has no effect.
 Every setting is once in the table `settings` (`internal/oc/settings.go`): key, default, how its value is read.
 If it protects the computer, its entry has a `guard`: if such a variable differs from the file, the start of a session names it, see [What applies to a session](../security/session.md#what-applies-to-a-session).
 `TestSettingsAreDocumented` requires every setting of the table in `config/settings.example` with its default and on the page [Configuration](../reference/configuration.md).
@@ -130,7 +131,7 @@ What is deliberately missing in the template is in `settingsNotInTemplate`, with
 
 **Registry:** `OCBOX_DEFAULT_REGISTRY` (Make variable, inserted at build time) determines where `ocbox pull` gets the images from.
 The images are what confines a session (the proxy enforces the allowlist, the LLM gateway has the key).
-That is why a binary with a built-in registry accepts for `OCBOX_REGISTRY` in settings or environment only this one or an empty value, which switches to locally built images (`ocbox build`).
+That is why a binary with a built-in registry accepts for `OCBOX_REGISTRY` in settings or environment only this one or an empty value, which switches to the images on this computer, built with `ocbox build` or loaded with `docker load`.
 Every other value is an error before `ocbox` does anything (`checkRegistry` in `internal/oc/settings.go`).
 Without a built-in registry, every value is accepted.
 

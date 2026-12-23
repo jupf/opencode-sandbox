@@ -21,7 +21,7 @@
 | `ocbox project` | Show variant, allowlist and image of the current project (own image built? approved? is a draft waiting?) |
 | `ocbox project init [variant]` | Create `.sandbox/` with a prepared `Dockerfile`, `config` and `allowlist.txt` (with the package registries as comments), see [A custom image per project](../guides/project-image.md) |
 | `ocbox project apply` | Apply the AI's draft from `.sandbox/draft/`: shows the changes, asks once, allows hosts and builds the image, see [Creating it with the AI](../guides/project-image.md#creating-it-with-the-ai) |
-| `ocbox build --project` | Rebuild the image of the project, without the Docker cache (for example for fresh package versions) |
+| `ocbox project build` | Rebuild the image of the project, without the Docker cache (for example for fresh package versions) |
 | `ocbox pull [variant]` | Get the proxy, the fetcher, the LLM gateway and all image variants you have locally (or a particular one) from the registry, see [Updating images](../guides/updating-images.md) |
 | `ocbox homes` / `ocbox homes rm <name>` / `ocbox homes rm <folder>` | List the sandbox homes of the projects with their size (with a note if the project no longer exists) or delete one. `ocbox homes rm --gone` deletes all whose project no longer exists |
 | `ocbox casedir <folder>` | Windows drives: create an empty case-sensitive folder for a project, see [Projects under `C:\`](../getting-started/windows.md#projects-under-c) |
@@ -32,6 +32,9 @@
 | `ocbox setup [--no-pull]` | Install `ocbox` for the user, create the config, ask for the API keys, pull images, check, see [What `ocbox setup` does](../getting-started/installation.md#what-ocbox-setup-does) |
 | `ocbox uninstall [--all]` | Undo the installation: on Linux it deletes `~/.local/bin/ocbox` and the completion, on Windows it removes the PATH entry and the context menu. The proxy, the fetcher and the LLM gateway end if no session is running. After asking, `--all` also removes networks, images, the sandbox homes of all projects, config and data |
 | `ocbox completion <shell>` | Print the script for tab completion (`bash`, `zsh`, `fish` or `powershell`), see [Tab completion](#tab-completion) |
+
+**Only with a repo checkout:** `ocbox build` builds the images of `ocbox` itself and is meant for work on the repo.
+The overview, the help topics and the tab completion name it only if `ocbox` knows a checkout, see [The repo checkout](../development/build.md#the-repo-checkout).
 
 **Redirecting output:** What you asked a command for goes to standard output, for example the lines and the verdict of `ocbox doctor` or the list of `ocbox blocked`.
 Notices, warnings, questions and errors go to standard error.

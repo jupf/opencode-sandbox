@@ -12,7 +12,7 @@ For a fresh file, rename the old one and run `ocbox setup` again.
     If one of them is missing (or the provider is unknown), the fetcher does not offer `research_search` at all, and the tool is then not in the agent's context.
     `ocbox doctor` shows whether the search is on.
     A change takes effect at the next start of `ocbox`, see [When settings take effect](#when-settings-take-effect).
-- `settings` (format `KEY=value`, environment variables `OCBOX_*` take precedence).
+- `settings` (format `KEY=value`, environment variables `OCBOX_*` take precedence, except for `OCBOX_REPO`).
     The keys:
     - `OCBOX_DEFAULT_VARIANT`: image variant, see [Image variants](../guides/variants.md)
     - `OCBOX_MEMORY`, `OCBOX_CPUS`, `OCBOX_PIDS`: resources of the sandbox.
@@ -44,7 +44,8 @@ For a fresh file, rename the old one and run `ocbox setup` again.
         Apart from that, an `ocbox` with a built-in registry accepts only this one, any other is an error.
         See [Image tags and registry](../development/wrapper.md#image-tags-and-registry)
     - `OCBOX_REPO`: the repo checkout from which `ocbox build` builds the images.
-        `ocbox setup` enters it when it runs from a checkout
+        `ocbox setup` enters it when it runs from a checkout.
+        Only the file sets it, an environment variable of this name has no effect, see [The repo checkout](../development/build.md#the-repo-checkout)
 - `opencode.jsonc`: only personal or team settings (agents, commands, permissions).
     Provider and models are fixed in the image, see [Managed config](../security/managed-config.md).
 

@@ -497,7 +497,7 @@ func LineDiff(a, b []string, ctx int) []string {
 
 // projectImage returns the image for a session in root: the project image
 // (built if needed, after the user approved a new version) or base.
-// force rebuilds without cache (`ocbox build --project`).
+// force rebuilds without cache (`ocbox project build`).
 func (a *App) projectImage(d *Docker, root, base string, force bool) (string, error) {
 	pc, err := LoadProjectContext(root)
 	if err != nil || pc == nil {
@@ -576,7 +576,7 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 // the same question ("i" builds the image without allowing them).
 func (a *App) confirmProjectImage(df, changes string, hosts []string) (ok, withHosts bool, err error) {
 	if !a.interactive() {
-		return false, false, note("project image needs your approval: it is new or changed").at(df).do("run 'ocbox build --project' in a terminal")
+		return false, false, note("project image needs your approval: it is new or changed").at(df).do("run 'ocbox project build' in a terminal")
 	}
 	a.tell(note("project image is new or changed since you approved it").at(df))
 	a.showChanges(changes)
@@ -651,6 +651,9 @@ func (a *App) Project(args []string) error {
 	if args[0] == "apply" && len(args) == 1 {
 		return a.ProjectApply(root)
 	}
+	if args[0] == "build" && len(args) == 1 {
+		return a.projectBuild(root)
+	}
 	if args[0] != "init" || len(args) > 2 {
 		return usageError("project", "unknown words: %s", strings.Join(args, " "))
 	}
@@ -662,6 +665,33 @@ func (a *App) Project(args []string) error {
 		}
 	}
 	return a.projectInit(root, variant)
+}
+
+// projectBuild rebuilds the image of the project (always, without cache).
+func (a *App) projectBuild(root string) error {
+	if pc, err := LoadProjectContext(root); err != nil {
+		return err
+	} else if pc == nil {
+		return note("no Dockerfile of the project").at(filepath.Join(root, ProjectDir, "Dockerfile")).do("ocbox project init")
+	}
+	variant, err := PickVariant(a.S, root)
+	if err != nil {
+		return err
+	}
+	d, err := a.dockerCLI()
+	if err != nil {
+		return err
+	}
+	base, err := a.baseImage(d, variant)
+	if err != nil {
+		return err
+	}
+	image, err := a.projectImage(d, root, base, true)
+	if err != nil {
+		return err
+	}
+	a.info("project image: %s", image)
+	return nil
 }
 
 func (a *App) projectInit(root, variant string) error {
@@ -760,7 +790,7 @@ func (a *App) projectStatus(root string) error {
 	}
 	baseID, err := d.Output(false, "image", "inspect", "-f", "{{.Id}}", base)
 	if err != nil {
-		line("image:", "base image "+base+" missing (ocbox pull / ocbox build)")
+		line("image:", "base image "+base+" missing ("+a.imageAdvice(variant)+")")
 		return nil
 	}
 	tag := ProjectImageTag(key, pc.Hash, strings.TrimSpace(baseID))

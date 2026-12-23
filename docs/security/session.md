@@ -17,7 +17,7 @@ The rules of a sandbox can be changed from outside: with additional Docker argum
     Combined short options (`-itv /:/host`) are read letter by letter.
 - **Settings from the environment** win over the file `settings`.
     A variable can come from a file of the project: the terminal settings of an editor (`terminal.integrated.env` in `.vscode/settings.json`) set it for every terminal that the editor opens.
-    If a setting that protects the computer or decides which images run comes from the environment and differs from the file, the start warns and names it with its value: `OCBOX_DOCKER_ARGS`, `OCBOX_GIT_SCAN`, `OCBOX_CASE_SENSITIVE`, `OCBOX_EDITOR_READONLY`, `OCBOX_GITCONFIG`, `OCBOX_DIALOG_KEYBOARD`, `OCBOX_FETCH_SEARCH_RESULTS`, `OCBOX_REGISTRY`, `OCBOX_REPO` (`ocbox build` builds the images from this checkout), and also `OCBOX_CONFIG_DIR` and `OCBOX_DATA_DIR`, which decide where `settings`, lists and keys are.
+    If a setting that protects the computer or decides which images run comes from the environment and differs from the file, the start warns and names it with its value: `OCBOX_DOCKER_ARGS`, `OCBOX_GIT_SCAN`, `OCBOX_CASE_SENSITIVE`, `OCBOX_EDITOR_READONLY`, `OCBOX_GITCONFIG`, `OCBOX_DIALOG_KEYBOARD`, `OCBOX_FETCH_SEARCH_RESULTS`, `OCBOX_REGISTRY`, and also `OCBOX_CONFIG_DIR` and `OCBOX_DATA_DIR`, which decide where `settings`, lists and keys are.
 - **Started as root:** On Linux, the sandbox runs with the user ID of the caller.
     With `sudo ocbox` or in a WSL distribution whose default user is root, that is 0.
     The process still has no capabilities, but an escape through a hole in the kernel or the runtime would land on the computer as root.

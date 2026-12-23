@@ -25,7 +25,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends graphviz \
     The session then runs as your own user, as always.
 - `ocbox` ignores a Dockerfile without build steps (only `ARG`, `FROM` and comments, like the template) with a warning and uses the image of the variant.
 - **Approval:** Before the first build and after every change, `ocbox` shows in the terminal what has changed since the last approval and asks `Build this image? [y/N]`.
-    Without a terminal (for example in a script) nothing starts, then run `ocbox build --project` once in a terminal.
+    Without a terminal (for example in a script) nothing starts, then run `ocbox project build` once in a terminal.
+    The same command rebuilds the image without the Docker cache, for example for fresh package versions.
     The reasons are explained under [Project images](../security/project-images.md).
 - After the build, `ocbox` sets `/etc/opencode` (managed config), `opencode`, the entrypoint and the start command back to the state of the base image.
     Changes to them in the Dockerfile have no effect.
@@ -48,7 +49,7 @@ For that there is the draft folder `.sandbox/draft/`, which is writable in the s
     `ocbox` lists such files at the end under `!!! Not shown in full`.
     Look at these yourself before the "y".
 3. Before the question, `ocbox` checks whether the base image is there for the variant that applies afterwards (the draft can change it in `config`).
-    If it is missing, `ocbox` applies nothing, the draft stays, and the message names `ocbox build <variant>` (with a registry, `ocbox` gets the image first).
+    If it is missing, `ocbox` applies nothing, the draft stays, and the message says how to get it (with a registry, `ocbox` pulls it before the question).
     After a "y", `ocbox` copies the files to `.sandbox/`, allows the hosts named in the question for the project, remembers the image as approved and builds it at once.
     The next start therefore does not ask again.
     The draft is empty afterwards.

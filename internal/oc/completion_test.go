@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -36,10 +37,18 @@ func TestCompletionDoesNotStartASandbox(t *testing.T) {
 	}
 }
 
-// every command in `ocbox help` is completed, and nothing else
+// every command in `ocbox help` is completed, and nothing else: with a repo
+// checkout and without one
 func TestCompletionCoversUsage(t *testing.T) {
+	for _, repo := range []string{"", "/src/opencode-sandbox"} {
+		completionCoversUsage(t, repo)
+	}
+}
+
+func completionCoversUsage(t *testing.T, repo string) {
+	t.Helper()
 	var out bytes.Buffer
-	a := &App{S: &Settings{ConfigDir: "/cfg", DefaultVariant: "base"}, Stdout: &out, Stderr: &out}
+	a := &App{S: &Settings{ConfigDir: "/cfg", DefaultVariant: "base", Repo: repo}, Stdout: &out, Stderr: &out}
 	a.usage()
 	seen := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(?m)^  ocbox ([a-z]+)`).FindAllStringSubmatch(out.String(), -1) {
@@ -53,7 +62,7 @@ func TestCompletionCoversUsage(t *testing.T) {
 	for k := range seen {
 		want = append(want, k)
 	}
-	for _, c := range completionTree() {
+	for _, c := range completionTree(repo != "") {
 		if c.Name != "help" {
 			got = append(got, c.Name)
 		}
@@ -61,13 +70,17 @@ func TestCompletionCoversUsage(t *testing.T) {
 	sort.Strings(want)
 	sort.Strings(got)
 	if strings.Join(want, " ") != strings.Join(got, " ") {
-		t.Errorf("usage has %v\ncompletion has %v", want, got)
+		t.Errorf("checkout %q: usage has %v\ncompletion has %v", repo, want, got)
+	}
+	// 'ocbox build' is offered only where it works, also as a help topic
+	if seen["build"] != (repo != "") || slices.Contains(helpTopics(repo != ""), "build") != (repo != "") {
+		t.Errorf("checkout %q: build in the overview: %v, help topics %v", repo, seen["build"], helpTopics(repo != ""))
 	}
 }
 
 func completionScriptFile(t *testing.T, shell string) string {
 	t.Helper()
-	script, err := CompletionScript(shell)
+	script, err := CompletionScript(shell, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,9 +119,9 @@ func TestBashCompletion(t *testing.T) {
 	script := completionScriptFile(t, "bash")
 	cases := map[string]string{
 		"ocbox pro":                           "project",
-		"ocbox project ":                      "init apply",
+		"ocbox project ":                      "init apply build",
 		"ocbox project init j":                "java",
-		"ocbox build --p":                     "--project",
+		"ocbox build j":                       "java",
 		"ocbox completion f":                  "fish",
 		"ocbox approvals ":                    "test",
 		"ocbox run x":                         "", // OpenCode arguments: bash's file names
@@ -118,7 +131,7 @@ func TestBashCompletion(t *testing.T) {
 		"ocbox --variant node sta":            "status",
 		"ocbox --variant node project init j": "java",
 		"ocbox --variant node --variant b":    "base browser",
-		"ocbox --variant node build --p":      "--project",
+		"ocbox --variant node build j":        "java",
 		"ocbox --variant node -- --variant ":  "",
 	}
 	for line, want := range cases {
@@ -143,7 +156,7 @@ func TestFishCompletion(t *testing.T) {
 	script := completionScriptFile(t, "fish")
 	cases := map[string]string{
 		"ocbox pro":                           "project",
-		"ocbox project ":                      "apply init",
+		"ocbox project ":                      "apply build init",
 		"ocbox project init j":                "java",
 		"ocbox homes ":                        "rm",
 		"ocbox completion ":                   "bash fish powershell zsh",
@@ -151,7 +164,7 @@ func TestFishCompletion(t *testing.T) {
 		"ocbox --variant ":                    "base browser dotnet full java node",
 		"ocbox --variant n":                   "node",
 		"ocbox --variant node sta":            "status",
-		"ocbox --variant node project ":       "apply init",
+		"ocbox --variant node project ":       "apply build init",
 		"ocbox --variant node project init j": "java",
 		"ocbox --variant node homes ":         "rm",
 	}
@@ -176,14 +189,14 @@ func TestFishCompletion(t *testing.T) {
 func TestZshCompletion(t *testing.T) {
 	zsh := needShell(t, "zsh")
 	script := completionScriptFile(t, "zsh")
-	all := strings.Join(append(names(completionTree()), "--variant"), " ")
+	all := strings.Join(append(names(completionTree(true)), "--variant"), " ")
 	cases := map[string]string{
 		"ocbox ":                             all,
-		"ocbox project ":                     "init apply",
+		"ocbox project ":                     "init apply build",
 		"ocbox project init ":                strings.Join(Variants, " "),
 		"ocbox --variant ":                   strings.Join(Variants, " "),
 		"ocbox --variant node ":              all,
-		"ocbox --variant node project ":      "init apply",
+		"ocbox --variant node project ":      "init apply build",
 		"ocbox --variant node project init ": strings.Join(Variants, " "),
 		"ocbox --variant node --variant ":    strings.Join(Variants, " "),
 		"ocbox --variant node pull ":         strings.Join(Variants, " "),
@@ -251,7 +264,7 @@ func TestPowerShellCompletion(t *testing.T) {
 	}
 	cases := map[string]string{
 		"ocbox pro":                   "project",
-		"ocbox project ":              "apply init",
+		"ocbox project ":              "apply build init",
 		"ocbox project init j":        "java",
 		"ocbox homes ":                "rm",
 		"ocbox homes rm ":             "--gone",

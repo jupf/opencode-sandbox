@@ -67,7 +67,7 @@ Nobody sets the other environment variables of the fetcher (`APPROVE_*`, `FETCH_
 | Token as `OCBOX_LLM_API_KEY`: `<DataDir>/run/llm-tokens/<container>.env`, after the user's env file | `llmSession` | provider in `image/opencode/managed.jsonc` | `internal/oc/llmsession.go` |
 | Config of the user and of the session: `opencode.jsonc`, `OPENCODE_CONFIG_CONTENT` | `ocbox` | OpenCode, the managed config under `/etc/opencode` wins | `internal/oc/sandbox.go` |
 | Models and provider | `ocbox build` checks `models.jsonc` and `build.conf` | `image/opencode/set-models.sh` inserts them at build time | `internal/oc/settings.go`, tests in `models_test.go` read `image/Dockerfile` |
-| Commands and variants that the AI knows | `ocCommands`, `Variants` | `image/opencode/skills/*/SKILL.md` | `internal/oc/skills_test.go` keeps both the same |
+| Commands and variants that the AI knows | `ocCommands` without `checkoutCommands`, `Variants` | `image/opencode/skills/*/SKILL.md` | `internal/oc/skills_test.go` keeps both the same |
 | Project: `.sandbox/config`, `Dockerfile`, `allowlist.txt`, `draft/` | user, in `draft/` the agent | `ocbox` at the start and with `ocbox project apply` | `internal/oc/project.go`, `draft.go`, templates in `config/` |
 
 ## Build and CI

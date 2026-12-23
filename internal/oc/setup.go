@@ -53,7 +53,7 @@ func (a *App) Setup(args []string) error {
 	if err := a.createConfig(); err != nil {
 		return err
 	}
-	a.installCompletions(completionFiles())
+	a.installCompletions(completionFiles(a.checkout() != ""))
 	repo := runningFromRepo()
 	if repo != "" {
 		if err := a.rememberRepo(repo); err != nil {
@@ -95,7 +95,8 @@ func (a *App) Setup(args []string) error {
 		steps = append(steps, certSteps(repo)...)
 		steps = append(steps, "images:            ocbox build")
 	case a.S.Registry == "":
-		steps = append(steps, "images:            set OCBOX_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then: ocbox pull")
+		steps = append(steps, "images:            "+a.imageAdvice("")+
+			"\n     or with a registry: OCBOX_REGISTRY in "+filepath.Join(a.S.ConfigDir, "settings")+", then ocbox pull")
 	case noPull:
 		steps = append(steps, "images:            ocbox pull")
 	}
@@ -457,7 +458,7 @@ func (a *App) Uninstall(args []string) error {
 	if err := a.uninstallPlatform(); err != nil {
 		return err
 	}
-	a.removeCompletions(completionFiles())
+	a.removeCompletions(completionFiles(false))
 	dst := filepath.Join(installDir(), exeName)
 	olds, _ := filepath.Glob(dst + ".old-*")
 	for _, o := range olds {
