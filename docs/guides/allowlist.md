@@ -29,7 +29,7 @@ Next to each of your own entries, `ocbox allowlist` shows the day it was added (
 **Package registries** (npm, PyPI, Maven Central, Gradle, NuGet) are not allowed by default.
 What a session installs into the system is gone with its container.
 Tools and packages that a project always needs therefore belong in the [image of the project](project-image.md): your computer builds it, and there the registries are reachable.
-If a project still needs a registry during the session, for example for changing tools, `ocbox project init <variant>` puts them into `.sandbox/allowlist.txt` as comments: remove the `# ` in front of the lines.
+If a project still needs a registry during the session, for example for tools that change often, `ocbox project init <variant>` puts them into `.sandbox/allowlist.txt` as comments: remove the `# ` in front of the lines.
 Without `.sandbox/`, allow them one by one, for example `ocbox allow registry.npmjs.org`.
 If your team has a repository manager (Nexus, Artifactory, …), it is the better way: it is listed once in `proxy/allowlist.d/` of the team build, no project needs public registries then, and it allows only downloads, see [Known limits](../security/limits.md#package-registries).
 

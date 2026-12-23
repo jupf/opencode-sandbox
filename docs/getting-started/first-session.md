@@ -27,7 +27,7 @@ This is what can come up, in this order:
     - Hosts the proxy denied in this session, with the `ocbox allow` lines ready to use.
     - Web requests that were denied or stayed without an answer.
     - A draft of the AI in `.sandbox/draft/`, with a pointer to `ocbox project apply`.
-    - Warnings, for example about new git repos, an unfinished rebase or new files in the OpenCode configuration of the project home.
+    - Warnings, for example about new git repos, an unfinished rebase or new files in the OpenCode configuration of the sandbox home.
 
 **What the AI can read:** everything in the mounted folder, including `.env` files, local configuration and the git history.
 `ocbox` does not look for secrets and does not warn about them.

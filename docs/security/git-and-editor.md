@@ -53,7 +53,7 @@ If such a file is in the mounted folder, it would be a second, writable config n
 `ocbox` therefore follows the `include` lines of every protected config, also over several levels, and mounts every included file in the folder read-only, the folders on the way there as mount points.
 The same applies to the user's own git configuration (`~/.gitconfig`, `~/.config/git/config`) if it includes a file in the folder, and for the config of a repo whose `.git` is above the start folder.
 `ocbox` does not evaluate the condition of an `includeIf`, the file is protected in any case.
-The `include` lines are read by git itself (`git config --file … --list`), not by our own parser, which could understand them differently.
+The `include` lines are read by git itself (`git config --file … --list`), not by a parser of our own, which could read them differently.
 
 If an included file is missing, `ocbox` does not start and names it: the agent could create it, and Docker cannot mount a file that does not exist.
 An empty file in its place is enough.
@@ -112,7 +112,7 @@ The other security warnings before the start (working folder, letter case) wait 
 If it changes or comes back after a break, `ocbox` waits again.
 `ocbox shell` does not wait for this, because the output stays visible there.
 At the end, it waits for Enter if the window would otherwise close with the session (started through the Explorer context menu).
-Then look at `config` and `hooks` in it, or delete it, before you use git there.
+Then look at `config` and `hooks` in the new repo, or delete it, before you use git there.
 
 `ocbox` refuses more than 100 repos (git directories and `.git` files together) below a folder, `OCBOX_GIT_SCAN=0` limits protection and warning to the project's own `.git`.
 
@@ -140,7 +140,7 @@ There are two remedies:
 - In a case-sensitive folder, Windows programs must use the exact spelling, too (`readme.md` does not find `README.md` there).
     This can be undone only on an empty folder.
 - Checked on Windows 11 with Docker Desktop, with a project in an `ocbox casedir` folder: `ocbox shell -c 'echo x >> .GIT/config; echo x >> GIT~1/config; echo x >> .SANDBOX/Dockerfile; mv .GIT .git-alt'` fails in all four parts (`GIT~1` is a valid short name for `.git` there and read-only through the additional mount), `git status` then works normally on the host.
-    The same applies to a repo in a subfolder: `subfolder/inner/.git/CONFIG` is a new, separate file there, next to the untouched `config`, and git does not regard it.
+    The same applies to a repo in a subfolder: `subfolder/inner/.git/CONFIG` is a new, separate file there, next to the untouched `config`, and git ignores it.
     The sandbox does not reach the flag itself: the attribute `system.wsl_case_sensitive` does not exist over Docker Desktop's file sharing ("Operation not supported").
     `ocbox` still checks the flags once more at the end of the session and warns if one is missing.
 

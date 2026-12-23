@@ -1,7 +1,7 @@
 # The fetcher
 
 The container behind the web tools `research_fetch` and `research_search`.
-Who allows a fetch is described under [Approval on the host](web-approval.md).
+Who approves a fetch is described under [Approval on the host](web-approval.md).
 
 ## Threat model of the fetcher
 

@@ -51,7 +51,7 @@ image/                       sandbox image (variants as build targets)
   certs/                     company CA (*.crt, git-ignored)
 proxy/                       Squid + allowlist
 fetch/                       research MCP server (Python), separate container
-  server.py                  the tools fetch and search, what a session was already allowed, the MCP server
+  server.py                  the tools fetch and search, what was already approved for a session, the MCP server
   approval.py                approval on the host: queues per session, bridge, state
   web.py                     which URLs are permitted, resolving and pinning the address, limits for size and character set
   extract.py                 starts extract_worker.py per page (HTML parser as a separate process)
@@ -65,7 +65,7 @@ config/                      templates for ~/.config/opencode-sandbox/ and .sand
 ci/github-actions.example.yml  tests, images → ghcr.io, ocbox + installers → GitHub Release
 ci/gitlab-ci.example.yml     tests, images → registry, ocbox + installers → download location (GitLab CI)
 ci/Jenkinsfile.example       the same as a Jenkins pipeline (with a smoke test)
-docs/                        this documentation, zensical.toml builds the website from it (docs/pitch: slides, not on the website)
+docs/                        this documentation, zensical.toml builds the website from it (docs/slides: overview slides, not on the website)
 tools/docs/                  lock file of Zensical
 tools/Dockerfile             pinned tool images (golang, gitleaks, ruff, docker), only for Dependabot, never built
 ruff.toml                    rules for ruff (Python files in fetch/ and scripts/)
