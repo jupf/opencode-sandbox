@@ -51,8 +51,10 @@ func TestRiskyDockerArgs(t *testing.T) {
 func TestLoadSettingsNamesTheEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "settings"), []byte("OCBOX_GIT_SCAN=0\nOCBOX_MEMORY=2g\nOCBOX_EDITOR_READONLY=1\n"), 0o644)
+	// the home folder and the standard folders are those of the account
+	account(t, map[string]string{homeVar: "/h", "APPDATA": "/h/roaming", "LOCALAPPDATA": "/h/local"})
 	load := func(vars map[string]string) string {
-		vars["HOME"] = "/h"
+		vars[homeVar] = "/h"
 		s, _, err := LoadSettings(env(vars))
 		if err != nil {
 			t.Fatal(err)

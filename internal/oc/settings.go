@@ -260,8 +260,8 @@ func unquote(v string) string {
 // production and a map in tests.
 func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, error) {
 	s := defaultSettings()
-	s.ConfigDir = envOr(lookup, "OCBOX_CONFIG_DIR", defaultConfigDir(lookup))
-	s.DataDir = envOr(lookup, "OCBOX_DATA_DIR", defaultDataDir(lookup))
+	s.ConfigDir = absolute(envOr(lookup, "OCBOX_CONFIG_DIR", defaultConfigDir(lookup)))
+	s.DataDir = absolute(envOr(lookup, "OCBOX_DATA_DIR", defaultDataDir(lookup)))
 
 	var warnings []string
 	f, err := os.Open(filepath.Join(s.ConfigDir, "settings"))
@@ -300,14 +300,35 @@ func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, erro
 		}
 		st.set(s, v)
 	}
-	// the folders themselves: settings file, allowlists, keys and forwarded
-	// ports are read from where the environment points
-	for _, dir := range []struct{ key, is, def string }{
-		{"OCBOX_CONFIG_DIR", s.ConfigDir, defaultConfigDir(lookup)},
-		{"OCBOX_DATA_DIR", s.DataDir, defaultDataDir(lookup)},
+	// The folders themselves: the settings file, the allowlists, the keys
+	// and the forwarded ports are read from there, and the home folder
+	// decides which places a start refuses and whose git configuration a
+	// session gets. A folder that is not where the user account alone has
+	// it is named with the variable that moves it: the first of its
+	// variables that is set, or the last one, which is then missing.
+	account := accountEnv(lookup)
+	home, _ := lookup(homeVar)
+	atHome, _ := account(homeVar)
+	for _, dir := range []struct {
+		is, account string
+		vars        []string
+	}{
+		{home, atHome, []string{homeVar}},
+		{s.ConfigDir, absolute(defaultConfigDir(account)), append([]string{"OCBOX_CONFIG_DIR"}, configDirVars...)},
+		{s.DataDir, absolute(defaultDataDir(account)), append([]string{"OCBOX_DATA_DIR"}, dataDirVars...)},
 	} {
-		if dir.is != dir.def {
-			s.FromEnv = append(s.FromEnv, dir.key+"="+dir.is)
+		if samePath(filepath.Clean(dir.is), filepath.Clean(dir.account)) {
+			continue
+		}
+		name, value := dir.vars[len(dir.vars)-1], ""
+		for _, key := range dir.vars {
+			if v, ok := lookup(key); ok && v != "" {
+				name, value = key, v
+				break
+			}
+		}
+		if moved := name + "=" + value; !slices.Contains(s.FromEnv, moved) {
+			s.FromEnv = append(s.FromEnv, moved)
 		}
 	}
 	for _, g := range settings {
@@ -329,6 +350,17 @@ func envOr(lookup func(string) (string, bool), key, def string) string {
 		return v
 	}
 	return def
+}
+
+// absolute gives the full path of a folder of ocbox. The environment can
+// name a relative one, which counts from the start folder: only with the
+// full path a start sees that the start folder holds ocbox's own files
+// (checkOwnDirs).
+func absolute(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
 }
 
 // Image names -----------------------------------------------------------------

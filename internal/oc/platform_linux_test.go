@@ -4,11 +4,80 @@ package oc
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 )
+
+// The standard folders of ocbox follow XDG_CONFIG_HOME, XDG_DATA_HOME and
+// HOME. A file of the project can set them for the terminals of an editor,
+// like OCBOX_CONFIG_DIR: a start names the one that puts a folder somewhere
+// else than the user account has it.
+func TestLoadSettingsNamesAMovedStandardFolder(t *testing.T) {
+	account(t, map[string]string{"HOME": "/home/u"})
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const config, data = "/home/u/.config/opencode-sandbox", "/home/u/.local/share/opencode-sandbox"
+	for _, c := range []struct {
+		vars         map[string]string
+		config, data string
+		named        string
+	}{
+		{map[string]string{"HOME": "/home/u"}, config, data, ""},
+		// the places of the account, written out
+		{map[string]string{"HOME": "/home/u/", "XDG_CONFIG_HOME": "/home/u/.config/", "XDG_DATA_HOME": "/home/u/.local/share"}, config, data, ""},
+		{map[string]string{"HOME": "/home/u", "XDG_CONFIG_HOME": "/p/.cfg"}, "/p/.cfg/opencode-sandbox", data, "XDG_CONFIG_HOME=/p/.cfg"},
+		{map[string]string{"HOME": "/home/u", "XDG_DATA_HOME": "/p/.data"}, config, "/p/.data/opencode-sandbox", "XDG_DATA_HOME=/p/.data"},
+		// HOME moves both folders and is named once
+		{map[string]string{"HOME": "/p/home"}, "/p/home/.config/opencode-sandbox", "/p/home/.local/share/opencode-sandbox", "HOME=/p/home"},
+		{map[string]string{"HOME": "/p/home", "XDG_DATA_HOME": "/p/.data"}, "/p/home/.config/opencode-sandbox", "/p/.data/opencode-sandbox",
+			"HOME=/p/home, XDG_DATA_HOME=/p/.data"},
+		// HOME alone is moved: the folders are where the account has them
+		{map[string]string{"HOME": "/p/home", "XDG_CONFIG_HOME": "/home/u/.config", "XDG_DATA_HOME": "/home/u/.local/share"}, config, data, "HOME=/p/home"},
+		// OCBOX_CONFIG_DIR wins over XDG_CONFIG_HOME, here back to the place of the account
+		{map[string]string{"HOME": "/home/u", "XDG_CONFIG_HOME": "/p/.cfg", "OCBOX_CONFIG_DIR": config}, config, data, ""},
+		{map[string]string{"HOME": "/home/u", "XDG_CONFIG_HOME": "/p/.cfg", "OCBOX_CONFIG_DIR": "/q"}, "/q", data, "OCBOX_CONFIG_DIR=/q"},
+		// without HOME: the folders of the account, not folders that count
+		// from the start folder
+		{map[string]string{}, config, data, "HOME="},
+		{map[string]string{"HOME": ""}, config, data, "HOME="},
+		// a relative folder counts from the start folder
+		{map[string]string{"HOME": "/home/u", "XDG_CONFIG_HOME": ".cfg"}, filepath.Join(wd, ".cfg", "opencode-sandbox"), data, "XDG_CONFIG_HOME=.cfg"},
+	} {
+		s, _, err := LoadSettings(env(c.vars))
+		if err != nil {
+			t.Fatalf("%v: %v", c.vars, err)
+		}
+		if s.ConfigDir != c.config || s.DataDir != c.data {
+			t.Errorf("%v: folders %q and %q, want %q and %q", c.vars, s.ConfigDir, s.DataDir, c.config, c.data)
+		}
+		if got := strings.Join(s.FromEnv, ", "); got != c.named {
+			t.Errorf("%v: named %q, want %q", c.vars, got, c.named)
+		}
+	}
+}
+
+// What the user account gives comes from the system, not from HOME.
+func TestAccountEnvAsksTheSystem(t *testing.T) {
+	lookup := accountEnv(env(map[string]string{"HOME": "/elsewhere", "XDG_CONFIG_HOME": "/x", "XDG_DATA_HOME": "/y", "OCBOX_CONFIG_DIR": "/z"}))
+	want := "/elsewhere" // an account the system does not know here: HOME counts
+	if u, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil && u.HomeDir != "" {
+		want = u.HomeDir
+	}
+	if got, _ := lookup("HOME"); got != want {
+		t.Errorf("HOME of the account = %q, want %q", got, want)
+	}
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "OCBOX_CONFIG_DIR"} {
+		if v, ok := lookup(key); ok {
+			t.Errorf("%s=%q is no part of the account", key, v)
+		}
+	}
+}
 
 func TestPlaceDialog(t *testing.T) {
 	// 480×300 dialog on a 1920×1080 screen: keeps 160×100 visible

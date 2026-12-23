@@ -39,7 +39,7 @@ All guarantees hold under the assumptions of the [threat model](threat-model.md)
 
 | What | When `ocbox` reports it | Details |
 |---|---|---|
-| Additional Docker arguments, protective settings from the environment, started as root | at every start | [What applies to a session](session.md#what-applies-to-a-session) |
+| Additional Docker arguments, protective settings from the environment, folders of `ocbox` that the environment moves, started as root | at every start | [What applies to a session](session.md#what-applies-to-a-session) |
 | New git repos that the agent created in the session | at the end of the session and at the next start | [What the host runs later](git-and-editor.md#new-repos-during-the-session) |
 | An unfinished rebase, cherry-pick or revert (including `exec` lines) | at the end of the session, or at the next start after a session that ended without its checks | [What the host runs later](git-and-editor.md#an-unfinished-rebase), [What applies to a session](session.md#what-applies-to-a-session) |
 | New or changed files in `~/.config/opencode` of the sandbox home | at the end of the session and at the next start | [One home per project](home-and-data.md#one-home-per-project) |

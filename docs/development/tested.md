@@ -214,6 +214,9 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
 - What applies to a session (unit tests with a fake Docker, `internal/oc/status_test.go`): Risky Docker options are recognized in long and short form, also combined (`-itv`), the value of another option is not.
     Checked by hand with Docker 29.9.3: `--log-driver none` leaves the terminal as it is and keeps the log empty (otherwise 52 MB with 20 MB of output), and `--memory-swap` in the amount of `--memory` takes away the swap.
     `LoadSettings` names only settings that come from the environment and differ from the file, and relocated folders.
+    A folder counts as relocated when it is not where the user account has it without the environment: the variables behind the standard places (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `HOME`) are named like `OCBOX_CONFIG_DIR`, an empty `HOME` gives the folders of the account, and a relative folder is taken with its full path, so that a start in the folder that holds it is refused.
+    Checked by hand with real containers (Docker 29 on Linux, with a settings file and an allowlist in a folder of the project): a start with `XDG_CONFIG_HOME` pointing there names the variable, a start with an empty `HOME` uses the folders of the account and names `HOME`, and a start with a relative `XDG_CONFIG_HOME` for a folder in the start folder is refused.
+    Without the comparison with the account, all three take the settings and the allowlist of the project without a word.
     The start prints the status line and warns about risky arguments, settings from the environment and root, but not about harmless arguments.
     An entry of a session without an end whose container is no longer running leads to the end checks once at the next start; a running one, one that ended cleanly, one from another folder and one without a folder do not.
     A signal that ends a session from outside (`internal/oc/run_test.go`, on Linux also with the real `SIGHUP` and `SIGTERM`) removes the container, once more while `docker` is still there, and also when `docker` ended before `ocbox` saw the signal.
@@ -225,7 +228,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     The mode `probe` itself has a test in `llm/probe_test.go`.
     Checked by hand with real containers (Docker 29 directly on the computer, the gateway program in an image without a base): from an internal network whose bridge has an address on the host, the connection arrives at the helper container and is counted, from a network with `inhibit_ipv4` it does not.
     An image without the mode ends immediately, the message comes after 0.2 seconds, and nothing keeps listening.
-    `scripts/test-isolation.sh` checks the status line, warnings and the lines of `ocbox doctor` with real sessions.
+    `scripts/test-isolation.sh` checks the status line, warnings and the lines of `ocbox doctor` with real sessions, also a start with a home folder that the environment moves.
     Not checked: the host check under Docker Desktop and the line about the dialog on a Wayland desktop (only the texts).
 - Command line and flows (unit tests with a fake Docker): An unknown first word never starts a session, whether it is a typo, an OpenCode command or a path.
     `--help` after every command shows its help and does not call Docker.
@@ -264,6 +267,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
 ## Not tested yet
 
 - A closed terminal window with `ocbox.exe`: that the session container is gone and that the next start catches up on the end checks (on Windows only the unit tests run).
+- A relocated folder with `ocbox.exe`: that a start names `APPDATA`, `LOCALAPPDATA` or `USERPROFILE` when one of them is set to another folder, and none of them on a computer where the folders are redirected to a network share (the unit tests ask the Windows of the CI runner).
 - Many repos in one folder with `ocbox.exe` and Docker Desktop (helper containers for the mounts), also with a project in a WSL distribution.
 - A session with `ocbox.exe` for a project in a WSL distribution: that docker there finds the token file of the session (on Windows only the unit tests run).
 - The protection against other spellings for `ocbox` in WSL under `/mnt/c` (with `ocbox.exe` and a project in an `ocbox casedir` folder it is checked on Windows 11, also for a repo in a subfolder).

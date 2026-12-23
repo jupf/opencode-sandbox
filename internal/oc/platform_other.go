@@ -24,6 +24,13 @@ func defaultDataDir(func(string) (string, bool)) string {
 	return filepath.Join(d, "opencode-sandbox")
 }
 
+// Nothing is known here about the user account besides the environment.
+const homeVar = "HOME"
+
+var configDirVars, dataDirVars []string
+
+var accountEnv = func(lookup func(string) (string, bool)) func(string) (string, bool) { return lookup }
+
 func ContainerPath(host string) string { return host }
 
 // sandboxHome creates the home of a project (bind-mounted to /home/dev),

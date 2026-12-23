@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -36,13 +37,44 @@ func defaultDataDir(lookup func(string) (string, bool)) string {
 	return filepath.Join(xdgDir(lookup, "XDG_DATA_HOME", filepath.Join(".local", "share")), "opencode-sandbox")
 }
 
+// The variables that decide where the home folder and the standard folders
+// of ocbox are, the one that wins first (LoadSettings names the one that
+// moves a folder).
+const homeVar = "HOME"
+
+var (
+	configDirVars = []string{"XDG_CONFIG_HOME", "HOME"}
+	dataDirVars   = []string{"XDG_DATA_HOME", "HOME"}
+)
+
+// accountEnv is the environment as the user account alone gives it: HOME
+// as the system has it, and none of the variables that move a folder. A
+// login sets HOME like that, but a file of the project can set HOME for the
+// terminals of an editor. Only /etc/passwd is asked (ocbox is built without
+// cgo): for an account from a directory service the system says nothing
+// here, and HOME counts as it is. A variable, so that tests do not depend
+// on who runs them.
+var accountEnv = func(lookup func(string) (string, bool)) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		if key != homeVar {
+			return "", false
+		}
+		if u, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil && u.HomeDir != "" {
+			return u.HomeDir, true
+		}
+		return lookup(key)
+	}
+}
+
 func xdgDir(lookup func(string) (string, bool), env, fallback string) string {
 	if v, ok := lookup(env); ok && v != "" {
 		return v
 	}
-	home, _ := lookup("HOME")
+	home, _ := lookup(homeVar)
 	if home == "" {
-		home, _ = os.UserHomeDir()
+		// without HOME the folder would count from the start folder, where
+		// the sandbox can write
+		home, _ = accountEnv(lookup)(homeVar)
 	}
 	return filepath.Join(home, fallback)
 }

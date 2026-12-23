@@ -29,6 +29,15 @@ func env(m map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
 }
 
+// account sets what the user account gives without the environment
+// (accountEnv), so that a test does not depend on who runs it.
+func account(t *testing.T, vars map[string]string) {
+	t.Helper()
+	old := accountEnv
+	accountEnv = func(func(string) (string, bool)) func(string) (string, bool) { return env(vars) }
+	t.Cleanup(func() { accountEnv = old })
+}
+
 func TestParseSettings(t *testing.T) {
 	in := `# comment
 OCBOX_REGISTRY=registry.example.internal/ai/
@@ -60,15 +69,39 @@ garbage
 func TestLoadSettingsEnvWins(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "settings"), []byte("OCBOX_DEFAULT_VARIANT=java\nOCBOX_MEMORY=2g\nOCBOX_REGISTRY=reg.example/x/\n"), 0o644)
-	s, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "OCBOX_DATA_DIR": "/d", "OCBOX_MEMORY": "16g", "HOME": "/h"}))
+	data := filepath.Join(t.TempDir(), "d")
+	s, _, err := LoadSettings(env(map[string]string{"OCBOX_CONFIG_DIR": dir, "OCBOX_DATA_DIR": data, "OCBOX_MEMORY": "16g", "HOME": "/h"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.DefaultVariant != "java" || s.Memory != "16g" || s.Registry != "reg.example/x" || s.DataDir != "/d" || !s.Fetch {
+	if s.DefaultVariant != "java" || s.Memory != "16g" || s.Registry != "reg.example/x" || s.DataDir != data || !s.Fetch {
 		t.Errorf("unexpected settings: %+v", s)
 	}
 	if got := s.ImageMain("full"); got != "reg.example/x/opencode-sandbox:full" {
 		t.Errorf("ImageMain = %s", got)
+	}
+}
+
+// A folder of ocbox that the environment gives as a relative path counts
+// from the folder ocbox is started in. The settings have its full path, so
+// that a start sees that the start folder holds ocbox's own files.
+func TestLoadSettingsMakesItsFoldersAbsolute(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _, err := LoadSettings(env(map[string]string{homeVar: "/h", "OCBOX_CONFIG_DIR": filepath.Join("own", "config"), "OCBOX_DATA_DIR": "data"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(wd, "own", "config"); s.ConfigDir != want {
+		t.Errorf("config folder %q, want %q", s.ConfigDir, want)
+	}
+	if want := filepath.Join(wd, "data"); s.DataDir != want {
+		t.Errorf("data folder %q, want %q", s.DataDir, want)
+	}
+	if err := checkOwnDirs(wd, s.ConfigDir, s.DataDir); err == nil {
+		t.Error("a start in the folder that holds them is not refused")
 	}
 }
 

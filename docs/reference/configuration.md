@@ -55,7 +55,8 @@ These variables have no effect in `settings`:
 
 - `OCBOX_VARIANT`: image variant for a single start, see [Image variants](../guides/variants.md)
 - `OCBOX_CONFIG_DIR` and `OCBOX_DATA_DIR`: another config or data folder.
-    The start names them, see [What applies to a session](../security/session.md#what-applies-to-a-session)
+    Without them, the folders are at their standard places, which follow `XDG_CONFIG_HOME` and `XDG_DATA_HOME` on Linux.
+    The start names a variable that puts a folder elsewhere, see [What applies to a session](../security/session.md#what-applies-to-a-session)
 
 ## Models
 
