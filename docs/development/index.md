@@ -51,7 +51,7 @@ image/                       sandbox image (variants as build targets)
   certs/                     company CA (*.crt, git-ignored)
 proxy/                       Squid + allowlist
 fetch/                       research MCP server (Python), separate container
-  server.py                  the tools fetch and search, what a session was already allowed, the MCP server
+  server.py                  the tools fetch and search, what was already approved for a session, the MCP server
   approval.py                approval on the host: queues per session, bridge, state
   web.py                     which URLs are permitted, resolving and pinning the address, limits for size and character set
   extract.py                 starts extract_worker.py per page (HTML parser as a separate process)

@@ -28,7 +28,7 @@ The rules of a sandbox can be changed from outside: with additional Docker argum
     It also names the settings from the environment and running as root.
     The line `requests to the model:` says which requests the LLM gateway passes on.
     This depends on two settings at the build of its image (`LLM_SERVER_TOOLS`, `LLM_STRICT`) that cannot be seen anywhere else.
-- **Session without a final check:** If `ocbox` is ended hard (terminal closed, `kill -9`, computer off), the container keeps running, and the checks at the end of the session never take place: unfinished rebase, folders that ignore letter case, newly created editor folders.
+- **Session without a final check:** If `ocbox` ends abruptly (terminal closed, `kill -9`, computer off), the container keeps running, and the checks at the end of the session never take place: unfinished rebase, folders that ignore letter case, newly created editor folders.
     At the start, `ocbox` therefore writes into the record of the session (`session-history/<container>.json` in the data folder) what these checks need, and at the end that they have run.
     The next start in the same folder finds a record without this note whose container is no longer running, catches up on the checks and says so in one line.
     New git repos are reported by every start anyway.

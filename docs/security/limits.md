@@ -38,7 +38,7 @@ A repository manager in your own network closes this, too.
 
 The sandbox does not have the key of the LLM server, only the token for the [LLM gateway](llm-gateway.md).
 The agent can still use the server through it.
-A key that is valid only for the models you need and has a spending limit therefore remains sensible.
+A key that is valid only for the models you need and has a spending limit is therefore still a good idea.
 
 From the host's git configuration (system and user, as `git config --list` shows it), the sandbox gets only a fixed list of harmless settings: `user.name` and `user.email` for commits, line endings and file system (`core.autocrlf`, `core.eol`, `core.safecrlf`, `core.filemode`, `core.ignorecase`, ...) and habits such as `init.defaultBranch`, `pull.rebase` or `push.default`.
 So git in the sandbox behaves as on the host, and a `git status` there does not show every file as changed.
@@ -96,7 +96,7 @@ If you want to rule this out, turn OSC 52 off in the terminal (many terminals as
 
 ## Disk space
 
-The project folder and the home of the project are on the host's disk (bind mounts), and Docker has no limit for them.
+The project folder and the sandbox home are on the host's disk (bind mounts), and Docker has no limit for them.
 So the agent can fill the disk, on purpose or through a mistake (an endless log, a large download from an allowed registry).
 No data leave the computer this way, but other programs on the host fail until the file is deleted.
 Only `/tmp` and `/var/tmp` are limited (`OCBOX_TMP_SIZE`, in memory), the root file system is read-only.
@@ -165,5 +165,5 @@ In WSL, projects should be in the WSL file system.
 **Native Windows** is tested by hand on Windows 11 with Docker Desktop (see [What is tested](../development/tested.md)), in CI only unit tests run for it on a Windows runner.
 For projects in the WSL file system, `ocbox.exe` assumes that the distribution mounts Windows drives under `/mnt` (the default).
 
-Docker Desktop is free only for companies with fewer than 250 employees and less than $10 million in annual revenue, all others need a paid license.
+Companies with 250 or more employees or at least $10 million in annual revenue need a paid license for Docker Desktop.
 An alternative: Docker Engine directly in WSL.

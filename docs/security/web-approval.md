@@ -1,7 +1,7 @@
 # Approval on the host
 
 The fetcher can be reached from the sandbox at `http://ocbox-fetch:8000/mcp`, otherwise OpenCode could not use it.
-A question only in OpenCode would therefore be no lock: the shell tool (or a `postinstall` script) could call the endpoint directly with `curl`.
+A question only in OpenCode would therefore protect nothing: the shell tool (or a `postinstall` script) could call the endpoint directly with `curl`.
 That is why the fetcher itself asks, and it asks the human on the host:
 
 ![How a web approval works: The fetcher first asks on the host, then it resolves the name and gets the page.](../images/web-approval.svg)

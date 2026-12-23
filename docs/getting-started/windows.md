@@ -8,7 +8,7 @@ What Docker Desktop uses internally for its Linux VM (WSL2 or Hyper-V), it manag
 
 | What | What for |
 |---|---|
-| Docker Desktop | Required, in "Linux containers" mode (the default). Free for companies with fewer than 250 employees and less than $10 million in annual revenue, all others need a paid license |
+| Docker Desktop | Required, in "Linux containers" mode (the default). Companies with 250 or more employees or at least $10 million in annual revenue need a paid license |
 | Git for Windows | Recommended. Without git, `ocbox` protects only a `.git` directly in the start folder |
 
 ## Installing

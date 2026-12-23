@@ -21,7 +21,7 @@ Not in the picture is the only way to `localhost` of your computer: with `ocbox 
 
 - **The start folder**, writable.
     Read-only in it are the places that git runs on the host, and `.sandbox/` except for the draft folder, see [What the host runs later](git-and-editor.md) and [Project images](project-images.md).
-- **The home of the project** with history and caches, separate from other projects, see [Home and data](home-and-data.md).
+- **The sandbox home** of the project with history and caches, separate from other projects, see [Home and data](home-and-data.md).
 - **A token for the LLM gateway** that is valid only in this session.
     The keys of the LLM server and of the search provider are not there.
 

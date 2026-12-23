@@ -112,8 +112,9 @@ func TestDocLinksLead(t *testing.T) {
 // The texts of the repository are English, also those for the AI in the sandbox
 // and the one of the automatic pull request. The words are frequent in German
 // and do not exist in English, so a sentence nobody translated stands out.
+// DER in capitals is a format of certificates.
 func TestDocsAreEnglish(t *testing.T) {
-	german := regexp.MustCompile(`(?i)\b(?:auch|dem|der|eine?|ist|kein|nicht|oder|und|wird)\b`)
+	german := regexp.MustCompile(`\b(?:(?i:auch|dem|eine?|ist|kein|nicht|oder|und|wird)|[Dd]er)\b`)
 	root := filepath.Join("..", "..")
 	texts := docPages(t)
 	for _, pattern := range []string{"CLAUDE.md", "image/opencode/AGENTS.md", "image/opencode/skills/*/SKILL.md", ".github/workflows/*.yml"} {
