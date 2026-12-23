@@ -54,7 +54,10 @@ It gets out only through the container `ocbox-fetch-egress`.
 - It can do two things: resolve a name and open a TCP tunnel to an address.
     There is a tunnel only to an IP address, never to a name, and only if the address is public.
     It rejects private ranges, the computer itself, link-local with the metadata endpoints, carrier NAT, multicast and IPv4 addresses of this kind wrapped in IPv6.
-    It accepts IPv6 only from the public range `2000::/3`.
+- It connects only over IPv4.
+    An IPv6 address does not show whether it leads into the local network: networks give public IPv6 addresses to internal computers, and with NAT64 an internal IPv4 address looks like a public IPv6 address.
+    A page that has only an IPv6 address cannot be fetched.
+    A URL with an IPv6 address is rejected before the dialog.
 - The fetcher gets pages on the port that the URL names, so the tunnel is not limited to 80 and 443.
     But the container rejects ports of services that are not the web: mail (25, 465, 587, IMAP, POP3), SSH and Telnet, DNS, FTP, file shares, LDAP, remote desktop and the usual ports of databases (`NOT_WEB_PORTS` in `fetch/egress.py`).
     So a compromised fetcher can neither send mail nor talk to other people's SSH servers.

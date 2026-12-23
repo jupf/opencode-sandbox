@@ -99,7 +99,8 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     A search term with invisible characters is rejected.
     The log of the fetcher encodes everything outside printable ASCII.
     `scripts/test-isolation.sh` sends a URL with a zero-width character to the real fetcher.
-- The fetcher's way out (unit tests against `fetch/egress.py` and a local server): A tunnel to a private address, to the computer itself, to an IPv4 address wrapped in IPv6 or to a name is rejected, the fetcher reports that as `BLOCKED`.
+- The fetcher's way out (unit tests against `fetch/egress.py` and a local server): A tunnel to a private address, to the computer itself, to an IPv6 address or to a name is rejected, the fetcher reports that as `BLOCKED`.
+    Of a name with IPv4 and IPv6 addresses, the container names only the IPv4 ones.
     The fetcher resolves names through the container, HTTP runs through the tunnel.
     Checked with real containers (Docker 29) by hand and in `scripts/test-isolation.sh`: from the fetcher container, there is no direct connection to a public address or to the host and no DNS, through `ocbox-fetch-egress` no tunnel to a metadata endpoint, the host, a private address or a name.
     The page of `example.com` arrives there through the tunnel.

@@ -175,6 +175,8 @@ def parse_url(url: str) -> Parsed:
                       "research_fetch does not read from it")
     if literal is not None and not literal.is_global:
         raise Blocked(f"non-public address {host}")
+    if literal is not None and literal.version == 6:
+        raise Blocked(f"{host} is an IPv6 address, the web tools connect only over IPv4")  # see egress.py
     if literal is None and ":" in host:
         raise Blocked("invalid host name")
     return Parsed(url=url, host=host, port=port)
@@ -300,8 +302,7 @@ def pinned_request(client: httpx.AsyncClient, t: Target, method: str = "GET", **
     ip = f"[{t.ip}]" if ":" in t.ip else t.ip
     netloc = ip if parts.port is None else f"{ip}:{t.port}"
     pinned = parts._replace(netloc=netloc).geturl()
-    name = f"[{t.host}]" if ":" in t.host else t.host  # an IPv6 literal needs its brackets (RFC 9110)
-    host_header = name if parts.port is None else f"{name}:{t.port}"
+    host_header = t.host if parts.port is None else f"{t.host}:{t.port}"
     headers = {"Host": host_header, **kwargs.pop("headers", {})}
     return client.build_request(method, pinned, headers=headers,
                                 extensions={"sni_hostname": t.host}, **kwargs)

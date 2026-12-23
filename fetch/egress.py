@@ -12,10 +12,10 @@ network.
 Two things it does, nothing else:
 
   GET /resolve?host=<name>&port=<port>
-      the addresses of a name, as JSON {"addresses": [...]}. The fetcher has
-      no DNS of its own. A name with an address that is not public gets no
-      addresses, only an error: what a name of the local network resolves to
-      is nothing the fetcher has to know.
+      the IPv4 addresses of a name, as JSON {"addresses": [...]}. The fetcher
+      has no DNS of its own. A name with an address that is not public gets
+      no addresses, only an error: what a name of the local network resolves
+      to is nothing the fetcher has to know.
 
   CONNECT <ip>:<port>
       a TCP tunnel to an address, never to a name. The address is the one the
@@ -23,6 +23,11 @@ Two things it does, nothing else:
       connecting, and refused unless it is public. A name is refused: between
       a check and the connect it could resolve to something else. Ports of
       services that are not the web (mail, SSH, DNS, ...) are refused too.
+
+IPv4 only, although the network of this container can have IPv6 (for the LLM
+gateway and the proxy). An IPv6 address does not show whether it leads into
+the local network: hosts there usually have addresses of the public range
+too, and NAT64 gives a private IPv4 address one with any prefix.
 
 Standard library only. Environment:
   EGRESS_PORT          8001
@@ -141,6 +146,9 @@ async def _tunnel(target: str, reader: asyncio.StreamReader, writer: asyncio.Str
     if not public(ip):
         log.info("refused %s port %d: non-public address", ip, port)
         return _answer(writer, "403 Forbidden", {"error": f"non-public address {ip}"})
+    if ":" in ip:
+        log.info("refused %s port %d: IPv6", ip, port)
+        return _answer(writer, "403 Forbidden", {"error": "only tunnels over IPv4"})
     if port in NOT_WEB_PORTS:
         log.info("refused %s port %d: not a port for the web", ip, port)
         return _answer(writer, "403 Forbidden", {"error": f"port {port} is not a port for the web"})
@@ -184,6 +192,9 @@ async def _lookup(target: str, writer: asyncio.StreamWriter) -> None:
     if not all(public(ip.split("%")[0]) for ip in ips):
         log.info("resolve %s: non-public address", host[:80])
         return _answer(writer, "200 OK", {"addresses": [], "error": "the name has a non-public address"})
+    ips = [ip for ip in ips if ":" not in ip]
+    if not ips:
+        return _answer(writer, "200 OK", {"addresses": [], "error": "the name has no IPv4 address"})
     _answer(writer, "200 OK", {"addresses": ips})
 
 

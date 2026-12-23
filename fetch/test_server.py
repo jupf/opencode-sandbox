@@ -131,9 +131,16 @@ class CheckURL(unittest.TestCase):
             with self.assertRaises(base.Blocked, msg=url):
                 web.parse_url(url)
         for url, host in [("https://Docs.Example.com/", "docs.example.com"),
-                          ("http://a-b.example.:8080/", "a-b.example."),
-                          ("https://[2606:4700::1111]/", "2606:4700::1111"), ("https://1.1.1.1/", "1.1.1.1")]:
+                          ("http://a-b.example.:8080/", "a-b.example."), ("https://1.1.1.1/", "1.1.1.1")]:
             self.assertEqual(web.parse_url(url).host, host)
+
+    def test_ipv6_address_before_the_dialog(self):
+        # the way out is IPv4 only (egress.py): no question on the host for a
+        # page that could not be fetched anyway
+        for url in ["https://[2606:4700::1111]/", "http://[2606:2800::1]:8080/x", "http://[::ffff:93.184.216.34]/"]:
+            with self.assertRaises(base.Blocked, msg=url) as cm:
+                web.parse_url(url)
+            self.assertIn("only over IPv4", str(cm.exception))
 
     def test_local_names_before_the_dialog(self):
         # never a public page, so no question on the host: localhost in the
@@ -179,15 +186,6 @@ class Pinning(unittest.TestCase):
         req = web.pinned_request(client, t)
         self.assertEqual(str(req.url), "http://[2606:2800::1]:8080/")
         self.assertEqual(req.headers["host"], "docs.example.com:8080")
-
-    def test_ipv6_literal_host_header_has_brackets(self):
-        client = httpx.AsyncClient()
-        for url, port, host in [("http://[2606:2800::1]/x", 80, "[2606:2800::1]"),
-                                ("https://[2606:2800::1]:8443/x", 8443, "[2606:2800::1]:8443")]:
-            p = web.parse_url(url)
-            self.assertEqual((p.host, p.port), ("2606:2800::1", port))
-            req = web.pinned_request(client, web.Target(url=url, host=p.host, port=p.port, ip=p.host))
-            self.assertEqual(req.headers["host"], host)
 
 
 class Approval(unittest.IsolatedAsyncioTestCase):
@@ -1297,6 +1295,14 @@ class Egress(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(answer.startswith(b"HTTP/1.1 403"), (target, answer))
             self.assertIn(b"non-public address", answer)
 
+    async def test_tunnel_over_ipv6_is_refused(self):
+        """Also to an address of the public range: a host of the local
+        network can have one, by itself or through NAT64."""
+        for target in ("[2606:4700::1]:443", "[2a00:1:2:7777::10.1.2.3]:443"):
+            answer = await self.raw(f"CONNECT {target} HTTP/1.1\r\n\r\n".encode())
+            self.assertTrue(answer.startswith(b"HTTP/1.1 403"), (target, answer))
+            self.assertIn(b"only tunnels over IPv4", answer)
+
     async def test_tunnel_to_a_port_that_is_not_the_web_is_refused(self):
         self.egress.public = lambda ip: True
         for port in (22, 25, 53, 465, 587, 3306, 3389):
@@ -1325,19 +1331,23 @@ class Egress(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.raw(b"\xff\xfe nonsense\r\n\r\n")).startswith(b"HTTP/1.1 400"))
 
     async def test_fetcher_resolves_through_the_egress(self):
+        names = {"docs.test": ["2606:4700::1", "93.184.216.34", "93.184.216.35"], "v6.test": ["2606:4700::1"]}
         real = self.egress._resolve
         self.addCleanup(setattr, self.egress, "_resolve", real)
-        self.egress._resolve = lambda host, port: (
-            ["93.184.216.34", "2606:4700::1"] if host == "docs.test" else real(host, port))
+        self.egress._resolve = lambda host, port: names[host] if host in names else real(host, port)
         ips = await asyncio.to_thread(web._resolve_egress, self.addr, "docs.test", 80)
-        self.assertEqual(ips, ["93.184.216.34", "2606:4700::1"])
+        self.assertEqual(ips, ["93.184.216.34", "93.184.216.35"])
+        with self.assertRaises(OSError) as cm:
+            await asyncio.to_thread(web._resolve_egress, self.addr, "v6.test", 80)
+        self.assertIn("no IPv4 address", str(cm.exception))
         with self.assertRaises(OSError):
             await asyncio.to_thread(web._resolve_egress, self.addr, "no-such-host.invalid", 80)
 
     async def test_resolve_names_no_private_address(self):
         """A name of the local network gets no address back, also not next
         to a public one: the egress is no lookup service for it."""
-        names = {"intranet.test": ["10.1.2.3"], "mixed.test": ["93.184.216.34", "192.168.1.7"], "v6.test": ["fd00::7"]}
+        names = {"intranet.test": ["10.1.2.3"], "mixed.test": ["93.184.216.34", "192.168.1.7"], "v6.test": ["fd00::7"],
+                 "mixed-v6.test": ["93.184.216.34", "fd00::7"]}
         real = self.egress._resolve
         self.egress._resolve = lambda host, port: names[host] if host in names else real(host, port)
         self.addCleanup(setattr, self.egress, "_resolve", real)

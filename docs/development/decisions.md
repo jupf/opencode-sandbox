@@ -34,6 +34,7 @@ A new decision of this kind gets a row here.
 |---|---|---|
 | The approval happens in the fetcher and on the host, not in OpenCode | The MCP endpoint is reachable from the sandbox. A question in the client could be bypassed with `curl` | [Approval on the host](../security/web-approval.md), `fetch/approval.py` |
 | The built-in tools `webfetch` and `websearch` of OpenCode are blocked | The fetcher is the only way to the web, otherwise there would be a second one without approval | `image/opencode/managed.jsonc` |
+| The web tools connect only over IPv4 | An IPv6 address does not show whether it leads into the local network, and only public addresses are to be reached | [The fetcher's way out](../security/fetcher.md#the-fetchers-way-out), `fetch/egress.py` |
 | Hosts on the allowlist need an approval in the fetcher, too | The fetcher fetches with other rules than the proxy. An exception would be a second standard | `fetch/server.py` |
 | The key of the search provider is only in the fetcher, the key of the LLM server only in the gateway | With the key in the sandbox, the agent could call the API itself, with search providers also fetch any page | `splitEnvFiles` in `internal/oc/llmenv.go` |
 | With several sessions, the dialog stays with one session for up to three questions, no round robin | Whoever answers stays in the context of one piece of research and does not decide blindly in alternation | `APPROVE_STREAK` in `fetch/approval.py` |
