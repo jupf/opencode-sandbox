@@ -44,7 +44,7 @@ stages: [test, build, release, announce]
   if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
 
 ocbox-test:
-  image: golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+  image: golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
   stage: test
   script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
@@ -56,7 +56,7 @@ ocbox-test:
 #   curl -fsSL $FILES_URL/opencode-sandbox/install.sh | bash
 #   Windows: download $FILES_URL/opencode-sandbox/install.cmd and double-click it
 ocbox-binary:
-  image: golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+  image: golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
   stage: release
   script:
     - VERSION="$CI_COMMIT_TAG"
