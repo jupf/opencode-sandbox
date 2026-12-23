@@ -94,9 +94,9 @@ func TestProjectCannotAskForTheLLMServer(t *testing.T) {
 	root := t.TempDir()
 	key := HomeKey(root)
 	writeFile(t, filepath.Join(root, ProjectDir, projectRequestName), "registry.npmjs.org\nllm.example.internal\n.example.internal\n")
-	miss, raw := a.pendingProjectHosts(root, key)
-	if strings.Join(miss, " ") != "registry.npmjs.org" || raw == nil {
-		t.Errorf("pending = %v", miss)
+	miss, raw, err := a.pendingProjectHosts(root, key)
+	if strings.Join(miss, " ") != "registry.npmjs.org" || raw == nil || err != nil {
+		t.Errorf("pending = %v, %v", miss, err)
 	}
 	if !strings.Contains(out.String(), "warning: entry ignored: it names the LLM server\n") || !strings.Contains(out.String(), "allowlist.txt: llm.example.internal\n") {
 		t.Errorf("no word about it:\n%s", out)

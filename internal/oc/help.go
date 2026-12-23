@@ -377,6 +377,14 @@ Git on this computer
       included file that does not exist yet could lead git to a file the
       sandbox writes. Which files a config includes, git itself says:
       without git on this computer ocbox cannot follow include lines.
+  file too large for ocbox to check
+      A start that ocbox refuses. The sandbox, or a repository from
+      elsewhere, can have written what ocbox reads at a start: .git
+      files and git configs in the folder, .sandbox/config and
+      .sandbox/allowlist.txt. Real ones are small. ocbox reads them
+      only up to a limit, and takes only so much of what git lists
+      from a config: a huge file would otherwise use up the memory of
+      every start in the folder.
   core.hooksPath is this folder, hooks folder under another spelling
       Git runs the hooks from the folder core.hooksPath names. ocbox
       mounts it read-only when it lies in the project (and creates it if

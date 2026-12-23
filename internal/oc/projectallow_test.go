@@ -36,16 +36,16 @@ func TestProjectAllowlistFile(t *testing.T) {
 
 func TestProjectRequest(t *testing.T) {
 	root := t.TempDir()
-	if h, _, raw := ProjectRequest(root); h != nil || raw != nil {
+	if h, _, raw, err := ProjectRequest(root); h != nil || raw != nil || err != nil {
 		t.Fatal("no request file")
 	}
 	writeFile(t, filepath.Join(root, ProjectDir, "allowlist.txt"), "# comment\nhttps://Docs.Foo.dev/x\napi.baz:8443  # api\nnot a host\ndocs.foo.dev\n")
-	hosts, invalid, raw := ProjectRequest(root)
+	hosts, invalid, raw, err := ProjectRequest(root)
 	if got := strings.Join(hosts, ","); got != "docs.foo.dev,api.baz:8443" {
 		t.Errorf("hosts = %s", got)
 	}
-	if len(invalid) != 1 || raw == nil {
-		t.Errorf("invalid = %v", invalid)
+	if len(invalid) != 1 || raw == nil || err != nil {
+		t.Errorf("invalid = %v, %v", invalid, err)
 	}
 	if got := strings.Join(missingHosts(hosts, []string{"docs.foo.dev"}), ","); got != "api.baz:8443" {
 		t.Errorf("missing = %s", got)
@@ -326,5 +326,41 @@ func TestRegisterSessionWithoutIPv4(t *testing.T) {
 	a, _ := f.app()
 	if _, err := a.registerSession(f.d, "ocbox-app-1", "ocbox-app-1-net", "k"); err == nil {
 		t.Error("a network without IPv4 subnet cannot be registered")
+	}
+}
+
+// .sandbox/allowlist.txt as a symlink (a repository from elsewhere can bring
+// one): ocbox reads no file outside the project through it, shows none of
+// its lines and asks nothing. A file above the limit is refused as well.
+func TestProjectRequestOnlyFromARegularFile(t *testing.T) {
+	a, out := newFakeDocker(t).app()
+	root := t.TempDir()
+	file := filepath.Join(root, ProjectDir, projectRequestName)
+	writeFile(t, file, "docs.foo.dev\n")
+	if err := os.Truncate(file, maxProjectSetting+1); err != nil {
+		t.Fatal(err)
+	}
+	err := a.askProjectRequest(root, "k")
+	if err == nil || !strings.Contains(err.Error(), "file too large for ocbox to check\n  "+file+"\n") || out.Len() != 0 {
+		t.Errorf("a file above the limit: want the refusal and no other word, got %v\n%s", err, out)
+	}
+	if runtime.GOOS == "windows" {
+		return // symlinks need privileges there
+	}
+	os.Remove(file)
+	secret := filepath.Join(t.TempDir(), "hosts")
+	writeFile(t, secret, "internal.example.internal\nnot a host: a line of a file elsewhere\n")
+	if err := os.Symlink(secret, file); err != nil {
+		t.Fatal(err)
+	}
+	err = a.askProjectRequest(root, "k")
+	if err == nil || !strings.Contains(err.Error(), "only regular files are allowed here (no symlinks)\n  "+file) {
+		t.Errorf("a symlink: want the refusal with the path, got %v", err)
+	}
+	if strings.Contains(out.String(), "example.internal") || strings.Contains(out.String(), "elsewhere") {
+		t.Errorf("lines of the file behind the symlink were shown:\n%s", out)
+	}
+	if _, _, raw, err := ProjectRequest(root); raw != nil || err == nil {
+		t.Errorf("ProjectRequest read through the symlink: %q, %v", raw, err)
 	}
 }

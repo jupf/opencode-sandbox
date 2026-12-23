@@ -1,6 +1,8 @@
 package oc
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,19 +55,30 @@ var gitGlobalConfigs = func() []string {
 // share a line with a variable, and a parser of our own that reads it
 // differently would protect the wrong files. A file without the word
 // "include" is not handed to git at all.
+//
+// The file can be the user's own (a symlink, with a dotfiles manager) or one
+// in a repository the sandbox created. One that is larger than ocbox reads
+// stops the start: its include lines would stay unknown. So does one that
+// makes git print more than ocbox takes (ExecGit).
 func gitIncludes(f string, git GitRunner) ([]string, error) {
-	data, err := os.ReadFile(f)
-	if err != nil || !strings.Contains(strings.ToLower(string(data)), "include") {
+	data, err := readLimited(f, maxGitFile, true)
+	if errors.Is(err, errTooLarge) {
+		return nil, tooLarge(f, moreThan(maxGitFile))
+	}
+	if err != nil || !bytes.Contains(bytes.ToLower(data), []byte("include")) {
 		return nil, nil
 	}
 	// --file: this file only, without following its includes
 	out, err := git(filepath.Dir(f), "config", "--file", f, "--null", "--list")
+	if errors.Is(err, errTooLarge) {
+		return nil, tooLarge(f, "git lists more than "+sizeWord(maxGitOutput)+" of settings from it")
+	}
 	if err != nil {
 		return nil, note("git config has include lines, and ocbox needs git to read them").at(f, fmt.Sprint(err)).
 			do("install git or remove the include").why("warnings")
 	}
 	var paths []string
-	for _, entry := range strings.Split(out, "\x00") {
+	for entry := range strings.SplitSeq(out, "\x00") {
 		key, value, _ := strings.Cut(entry, "\n")
 		if key == "include.path" || (strings.HasPrefix(key, "includeif.") && strings.HasSuffix(key, ".path")) {
 			paths = append(paths, value)

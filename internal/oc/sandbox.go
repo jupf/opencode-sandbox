@@ -1,7 +1,9 @@
 package oc
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -130,10 +132,37 @@ func CheckWorkdir(dir, home string) (warning *Message, err error) {
 // GitRunner runs git with args in dir and returns trimmed stdout.
 type GitRunner func(dir string, args ...string) (string, error)
 
-// ExecGit is the production GitRunner.
+// ExecGit is the production GitRunner. It takes at most maxGitOutput of
+// what git prints: how much that is, the config of a repository decides,
+// and the sandbox can have written one. More is no answer to anything
+// ocbox asks git, so the command then counts as failed (errTooLarge).
 func ExecGit(dir string, args ...string) (string, error) {
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
-	return strings.TrimSpace(string(out)), err
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out := &limitedBuffer{max: maxGitOutput}
+	cmd.Stdout = out
+	err := cmd.Run()
+	if out.full {
+		return "", fmt.Errorf("git prints more than %s: %w", sizeWord(maxGitOutput), errTooLarge)
+	}
+	return strings.TrimSpace(out.buf.String()), err
+}
+
+// limitedBuffer keeps up to max bytes of what is written to it and refuses
+// the write that goes beyond: the program that writes finds its output
+// closed and ends. buf is not embedded: with its ReadFrom, a copy would
+// not come through Write.
+type limitedBuffer struct {
+	buf  bytes.Buffer
+	max  int
+	full bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.buf.Len()+len(p) > b.max {
+		b.full = true
+		return 0, errTooLarge
+	}
+	return b.buf.Write(p)
 }
 
 // ProjectRoot returns the git top level of dir, or dir itself. Git's answer
@@ -288,7 +317,11 @@ func gitProtectMounts(wd string, git GitRunner, nested bool, check func(gitDir s
 		if err := noSymlink(f, false); err != nil {
 			return err
 		}
-		if target, ok := gitFileTarget(f); ok {
+		target, ok, err := gitFileTarget(f)
+		if err != nil {
+			return err
+		}
+		if ok {
 			// the directory this names on disk: a symlink outside the mount
 			// may lead into it
 			real, err := followPath(target, wd)
@@ -371,7 +404,8 @@ func ownGit(wd string) (dirs, files []string) {
 	if !fi.Mode().IsRegular() {
 		return []string{p}, nil
 	}
-	if target, ok := gitFileTarget(p); ok {
+	// one that is too large: gitFile refuses the start
+	if target, ok, _ := gitFileTarget(p); ok {
 		real, err := followPath(target, wd) // on a symlink gitFile refuses the start
 		if err == nil && hasPathPrefix(real, wd) && looksLikeGitDir(real) {
 			dirs = []string{wd + real[len(wd):]}
@@ -455,17 +489,24 @@ func protectGitDirFiles(gd string, check func(string) error, rw, ro func(string)
 			return err
 		}
 		p := filepath.Join(dir, "commondir")
-		data, err := os.ReadFile(p)
-		if err != nil {
+		data, err := readLimited(p, maxGitFile, false)
+		large := errors.Is(err, errTooLarge)
+		if err != nil && !large {
 			return err
 		}
-		target := strings.TrimSpace(string(data))
+		written := strings.TrimSpace(string(data))
+		target := written
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(dir, target)
 		}
-		if !samePath(filepath.Clean(target), filepath.Clean(want)) {
+		// one that is too large names no folder at all
+		if large || !samePath(filepath.Clean(target), filepath.Clean(want)) {
+			const shown = 200
+			if len(written) > shown {
+				written = strings.ToValidUTF8(written[:shown], "") + " ..."
+			}
 			return note("a file points git at another folder (written by the sandbox?)").
-				at("file: "+p, "points at: "+strings.TrimSpace(string(data))).do("look at it and remove it").why("warnings")
+				at("file: "+p, "points at: "+written).do("look at it and remove it").why("warnings")
 		}
 		return nil
 	}
@@ -527,15 +568,16 @@ func unusedWorktreeConfigs(sources []string) []string {
 		if filepath.Base(p) != "config.worktree" {
 			continue
 		}
-		data, err := os.ReadFile(p)
-		if err != nil || strings.TrimSpace(string(data)) == "" {
+		// one that is too large has content, whatever its start is
+		data, err := readLimited(p, maxGitFile, false)
+		if large := errors.Is(err, errTooLarge); (err != nil && !large) || (!large && strings.TrimSpace(string(data)) == "") {
 			continue
 		}
 		gd := filepath.Dir(p)
 		if wt := filepath.Dir(gd); filepath.Base(wt) == "worktrees" {
 			gd = filepath.Dir(wt) // a linked worktree: the config is the main one
 		}
-		if cfg, err := os.ReadFile(filepath.Join(gd, "config")); err == nil &&
+		if cfg, err := readLimited(filepath.Join(gd, "config"), maxGitFile, false); err == nil &&
 			strings.Contains(strings.ToLower(string(cfg)), "worktreeconfig") {
 			continue
 		}
@@ -548,25 +590,32 @@ func unusedWorktreeConfigs(sources []string) []string {
 // <path>", relative to the file's directory), as an absolute path. It reads
 // the file as git does: only line breaks at the end are not part of the
 // path, a space is. The path is not cleaned, see followPath. ok is false
-// when the file does not have that form (git ignores it then).
-func gitFileTarget(f string) (target string, ok bool) {
-	data, err := os.ReadFile(f)
-	if err != nil {
-		return "", false
+// when the file does not have that form (git ignores it then). err: the
+// file begins like one and is larger than ocbox reads. Git itself takes no
+// .git file above one MiB, but not every program that reads repositories
+// has such a limit, and ocbox cannot say where this one would lead them.
+func gitFileTarget(f string) (target string, ok bool, err error) {
+	data, err := readLimited(f, maxGitFile, false)
+	large := errors.Is(err, errTooLarge)
+	if err != nil && !large {
+		return "", false, nil
 	}
 	rest, ok := strings.CutPrefix(string(data), "gitdir: ")
 	if !ok {
-		return "", false
+		return "", false, nil
+	}
+	if large {
+		return "", false, tooLarge(f, moreThan(maxGitFile))
 	}
 	target, _, _ = strings.Cut(strings.TrimRight(rest, "\r\n"), "\x00")
 	if target == "" {
-		return "", false
+		return "", false, nil
 	}
 	target = filepath.FromSlash(target)
 	if !filepath.IsAbs(target) {
 		target = filepath.Dir(f) + string(filepath.Separator) + target
 	}
-	return target, true
+	return target, true, nil
 }
 
 // noSymlink checks that p itself is a directory (or a regular file) and no

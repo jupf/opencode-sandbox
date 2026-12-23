@@ -28,6 +28,11 @@ A Dockerfile from the project is therefore never built without the user:
     Without that, a `build.log` that points to `~/.bashrc` would have overwritten this file (reproduced), and a subfolder that becomes a symlink to `~/.ssh` while the question is open would have deleted `~/.ssh/config` when the draft is emptied.
     The same applies when writing to `.sandbox/` for symlinks that get there, for example, with a `git pull`.
     The draft is not part of the build context.
+- **The two settings files:** `config` and `allowlist.txt` are not part of the build context, but `ocbox` reads them at a start.
+    A session that was started in a folder above the project can write them, and a repo from elsewhere brings its own.
+    `ocbox` reads them only as regular files of at most 256 KiB.
+    Through a symlink, it would read a file outside the project and show lines of it in the terminal, and a huge file would use up the memory of the start.
+    With a symlink or a larger file in one of the two places, `ocbox` does not start and names the file.
 - **Policies stay:** After the project build, `ocbox` appends its own stage.
     It deletes `/etc/opencode` and copies the managed config, `opencode`, `tini`, the entrypoint and `/etc/gitconfig` back from the base image, plus `ENTRYPOINT` and `CMD`.
     `ocbox` starts OpenCode with its full path (`/usr/local/bin/opencode`), because an `ENV PATH=…` from the project Dockerfile is kept and could otherwise put another `opencode` in front.

@@ -176,6 +176,13 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     Files outside the folder stay untouched.
     A missing file, a symlink on the way and a missing git prevent the start.
     `scripts/test-isolation.sh` checks with a real session that the included file can be neither written to nor renamed.
+- Files that are too large (unit tests with a real git): `ocbox` reads a file of the project only as a regular file and only up to its limit, also one of 64 MiB, and a FIFO does not block it.
+    A `.git` file, a config and a `commondir` above 8 MiB prevent the start, and so does a config of 104 KiB that git lists as 39 MiB; a large file named `.git` that is no `.git` file does not.
+    `.sandbox/config` and `.sandbox/allowlist.txt` as a symlink or above 256 KiB prevent the start, and no line of the file behind the symlink is shown.
+    A folder named `config` in the build context still counts as no settings file.
+    The user's own git configuration is still read through a symlink.
+    A test reads the source and allows `os.ReadFile` only in the functions it names with the place of their files.
+    Measured by hand (git 2.43, the git protection alone): a `.git` file with a hole of 1 GB took 2062 MB before and takes 28 MB now, a config of 552 KB that git lists as 2 GB took 6070 MB and takes 78 MB.
 - Editor folders (unit tests with a fake Docker): With `OCBOX_EDITOR_READONLY=1`, an existing `.idea/` gets a read-only mount, without the setting it does not.
     A missing folder is not created, one that came into being in the session is reported at the end, a symlink prevents the start.
     `scripts/test-isolation.sh` checks with a real session that `.vscode/` can be neither written to nor renamed.

@@ -89,6 +89,17 @@ Immediately before `docker run`, `ocbox` therefore checks everything it mounts o
 If something has changed, it does not start.
 What is left is the time between this second check and the mount.
 
+## Files that are too large
+
+At a start, `ocbox` reads files that the agent can have written in an earlier session or that a repo from elsewhere brings: `.git` files, `commondir` and the configs of the repos in the folder.
+A file with a hole takes no room on the disk, and one of a gigabyte would cost every later start in the folder that much memory, a larger one the start itself.
+`ocbox` therefore reads at most 8 MiB of such a file.
+A config or a `.git` file above that keeps `ocbox` from starting, and the message names the file: `ocbox` could not say what the config includes or where the `.git` file points.
+A `commondir` above that counts as one that points elsewhere.
+A small config can do the same through git, because `git config --list` prints the name of a section again with every setting in it (measured with Git 2.43: a file of 127 KB is listed as 200 MB).
+`ocbox` therefore takes at most 32 MiB of what a git command prints, and does not start if a config needs more.
+The two settings files in `.sandbox/` have a limit of their own, see [Project images](project-images.md).
+
 ## Project root
 
 `ocbox` takes the project root from git only if the start folder is inside it.

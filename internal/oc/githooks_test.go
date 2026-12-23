@@ -208,7 +208,7 @@ func TestGitFileTargetReadsLikeGit(t *testing.T) {
 		"gitdir: \n":          "",
 	} {
 		writeFile(t, f, content)
-		got, ok := gitFileTarget(f)
+		got, ok, _ := gitFileTarget(f)
 		if want != "" {
 			want = dir + string(filepath.Separator) + filepath.FromSlash(want)
 		}
