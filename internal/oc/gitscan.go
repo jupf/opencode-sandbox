@@ -23,7 +23,7 @@ import (
 // are reported when the session ends and again at the next start.
 
 // maxGitDirs is how many repositories below the mounted directory get
-// protected (three mounts each).
+// protected (about six mounts each, see mounthelpers.go).
 const maxGitDirs = 100
 
 // looksLikeGitDir reports whether p has the files git needs to accept a
