@@ -425,7 +425,7 @@ func (a *App) applyBaseReady(root string, next []ContextFile) error {
 	if a.S.Registry == "" {
 		return note("base image for the draft is missing: nothing applied").
 			at(image, "the draft stays in "+DraftDir(root)).
-			do("ocbox build %s, then ocbox project apply again", variant)
+			do("%s, then ocbox project apply again", a.imageAdvice(variant))
 	}
 	if err := d.Run("pull", image); err != nil {
 		return messageOf(err).at("nothing applied: the draft stays").do("ocbox pull %s, then ocbox project apply again", variant)

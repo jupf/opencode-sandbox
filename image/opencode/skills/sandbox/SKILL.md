@@ -53,8 +53,8 @@ You run in a Docker container that the user starts on their computer with `ocbox
 | `ocbox project` | Show the variant, the allowlist, the image and a waiting draft of the project |
 | `ocbox project init [variant]` | Create `.sandbox/` with templates for `Dockerfile`, `config` and `allowlist.txt` |
 | `ocbox project apply` | Apply your draft from `.sandbox/draft/`: shows the changes, asks once, builds the image |
-| `ocbox build --project` | Rebuild the project image without the cache |
-| `ocbox build [variant…]` / `ocbox pull [variant]` | Build sandbox images from the repo, or get them from the registry. `ocbox pull` without a variant gets the proxy, the fetcher, the LLM gateway and all variants that are there locally. At the start, `ocbox` itself asks at most once a day whether it should get newer images |
+| `ocbox project build` | Rebuild the project image without the cache |
+| `ocbox pull [variant]` | Get the sandbox images from the registry. Without a variant it gets the proxy, the fetcher, the LLM gateway and all variants that are there locally. At the start, `ocbox` itself asks at most once a day whether it should get newer images |
 | `ocbox update [--check]` | Install the newest release of `ocbox` with its images (`--check`: only say whether there is one). A release starts only the images of its own version |
 | `ocbox homes` / `ocbox homes rm <name>` | Show the homes of the projects with their size, or delete one (e.g. if caches are broken). `ocbox homes rm --gone` deletes the homes of projects that no longer exist |
 | `ocbox casedir <folder>` | On Windows drives: create an empty case-sensitive folder to clone or copy the project into (then `.GIT` does not lead past the git protection) |

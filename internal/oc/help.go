@@ -15,6 +15,10 @@ import (
 // session.
 
 func (a *App) usage() {
+	build := ""
+	if a.checkout() != "" {
+		build = "  ocbox build [variant...]     build images locally from the repo checkout\n"
+	}
 	fmt.Fprintf(a.Stdout, `ocbox %s – OpenCode in a Docker sandbox
 Only the current directory is mounted.
 
@@ -59,7 +63,7 @@ Project
                                templates
   ocbox project apply          take over the agent's draft from .sandbox/draft/
                                (shows the changes, asks once, builds the image)
-  ocbox build --project        rebuild this project's image
+  ocbox project build          rebuild this project's image
                                (.sandbox/Dockerfile, no cache)
   ocbox homes                  list the project homes (/home/dev of each
                                project) with their size
@@ -80,8 +84,7 @@ Setup and maintenance
                                session start and asks
   ocbox update [--check]       install the newest release of ocbox and its
                                images (--check: only say if there is one)
-  ocbox build [variant...]     build images locally from the repo checkout
-  ocbox up | down | restart    start, stop or restart proxy, fetcher and LLM
+%s  ocbox up | down | restart    start, stop or restart proxy, fetcher and LLM
                                gateway (ocbox restarts them itself when
                                settings or images changed)
   ocbox uninstall [--all]      remove the installed ocbox (Windows: PATH entry
@@ -100,7 +103,7 @@ Config: %s
 
 One command in detail: 'ocbox help <command>' or 'ocbox <command> --help'.
 What a warning means: 'ocbox help warnings'.
-`, Version, strings.Join(Variants, " "), a.S.DefaultVariant, a.S.ConfigDir)
+`, Version, build, strings.Join(Variants, " "), a.S.DefaultVariant, a.S.ConfigDir)
 }
 
 // commandHelp is the text of `ocbox help <command>`.
@@ -218,18 +221,19 @@ data, images and project homes stay.
           home (OpenCode history, caches), config (with your API keys) and
           data. Shows what it would remove and asks first.`,
 	"build": `ocbox build [variant...]
-ocbox build --project
 
 Builds proxy, fetcher, LLM gateway and the given variants (default: your
-default variant) from the repo checkout, with build.conf and models.jsonc.
-
---project rebuilds the image of the current project from
-.sandbox/Dockerfile without the Docker cache, e.g. for fresh packages.
+default variant) from a checkout of the ocbox repo, with its build.conf and
+models.jsonc. The checkout is the one ocbox was installed from (OCBOX_REPO
+in your settings file) or the one this ocbox lies in, never the current
+folder. Without a checkout there is nothing to build, and the overview does
+not list the command. The image of a project: ocbox project build.
 
   ocbox build java node`,
 	"project": `ocbox project
 ocbox project init [variant]
 ocbox project apply
+ocbox project build
 
 Without a word: variant, allowlist and image of the current project, and
 whether a draft of the agent is waiting.
@@ -238,6 +242,8 @@ init    creates .sandbox/ with templates for Dockerfile, config and
         allowlist.txt (variant: the image variant the project starts from)
 apply   takes over the agent's draft from .sandbox/draft/: shows all
         changes, asks once, allows the hosts and builds the image
+build   rebuilds the image from .sandbox/Dockerfile without the Docker
+        cache, e.g. for fresh packages
 
   ocbox project init java`,
 	"pull": `ocbox pull [variant]
@@ -425,7 +431,7 @@ func (a *App) CommandHelp(cmd string) error {
 		text, ok = helpPages[cmd]
 	}
 	if !ok {
-		if near := nearCommand(cmd); near != "" {
+		if near := nearCommand(cmd, a.commands()); near != "" {
 			return note("no help for %q", cmd).do("ocbox help %s", near)
 		}
 		return note("no help for %q", cmd).do("'ocbox help' lists the commands (the help of OpenCode: ocbox -- --help)")

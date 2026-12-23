@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -22,8 +23,10 @@ type compCmd struct {
 	Subs       []compCmd // subcommands (second word)
 }
 
-func completionTree() []compCmd {
-	return []compCmd{
+// completionTree are the commands of commandsFor(checkout).
+func completionTree(checkout bool) []compCmd {
+	commands := commandsFor(checkout)
+	return slices.DeleteFunc([]compCmd{
 		{Name: "shell", Desc: "bash in the same sandbox"},
 		{Name: "open", Desc: "run OpenCode in a directory", Dirs: true},
 		{Name: "allow", Desc: "allow egress to a host", Words: []string{"-g", "--global"}},
@@ -38,10 +41,11 @@ func completionTree() []compCmd {
 			Subs: []compCmd{{Name: "test", Desc: "show a sample approval dialog"}}},
 		{Name: "setup", Desc: "install ocbox and create missing config", Words: []string{"--no-pull"}},
 		{Name: "uninstall", Desc: "undo ocbox setup", Words: []string{"--all"}},
-		{Name: "build", Desc: "build images locally", Words: append([]string{"--project"}, Variants...)},
+		{Name: "build", Desc: "build images locally", Words: Variants},
 		{Name: "project", Desc: "show variant, allowlist and image of this project", Subs: []compCmd{
 			{Name: "init", Desc: "create .sandbox/ with templates", Words: Variants},
 			{Name: "apply", Desc: "take over the agent's draft"},
+			{Name: "build", Desc: "rebuild the image of this project"},
 		}},
 		{Name: "pull", Desc: "pull images from the registry", Words: Variants},
 		{Name: "update", Desc: "install the newest release of ocbox", Words: []string{"--check", "--no-pull"}},
@@ -54,15 +58,15 @@ func completionTree() []compCmd {
 		{Name: "status", Desc: "proxy, fetcher, LLM gateway and the running sessions"},
 		{Name: "doctor", Desc: "check isolation, LLM server, images and dialog"},
 		{Name: "version", Desc: "version of ocbox and of the images"},
-		{Name: "help", Desc: "all commands, or one in detail", Words: helpTopics()},
+		{Name: "help", Desc: "all commands, or one in detail", Words: helpTopics(checkout)},
 		{Name: "completion", Desc: "print a shell completion script", Words: completionShells},
-	}
+	}, func(c compCmd) bool { return !slices.Contains(commands, c.Name) })
 }
 
 // helpTopics are the commands `ocbox help <command>` explains.
-func helpTopics() []string {
+func helpTopics(checkout bool) []string {
 	var t []string
-	for _, c := range ocCommands {
+	for _, c := range commandsFor(checkout) {
 		if c != "help" {
 			t = append(t, c)
 		}
@@ -83,7 +87,7 @@ func (a *App) Completion(args []string) error {
 	if len(args) != 1 {
 		return usageError("completion", "ocbox completion needs one shell")
 	}
-	script, err := CompletionScript(args[0])
+	script, err := CompletionScript(args[0], a.checkout() != "")
 	if err != nil {
 		return err
 	}
@@ -91,9 +95,10 @@ func (a *App) Completion(args []string) error {
 	return err
 }
 
-// CompletionScript returns the completion script for one shell.
-func CompletionScript(shell string) (string, error) {
-	cmds := completionTree()
+// CompletionScript returns the completion script for one shell; checkout: with
+// the commands that need a checkout of the repo.
+func CompletionScript(shell string, checkout bool) (string, error) {
+	cmds := completionTree(checkout)
 	switch shell {
 	case "bash":
 		return bashCompletion(cmds), nil
@@ -391,7 +396,7 @@ const fishLoader = "# from ocbox setup (opencode-sandbox)\nocbox completion fish
 // file is only written if fish is installed (fish's own ocbox.fish already
 // runs `ocbox completion fish`; ours also replaces an empty one a user created
 // to silence the old error). zsh needs a line in .zshrc, see the docs.
-func completionFiles() map[string]string {
+func completionFiles(checkout bool) map[string]string {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
@@ -403,7 +408,7 @@ func completionFiles() map[string]string {
 	if data == "" {
 		data = filepath.Join(home, ".local", "share")
 	}
-	script, _ := CompletionScript("bash")
+	script, _ := CompletionScript("bash", checkout)
 	files := map[string]string{filepath.Join(data, "bash-completion", "completions", "ocbox"): script}
 	if _, err := exec.LookPath("fish"); err == nil {
 		conf := os.Getenv("XDG_CONFIG_HOME")

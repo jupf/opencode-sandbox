@@ -13,52 +13,50 @@ import (
 
 // Images -----------------------------------------------------------------------
 
-// findRepo locates the repo checkout (for `ocbox build`): OCBOX_REPO, then upwards
-// from the executable and from the working directory.
-func (a *App) findRepo() (string, error) {
-	isRepo := func(d string) bool { return fileExists(filepath.Join(d, "image", "Dockerfile")) }
+// checkout is the repo checkout 'ocbox build' builds from, "" when this
+// installation has none: OCBOX_REPO of the settings file, else the checkout
+// the running ocbox lies in. Neither the current folder nor the environment
+// names one, both can come from a project: what is built here becomes the
+// proxy and the gateway that gets the key of the LLM server.
+func (a *App) checkout() string {
 	if a.S.Repo != "" {
-		if isRepo(a.S.Repo) {
-			return a.S.Repo, nil
-		}
-		return "", fmt.Errorf("OCBOX_REPO=%s is not an opencode-sandbox checkout", a.S.Repo)
+		return a.S.Repo
 	}
-	var starts []string
-	if exe, err := os.Executable(); err == nil {
-		if exe, err = filepath.EvalSymlinks(exe); err == nil {
-			starts = append(starts, filepath.Dir(exe))
-		}
-	}
-	if wd, err := os.Getwd(); err == nil {
-		starts = append(starts, wd)
-	}
-	for _, s := range starts {
-		for d := s; ; d = filepath.Dir(d) {
-			if isRepo(d) {
-				return d, nil
-			}
-			if filepath.Dir(d) == d {
-				break
-			}
-		}
-	}
-	return "", note("repo checkout not found").do("set OCBOX_REPO or run 'ocbox build' inside the repo")
+	return runningFromRepo()
 }
 
-// Build builds proxy, fetcher, LLM gateway and the given variants from the repo, or
-// with --project the image of the current project (always, without cache).
+// imageAdvice is how this installation gets its images, for the 'do:' line
+// of a message: only commands that work here. variant names one sandbox image,
+// "" stands for all of them.
+func (a *App) imageAdvice(variant string) string {
+	var ways []string
+	if a.S.Registry != "" {
+		ways = append(ways, strings.TrimSpace("ocbox pull "+variant))
+	}
+	if a.checkout() != "" {
+		ways = append(ways, strings.TrimSpace("ocbox build "+variant))
+	}
+	if len(ways) == 0 {
+		return "docker load -i <file with the images of this ocbox>"
+	}
+	return strings.Join(ways, " or ")
+}
+
+// Build builds proxy, fetcher, LLM gateway and the given variants from the repo.
 func (a *App) Build(variants []string) error {
+	repo := a.checkout()
+	if repo == "" {
+		return note("no checkout of the ocbox repo to build from").
+			at("'ocbox build' is for work on that repo: install.sh or install.cmd in a checkout sets it up",
+				"the images of ocbox without a checkout: "+a.imageAdvice("")).
+			do("for the image of a project: ocbox project build")
+	}
+	// a relative path would name another folder in every project
+	if !filepath.IsAbs(repo) || !fileExists(filepath.Join(repo, "image", "Dockerfile")) {
+		return note("repo checkout not found at OCBOX_REPO").at(visible(repo)).
+			do("set the full path of a checkout in %s", filepath.Join(a.S.ConfigDir, "settings"))
+	}
 	d, err := a.dockerCLI()
-	if err != nil {
-		return err
-	}
-	if len(variants) > 0 && variants[0] == "--project" {
-		if len(variants) > 1 {
-			return usageError("build", "--project takes no other argument")
-		}
-		return a.buildProject(d)
-	}
-	repo, err := a.findRepo()
 	if err != nil {
 		return err
 	}
@@ -122,6 +120,7 @@ func (a *App) Build(variants []string) error {
 			}
 		}
 	}
+	a.info("building from %s", repo)
 	if err := d.Run("build", "-t", a.S.ImageProxy(), filepath.Join(repo, "proxy")); err != nil {
 		return err
 	}
@@ -152,33 +151,6 @@ func (a *App) Build(variants []string) error {
 		}
 	}
 	a.tell(note("images built").at("proxy, fetcher and LLM gateway use them from the next start on").do("ocbox restart, to use them now"))
-	return nil
-}
-
-func (a *App) buildProject(d *Docker) error {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	root := ProjectRoot(cwd, ExecGit)
-	if pc, err := LoadProjectContext(root); err != nil {
-		return err
-	} else if pc == nil {
-		return note("no Dockerfile of the project").at(filepath.Join(root, ProjectDir, "Dockerfile")).do("ocbox project init")
-	}
-	variant, err := PickVariant(a.S, root)
-	if err != nil {
-		return err
-	}
-	base, err := a.baseImage(d, variant)
-	if err != nil {
-		return err
-	}
-	image, err := a.projectImage(d, root, base, true)
-	if err != nil {
-		return err
-	}
-	a.info("project image: %s", image)
 	return nil
 }
 

@@ -25,9 +25,15 @@ func TestBaseImage(t *testing.T) {
 	f.on("image inspect opencode-sandbox:full", 1, "").on("image inspect reg.example/x/opencode-sandbox:full", 1, "")
 	a, _ := f.app()
 	a.S.Registry = ""
-	if _, err := a.baseImage(f.d, "full"); err == nil || !strings.Contains(err.Error(), "ocbox build full") {
+	if _, err := a.baseImage(f.d, "full"); err == nil || !strings.Contains(err.Error(), "docker load") ||
+		!strings.Contains(err.Error(), "OCBOX_REGISTRY") || strings.Contains(err.Error(), "ocbox build") {
 		t.Errorf("local image missing: %v", err)
 	}
+	a.S.Repo = "/src/opencode-sandbox"
+	if _, err := a.baseImage(f.d, "full"); err == nil || !strings.Contains(err.Error(), "do: ocbox build full") {
+		t.Errorf("local image missing, with a checkout: %v", err)
+	}
+	a.S.Repo = ""
 	a.S.Registry = "reg.example/x"
 	if img, err := a.baseImage(f.d, "full"); err != nil || img != "reg.example/x/opencode-sandbox:full" || len(f.calls("pull")) != 1 {
 		t.Errorf("pulled %q %v", img, err)

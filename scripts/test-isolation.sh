@@ -42,7 +42,7 @@ for c in ocbox-proxy ocbox-fetch ocbox-fetch-egress ocbox-llm; do
 done
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/ocbox-isolation.XXXXXX")
-export OCBOX_CONFIG_DIR=$tmp/config OCBOX_DATA_DIR=$tmp/data OCBOX_REPO=$tmp/repo OCBOX_VARIANT=base
+export OCBOX_CONFIG_DIR=$tmp/config OCBOX_DATA_DIR=$tmp/data OCBOX_VARIANT=base
 OC=$tmp/ocbox
 (cd "$repo" && CGO_ENABLED=0 ${GO:-go} build -trimpath -o "$OC" \
 	-ldflags "-X github.com/jupf/opencode-sandbox/internal/oc.ImageTag=isolation-test" ./cmd/ocbox) ||
@@ -52,6 +52,8 @@ mock_port=8099
 unset DISPLAY WAYLAND_DISPLAY
 mkdir -p "$OCBOX_CONFIG_DIR" "$OCBOX_DATA_DIR"
 cp "$repo/config/opencode.example.jsonc" "$OCBOX_CONFIG_DIR/opencode.jsonc"
+# what ocbox build builds from: only the settings file says it
+echo "OCBOX_REPO=$tmp/repo" >"$OCBOX_CONFIG_DIR/settings"
 printf 'OCBOX_LLM_API_KEY=llm-test-key\nOCBOX_SEARCH_PROVIDER=tavily\nOCBOX_SEARCH_API_KEY=search-test-key\n' >"$OCBOX_CONFIG_DIR/env"
 
 # the LLM server: the mock, on this computer. The model it plays asks for

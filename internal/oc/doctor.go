@@ -29,7 +29,7 @@ printf "%-40s" "fetcher http://ocbox-fetch:8000:"; for i in 1 2 3 4 5 6 7 8 9 10
 url=$(sed -n 's/^ *"baseURL": *"\([^"]*\)".*/\1/p' /etc/opencode/opencode.jsonc | head -n 1)
 up=${OCBOX_LLM_UPSTREAM:-the LLM server}
 printf "%-40s" "LLM server:"
-if [ "$url" != "$OCBOX_LLM_URL" ]; then echo "this image does not use the LLM gateway (!) (baseURL '$url') – image too old or not built from this version: ocbox build / ocbox pull"
+if [ "$url" != "$OCBOX_LLM_URL" ]; then echo "this image does not use the LLM gateway (!) (baseURL '$url') – image too old or not built from this version: $OCBOX_IMAGE_ADVICE"
 else
   if grep -q 'anthropic-compatible' /etc/opencode/opencode.jsonc; then
     r=$(curl -s -o /dev/null -w "%{http_code} %header{x-ocbox-llm}" --connect-timeout 10 -m 40 -H "x-api-key: $OCBOX_LLM_API_KEY" -H "anthropic-version: 2023-06-01" "$url/models")
@@ -40,7 +40,7 @@ else
   case "$c/$gw" in
     000/*) echo "LLM gateway ocbox-llm NOT reachable (!) – ocbox restart, then: docker logs ocbox-llm" ;;
     */upstream) echo "$up NOT reachable from the LLM gateway (!) (host name, port, certificate or server down? details: docker logs ocbox-llm)" ;;
-    */token) echo "the LLM gateway does not accept the token of this session (!) – ocbox restart; if that does not help, ocbox and the gateway image are of different versions: ocbox build / ocbox pull" ;;
+    */token) echo "the LLM gateway does not accept the token of this session (!) – ocbox restart; if that does not help, ocbox and the gateway image are of different versions: $OCBOX_IMAGE_ADVICE" ;;
     */?*) echo "the LLM gateway refused the request (!) ($gw, HTTP $c)" ;;
     2*/) echo "$up ok (HTTP $c, key accepted)" ;;
     401/) echo "$up reachable, but the key was rejected (!) (HTTP 401) – check OCBOX_LLM_API_KEY in the env file" ;;
@@ -125,7 +125,7 @@ func (a *App) Doctor() error {
 	// the bridge of the network has an address on the host, and everything
 	// listening on 0.0.0.0 there is reachable. A helper listens where the
 	// bridges are and counts (hostProbe).
-	probePort, probeHits, probeDone, probeErr := hostProbe(d, a.S.ImageLLM(), name+"-probe")
+	probePort, probeHits, probeDone, probeErr := a.hostProbe(d, name+"-probe")
 	defer probeDone()
 	// the same limits as a session (BuildRunArgs), and the same extra
 	// arguments: what they switch off is switched off for the checks too
@@ -146,7 +146,8 @@ func (a *App) Doctor() error {
 		"--read-only", "--tmpfs", "/tmp:mode=1777",
 		"-e", "HTTP_PROXY="+ProxyURL, "-e", "HTTPS_PROXY="+ProxyURL, "-e", "NO_PROXY="+NoProxy,
 		"-e", "OCBOX_PROBE_ADDRS="+strings.Join(probeAddrs(d, network), " "), "-e", fmt.Sprintf("OCBOX_PROBE_PORT=%d", probePort),
-		"-e", "OCBOX_TLS_ALLOWED="+tlsAllowed, "-e", "OCBOX_TLS_OTHER="+tlsOther)
+		"-e", "OCBOX_TLS_ALLOWED="+tlsAllowed, "-e", "OCBOX_TLS_OTHER="+tlsOther,
+		"-e", "OCBOX_IMAGE_ADVICE="+a.imageAdvice(""))
 	args = append(args, a.S.DockerArgs...)
 	args = append(args, "--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
 	// the checks print as they go; a copy tells the summary what they found
@@ -265,7 +266,7 @@ func (a *App) dialogState() string {
 // the process ocbox would sit elsewhere there, and the check would say
 // "not reachable" whatever is the case. Returns the port it listens on, how
 // to count the connections that got through, and how to remove it.
-func hostProbe(d *Docker, image, name string) (port int, hits func() int, done func(), err error) {
+func (a *App) hostProbe(d *Docker, name string) (port int, hits func() int, done func(), err error) {
 	done = func() { _ = d.Quiet("rm", "-f", name) }
 	logs := func() string {
 		out, _ := d.Output(true, "logs", name)
@@ -277,7 +278,7 @@ func hostProbe(d *Docker, image, name string) (port int, hits func() int, done f
 	// host's network. Without an upstream it ends at once.
 	if err := d.Quiet("run", "-d", "--rm", "--name", name, "--network", "host",
 		"--cap-drop", "ALL", "--read-only", "--security-opt", "no-new-privileges",
-		"--memory", "64m", "--pids-limit", "64", "-e", "OCBOX_LLM_UPSTREAM=", image, "probe"); err != nil {
+		"--memory", "64m", "--pids-limit", "64", "-e", "OCBOX_LLM_UPSTREAM=", a.S.ImageLLM(), "probe"); err != nil {
 		return 0, hits, done, errors.New("the helper for this check did not start")
 	}
 	for i := 0; i < 30; i++ {
@@ -293,7 +294,7 @@ func hostProbe(d *Docker, image, name string) (port int, hits func() int, done f
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return 0, hits, done, errors.New("the LLM gateway image is too old (ocbox build or ocbox pull)")
+	return 0, hits, done, fmt.Errorf("the LLM gateway image is too old (%s)", a.imageAdvice(""))
 }
 
 // fetchEgressState says whether the fetcher's only way out is its egress
@@ -323,7 +324,7 @@ func (a *App) doctorApprovals(d *Docker, line func(k, v string)) {
 		line = func(k, v string) { fmt.Fprintf(a.Stdout, "%-40s%s\n", k, v) }
 	}
 	if d.Quiet("exec", FetchName, "test", "-f", "/app/approve_bridge.py") != nil {
-		line("fetch approval bridge:", "MISSING (!) – fetcher image too old, the web tools are always denied (ocbox build / ocbox pull)")
+		line("fetch approval bridge:", "MISSING (!) – fetcher image too old, the web tools are always denied ("+a.imageAdvice("")+")")
 		return
 	}
 	line("fetch approval bridge:", "ok")

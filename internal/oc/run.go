@@ -382,7 +382,11 @@ func (a *App) baseImage(d *Docker, variant string) (string, error) {
 		return image, nil
 	}
 	if a.S.Registry == "" {
-		return "", note("image missing").at(image).do("ocbox build %s", variant)
+		missing := note("image missing").at(image).do("%s", a.imageAdvice(variant))
+		if a.checkout() == "" {
+			missing.at("to pull it, set the registry: OCBOX_REGISTRY in " + filepath.Join(a.S.ConfigDir, "settings"))
+		}
+		return "", missing
 	}
 	return image, d.Run("pull", image)
 }

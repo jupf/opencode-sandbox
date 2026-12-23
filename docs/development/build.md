@@ -9,6 +9,24 @@ What goes into the image at build time is in the repo, not in the user's setting
 | Company CA | `image/certs/*.crt` or a CI secret |
 | Allowlist of the team | `proxy/allowlist.d/*.txt` |
 
+## The repo checkout
+
+`ocbox build` builds the proxy, the fetcher, the LLM gateway and the variants you name (default: `OCBOX_DEFAULT_VARIANT`) from a checkout of this repo.
+The checkout is the first of these two:
+
+1. `OCBOX_REPO` in the file `settings`, with its full path.
+    `ocbox setup` enters it when it runs from a checkout.
+2. The checkout the program itself lies in (`<repo>/bin/ocbox`).
+
+Neither the current folder nor an environment variable names a checkout.
+Both can come from a project, and what is built here enforces the allowlist and holds the key of the LLM server.
+`ocbox build` names the folder before it builds.
+
+Without a checkout, `ocbox build` ends with an error, and messages of `ocbox` name only what works on this computer: `ocbox pull` with a registry, otherwise `docker load` for images that were handed over as a file.
+The image of a project does not need a checkout, `ocbox project build` rebuilds it.
+
+## `build.conf`
+
 `build.conf` (format `KEY=value`, is parsed, not executed):
 
 ```

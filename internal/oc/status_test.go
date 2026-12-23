@@ -77,13 +77,30 @@ func TestLoadSettingsNamesTheEnvironment(t *testing.T) {
 	if got := load(in(map[string]string{"OCBOX_GIT_SCAN": "0", "OCBOX_CASE_SENSITIVE": "1", "OCBOX_MEMORY": "16g", "OCBOX_VARIANT": "java"})); got != folders {
 		t.Errorf("no setting differs: %q", got)
 	}
-	if got, want := load(in(map[string]string{"OCBOX_REPO": "/other/checkout"})), folders+", OCBOX_REPO=/other/checkout"; got != want {
-		t.Errorf("FromEnv = %q\nwant      %q", got, want)
-	}
 	got := load(in(map[string]string{"OCBOX_DOCKER_ARGS": "--privileged -v /:/host", "OCBOX_EDITOR_READONLY": "0", "OCBOX_CASE_SENSITIVE": "0", "OCBOX_GIT_SCAN": "1"}))
 	want := folders + ", OCBOX_DOCKER_ARGS=--privileged -v /:/host, OCBOX_GIT_SCAN=1, OCBOX_CASE_SENSITIVE=0, OCBOX_EDITOR_READONLY=0"
 	if got != want {
 		t.Errorf("FromEnv = %q\nwant      %q", got, want)
+	}
+}
+
+// The environment cannot say what `ocbox build` builds from: the command
+// starts no session, so nothing would name such a variable.
+func TestRepoOnlyFromTheSettingsFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "settings"), "OCBOX_REPO=/src/mine\n")
+	s, warnings, err := LoadSettings(env(map[string]string{"HOME": "/h", "OCBOX_CONFIG_DIR": dir, "OCBOX_REPO": "/other/checkout"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Repo != "/src/mine" {
+		t.Errorf("Repo = %q", s.Repo)
+	}
+	if got := strings.Join(warnings, "\n"); !strings.Contains(got, "environment variable ignored") || !strings.Contains(got, "OCBOX_REPO=/other/checkout") {
+		t.Errorf("warnings: %q", got)
+	}
+	if got := strings.Join(s.FromEnv, ", "); strings.Contains(got, "OCBOX_REPO") {
+		t.Errorf("FromEnv names a variable without effect: %q", got)
 	}
 }
 
@@ -270,6 +287,10 @@ func TestDoctorShowsWhatApplies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	// the check in the container names the commands that work here
+	if c := f.calls("run --rm --name ocbox-doctor-"); len(c) != 1 || !hasArgs(c[0].Args, "-e", "OCBOX_IMAGE_ADVICE=docker load -i <file with the images of this ocbox>") {
+		t.Errorf("check container: %v", c)
+	}
 	for _, want := range []string{
 		"host via the session network:           not reachable (good)",
 		"extra docker arguments:                 --cap-add SYS_ADMIN (!) – --cap-add switch off parts of the sandbox",
@@ -315,7 +336,7 @@ func TestDoctorShowsWhatApplies(t *testing.T) {
 	// an image from before the helper: not tested, and said so
 	f = newFakeDocker(t).on("logs ocbox-doctor-", 1, "")
 	out, err = run(f, func(*App) {})
-	if err != nil || !strings.Contains(out, "host via the session network:           not tested (!) (the LLM gateway image is too old (ocbox build or ocbox pull))") {
+	if err != nil || !strings.Contains(out, "host via the session network:           not tested (!) (the LLM gateway image is too old (docker load -i <file with the images of this ocbox>))") {
 		t.Errorf("old gateway image: %v\n%s", err, out)
 	}
 }

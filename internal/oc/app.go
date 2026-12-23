@@ -277,7 +277,7 @@ func (a *App) Main(args []string) error {
 		if slices.Contains(openCodeCommands, cmd) {
 			return note("command of OpenCode, not of ocbox: %s", cmd).do("pass it on with: %s", pass)
 		}
-		if near := nearCommand(cmd); near != "" {
+		if near := nearCommand(cmd, a.commands()); near != "" {
 			return note("unknown command %q", cmd).do("ocbox %s (to pass the word to OpenCode: %s)", near, pass)
 		}
 		return note("unknown command %q", cmd).do("'ocbox help' lists the commands (to pass the word to OpenCode: %s)", pass)
@@ -295,6 +295,20 @@ var ocCommands = []string{"help", "version", "completion", "shell", "open", "set
 	"disallow", "allowlist", "forward", "unforward", "blocked", "log", "fetchlog", "approvals", "homes", "casedir", "project", "build",
 	"pull", "update", "up", "down", "restart", "status", "doctor"}
 
+// checkoutCommands are of use only with a checkout of this repo. Help and
+// completion leave them out without one, so that nobody who only uses ocbox
+// takes them for something they need.
+var checkoutCommands = []string{"build"}
+
+// commandsFor are the commands help and completion offer.
+func commandsFor(checkout bool) []string {
+	return slices.DeleteFunc(slices.Clone(ocCommands), func(c string) bool {
+		return !checkout && slices.Contains(checkoutCommands, c)
+	})
+}
+
+func (a *App) commands() []string { return commandsFor(a.checkout() != "") }
+
 // openCodeCommands are subcommands of OpenCode: the error for them says
 // how to pass them on, and none of them counts as a typo (stats/status).
 var openCodeCommands = []string{"run", "serve", "web", "auth", "models", "agent", "mcp", "session", "stats",
@@ -304,12 +318,12 @@ var openCodeCommands = []string{"run", "serve", "web", "auth", "models", "agent"
 // "", for the error message about an unknown command. Only words of
 // four letters or more that are one edit (or one swap of neighbours) away
 // from a command count; options and paths never do.
-func nearCommand(word string) string {
+func nearCommand(word string, commands []string) string {
 	if len(word) < 4 || strings.HasPrefix(word, "-") || strings.ContainsAny(word, `/\.`) ||
 		slices.Contains(openCodeCommands, word) {
 		return ""
 	}
-	for _, c := range ocCommands {
+	for _, c := range commands {
 		if c != word && oneEditApart(word, c) {
 			return c
 		}

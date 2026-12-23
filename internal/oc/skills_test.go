@@ -33,6 +33,13 @@ func TestSandboxSkillKnowsAllCommands(t *testing.T) {
 			t.Errorf("the sandbox skill does not mention %q", name)
 		}
 	}
+	// most users have no repo checkout: the agent must not send them to a
+	// command that only works with one
+	for _, c := range checkoutCommands {
+		if strings.Contains(skill, "`ocbox "+c) {
+			t.Errorf("the sandbox skill names 'ocbox %s', which needs a repo checkout", c)
+		}
+	}
 	for _, s := range []string{"sandbox", "sandbox-image", "sandbox-browser"} {
 		p := filepath.Join("..", "..", "image", "opencode", "skills", s, "SKILL.md")
 		data, err := os.ReadFile(p)

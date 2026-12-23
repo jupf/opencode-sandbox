@@ -17,11 +17,11 @@ import (
 
 // Settings is the effective configuration of the wrapper: defaults, then the
 // settings file (~/.config/opencode-sandbox/settings), then OCBOX_* environment
-// variables (environment always wins).
+// variables (the environment wins, except for a fileOnly setting).
 type Settings struct {
 	ConfigDir string // OCBOX_CONFIG_DIR (env only)
 	DataDir   string // OCBOX_DATA_DIR (env only)
-	Repo      string // OCBOX_REPO: repo checkout for `ocbox build`
+	Repo      string // OCBOX_REPO (settings file only): repo checkout for `ocbox build`
 
 	Registry       string // OCBOX_REGISTRY, e.g. registry.example.internal/ai-tools
 	Variant        string // OCBOX_VARIANT (environment only) or --variant: this start runs the variant, whatever the project names
@@ -96,6 +96,10 @@ type setting struct {
 	// for every start without a word; the text says what the file has for
 	// that instead.
 	envOnly string
+	// fileOnly is set for a key the environment must not decide, not even
+	// with a warning at a session start: it holds for a command that starts
+	// none. The text says how the file gets the key.
+	fileOnly string
 }
 
 // yes reads a switch that is on by default, onlyYes one that is off.
@@ -123,7 +127,7 @@ var settings = []setting{
 	{key: "OCBOX_REGISTRY", set: func(s *Settings, v string) { s.Registry = strings.TrimSuffix(v, "/") },
 		guard: func(s *Settings) string { return s.Registry }},
 	{key: "OCBOX_REPO", set: func(s *Settings, v string) { s.Repo = v },
-		guard: func(s *Settings) string { return s.Repo }},
+		fileOnly: "run install.sh or install.cmd in the checkout: ocbox setup writes it"},
 
 	{key: "OCBOX_VARIANT", set: func(s *Settings, v string) { s.Variant = v },
 		envOnly: "the variant of the projects that name none: OCBOX_DEFAULT_VARIANT"},
@@ -284,10 +288,17 @@ func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, erro
 	}
 
 	fromFile := *s
-	for k, set := range settingKeys {
-		if v, ok := lookup(k); ok {
-			set(s, v)
+	for _, st := range settings {
+		v, ok := lookup(st.key)
+		if !ok {
+			continue
 		}
+		if st.fileOnly != "" {
+			warnings = append(warnings, note("environment variable ignored: only the settings file sets it").
+				at(st.key+"="+visible(v)).do("%s", st.fileOnly).text())
+			continue
+		}
+		st.set(s, v)
 	}
 	// the folders themselves: settings file, allowlists, keys and forwarded
 	// ports are read from where the environment points
@@ -344,8 +355,8 @@ func (s *Settings) registryPrefix() string {
 // checkRegistry: a build with a registry built in pulls only from that one.
 // The images are what isolates a session (the proxy enforces the allowlist,
 // the LLM gateway holds the key), so a setting must not swap them for images
-// from somewhere else. Empty stays possible: images built on this computer
-// (ocbox build).
+// from somewhere else. Empty stays possible: images that are on this computer
+// already, built (ocbox build) or loaded (docker load).
 func checkRegistry(registry string) error {
 	builtIn := strings.TrimSuffix(DefaultRegistry, "/")
 	if builtIn == "" || registry == "" || registry == builtIn {
@@ -353,7 +364,7 @@ func checkRegistry(registry string) error {
 	}
 	return note("registry setting not allowed by this build: %s", visible(registry)).
 		at("built-in registry: " + builtIn).
-		do("remove OCBOX_REGISTRY, or set it empty for images built here (ocbox build)")
+		do("remove OCBOX_REGISTRY, or set it empty for the images on this computer")
 }
 
 // releaseVersion matches the version of a release build (a git tag such as

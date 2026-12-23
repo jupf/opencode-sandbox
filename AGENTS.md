@@ -74,13 +74,15 @@ If no file has changed, do not repeat a green run.
 3. Completion (`internal/oc/completion.go`), for all four shells
 4. `image/opencode/skills/sandbox/SKILL.md`, otherwise `TestSandboxSkillKnowsAllCommands` fails
 5. Documentation: the table in `docs/reference/commands.md`
-6. The result of a command goes to standard output (`a.say`, `a.report`), everything else to standard error
+6. If it works only with a repo checkout: also `checkoutCommands` (`internal/oc/app.go`). Help, completion and skill then leave it out without one
+7. The result of a command goes to standard output (`a.say`, `a.report`), everything else to standard error
 
 ### New setting (`OCBOX_*`)
 
 1. A field in `Settings` with a comment that names the key, and an entry in the table `settings` with key, default and setter (`internal/oc/settings.go`)
 2. If it protects the computer or decides which images run: also `guard` in the entry. The start then shows it if the environment sets it differently from the file
    If it applies to a single start and therefore should not be in the file: `envOnly` with a hint to what the file has instead
+   If the environment must not decide it: `fileOnly` with a hint to how the file gets it
 3. `config/settings.example`, commented out with its default
 4. Documentation: `docs/reference/configuration.md`, for a protection also the page on the topic under `docs/security/` and the table in `docs/security/guarantees.md`
 5. If the AI in the sandbox should know it: `image/opencode/skills/sandbox/SKILL.md`
