@@ -131,9 +131,6 @@ func TestDocsAreEnglish(t *testing.T) {
 		}
 	}
 	for name, text := range texts {
-		if strings.HasPrefix(name, "docs/pitch/") {
-			continue
-		}
 		for i, line := range strings.Split(docLink.ReplaceAllString(text, "]"), "\n") {
 			if word := german.FindString(line); word != "" {
 				t.Errorf("%s:%d: %q looks German, the texts of the repository are English", name, i+1, word)

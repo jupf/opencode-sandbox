@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ocbox: an overview</title>
+<!-- Source of overview.pdf. How to build the PDF: docs/slides/README.md -->
+<style>
+  @page { size: 1280px 720px; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #d9dde3; }
+  body {
+    font-family: "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color: #1d2433; counter-reset: slide;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .slide {
+    width: 1280px; height: 720px; position: relative; overflow: hidden;
+    background: #fff; padding: 52px 72px 64px; margin: 24px auto;
+    break-after: page; display: flex; flex-direction: column;
+    counter-increment: slide;
+  }
+  .slide:last-of-type { break-after: auto; }
+  @media print { .slide { margin: 0; } html, body { background: #fff; } }
+  .slide::after { content: counter(slide); position: absolute; right: 72px; bottom: 26px; font-size: 15px; color: #6b7488; }
+  .slide::before { content: "ocbox overview"; position: absolute; left: 72px; bottom: 26px; font-size: 15px; color: #6b7488; }
+
+  h1 { font-size: 38px; line-height: 1.18; margin: 0 0 12px; font-weight: 700; letter-spacing: -.01em; }
+  h2 { font-size: 21px; line-height: 1.3; margin: 0 0 8px; }
+  p, li, td, th { font-size: 19px; line-height: 1.45; }
+  p { margin: 0 0 14px; }
+  .lead { font-size: 21px; color: #4a5367; margin: 0 0 26px; max-width: 1060px; }
+  ul { margin: 0; padding-left: 1.1em; }
+  li { margin: 0 0 10px; }
+  li::marker { color: #2f6fde; }
+  a { color: #1f5bc4; text-decoration: none; }
+  code, .term { font-family: "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", Consolas, monospace; }
+  code { font-size: .88em; background: #eef2f8; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+  .foot { margin-top: auto; font-size: 18px; color: #4a5367; margin-bottom: 0; }
+
+  table { border-collapse: collapse; width: 100%; }
+  th { text-align: left; font-size: 17px; font-weight: 600; color: #4a5367; padding: 0 20px 8px 0; border-bottom: 2px solid #1d2433; }
+  td { vertical-align: top; padding: 11px 20px 11px 0; border-bottom: 1px solid #dde2ea; }
+  td:first-child { font-weight: 600; }
+  th:last-child, td:last-child { padding-right: 0; }
+  .tight td { padding-top: 8px; padding-bottom: 8px; font-size: 18px; line-height: 1.4; }
+
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 52px; }
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
+
+  .term { background: #10172a; color: #d6deeb; border-radius: 10px; padding: 20px 24px; font-size: 16px; line-height: 1.6; white-space: pre-wrap; margin: 0; }
+  .term i { font-style: normal; color: #93a1bd; }
+  .term b { font-weight: 400; color: #7fb0ff; }
+
+  .title { background: #10172a; color: #fff; justify-content: center; }
+  .title::before, .title::after { content: none; }
+  .title h1 { font-size: 92px; margin: 0 0 14px; color: #7fb0ff; }
+  .title .sub { font-size: 38px; line-height: 1.25; font-weight: 600; margin: 0 0 26px; max-width: 980px; }
+  .title p { font-size: 23px; color: #c8d1e3; max-width: 880px; margin: 0; }
+
+  .diagram { flex: 1; min-height: 0; display: grid; grid-template-columns: 910px 1fr; gap: 16px; align-items: start; }
+  .diagram img { width: 940px; display: block; margin: -14px 0 0 -18px; }
+  .diagram p { font-size: 17px; }
+  .big p { font-size: 22px; }
+  .big h2 { font-size: 24px; margin-bottom: 14px; }
+
+  .dialog { align-self: start; border: 1px solid #c9ced8; border-radius: 10px; box-shadow: 0 10px 28px rgba(16,23,42,.15); overflow: hidden; }
+  .dialog .tb { text-align: center; font-weight: 700; font-size: 16px; padding: 12px; border-bottom: 1px solid #e3e6ec; }
+  .dialog .bd { padding: 18px 28px 16px; }
+  .dialog .hd { color: #1c71d8; font-size: 21px; margin-bottom: 12px; }
+  .dialog .k { font-weight: 700; font-size: 16px; margin-top: 8px; }
+  .dialog .v { font-size: 16px; padding-left: 22px; }
+  .dialog .ft { font-size: 14px; color: #6b6a6f; margin-top: 14px; line-height: 1.4; }
+  .dialog .btns { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid #e3e6ec; }
+  .dialog .btns div { text-align: center; padding: 12px; font-weight: 700; font-size: 16px; }
+  .dialog .btns div + div { border-left: 1px solid #e3e6ec; }
+
+  .flow { list-style: none; padding: 0; margin: 0; counter-reset: step; }
+  .flow > li { counter-increment: step; position: relative; padding: 0 0 0 50px; margin: 0 0 17px; }
+  .flow > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%; background: #2f6fde; color: #fff; font-weight: 700; font-size: 17px; line-height: 32px; text-align: center; }
+  .flow b { font-size: 20px; }
+</style>
+</head>
+<body>
+
+<section class="slide title">
+  <h1>ocbox</h1>
+  <div class="sub">Run the OpenCode coding agent in a sandbox, with the LLM server of your choice</div>
+  <p>An overview: what it is for, how it is built, what it guarantees, where its limits are, and what it takes to set it up.</p>
+</section>
+
+<section class="slide">
+  <h1>ocbox in short</h1>
+  <p class="lead">OpenCode is an open-source AI coding agent for the terminal. <code>ocbox</code> is a small program that starts it in a Docker container instead of directly on your computer.</p>
+  <div class="three big">
+    <div>
+      <h2>What you do</h2>
+      <p>Change to a project folder and type <code>ocbox</code> instead of <code>opencode</code>.</p>
+      <p>You work in the normal OpenCode interface. The agent reads and edits the project, runs builds and tests.</p>
+    </div>
+    <div>
+      <h2>What is different</h2>
+      <p>The agent sees this one folder, not the rest of your files.</p>
+      <p>It reaches the network only at the hosts you allowed, and reads the web only after you approved the page or the search.</p>
+    </div>
+    <div>
+      <h2>Who it is for</h2>
+      <p>Teams that run their own LLM server (vLLM, SGLang, Ollama, LiteLLM and others) and do not want to give an agent free access to files and network.</p>
+      <p>The Anthropic API works as the server, too.</p>
+    </div>
+  </div>
+  <p class="foot">Runs on Linux, in WSL and natively on Windows with Docker Desktop. Written in Go and Python, MIT license.</p>
+</section>
+
+<section class="slide">
+  <h1>An agent on your computer can do everything you can</h1>
+  <p class="lead">It runs shell commands with your permissions. A mistake is enough, or a hidden instruction in a web page, a package or a cloned repo (prompt injection).</p>
+  <table style="margin-top:-10px">
+    <tr><th style="width:27%"></th><th style="width:36%">Agent directly on the computer</th><th>Agent in ocbox</th></tr>
+    <tr><td>Your files</td><td>SSH keys, tokens, browser profiles, all other projects</td><td>Only the folder you started in</td></tr>
+    <tr><td>Network</td><td>Can send code and data to any host</td><td>Only hosts on the allowlist, which starts empty</td></tr>
+    <tr><td>Web research</td><td>Fetches any URL, and data can leave in the URL itself</td><td>You see the full URL or search term first and approve it</td></tr>
+    <tr><td>Key of the LLM server</td><td>Readable in the config or environment</td><td>Not in the sandbox, only a token valid for this session</td></tr>
+    <tr><td>Install scripts of packages</td><td>Run with your permissions</td><td>Run inside the same limits as the agent</td></tr>
+  </table>
+  <p class="foot">Asking for permission inside the agent is not enough: a script it starts can call <code>curl</code> without asking. So the limits have to be outside the agent.</p>
+</section>
+
+<section class="slide">
+  <h1>Only three containers lead out of the sandbox</h1>
+  <div class="diagram">
+    <img src="../images/network.svg" alt="Network layout: the sandbox is attached to an internal network. Only the LLM gateway, the proxy and the fetcher lead outside.">
+    <div>
+      <p><b>Every session</b> gets its own container and its own internal network without a route or DNS to the outside.</p>
+      <p><b>Gateway, proxy and fetcher</b> run once per computer. Each one checks something different.</p>
+      <p><b>Approvals happen on the host,</b> where the agent has no access.</p>
+      <p>Sessions do not see each other.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <h1>What the agent finds in its container</h1>
+  <table class="tight" style="margin-top:14px">
+    <tr><th style="width:27%">Place</th><th style="width:17%">Access</th><th>What it is</th></tr>
+    <tr><td>Project folder</td><td>Read and write</td><td>The start folder, under the same path as on the host. Everything in it is visible, also <code>.env</code> files.</td></tr>
+    <tr><td>Git config and hooks</td><td>Read only</td><td><code>.git/config</code>, <code>.git/hooks</code> and related files, because git on the host would run what they say.</td></tr>
+    <tr><td><code>.sandbox/</code></td><td>Read only</td><td>The project’s settings for ocbox. The agent can only leave a draft in <code>.sandbox/draft/</code>.</td></tr>
+    <tr><td>Home, <code>/home/dev</code></td><td>Read and write</td><td>One per project, kept between sessions: history, caches, OpenCode config. From your git settings it has name and email, but no tokens.</td></tr>
+    <tr><td>Managed config</td><td>Read only</td><td>LLM provider, URL and tool policies from the image. A config in the project or home cannot override them.</td></tr>
+    <tr><td>Everything else</td><td>Read only</td><td>The root file system comes from the image. Only temporary folders are writable, and they are gone after the session.</td></tr>
+  </table>
+  <p class="foot">The container runs with your user ID, without Linux capabilities and with <code>no-new-privileges</code>. ocbox refuses to start in folders that do not belong in a sandbox, for example your home, <code>~/.ssh</code> or <code>/</code>.</p>
+</section>
+
+<section class="slide">
+  <h1>Builds reach only the hosts you allowed</h1>
+  <p class="lead">Programs such as <code>npm</code>, <code>mvn</code> or <code>curl</code> go through a Squid proxy. It checks host and port against the allowlist, and also the name in the TLS handshake.</p>
+  <div class="cols">
+<pre class="term"><i># a build hangs: what was denied?</i>
+<b>$</b> ocbox blocked
+     14  nexus.example.internal:443  (last …)
+
+To allow one for this project …:
+  ocbox allow nexus.example.internal
+
+<i># allow it, for this project only</i>
+<b>$</b> ocbox allow nexus.example.internal
+
+<i># bring one port of your localhost in</i>
+<b>$</b> ocbox forward 3000</pre>
+    <ul>
+      <li>There are three sources for the list: the team’s hosts in the image, your own for all projects, and your own per project.</li>
+      <li>A new entry works at once, without a restart. The agent cannot change the list.</li>
+      <li>A repo can suggest hosts. They apply only after you answered “y” in the terminal.</li>
+      <li>Package registries are not allowed by default. A company repository manager is the better way, because it can permit downloads only.</li>
+      <li>The proxy never connects to your own computer. For that there is <code>ocbox forward</code>, port by port.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="slide">
+  <h1>The agent researches, you approve</h1>
+  <p class="lead">Two tools lead to the open web: <code>research_search</code> and <code>research_fetch</code>. Both ask in a dialog on your screen, before even a DNS query goes out.</p>
+  <div class="cols" style="grid-template-columns: 520px 1fr">
+    <div class="dialog">
+      <div class="tb">Read a web page? · shop</div>
+      <div class="bd">
+        <div class="hd">Read a web page?  –  shop</div>
+        <div class="k">Host (new in this session):</div><div class="v">go.dev</div>
+        <div class="k">URL:</div><div class="v">https://go.dev/blog/</div>
+        <div class="k">Project:</div><div class="v">/home/dev/projects/shop</div>
+        <div class="ft">Requested by the agent via research_fetch (ocbox sandbox). It waits until you answer.</div>
+      </div>
+      <div class="btns"><div>Deny</div><div>Allow</div></div>
+    </div>
+    <ul>
+      <li>The dialog shows the full URL, because the URL itself could carry data out.</li>
+      <li>An approved search includes reading its results for five minutes, so there are fewer dialogs.</li>
+      <li>Several waiting pages come in one dialog. A request waits until you are back.</li>
+      <li>You answer with the mouse, so an Enter meant for OpenCode does not hit the dialog.</li>
+      <li>Pages in the local network cannot be fetched.</li>
+      <li>Search works with Tavily, Brave, Exa or Kagi. Their key stays in the fetcher.</li>
+    </ul>
+  </div>
+  <p class="foot">Without a graphical desktop, <code>ocbox approvals</code> asks in a second terminal. On Linux, the mouse-only dialog needs <code>xdotool</code>.</p>
+</section>
+
+<section class="slide">
+  <h1>The key of the LLM server stays outside</h1>
+  <p class="lead">A key the agent can read, it can also pass on. So OpenCode talks to a gateway container, and only that one knows the server and the key.</p>
+  <div class="cols">
+    <div>
+      <h2>What the gateway does with a request</h2>
+      <ol class="flow" style="margin-top:14px">
+        <li>It accepts the token only from the network of its own session. After the session the token is worthless.</li>
+        <li>It passes on only LLM endpoints such as <code>chat/completions</code> or <code>messages</code>, no admin pages or key management.</li>
+        <li>It rejects requests that make the server itself go to the web, for example with a built-in search tool or an image URL.</li>
+        <li>It replaces the token with the key and streams the answer back.</li>
+      </ol>
+    </div>
+    <div>
+      <h2>What this means for the team</h2>
+      <ul style="margin-top:14px">
+        <li>Server URL, models and default model are fixed when the images are built. Users only enter their key.</li>
+        <li>OpenAI-compatible servers and the Anthropic Messages API are supported.</li>
+        <li>Size and number of simultaneous requests are limited, so one session cannot block the others.</li>
+        <li>The gateway logs paths and status, never contents.</li>
+        <li>It counts no tokens and no cost. A budget belongs on the key at the LLM server.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <h1>Files that act on the host later are protected or reported</h1>
+  <p class="lead">The agent writes to your project folder, and you use that folder outside the sandbox. A manipulated git hook would then run with your permissions.</p>
+  <div class="three">
+    <div>
+      <h2>Read only in the session</h2>
+      <ul>
+        <li>Git config, hooks and the files they include, also in submodules and worktrees</li>
+        <li>A hooks folder in the project, such as Husky’s</li>
+        <li><code>.sandbox/</code> with the project’s image and host suggestions</li>
+        <li>On request <code>.vscode/</code> and <code>.idea/</code></li>
+      </ul>
+    </div>
+    <div>
+      <h2>Reported</h2>
+      <ul>
+        <li>New git repos the agent created</li>
+        <li>An unfinished rebase, which could still run commands</li>
+        <li>New or changed files in the OpenCode config of the project’s home (not on Windows)</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Up to your review</h2>
+      <ul>
+        <li>Source code, <code>Makefile</code>, <code>package.json</code> scripts, <code>.envrc</code></li>
+        <li>Editor settings, unless you made them read only</li>
+        <li>Symlinks that point out of the project</li>
+      </ul>
+    </div>
+  </div>
+  <p class="foot">Git itself works normally in the sandbox: the agent can commit, switch branches and also lose local commits. What matters should be pushed.</p>
+</section>
+
+<section class="slide">
+  <h1>A session from start to end</h1>
+  <div class="cols" style="margin-top:14px; grid-template-columns: 1fr 470px">
+    <ol class="flow">
+      <li><b>Questions, only if there are any.</b><br>Newer images? A new project image? Hosts the repo suggests? Most starts ask nothing.</li>
+      <li><b>The status line</b> says what this session runs with: image, allowed hosts, ports, kind of approval.</li>
+      <li><b>OpenCode runs</b> with your models. You switch between them with <code>/models</code>.</li>
+      <li><b>Dialogs appear</b> when the agent wants to search or read a web page.</li>
+      <li><b>At the end,</b> ocbox names denied hosts with the matching <code>ocbox allow</code> lines, unanswered web requests, drafts and warnings. Without incidents it says nothing.</li>
+    </ol>
+    <div>
+<pre class="term"><b>$</b> cd ~/projects/shop
+<b>$</b> ocbox
+<i>ocbox: shop · image: java ·
+project allowlist (3) ·
+host ports: 3000 ·
+web tools: dialog</i></pre>
+      <p style="margin-top:22px"><b>The agent knows its sandbox.</b> The image contains instructions about network, limits and commands. Ask it “Why does <code>npm install</code> fail?” and it names the command you need.</p>
+      <p>It cannot run that command itself, because <code>ocbox</code> exists only on the host.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <h1>Tools come from the image, not from the session</h1>
+  <p class="lead">What the agent installs into the system is gone after the session. So there are ready-made variants, and a project can add its own image.</p>
+  <div class="cols">
+    <div>
+      <table class="tight">
+        <tr><th style="width:30%">Variant</th><th>Contains</th></tr>
+        <tr><td><code>base</code></td><td>Python, uv, psql, sqlcmd (in all variants)</td></tr>
+        <tr><td><code>node</code></td><td>Node.js</td></tr>
+        <tr><td><code>java</code></td><td>JDK 21, Maven, Gradle through the wrapper</td></tr>
+        <tr><td><code>dotnet</code></td><td>.NET 10</td></tr>
+        <tr><td><code>full</code></td><td>Node.js, Java and .NET</td></tr>
+        <tr><td><code>browser</code></td><td>Node.js and Chromium with Playwright: the agent tests web apps itself and records videos</td></tr>
+      </table>
+    </div>
+    <div>
+      <h2>An image for one project</h2>
+      <ol class="flow" style="margin-top:14px">
+        <li>Ask the agent for the missing tool. It writes a Dockerfile as a draft.</li>
+        <li><code>ocbox project apply</code> shows you the changes and asks once.</li>
+        <li>After your “y”, ocbox builds the image and uses it from the next start on.</li>
+      </ol>
+      <p>You can also write <code>.sandbox/Dockerfile</code> yourself and commit it. Everyone else is asked before the first build.</p>
+      <p>The build runs with full network access, so read a Dockerfile before you approve it.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <h1>What ocbox guarantees</h1>
+  <p class="lead">These limits are enforced outside the agent’s container. They hold as long as Docker, the kernel and the source of the images can be trusted.</p>
+  <table class="tight">
+    <tr><th style="width:21%">Topic</th><th>Guarantee</th></tr>
+    <tr><td>Files</td><td>Only the start folder is mounted. Your home, keys, the Docker socket and ocbox’s own config are refused as a start folder.</td></tr>
+    <tr><td>Network</td><td>No way out except proxy, gateway and fetcher. Denied names are not even resolved.</td></tr>
+    <tr><td>Your computer</td><td>Its <code>localhost</code> is reachable only on ports you set up with <code>ocbox forward</code>.</td></tr>
+    <tr><td>Web</td><td>No search and no page without an approval on the host. The only exception is the results of an approved search.</td></tr>
+    <tr><td>Keys</td><td>The keys of the LLM server and the search provider are not in the sandbox.</td></tr>
+    <tr><td>Other projects</td><td>Sessions do not see each other. Every project has its own home with its own history and caches.</td></tr>
+    <tr><td>Project image</td><td>Built only after you approved its content, and exactly from what was shown.</td></tr>
+  </table>
+  <p class="foot"><code>ocbox doctor</code> checks the isolation on your own computer. The full list with all restrictions: <a href="https://jupf.github.io/opencode-sandbox/security/guarantees/">Guarantees and non-guarantees</a>.</p>
+</section>
+
+<section class="slide">
+  <h1>What ocbox does not cover</h1>
+  <p class="lead">It limits what an agent can do while it works. It does not replace a review of the result.</p>
+  <table class="tight">
+    <tr><th style="width:27%">Not covered</th><th style="width:38%">Why</th><th>What helps</th></tr>
+    <tr><td>Leaks through permitted ways</td><td>Approved URLs, allowed hosts and prompts to the LLM server can carry data.</td><td>Read the URLs, allow only hosts you know</td></tr>
+    <tr><td>Secrets in the project folder</td><td>The agent reads everything there, also <code>.env</code> files and the git history.</td><td>Keep credentials out of the folder</td></tr>
+    <tr><td>Code you run on the host</td><td>Builds, tests and scripts from the project run with your permissions there.</td><td>Review the changes first</td></tr>
+    <tr><td>Public package registries</td><td>Once allowed, they work in both directions: install and publish.</td><td>A repository manager that permits only downloads</td></tr>
+    <tr><td>Holes in Docker or the kernel</td><td>They are the boundary of the container.</td><td>Keep both up to date</td></tr>
+    <tr><td>Cost of LLM use</td><td>The gateway counts no tokens, and normal sessions have no limit.</td><td>A budget on the key</td></tr>
+  </table>
+  <p class="foot">Also not possible: opening a dev server in the sandbox from your browser, or using Docker inside the sandbox. More: <a href="https://jupf.github.io/opencode-sandbox/security/limits/">Known limits</a>.</p>
+</section>
+
+<section class="slide">
+  <h1>One person sets it up, everyone else runs one command</h1>
+  <div class="cols" style="margin-top:14px">
+    <div>
+      <h2>Once per team</h2>
+      <ol class="flow" style="margin-top:14px">
+        <li><b>Enter the LLM server</b><br>URL, API type and models in <code>build.conf</code> and <code>models.jsonc</code></li>
+        <li><b>Add what the network needs</b><br>Company certificates and the team’s hosts, for example the repository manager</li>
+        <li><b>Build and publish</b><br>Images to your registry, program and installers to a download location</li>
+      </ol>
+      <p>Examples for GitHub Actions, GitLab and Jenkins are in the repo. Publish internally: the images contain the server’s URL and the allowlist.</p>
+    </div>
+    <div>
+      <h2>Once per user</h2>
+<pre class="term" style="margin:14px 0 18px"><i># Linux and WSL</i>
+<b>$</b> curl -fsSL https://files.example.internal/\
+opencode-sandbox/install.sh | bash
+  …
+ocbox: all good</pre>
+      <ul>
+        <li>On Windows, download <code>install.cmd</code> and double-click it. It needs Docker Desktop, but no WSL distribution of your own and no admin rights.</li>
+        <li>The installer asks for the LLM key, offers the web search and checks everything at the end.</li>
+        <li>Later, ocbox says when there is something newer, and <code>ocbox update</code> gets it.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <h1>The commands you need day to day</h1>
+  <table style="margin-top:14px">
+    <tr><th style="width:39%">Command</th><th>What it does</th></tr>
+    <tr><td><code>ocbox</code></td><td>Starts OpenCode in the current folder</td></tr>
+    <tr><td><code>ocbox -- -c</code></td><td>Continues the last OpenCode session. Everything after <code>--</code> goes to OpenCode</td></tr>
+    <tr><td><code>ocbox blocked</code></td><td>Shows which hosts were denied for the project</td></tr>
+    <tr><td><code>ocbox allow &lt;host&gt;</code></td><td>Allows a host for the project, with <code>-g</code> for all projects</td></tr>
+    <tr><td><code>ocbox forward &lt;port&gt;</code></td><td>Brings a port of your <code>localhost</code> into the sandbox</td></tr>
+    <tr><td><code>ocbox project apply</code></td><td>Shows the agent’s draft for the project image and builds it after your “y”</td></tr>
+    <tr><td><code>ocbox shell</code></td><td>Opens a shell in the same sandbox, to try something out yourself</td></tr>
+    <tr><td><code>ocbox doctor</code></td><td>Checks isolation, network, LLM server and key</td></tr>
+  </table>
+  <p class="foot"><code>ocbox help &lt;command&gt;</code> explains each one with examples.</p>
+</section>
+
+<section class="slide">
+  <h1>Status and where to read on</h1>
+  <div class="cols" style="margin-top:14px">
+    <div>
+      <h2>Status: prototype</h2>
+      <ul style="margin-top:14px">
+        <li>Tested on Linux with Docker 29 and on Windows 11 with Docker Desktop. macOS is not supported.</li>
+        <li>On every change, an automatic test starts real sessions and tries to break out of the limits from inside.</li>
+        <li>Several security reviews with Claude Fable 5.2 are part of the development.</li>
+        <li>Commands and settings can still change between versions, without a migration path.</li>
+        <li>Releases are not signed yet. The checksum detects a corrupted download, not a tampered one.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Documentation</h2>
+      <table class="tight" style="margin-top:6px">
+        <tr><td style="width:42%"><a href="https://jupf.github.io/opencode-sandbox/getting-started/installation/">Installation</a></td><td>Requirements, setup, updates</td></tr>
+        <tr><td><a href="https://jupf.github.io/opencode-sandbox/getting-started/first-session/">Your first session</a></td><td>What comes up, step by step</td></tr>
+        <tr><td><a href="https://jupf.github.io/opencode-sandbox/security/">Architecture</a></td><td>How the parts work and why</td></tr>
+        <tr><td><a href="https://jupf.github.io/opencode-sandbox/security/threat-model/">Threat model</a></td><td>What it protects against</td></tr>
+        <tr><td><a href="https://jupf.github.io/opencode-sandbox/development/build/">Build configuration</a></td><td>Setting it up for a team</td></tr>
+        <tr><td><a href="https://jupf.github.io/opencode-sandbox/development/tested/">What is tested</a></td><td>What was checked, and how</td></tr>
+      </table>
+      <p style="margin-top:20px">Website: <a href="https://jupf.github.io/opencode-sandbox/">jupf.github.io/opencode-sandbox</a><br>Source: <a href="https://github.com/jupf/opencode-sandbox">github.com/jupf/opencode-sandbox</a></p>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>
