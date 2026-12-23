@@ -143,6 +143,34 @@ func TestProjectApplyDeclined(t *testing.T) {
 	}
 }
 
+// A draft whose Dockerfile names the image that reads it: the question says
+// so, like the one at a start. The line is at the top of the file, where
+// the diff of a change further down does not show it.
+func TestProjectApplyNamesTheFrontend(t *testing.T) {
+	_, a, out, root := applyFixture(t, "n\n")
+	top := "# syntax=example.org/frontend:1\nARG OCBOX_BASE\nFROM ${OCBOX_BASE}\n" + strings.Repeat("RUN true\n", 8)
+	writeFile(t, filepath.Join(root, ProjectDir, "Dockerfile"), top+"RUN apt-get install -y graphviz\n")
+	writeFile(t, filepath.Join(DraftDir(root), "Dockerfile"), top+"RUN apt-get install -y graphviz plantuml\n")
+	if err := a.ProjectApply(root); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	note, question := strings.Index(got, "the Dockerfile names the image that reads it\n  # syntax=example.org/frontend:1\n"), strings.Index(got, "Apply these changes")
+	if note < 0 || question < note {
+		t.Errorf("note at %d, question at %d in:\n%s", note, question, got)
+	}
+	if strings.Contains(got[:note], "syntax=") {
+		t.Errorf("the diff shows the line, so this test does not show what it should:\n%s", got)
+	}
+	// a draft without a Dockerfile builds nothing
+	out.Reset()
+	a.Stdin = strings.NewReader("n\n")
+	os.Remove(filepath.Join(DraftDir(root), "Dockerfile"))
+	if err := a.ProjectApply(root); err != nil || strings.Contains(out.String(), "names the image") {
+		t.Errorf("draft without a Dockerfile: %v\n%s", err, out)
+	}
+}
+
 // A host of .sandbox/allowlist.txt that the user declined at a start is not
 // in the question about a draft without an allowlist.txt, so the yes does
 // not allow it.

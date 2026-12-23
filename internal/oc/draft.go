@@ -359,8 +359,8 @@ func (a *App) ProjectApply(root string) error {
 	}
 	a.tell(note("changes of the draft").at(dd))
 	a.showChanges(changes)
-	if _, ok := fileByPath(draft, "Dockerfile"); ok {
-		a.info("%s", buildNetworkNote)
+	if f, ok := fileByPath(draft, "Dockerfile"); ok {
+		a.buildNotes(f.Data)
 	}
 	fmt.Fprintf(a.Stderr, "Apply these changes%s? [y/N] ", a.applyWhat(root, draft))
 	line, _ := bufio.NewReader(a.stdin()).ReadString('\n')

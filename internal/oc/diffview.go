@@ -100,13 +100,26 @@ func isChangeHeader(l string) bool {
 func highlight(file, text, base string) string {
 	trimmed := strings.TrimLeft(text, " \t")
 	indent := text[:len(text)-len(trimmed)]
+	dockerfile := file == "Dockerfile" || strings.HasSuffix(file, ".Dockerfile") || strings.HasSuffix(file, ".dockerfile")
+	if dockerfile {
+		// a parser directive looks like a comment and is an instruction to
+		// the builder. Marked by its form alone: a diff shows the lines
+		// that changed, not where in the file they are.
+		for _, comment := range []string{"#", "//"} {
+			before, name, _, ok := parserDirective(text, comment)
+			// with "//" the builder only looks for the image that reads the file
+			if ok && (comment == "#" || strings.EqualFold(name, "syntax")) {
+				return before + ansiBold + ansiCyan + name + ansiReset + base + text[len(before)+len(name):]
+			}
+		}
+	}
 	if strings.HasPrefix(trimmed, "#") && hashComments(file) {
 		if base != "" {
 			return text // added or removed: the line keeps its colour
 		}
 		return ansiDim + text + ansiReset
 	}
-	if file != "Dockerfile" && !strings.HasSuffix(file, ".Dockerfile") && !strings.HasSuffix(file, ".dockerfile") {
+	if !dockerfile {
 		return text
 	}
 	word, rest, _ := strings.Cut(trimmed, " ")

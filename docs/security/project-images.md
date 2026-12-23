@@ -40,6 +40,11 @@ A Dockerfile from the project is therefore never built without the user:
     The stage protects against a Dockerfile that overwrites the settings by accident, not against one that wants to get around them: it runs with the shell and the `rm` of the project image, and `ENV` lines of the project are kept.
     So a Dockerfile that replaces `/bin/sh` or sets `LD_PRELOAD` has a say in what the entrypoint (a shell script) and OpenCode do.
     The user has read and approved this Dockerfile, and the policies are only the second line behind network and mounts.
+- **The image that reads the Dockerfile:** A Dockerfile can name a build frontend in its first lines (`# syntax=…`).
+    Docker then pulls this image for every build and lets it read the file, so the image decides what the instructions mean.
+    The line looks like a comment, and so do `# escape=` and `# check=`, which change how the builder reads the file.
+    The diff marks all three like instructions.
+    Before the question, `ocbox` names the image that the Dockerfile asks for and advises a digest: a tag can stand for another image at the next build, also when `ocbox` builds an approved image again without a question.
 - **Network during the build:** The build does not go through the allowlist.
     Docker's built-in builder usually also permits `RUN --network=host` without an extra right, and then a build step also reaches services on `127.0.0.1` of the host.
     This is another reason to read every Dockerfile before you approve it.

@@ -166,6 +166,67 @@ func (pc *ProjectContext) Dockerfile() []byte {
 	return nil
 }
 
+// A parser directive is a comment in the first lines of a Dockerfile that
+// the builder takes as an instruction to itself. "# syntax=<image>" has
+// that image read the file in place of the builder, "# escape=" and
+// "# check=" change how the builder reads it.
+var directiveForm = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9]*)\s*=\s*(.+?)\s*$`)
+
+// parserDirective reads a line the way BuildKit reads a parser directive
+// (frontend/dockerfile/parser/directives.go): the comment mark at the very
+// start of the line, a name, "=", a value. before is what stands in front
+// of the name.
+func parserDirective(line, comment string) (before, name, value string, ok bool) {
+	rest, ok := strings.CutPrefix(line, comment)
+	if !ok {
+		return "", "", "", false
+	}
+	rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+	m := directiveForm.FindStringSubmatch(rest)
+	if m == nil {
+		return "", "", "", false
+	}
+	switch strings.ToLower(m[1]) {
+	case "syntax", "escape", "check":
+		return line[:len(line)-len(rest)], m[1], m[2], true
+	}
+	return "", "", "", false
+}
+
+// dockerfileFrontend is the image a Dockerfile names to read it, "" for
+// none: its parser directive "syntax". BuildKit looks for it after a byte
+// order mark and a "#!" line, in comments with "#" or with "//" up to the
+// first line that is no directive, and as the key "syntax" of a file that
+// is a JSON object.
+func dockerfileFrontend(data []byte) string {
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	if line, rest, _ := bytes.Cut(data, []byte("\n")); bytes.HasPrefix(line, []byte("#!")) {
+		data = rest
+	}
+	for _, comment := range []string{"#", "//"} {
+		seen := map[string]bool{}
+		lines := bufio.NewScanner(bytes.NewReader(data))
+		for lines.Scan() {
+			_, name, value, ok := parserDirective(lines.Text(), comment)
+			name = strings.ToLower(name)
+			if !ok || seen[name] {
+				break
+			}
+			if name == "syntax" {
+				return value
+			}
+			seen[name] = true
+		}
+	}
+	var object map[string]any
+	if json.Unmarshal(data, &object) == nil {
+		if value, ok := object["syntax"].(string); ok {
+			return value
+		}
+	}
+	return ""
+}
+
 var dockerInstr = regexp.MustCompile(`^\s*([A-Za-z]+)`)
 
 // DockerfileIsEmpty reports whether a Dockerfile only has comments, ARG and
@@ -559,7 +620,7 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 		if err != nil {
 			return "", err
 		}
-		ok, withHosts, err := a.confirmProjectImage(df, DescribeChanges(old, pc.Files), hosts)
+		ok, withHosts, err := a.confirmProjectImage(df, pc.Dockerfile(), DescribeChanges(old, pc.Files), hosts)
 		if err != nil {
 			return "", err
 		}
@@ -617,16 +678,33 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 	return tag, nil
 }
 
+// buildNotes says, before a question that builds a project image, what the
+// build does besides the instructions of its Dockerfile.
+func (a *App) buildNotes(dockerfile []byte) {
+	a.info("%s", buildNetworkNote)
+	image := dockerfileFrontend(dockerfile)
+	if image == "" {
+		return
+	}
+	// the line looks like a comment, and the diff of a change shows it
+	// only when it changed
+	m := note("the Dockerfile names the image that reads it").at("# syntax=" + visible(image))
+	if name, _, _ := strings.Cut(image, " "); !strings.Contains(name, "@sha256:") {
+		m.do("name it with a digest (…@sha256:…): a tag can stand for another image at the next build")
+	}
+	a.tell(m)
+}
+
 // confirmProjectImage shows the changes and asks in the terminal. hosts are
 // the hosts the project asks for and does not have yet: they are part of
 // the same question ("i" builds the image without allowing them).
-func (a *App) confirmProjectImage(df, changes string, hosts []string) (ok, withHosts bool, err error) {
+func (a *App) confirmProjectImage(df string, dockerfile []byte, changes string, hosts []string) (ok, withHosts bool, err error) {
 	if !a.interactive() {
 		return false, false, note("project image needs your approval: it is new or changed").at(df).do("run 'ocbox project build' in a terminal")
 	}
 	a.tell(note("project image is new or changed since you approved it").at(df))
 	a.showChanges(changes)
-	a.info("%s", buildNetworkNote)
+	a.buildNotes(dockerfile)
 	if len(hosts) == 0 {
 		fmt.Fprint(a.Stderr, "Build this image? [y/N] ")
 		line, _ := bufio.NewReader(a.stdin()).ReadString('\n')

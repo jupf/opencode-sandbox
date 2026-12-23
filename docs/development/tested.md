@@ -206,6 +206,9 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     A video with a chapter card and a displayed click is created as WebM in 1280×720, screenshots end up in the project.
     A project image made from the template of `ocbox project init browser` with `PLAYWRIGHT_VERSION=1.60.0` puts Chromium 148 next to 160, the project's tests with `@playwright/test` 1.60.0 run with it.
     `link-browsers.sh` links if a revision is missing and warns.
+- The image that reads a project Dockerfile (unit tests): the line `# syntax=…` is found after a byte order mark, a `#!` line and other directives, written with `//` or as the key of a JSON file, and not after a comment, an empty line, an unknown directive or a space in front.
+    Checked by hand with Docker 29.10 and buildx 0.39: in exactly these cases the builder asks the registry for the image.
+    The note with the image comes after the diff and before the question, without the advice when the image has a digest, and the diff marks `# syntax=`, `# escape=` and `# check=` like instructions.
 - CI builds the variants `node`, `java`, `dotnet`, `full` and `browser` in every pull request (job `images`).
     Their Dockerfile stages call the tools once, `browser` also opens a page (see above).
 
