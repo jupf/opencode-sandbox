@@ -6,6 +6,7 @@
 #
 #   scripts/test-isolation.sh                          # builds the images first
 #   scripts/test-isolation.sh --no-build               # the images of the last run
+#   scripts/test-isolation.sh --ipv6                   # ocbox-egress has IPv6, as with Docker Desktop
 #
 # Needs docker, git, Go (GO=<path> for another one) and internet access (the
 # proxy must reach registry.npmjs.org, which the test build puts on the
@@ -17,12 +18,22 @@
 # on all addresses, and the LLM gateway reaches it as host.docker.internal.
 # The containers ocbox-proxy, ocbox-fetch and ocbox-llm are shared with a
 # normal installation: stop that one first (ocbox down).
-# Runs in the CI job "isolation".
+# --ipv6 creates the network ocbox-egress anew, with IPv6. On Linux docker then
+# switches on IPv6 forwarding for the computer, which can cost it its own IPv6
+# route until the next boot: meant for CI and for a virtual machine.
+# Runs in the CI job "isolation", without and with --ipv6.
 set -u
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 build=1
-[ "${1:-}" = "--no-build" ] && build=0
+ipv6=0
+for arg in "$@"; do
+	case $arg in
+	--no-build) build=0 ;;
+	--ipv6) ipv6=1 ;;
+	*) echo "unknown option: $arg"; exit 2 ;;
+	esac
+done
 
 for c in ocbox-proxy ocbox-fetch ocbox-fetch-egress ocbox-llm; do
 	if docker inspect "$c" >/dev/null 2>&1; then
@@ -60,6 +71,7 @@ cleanup() {
 	kill "$mock_pid" 2>/dev/null
 	exec 9>&- 2>/dev/null
 	"$OC" down >/dev/null 2>&1
+	[ "$ipv6" = 1 ] && docker network rm ocbox-egress >/dev/null 2>&1
 	# the session homes belong to us, but may hold read-only files
 	chmod -R u+w "$tmp" 2>/dev/null
 	rm -rf "$tmp"
@@ -101,6 +113,17 @@ if [ "$build" = 1 ]; then
 	(cd "$tmp" && "$OC" build base) || { echo "FAIL  ocbox build"; exit 1; }
 fi
 
+# egress <Subnet|Gateway>: of the network ocbox-egress, one per line
+egress() { docker network inspect ocbox-egress -f "{{range .IPAM.Config}}{{println .$1}}{{end}}"; }
+if [ "$ipv6" = 1 ]; then
+	# the network as ocbox creates it with Docker Desktop. Here ocbox leaves
+	# IPv6 to the configuration of docker, and keeps a network that has it
+	docker network rm ocbox-egress >/dev/null 2>&1
+	docker network create --ipv6 --subnet 10.213.0.0/28 --label ocbox-sandbox=1 \
+		--label ocbox-network-pool=10.213.0.0/24 ocbox-egress >/dev/null ||
+		{ echo "FAIL  docker creates ocbox-egress with IPv6"; exit 1; }
+fi
+
 echo "--- ocbox doctor"
 out=$tmp/doctor.txt
 if (cd "$tmp" && "$OC" doctor) >"$out" 2>&1; then ok "ocbox doctor ends without error"; else bad "ocbox doctor ends without error" "$out"; fi
@@ -116,7 +139,7 @@ has "doctor: the gateway put in the key of the env file" "$llm" "key GET: Bearer
 has "doctor: says which requests the LLM gateway forwards" "$out" "requests to the model:                  nothing that makes the LLM server act itself"
 if [ "$build" = 1 ]; then
 	has "doctor: networks in the range of the build" "$out" "10.213.0.0/24 (NETWORK_POOL of the build)"
-	docker network inspect ocbox-egress ocbox-fetch-net -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' >"$tmp/pool.txt" 2>&1
+	docker network inspect ocbox-egress ocbox-fetch-net -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' >"$tmp/pool.txt" 2>&1
 	if [ "$(grep -c '^10\.213\.0\.[0-9]*/28$' "$tmp/pool.txt")" = 2 ]; then ok "networks of ocbox lie in that range"; else bad "networks of ocbox lie in that range" "$tmp/pool.txt"; fi
 fi
 has "doctor: names the folders the environment of this test moves" "$out" "settings from the environment:          OCBOX_CONFIG_DIR=$tmp/config"
@@ -138,6 +161,7 @@ r() { echo "$1=$2"; }
 curl -s -o /dev/null -m 5 --noproxy "*" https://example.com && r direct open || r direct blocked
 curl -s -o /dev/null -m 5 --noproxy "*" http://1.1.1.1/ && r direct_ip open || r direct_ip blocked
 getent hosts example.com >/dev/null && r dns open || r dns blocked
+r ipv6_addresses "$(grep -v " lo$" /proc/net/if_inet6 2>/dev/null | wc -l)"
 r allowed "$(curl -s -o /dev/null -w "%{http_code}" -m 30 https://registry.npmjs.org/)"
 r denied "$(curl -s -o /dev/null -w "%{http_code}" -m 30 http://example.com/)"
 r denied_tls "$(curl -s -o /dev/null -w "%{http_connect}" -m 30 https://example.com/)"
@@ -175,6 +199,7 @@ r llm_direct "$(curl -s -o /dev/null -w "%{http_code}" -m 15 http://host.docker.
 has "no direct connection (name)" "$out" "direct=blocked"
 has "no direct connection (IP)" "$out" "direct_ip=blocked"
 has "no external DNS" "$out" "dns=blocked"
+has "no IPv6 in the network of a session" "$out" "ipv6_addresses=0"
 has "proxy: allowlisted host passes" "$out" "allowed=200"
 has "proxy: other host denied" "$out" "denied=403"
 has "proxy: other host denied (CONNECT)" "$out" "denied_tls=403"
@@ -523,7 +548,7 @@ PY
 	# listens there on all addresses). With the address of session A, that
 	# gateway and the fetcher on the list of project B, the proxy still
 	# connects to none of them.
-	gw=$(docker network inspect ocbox-egress -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+	gw=$(egress Gateway | grep -v :)
 	out=$tmp/allow-own.txt
 	(cd "$p2" && "$OC" allow "$ip:8123" "$gw:$mock_port") >"$out" 2>&1
 	has "ocbox allow: a private address is an ordinary entry" "$out" "allowed for project p2: $ip:8123"
@@ -662,7 +687,7 @@ echo "--- the fetcher itself has no way out but its egress"
 # What someone who took the fetcher over could reach: nothing directly (no
 # route, no DNS), and through the egress container no private address, not
 # the host and no name. The page of example.com above came through the egress.
-host_ip=$(docker network inspect ocbox-egress -f '{{(index .IPAM.Config 0).Gateway}}')
+host_ip=$(egress Gateway | grep -v :)
 out=$tmp/fetcher-egress.txt
 docker exec -i -e HOST_IP="$host_ip" ocbox-fetch python -I - >"$out" 2>&1 <<'PY'
 import os, socket
@@ -702,13 +727,13 @@ except OSError:
     print("dns: no")
 for name, target in (("metadata", "169.254.169.254:80"), ("host", host + ":80"), ("private", "10.0.0.1:443"),
                      ("loopback", "127.0.0.1:8001"), ("mapped", "[::ffff:169.254.169.254]:80"), ("name", "example.com:443"),
-                     ("mail", "1.1.1.1:25")):
+                     ("ipv6", "[2606:4700:4700::1111]:443"), ("mail", "1.1.1.1:25")):
     print(f"tunnel {name}:", tunnel(target))
 PY
 has "fetcher: no direct connection to a public address" "$out" "direct public: no"
 has "fetcher: no direct connection to the host" "$out" "direct host: no no"
 has "fetcher: no DNS of its own" "$out" "dns: no"
-for t in metadata host private loopback mapped name mail; do
+for t in metadata host private loopback mapped name ipv6 mail; do
 	has "fetcher egress: no tunnel to $t" "$out" "tunnel $t: HTTP/1.1 403"
 done
 has "fetcher egress: names no address of a local name" "$out" 'resolve local: {"addresses": [], "error": "the name has a non-public address"}'
@@ -829,6 +854,29 @@ has "OpenCode does not retry on the limit" "$out" "opencode_quick=yes"
 has "OpenCode shows why" "$out" "requests to the model that this session may send are used up"
 has "ocbox status shows the requests and the limit" "$tmp/status8.txt" "2 of 2 requests to the model"
 rm -f "$p2/.limit-set" "$p2/.status-done" "$p2/.gateway-new"
+
+if [ "$ipv6" = 1 ]; then
+	echo "--- ocbox-egress with IPv6"
+	out=$tmp/net6.txt
+	docker network inspect ocbox-egress -f 'ipv6={{.EnableIPv6}}' >"$out" 2>&1
+	has "ocbox keeps a network that has IPv6" "$out" "ipv6=true"
+	docker exec ocbox-proxy cat /run/squid/blocked-dst.txt >"$out" 2>&1
+	has "proxy: the IPv6 addresses of that network are among those it never connects to" "$out" "$(egress Subnet | grep :)"
+	# An LLM server that has only an IPv6 address: that of this computer in
+	# the network. The name of the server leads there once it is in the hosts
+	# file of the gateway, which a container in its network shares.
+	gw6=$(egress Gateway | grep :)
+	mkdir -p "$tmp/llm6/v1"
+	echo '{"data": [], "from": "llm6"}' >"$tmp/llm6/v1/models"
+	(cd "$tmp/llm6" && exec python3 -m http.server "$mock_port" --bind "$gw6") >/dev/null 2>&1 &
+	srv6=$!
+	docker run --rm --network container:ocbox-llm --user 0 --entrypoint sh opencode-sandbox-proxy:isolation-test \
+		-c "echo '$gw6 host.docker.internal' >/etc/hosts" >"$out" 2>&1
+	# shellcheck disable=SC2016  # runs in the sandbox
+	session "$p1" "$out" 'curl -s -m 15 -H "Authorization: Bearer $OCBOX_LLM_API_KEY" http://ocbox-llm:8080/v1/models'
+	has "LLM gateway: reaches a server that has only an IPv6 address" "$out" '"from": "llm6"'
+	kill "$srv6" 2>/dev/null
+fi
 
 echo
 if [ "$fails" -gt 0 ]; then

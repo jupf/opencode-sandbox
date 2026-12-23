@@ -157,14 +157,6 @@ func forwardIn(session string) string     { return session + "-ports-in" }
 func forwardOut(session string) string    { return session + "-ports-out" }
 func forwardVolume(session string) string { return session + "-ports" }
 
-// engineIsDesktop reports whether docker runs in a VM of its own (Docker
-// Desktop): there the host's localhost is behind the name
-// host.docker.internal, and "host" networking would be the VM.
-func engineIsDesktop(d *Docker) bool {
-	out, _ := d.Output(false, "info", "-f", "{{.OperatingSystem}}")
-	return strings.Contains(out, "Docker Desktop")
-}
-
 // forwardRunArgs are the arguments both forwarders share.
 func forwardRunArgs(session, name, network string) []string {
 	return []string{"run", "-d", "--name", name, "--label", ForwardLabel + "=" + session,
@@ -297,7 +289,7 @@ func (a *App) runForwards(ctx context.Context, d *Docker, session string, ports 
 		return forwardProblemLine(out)
 	}
 	image := a.S.ImageLLM()
-	if out, err := d.Output(true, ForwardOutArgs(session, image, ports, engineIsDesktop(d))...); err != nil {
+	if out, err := d.Output(true, ForwardOutArgs(session, image, ports, d.Desktop)...); err != nil {
 		return forwardProblemLine(out)
 	}
 	if out, err := d.Output(true, ForwardInArgs(session, image, ports)...); err != nil {

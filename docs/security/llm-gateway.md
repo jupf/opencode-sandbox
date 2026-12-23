@@ -134,6 +134,7 @@ An LLM server in the local network is blocked for the fetcher anyway, because it
 ## The gateway's network
 
 Like the proxy, it is attached to `ocbox-egress` and goes directly to the server, without the proxy.
+With Docker Desktop, it also reaches a server that your computer reaches only over IPv6, see [IPv6 for the way out](network.md#ipv6-for-the-way-out).
 It connects only to the one server from its image and follows no redirects.
 In the gateway, the name `host.docker.internal` points to the computer itself, for an LLM server that runs there.
 Like the fetcher, it gets your own root certificates at build time (`llm/certs/`, `ocbox build` copies them from `image/certs/`).

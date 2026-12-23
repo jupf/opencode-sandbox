@@ -22,7 +22,7 @@ Other parts write them out.
 | `ocbox-egress`, `ocbox-fetch-net` | networks of the infrastructure | only in the wrapper |
 | `selfhosted` | ID of the provider in OpenCode | `image/opencode/managed.jsonc`, `image/opencode/set-models.sh` |
 
-Labels by which `ocbox` recognizes its containers, networks, volumes and images are where they are used: `ocbox-sandbox-project`, `ocbox-sandbox-session-net`, `ocbox-version`, `ocbox-opencode-version` (`sandbox.go`), `ocbox-config` (`infra.go`), `ocbox-ports` (`forward.go`), `ocbox-sandbox-home` (`home.go`), `ocbox-network-pool` (`netpool.go`), `ocbox-sandbox-project-image` (`project.go`).
+Labels by which `ocbox` recognizes its containers, networks, volumes and images are where they are used: `ocbox-sandbox-project`, `ocbox-sandbox-session-net`, `ocbox-version`, `ocbox-opencode-version` (`sandbox.go`), `ocbox-config` (`infra.go`), `ocbox-ports` (`forward.go`), `ocbox-sandbox-home` (`home.go`), `ocbox-network-pool` (`netpool.go`), `ocbox-network-ipv6` (`netipv6.go`), `ocbox-sandbox-project-image` (`project.go`).
 `image/Dockerfile` sets `ocbox-opencode-version`, the CI examples in `ci/` set `ocbox-version` for a release.
 
 ## Wrapper and proxy

@@ -18,19 +18,13 @@ func (a *App) ensureNetworks(d *Docker) error {
 	if err != nil {
 		return err
 	}
-	infraNets := []struct {
-		name string
-		args []string
-	}{{NetEgress, []string{"network", "create", "--label", "ocbox-sandbox=1", NetEgress}}}
+	infraNets := []infraNet{{NetEgress, []string{"network", "create", "--label", "ocbox-sandbox=1", NetEgress}, d.Desktop}}
 	if a.S.Fetch {
-		infraNets = append(infraNets, struct {
-			name string
-			args []string
-		}{NetFetch, FetchNetworkArgs()})
+		infraNets = append(infraNets, infraNet{NetFetch, FetchNetworkArgs(), false})
 	}
 	var stale []string
 	for _, n := range infraNets {
-		old, err := a.ensureInfraNet(d, pool, n.name, n.args)
+		old, err := a.ensureInfraNet(d, pool, n)
 		if err != nil {
 			return err
 		}

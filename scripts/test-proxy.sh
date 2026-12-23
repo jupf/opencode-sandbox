@@ -37,6 +37,9 @@
 #     with one good and one such address gets nothing either. A name whose
 #     DNS answers differently the second time (TTL 0) is connected to at the
 #     address that was checked.
+#   - the same for IPv6 (skipped where the kernel has none): a name with only
+#     an IPv6 address gets through, one that points to ::1, to a metadata
+#     endpoint or into an IPv6 network of this machine does not
 #   - the computer itself by its names in a container (host.docker.internal
 #     and relatives): refused although the name is on a list, without a DNS
 #     question for it, and so is another allowlisted name that points at
@@ -67,6 +70,9 @@ loop=127.0.0.30       # a service on a loopback address; local*.test point here
 loopent=127.0.0.31    # a loopback address that is on the allowlist itself
 linklocal=169.254.169.254
 hostaddr=$net.10      # what host.docker.internal is for the proxy container (HOST_ADDRS of the reload)
+web6=2001:db8:51::3   # "v6.test", also on the loopback device (the range is reserved for documentation)
+own6=fd51:100:64::1   # an address of this machine in an IPv6 network, on a device of its own
+own6dev=ocboxtest0
 port=3199             # the proxy under test
 # an address of this machine in a network it is attached to (not loopback):
 # what the network of another session is for the proxy container
@@ -76,9 +82,14 @@ tmp=$(mktemp -d)
 chmod 755 "$tmp"
 pids=""
 added=""
+v6=""
 cleanup() {
   for p in $pids; do kill "$p" 2>/dev/null || true; done
   for a in $added; do ip addr del "$a/32" dev lo 2>/dev/null || true; done
+  if [ -n "$v6" ]; then
+    ip -6 addr del "$web6/128" dev lo 2>/dev/null || true
+    ip link del "$own6dev" 2>/dev/null || true
+  fi
   rm -r -f -- "$tmp"
 }
 trap cleanup EXIT
@@ -86,6 +97,13 @@ for a in $web $ptr $ptrhp $ptrproj $ipent $iphp $ipproj $hostaddr; do
   ip addr add "$a/32" dev lo || { echo "cannot add the test address $a to the loopback device (needs root with CAP_NET_ADMIN)" >&2; exit 2; }
   added="$added $a"
 done
+if [ -d /proc/sys/net/ipv6 ] && [ "$(cat /proc/sys/net/ipv6/conf/lo/disable_ipv6)" = 0 ]; then
+  v6=1
+  ip -6 addr add "$web6/128" dev lo nodad
+  ip link add "$own6dev" type dummy
+  ip link set "$own6dev" up
+  ip -6 addr add "$own6/64" dev "$own6dev" nodad
+fi
 
 mkdir "$tmp/www" "$tmp/allow" "$tmp/projects" "$tmp/sessions" "$tmp/out"
 echo ok > "$tmp/www/index.html"
@@ -96,6 +114,8 @@ printf 'local.test\nlocal-port.test:80\nlinklocal.test\nmixed.test\nown.test\n.r
 # only the rule for the names can refuse them), a name that points at its
 # address, and that address
 printf 'host.docker.internal\n.containers.internal\nhostalias.test\n%s\n' $hostaddr > "$tmp/allow/host.txt"
+# names with an IPv6 address
+printf 'v6.test\nlocal6.test\nmetadata6.test\nmixed6.test\nown6.test\n' > "$tmp/allow/ipv6.txt"
 printf 'project.test\nlocal-project.test\n%s\n' $ipproj > "$tmp/projects/proj-1.txt"
 echo "127.0.0.0/8 proj-1 $infra,not-an-address" > "$tmp/sessions/s1.txt"
 # a session without a project list: its addresses count as well
@@ -109,19 +129,21 @@ dnsmasq --keep-in-foreground --no-resolv --no-hosts --listen-address=$dns --bind
   --address=/linklocal.test/$linklocal --address=/own.test/"${own:-$loop}" \
   --address=/host.docker.internal/$web --address=/host.containers.internal/$web --address=/hostalias.test/$hostaddr \
   --host-record=mixed.test,$web --host-record=mixed.test,$loop \
+  --address=/v6.test/$web6 --address=/local6.test/::1 --address=/metadata6.test/fd00:ec2::254 \
+  --address=/own6.test/$own6 --host-record=mixed6.test,$web,$own6 \
   --server=/rebind.test/$dns#5354 \
   --ptr-record=3.100.51.198.in-addr.arpa,allowed.test \
   --ptr-record=4.100.51.198.in-addr.arpa,allowed.test \
   --ptr-record=5.100.51.198.in-addr.arpa,hostport.test \
   --ptr-record=6.100.51.198.in-addr.arpa,project.test >"$tmp/dnsmasq.log" 2>&1 &
 pids="$pids $!"
-for ip in $web $ptr $ptrhp $ptrproj $ipent $iphp $ipproj; do
+for ip in $web $ptr $ptrhp $ptrproj $ipent $iphp $ipproj ${v6:+$web6}; do
   (cd "$tmp/www" && exec python3 -m http.server 80 --bind "$ip") >/dev/null 2>&1 &
   pids="$pids $!"
 done
 # the services the proxy must not reach write down every request
 : > "$tmp/local.log"
-for ip in $loop $loopent $own $hostaddr; do
+for ip in $loop $loopent $own $hostaddr ${v6:+::1 $own6}; do
   (cd "$tmp/www" && exec python3 -m http.server 80 --bind "$ip") >>"$tmp/local.log" 2>&1 &
   pids="$pids $!"
 done
@@ -389,6 +411,15 @@ if [ -n "$own" ]; then
   tls cut "TLS to an allowlisted name that points into a network of this machine" "https://own.test/"
 else
   echo "skip        no network besides loopback here: the check of the proxy's own networks did not run"
+fi
+if [ -n "$v6" ]; then
+  check 200 "http://v6.test/"         "allowlisted name that has only an IPv6 address"
+  check 403 "http://local6.test/"     "allowlisted name that points to ::1"
+  check 403 "http://metadata6.test/"  "allowlisted name that points to a metadata endpoint with an IPv6 address"
+  check 403 "http://own6.test/"       "allowlisted name that points into an IPv6 network of this machine"
+  check 403 "http://mixed6.test/"     "allowlisted name with a good IPv4 address and such an IPv6 address"
+else
+  echo "skip        no IPv6 in this kernel: the checks for IPv6 addresses did not run"
 fi
 # The computer itself, as a container sees it: its names are refused, and
 # so is the address behind them, by whatever name.

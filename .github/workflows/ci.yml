@@ -51,8 +51,17 @@ jobs:
     # what the sandbox promises, with real containers: builds proxy, fetcher
     # and the base image, runs ocbox doctor and sessions, and tries from inside
     # what an agent must not be able to do (network, git on the host, other
-    # sessions, web access without approval)
+    # sessions, web access without approval). A second time with IPv6 in the
+    # network of the way out, as ocbox creates it with Docker Desktop
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: isolation
+          - name: isolation-ipv6
+            option: --ipv6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -61,7 +70,7 @@ jobs:
       - run: docker version
       - name: isolation of real sessions
         # builds its own ocbox, with the image tag isolation-test
-        run: scripts/test-isolation.sh
+        run: scripts/test-isolation.sh ${{ matrix.option }}
 
   images:
     # the other variants only have to build (their Dockerfile stages run the

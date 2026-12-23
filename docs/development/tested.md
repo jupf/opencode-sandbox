@@ -34,6 +34,10 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     Two simultaneous starts get different networks.
     `ocbox doctor` names the network that covers the address of the LLM server in this case, checked with `ocbox-egress` (`no route to host`) and the network of another project (`i/o timeout` after 30 seconds).
     Not tested: Docker Desktop.
+- IPv6 for the way out (unit tests with a fake Docker, `internal/oc/netipv6_test.go`): `ocbox` asks for it only with Docker Desktop, creates `ocbox-egress` without it if Docker refuses, creates an existing one without it again, but not under a running session and not with somebody else's container in it, and `ocbox doctor` names the missing IPv6 as the cause.
+    With real containers, `scripts/test-isolation.sh --ipv6` (CI job `isolation-ipv6`): all checks of the script also pass when `ocbox-egress` has IPv6, the session still has no IPv6 address, the proxy has the IPv6 network on its list of blocked targets, the fetcher gets no tunnel to an IPv6 address, and the gateway reaches an LLM server that has only an IPv6 address.
+    Checked by hand with Docker 29.1.3 on Linux, where only the answer of `docker info` was replaced by that of Docker Desktop: the next `ocbox up` creates the network again with IPv6, the first one turns on IPv6 forwarding in the kernel, and `ocbox doctor` reaches a server that has only an IPv6 address and, while the network has only IPv4, names that as the cause.
+    With Docker Desktop itself, only this was checked: with a network that was created by hand with IPv6, the gateway reaches a server that the computer reaches only over IPv6.
 - Ports of the computer (`ocbox forward`): unit tests for the forwarding program (`llm/ports_test.go`: data in both directions, also after one side has finished sending, port in use, no service behind the port) and with a fake Docker for the calls of `ocbox`.
     Checked by hand with real containers (Docker 29 directly on the computer): a service that listens only on `127.0.0.1` arrives on `localhost` in a container on the internal session network, another port of the computer does not.
     A port that is in use in the sandbox is reported at the end, the next start clears away the remains of an aborted session.
@@ -62,6 +66,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     Targets to which the proxy never connects: the web servers of the test run on addresses from `198.51.100.0/24`, which the script attaches to the loopback device.
     An allowed name (global, with a port, in the project) that points to a loopback address, a link-local address or into a network of the computer gets a 403 or an ended handshake, and so does such an address that is on the list itself, and a name with one good and one such address.
     The services there see no request (with the proxy files from before the change, all of them got through).
+    The same with IPv6, where the kernel has it: a name that has only an IPv6 address gets through, a name that points to `::1`, to a metadata endpoint or into an IPv6 network of the computer does not.
     A DNS server that names the address of the web server the first time and a loopback address after that, each with a lifetime of 0, is asked once per name, and the requests go to the web server.
     Checked by hand with a cache time of 2 seconds: after that, Squid asks again and denies the changed answer.
     The computer itself: `host.docker.internal` and a name under an allowed `.containers.internal` get a 403 (also as `CONNECT`), although they are on the list and point to the good web server in the test, and trigger no DNS query.
@@ -99,7 +104,8 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     A search term with invisible characters is rejected.
     The log of the fetcher encodes everything outside printable ASCII.
     `scripts/test-isolation.sh` sends a URL with a zero-width character to the real fetcher.
-- The fetcher's way out (unit tests against `fetch/egress.py` and a local server): A tunnel to a private address, to the computer itself, to an IPv4 address wrapped in IPv6 or to a name is rejected, the fetcher reports that as `BLOCKED`.
+- The fetcher's way out (unit tests against `fetch/egress.py` and a local server): A tunnel to a private address, to the computer itself, to an IPv6 address or to a name is rejected, the fetcher reports that as `BLOCKED`.
+    Of a name with IPv4 and IPv6 addresses, the container names only the IPv4 ones.
     The fetcher resolves names through the container, HTTP runs through the tunnel.
     Checked with real containers (Docker 29) by hand and in `scripts/test-isolation.sh`: from the fetcher container, there is no direct connection to a public address or to the host and no DNS, through `ocbox-fetch-egress` no tunnel to a metadata endpoint, the host, a private address or a name.
     The page of `example.com` arrives there through the tunnel.

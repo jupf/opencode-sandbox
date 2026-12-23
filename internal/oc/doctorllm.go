@@ -19,8 +19,9 @@ import (
 // llmNotReached is what the script of doctor prints in that case.
 const llmNotReached = "NOT reachable from the LLM gateway"
 
-// dialAddr is the address in a Go dial error: "dial tcp 172.18.5.20:4000: ...".
-var dialAddr = regexp.MustCompile(`\bdial tcp ([0-9.]+):[0-9]+: `)
+// dialAddr is the address in a Go dial error: "dial tcp 172.18.5.20:4000: ..."
+// or "dial tcp [fd12:3456::20]:4000: ...".
+var dialAddr = regexp.MustCompile(`\bdial tcp \[?([0-9a-f.:]+)\]?:[0-9]+: `)
 
 // llmFailure returns the last error of the gateway log for the server
 // upstream (a URL), "" if there is none.
@@ -62,6 +63,11 @@ func (a *App) llmCause(d *Docker, pool netip.Prefix) []string {
 		slices.ContainsFunc(nets, func(n dockerNet) bool { return n.isGateway(ip) })
 	if thisComputer {
 		return append(lines, "that address is this computer: the server must run and accept connections there (on Linux not only on 127.0.0.1)")
+	}
+	if ip.Is6() {
+		if why := ipv6Cause(d, ip); why != nil {
+			return append(lines, why...)
+		}
 	}
 	covered := false
 	for _, n := range nets {

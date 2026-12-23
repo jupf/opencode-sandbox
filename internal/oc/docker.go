@@ -15,6 +15,11 @@ type Docker struct {
 	Path   string
 	Stdout io.Writer
 	Stderr io.Writer
+	// Desktop: docker runs in a virtual machine of its own (Docker Desktop).
+	// There the localhost of the computer is behind the name
+	// host.docker.internal, "host" networking would be the VM, and what
+	// docker changes in the kernel does not touch the computer.
+	Desktop bool
 }
 
 // FindDocker locates the docker CLI and checks that the daemon answers.
@@ -24,14 +29,26 @@ func FindDocker(stdout, stderr io.Writer) (*Docker, error) {
 		return nil, dockerMissing
 	}
 	d := &Docker{Path: p, Stdout: stdout, Stderr: stderr}
-	out, err := d.Output(false, "info", "--format", "{{.OSType}}")
-	if err != nil {
-		return nil, dockerDown
-	}
-	if ostype := strings.TrimSpace(out); ostype != "" && ostype != "linux" {
-		return nil, note("docker runs %s containers", ostype).do("switch Docker Desktop to Linux containers")
+	if err := d.askEngine(); err != nil {
+		return nil, err
 	}
 	return d, nil
+}
+
+// askEngine checks that the daemon answers and runs Linux containers, and
+// sets Desktop. One call for both: every `docker info` also starts each
+// plugin of the CLI.
+func (d *Docker) askEngine() error {
+	out, err := d.Output(false, "info", "--format", "{{.OSType}}|{{.OperatingSystem}}")
+	if err != nil {
+		return dockerDown
+	}
+	ostype, system, _ := strings.Cut(strings.TrimSpace(out), "|")
+	if ostype != "" && ostype != "linux" {
+		return note("docker runs %s containers", ostype).do("switch Docker Desktop to Linux containers")
+	}
+	d.Desktop = strings.Contains(system, "Docker Desktop")
+	return nil
 }
 
 // Run runs docker with output going to the user.

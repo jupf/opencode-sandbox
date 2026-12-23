@@ -49,7 +49,7 @@ Documentation: `make docs` builds the website and aborts on a warning, `make doc
 
 What works only with Docker and a network, and otherwise only shows in CI:
 
-- `scripts/test-isolation.sh`: builds the images, starts real sessions and tries from the inside what must not work (CI job `isolation`). If you change mounts, networks, images or messages that the script expects, adapt it and look at the job after the push.
+- `scripts/test-isolation.sh`: builds the images, starts real sessions and tries from the inside what must not work (CI job `isolation`, with `--ipv6` in the job `isolation-ipv6`). If you change mounts, networks, images or messages that the script expects, adapt it and look at the job after the push.
 - `scripts/test-proxy.sh` (real Squid, needs root), `scripts/test-browser.sh` (variant `browser`).
 - Windows code (`*_windows.go`): locally only `GOOS=windows go vet ./...`, the tests run in the CI job `test-windows`.
 

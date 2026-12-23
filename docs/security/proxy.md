@@ -27,7 +27,8 @@ The proxy and the CA are therefore built directly into `net.properties`, the Mav
 A name on the list says nothing about where it points.
 Whoever controls the DNS of an allowed name could make it point to the dev server of another session (the proxy is attached to every session network), to a service of the computer (it is the gateway of `ocbox-egress`) or to the metadata endpoint of a cloud VM.
 The proxy therefore never connects to loopback addresses, link-local addresses and addresses from the networks it is attached to itself, not even if such an address is on the list itself (ACL `blocked_dst`).
-`reload-allowlist` rewrites the networks from the container's routes at every load, and `ocbox` attaches the proxy to the network of a session before it has it load.
+`reload-allowlist` rewrites the networks (IPv4 and IPv6) from the container's routes at every load, and `ocbox` attaches the proxy to the network of a session before it has it load.
+The metadata endpoints that clouds offer over IPv6 are not link-local, so the ones of AWS, Google Cloud and Oracle Cloud are in the list as addresses.
 If a name has several addresses, one of them is enough for the denial.
 
 - **When it checks:** Where Squid would resolve the name anyway, so never for a name that is not on the list.
