@@ -322,9 +322,9 @@ func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 		checked()
 		return err
 	}
-	defer removeHelpers()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	defer removeOnceRunning(ctx, d, opts.Name, removeHelpers)()
 	if a.S.Fetch {
 		if ask == nil {
 			a.tell(note("web tools: no approval dialog").at(noDialog).do("answer in a second terminal with 'ocbox approvals'"))

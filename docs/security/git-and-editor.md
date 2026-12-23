@@ -119,9 +119,14 @@ Then look at `config` and `hooks` in the new repo, or delete it, before you use 
 ## Many repos on Windows
 
 Every protected repo adds about six mounts to the call of `docker run`, and Windows allows 32,767 characters for a command line.
-If the call would be longer, `ocbox.exe` puts the mounts that protect the project into helper containers (`ocbox-…-mounts-1` and so on), and the session takes them over with `--volumes-from`, the read-only ones as read-only.
-The helpers are only created and never started, and they are removed after the session.
-What a session leaves behind that ended without `ocbox`, the next start removes.
+Only if the call would be longer, `ocbox.exe` puts the mounts that protect the project into helper containers (`ocbox-…-mounts-1` and so on), and the session takes them over with `--volumes-from`, the read-only ones as read-only.
+Otherwise, and always on Linux, there are no helpers.
+From about 40 repos on they are needed, with long folder paths earlier, and there are rarely more than two or three.
+
+The helpers are only created and never started: they show up as `Created` in `docker ps -a` and in Docker Desktop, for the few seconds until the session runs.
+Then `ocbox` removes them, because the session has the mounts itself.
+What is left when `ocbox` is ended during the start, the next start removes.
+Fewer repos in the start folder avoid them: start `ocbox` in one of the projects.
 Because Docker can look at a folder already when it creates a helper, `ocbox` checks everything it mounts before that, too, and not only immediately before `docker run`.
 
 ## Letter case and short names

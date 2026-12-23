@@ -1,9 +1,11 @@
 package oc
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -16,9 +18,11 @@ import (
 // others, though (--volumes-from), read-only ones as read-only. So when the
 // call would be too long, the mounts that protect the project go to helper
 // containers, as many to each as fit. The helpers are only created, never
-// started, and are removed after the session.
+// started, and are removed as soon as the session runs: its container has
+// the mounts itself then.
 //
-// A short call stays as it is: the helpers cost a docker call each.
+// A short call stays as it is: helpers cost a docker call each, and they are
+// containers the user did not ask for in their list.
 
 // MountsLabel marks the helper containers; its value is the session container.
 const MountsLabel = "ocbox-mounts"
@@ -74,19 +78,18 @@ func mountHelperArgs(prefix []string, session, image string, protect []string) [
 
 // shortenRun returns the docker arguments of the session, with its protection
 // mounts in helper containers when the call would be too long otherwise.
-// remove deletes them. opts is l.opts with the network and the token.
+// remove deletes them, nil: there are none. opts is l.opts with the network and the token.
 //
 // A mount in OCBOX_DOCKER_ARGS at one of the protected paths wins over a
 // helper's, where docker otherwise refuses the two: these arguments are the
 // user's own and can switch off any part of the sandbox (status.go).
 func shortenRun(d *Docker, l *sessionLaunch, opts RunOptions) (args []string, remove func(), err error) {
-	remove = func() {}
 	call := func(o RunOptions) []string { return append(append([]string{}, l.prefix...), BuildRunArgs(o)...) }
 	// the path of docker itself is on the command line too
 	tooLong := func(args []string) bool { return commandTooLong(append([]string{l.dockerPath}, args...)) }
 	args = call(opts)
 	if !tooLong(args) {
-		return args, remove, nil
+		return args, nil, nil
 	}
 	calls := mountHelperArgs(append([]string{l.dockerPath}, l.prefix...), opts.Name, opts.Image, opts.Protect)
 	opts.Protect = nil
@@ -97,7 +100,7 @@ func shortenRun(d *Docker, l *sessionLaunch, opts RunOptions) (args []string, re
 	}
 	args = call(opts)
 	if tooLong(args) {
-		return nil, remove, note("docker call too long for Windows (%d characters)", commandLineLen(args)).
+		return nil, nil, note("docker call too long for Windows (%d characters)", commandLineLen(args)).
 			do("shorten what follows '--' (put a long prompt into a file) or OCBOX_DOCKER_ARGS")
 	}
 	// -v: an image with a VOLUME gives every helper an anonymous one
@@ -108,10 +111,35 @@ func shortenRun(d *Docker, l *sessionLaunch, opts RunOptions) (args []string, re
 	for _, c := range calls {
 		if out, err := creator.Output(true, append(append([]string{}, l.prefix...), c...)...); err != nil {
 			remove()
-			return nil, func() {}, fmt.Errorf("mounts of the session: %w", wrapOut(err, out))
+			return nil, nil, fmt.Errorf("mounts of the session: %w", wrapOut(err, out))
 		}
 	}
 	return args, remove, nil
+}
+
+// removeOnceRunning calls remove as soon as the session container runs, in the
+// background. stop waits for that, or calls it when the session never ran.
+func removeOnceRunning(ctx context.Context, d *Docker, session string, remove func()) (stop func()) {
+	if remove == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer remove()
+		for !d.Running(session) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(forwardPoll):
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // pruneMountHelpers removes the helpers of sessions that are gone (ocbox

@@ -75,10 +75,9 @@ func TestShortenRunLeavesShortCalls(t *testing.T) {
 	f := newFakeDocker(t)
 	o := RunOptions{Name: "ocbox-p-1", HostDir: "/p", Image: "sha256:abc", Protect: manyMounts(5)}
 	args, remove, err := shortenRun(f.d, &sessionLaunch{dockerPath: f.d.Path}, o)
-	if err != nil || !slices.Equal(args, BuildRunArgs(o)) {
+	if err != nil || remove != nil || !slices.Equal(args, BuildRunArgs(o)) {
 		t.Errorf("%v %v", args, err)
 	}
-	remove()
 	if c := f.calls(""); len(c) != 0 {
 		t.Errorf("docker was called: %v", c)
 	}
@@ -158,8 +157,25 @@ func TestRunSessionWithManyRepos(t *testing.T) {
 		t.Error("project mounts missing")
 	}
 	if len(f.calls("rm -f -v "+strings.Join(names, " "))) != 1 {
-		t.Error("helpers not removed after the session")
+		t.Error("helpers not removed")
 	}
+}
+
+// The helpers go while the session runs, and also when it never did.
+func TestRemoveOnceRunning(t *testing.T) {
+	fastForwardWait(t)
+	f := newFakeDocker(t).on("inspect -f {{.State.Running}} ocbox-p-1", 0, "true\n").on("inspect -f {{.State.Running}}", 1, "")
+	removed := make(chan struct{})
+	stop := removeOnceRunning(t.Context(), f.d, "ocbox-p-1", func() { close(removed) })
+	<-removed // before stop
+	stop()
+	n := 0
+	stop = removeOnceRunning(t.Context(), f.d, "ocbox-p-2", func() { n++ })
+	stop()
+	if n != 1 {
+		t.Errorf("removed %d times", n)
+	}
+	removeOnceRunning(t.Context(), f.d, "ocbox-p-3", nil)()
 }
 
 func TestPruneMountHelpers(t *testing.T) {

@@ -83,6 +83,9 @@ The details and the other differences from Linux/WSL:
 
 - **Paths:** `C:\Users\me\proj` is `/c/Users/me/proj` in the container.
     `ocbox` refuses drive roots, the user profile itself, `AppData`, `.ssh` and the like ([list](../security/session.md#blocked-working-folders)), the system folders (`%SystemRoot%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramData%`, without these variables their default locations under `C:\`) and network paths.
+- **Folders with many git repos** (about 40 or more): containers named `ocbox-…-mounts-1` appear in Docker Desktop for a few seconds at the start.
+    They carry the protection of the repos, because Windows limits the length of a command, and `ocbox` removes them itself.
+    Background under [Many repos on Windows](../security/git-and-editor.md#many-repos-on-windows).
 - <a id="projects-under-c"></a>**Projects under `C:\`:** Windows ignores letter case.
     There the sandbox also reaches `.git/config` as `.GIT/config` and so gets around the protection of git and the project image, which is why `ocbox` warns at the start.
     The remedy, once per project: `ocbox casedir C:\dev\project` creates an empty case-sensitive folder (an NTFS flag that Windows sets only on empty folders and that all folders created inside inherit).
