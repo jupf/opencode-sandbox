@@ -1,4 +1,4 @@
-# Dependabot keeps the pinned dependencies up to date (see docs/entwicklung/abhaengigkeiten.md):
+# Dependabot keeps the pinned dependencies up to date (see docs/development/dependencies.md):
 # base and tool images (tag@sha256), GitHub Actions (commit SHA), the Python
 # packages of the fetcher (lock file with hashes), the Playwright MCP of the
 # browser variant (npm) and Go. Updates come as pull requests that run through

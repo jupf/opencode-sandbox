@@ -1,75 +1,75 @@
-# The documentation site, built from docs/ (see docs/entwicklung/doku.md)
+# The documentation site, built from docs/ (see docs/development/docs.md)
 [project]
 site_name = "ocbox"
-site_description = "OpenCode in einer Docker-Sandbox: Einstieg, Anleitungen, Befehle, Sicherheit und Architektur"
+site_description = "OpenCode in a Docker sandbox: getting started, guides, commands, security and architecture"
 site_url = "https://jupf.github.io/opencode-sandbox/"
 # no repo_url: with it every page asks api.github.com for stars and releases
 exclude_docs = "pitch/"
 extra_css = ["stylesheets/extra.css"]
 nav = [
-  { "Start" = "index.md" },
-  { "Einstieg" = [
-    { "Installation" = "einstieg/installation.md" },
-    { "Windows (Docker Desktop)" = "einstieg/windows.md" },
-    { "Die erste Session" = "einstieg/erste-session.md" },
-    { "Begriffe" = "einstieg/begriffe.md" },
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    { "Installation" = "getting-started/installation.md" },
+    { "Windows (Docker Desktop)" = "getting-started/windows.md" },
+    { "Your first session" = "getting-started/first-session.md" },
+    { "Terms" = "getting-started/terms.md" },
   ] },
-  { "Anleitungen" = [
-    { "Hosts freigeben" = "anleitungen/allowlist.md" },
-    { "Der Freigabe-Dialog" = "anleitungen/web-freigabe.md" },
-    { "Ports des Rechners" = "anleitungen/ports.md" },
-    { "Image-Varianten" = "anleitungen/varianten.md" },
-    { "Eigenes Image pro Projekt" = "anleitungen/projekt-image.md" },
-    { "Images aktualisieren" = "anleitungen/images-aktualisieren.md" },
-    { "Wenn etwas nicht geht" = "anleitungen/fehlersuche.md" },
+  { "Guides" = [
+    { "Allowing hosts" = "guides/allowlist.md" },
+    { "The approval dialog" = "guides/approval-dialog.md" },
+    { "Host ports" = "guides/ports.md" },
+    { "Image variants" = "guides/variants.md" },
+    { "A custom image per project" = "guides/project-image.md" },
+    { "Updating images" = "guides/updating-images.md" },
+    { "Troubleshooting" = "guides/troubleshooting.md" },
   ] },
-  { "Nachschlagen" = [
-    { "Befehle" = "referenz/befehle.md" },
-    { "Konfiguration" = "referenz/konfiguration.md" },
-    { "Meldungen" = "referenz/meldungen.md" },
+  { "Reference" = [
+    { "Commands" = "reference/commands.md" },
+    { "Configuration" = "reference/configuration.md" },
+    { "Messages" = "reference/messages.md" },
   ] },
-  { "Sicherheit" = [
-    { "Architektur im Überblick" = "sicherheit/index.md" },
-    { "Garantien und Nicht-Garantien" = "sicherheit/garantien.md" },
-    { "Bedrohungsmodell" = "sicherheit/bedrohungsmodell.md" },
-    { "Wege nach außen" = [
-      { "Netzwerk-Konzept" = "sicherheit/netzwerk.md" },
-      { "Proxy und Allowlist" = "sicherheit/proxy.md" },
-      { "Freigabe auf dem Host" = "sicherheit/web-freigabe.md" },
-      { "Der Fetcher" = "sicherheit/fetcher.md" },
-      { "LLM-Gateway" = "sicherheit/llm-gateway.md" },
-      { "Ports des Rechners" = "sicherheit/ports.md" },
+  { "Security" = [
+    { "Architecture overview" = "security/index.md" },
+    { "Guarantees and non-guarantees" = "security/guarantees.md" },
+    { "Threat model" = "security/threat-model.md" },
+    { "Ways out" = [
+      { "Network design" = "security/network.md" },
+      { "Proxy and allowlist" = "security/proxy.md" },
+      { "Approval on the host" = "security/web-approval.md" },
+      { "The fetcher" = "security/fetcher.md" },
+      { "LLM gateway" = "security/llm-gateway.md" },
+      { "Host ports" = "security/ports.md" },
     ] },
-    { "Projekt und Rechner" = [
-      { "Regeln einer Session" = "sicherheit/session.md" },
-      { "Was der Host später ausführt" = "sicherheit/git-und-editor.md" },
-      { "Projekt-Images" = "sicherheit/projekt-images.md" },
-      { "Home und Daten" = "sicherheit/home-und-daten.md" },
-      { "Managed Config und Policies" = "sicherheit/managed-config.md" },
-      { "Unterschiede unter Windows" = "sicherheit/windows.md" },
+    { "Project and computer" = [
+      { "Session rules" = "security/session.md" },
+      { "What the host runs later" = "security/git-and-editor.md" },
+      { "Project images" = "security/project-images.md" },
+      { "Home and data" = "security/home-and-data.md" },
+      { "Managed config and policies" = "security/managed-config.md" },
+      { "Differences on Windows" = "security/windows.md" },
     ] },
-    { "Bekannte Grenzen" = "sicherheit/grenzen.md" },
+    { "Known limits" = "security/limits.md" },
   ] },
-  { "Entwicklung" = [
-    { "Überblick" = "entwicklung/index.md" },
-    { "Bauen und veröffentlichen" = [
-      { "Build-Konfiguration" = "entwicklung/build.md" },
-      { "Veröffentlichen per CI" = "entwicklung/ci.md" },
-      { "Abhängigkeiten" = "entwicklung/abhaengigkeiten.md" },
+  { "Development" = [
+    { "Overview" = "development/index.md" },
+    { "Building and publishing" = [
+      { "Build configuration" = "development/build.md" },
+      { "Publishing with CI" = "development/ci.md" },
+      { "Dependencies" = "development/dependencies.md" },
     ] },
-    { "Aufbau und Tests" = [
-      { "Entscheidungen" = "entwicklung/entscheidungen.md" },
-      { "Schnittstellen" = "entwicklung/schnittstellen.md" },
-      { "Der Wrapper (Go)" = "entwicklung/wrapper.md" },
-      { "Was getestet ist" = "entwicklung/getestet.md" },
+    { "Structure and tests" = [
+      { "Decisions" = "development/decisions.md" },
+      { "Interfaces" = "development/interfaces.md" },
+      { "The wrapper (Go)" = "development/wrapper.md" },
+      { "What is tested" = "development/tested.md" },
     ] },
-    { "Diese Doku" = "entwicklung/doku.md" },
-    { "Ideen" = "entwicklung/ideen.md" },
+    { "This documentation" = "development/docs.md" },
+    { "Ideas" = "development/ideas.md" },
   ] },
 ]
 
 [project.theme]
-language = "de"
+language = "en"
 # no fonts from Google: the pages load nothing from other servers
 font = false
 features = [
@@ -88,19 +88,19 @@ features = [
 [[project.theme.palette]]
 media = "(prefers-color-scheme)"
 toggle.icon = "lucide/sun-moon"
-toggle.name = "Helle Darstellung"
+toggle.name = "Switch to light mode"
 
 [[project.theme.palette]]
 media = "(prefers-color-scheme: light)"
 scheme = "default"
 toggle.icon = "lucide/sun"
-toggle.name = "Dunkle Darstellung"
+toggle.name = "Switch to dark mode"
 
 [[project.theme.palette]]
 media = "(prefers-color-scheme: dark)"
 scheme = "slate"
 toggle.icon = "lucide/moon"
-toggle.name = "Wie das System"
+toggle.name = "Use the system setting"
 
 [project.markdown_extensions]
 admonition = {}
@@ -113,7 +113,7 @@ pymdownx.superfences = {}
 
 [project.markdown_extensions.toc]
 permalink = true
-# headings get the same anchors as on GitHub (ä, ö, ü stay)
+# headings get the same anchors as on GitHub
 slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } }
 
 [[project.extra.social]]

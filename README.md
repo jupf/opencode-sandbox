@@ -1,95 +1,117 @@
 # opencode-sandbox
 
-[OpenCode](https://opencode.ai) 2 in einem Docker-Container. Gemountet wird nur das aktuelle Projektverzeichnis, und ins Netz geht es ausschließlich über einen Allowlist-Proxy. Gedacht für Teams, die OpenCode mit einem **selbst gehosteten LLM** nutzen (vLLM, SGLang, Ollama, llama.cpp, LiteLLM, …) und den Agenten trotzdem nicht frei aufs Dateisystem und ins Netz lassen wollen.
+[OpenCode](https://opencode.ai) 2 in a Docker container.
+Only the current project folder is mounted, and the network is reachable only through an allowlist proxy.
+Made for teams that use OpenCode with a **self-hosted LLM** (vLLM, SGLang, Ollama, llama.cpp, LiteLLM, …) but do not want to give the agent free access to the file system and the network.
 
-**Benutzen:** Dein Team hat die Sandbox schon eingerichtet? Dann reicht der [Schnellstart](#schnellstart), danach [Die erste Session](docs/einstieg/erste-session.md).
-**Fürs Team einrichten:** LLM-Server eintragen, Images bauen und veröffentlichen, siehe [Entwicklung](docs/entwicklung/index.md).
+**Using it:** If your team has already set up the sandbox, begin with the [quick start](#quick-start) and then read [Your first session](docs/getting-started/first-session.md).
+**Setting it up for a team:** Enter the LLM server, build and publish the images, see [Development](docs/development/index.md).
 
-Was die Sandbox zusagt und was nicht, steht kurz in [Garantien und Nicht-Garantien](docs/sicherheit/garantien.md).
+What the sandbox promises and what it does not is summarized in [Guarantees and non-guarantees](docs/security/guarantees.md).
 
-Status: Prototyp. Getestet unter Linux mit Docker 29 und unter Windows 11 mit Docker Desktop, siehe [Was getestet ist](docs/entwicklung/getestet.md).
+Status: prototype.
+Tested on Linux with Docker 29 and on Windows 11 with Docker Desktop, see [What is tested](docs/development/tested.md).
 
 ```
 WSL2 / Linux / Windows (Docker Desktop)
- └─ ocbox  (Wrapper, Go-Binary)
-     └─ docker run opencode-sandbox:<variante>          Netz: eigenes internes Netz pro Session (keine Route raus)
-          ├─ <projekt>        ← nur $PWD, read-write (gleicher Pfad wie auf dem Host)
+ └─ ocbox  (wrapper, Go binary)
+     └─ docker run opencode-sandbox:<variant>           network: an internal network per session (no route out)
+          ├─ <project>        ← only $PWD, read-write (same path as on the host)
           │   ├─ .git/hooks   ← read-only
-          │   ├─ .git/config  ← read-only (dazu .git/commondir)
-          │   └─ .sandbox/    ← read-only (nur .sandbox/draft/ schreibbar)
-          ├─ /home/dev        ← persistentes Home pro Projekt (OpenCode-State, npm/m2/nuget-Caches)
-          └─ /etc/opencode    ← Managed Config und Skills (nicht überschreibbar)
+          │   ├─ .git/config  ← read-only (also .git/commondir)
+          │   └─ .sandbox/    ← read-only (only .sandbox/draft/ is writable)
+          ├─ /home/dev        ← persistent home per project (OpenCode state, npm/m2/nuget caches)
+          └─ /etc/opencode    ← managed config and skills (cannot be overridden)
 
- ocbox-proxy  (Squid)   Session-Netze + ocbox-egress   Allowlist: Hosts des Teams, pro Projekt mehr
- ocbox-llm    (Gateway) Session-Netze + ocbox-egress   reicht LLM-Anfragen an den LLM-Server weiter und setzt den API-Key ein
- ocbox-fetch  (MCP)     Session-Netze + ocbox-fetch-net  Recherche (Abruf + Websuche), jede Anfrage mit Freigabe auf dem Host
- ocbox-fetch-egress     ocbox-fetch-net + ocbox-egress   einziger Weg des Fetchers nach außen, nur zu öffentlichen Adressen
+ ocbox-proxy  (Squid)   session networks + ocbox-egress   allowlist: hosts of the team, more per project
+ ocbox-llm    (gateway) session networks + ocbox-egress   passes LLM requests on to the LLM server and inserts the API key
+ ocbox-fetch  (MCP)     session networks + ocbox-fetch-net  research (fetch + web search), every request with an approval on the host
+ ocbox-fetch-egress     ocbox-fetch-net + ocbox-egress    the fetcher's only way out, only to public addresses
 ```
 
 ## Features
 
 **Isolation**
-- Gemountet wird nur das Projekt, `.git/hooks`, `.git/config` und `.git/commondir` read-only, auf Wunsch auch `.vscode/` und `.idea/`. Container mit eigener UID, `--cap-drop ALL`, read-only Root-Dateisystem ([Architektur](docs/sicherheit/index.md))
-- Eigenes internes Netz pro Session ohne Route nach außen und ohne IP auf dem Host: Sessions sehen sich nicht gegenseitig ([Netz pro Session](docs/sicherheit/netzwerk.md#netz-pro-session))
-- Eigenes Home pro Projekt, damit OpenCode-Verläufe, Configs und Caches nicht zwischen Projekten geteilt werden, verwaltet mit `ocbox homes` ([Home pro Projekt](docs/sicherheit/home-und-daten.md#home-pro-projekt))
-- Managed Config mit festem LLM-Provider und Policies, die User- und Projekt-Config nicht aushebeln können ([Managed Config](docs/sicherheit/managed-config.md))
 
-**Netz und Recherche**
-- Squid-Proxy mit Allowlist: global, pro Projekt (`ocbox allow`, `-g` für alle) und als Vorschlag aus dem Repo (`.sandbox/allowlist.txt`, wird erst nach Rückfrage übernommen). Ports nur ausdrücklich, `ocbox blocked` zeigt, was für das Projekt abgewiesen wurde, und am Ende jeder Session fasst `ocbox` es samt den passenden `ocbox allow`-Zeilen zusammen ([Allowlist pro Projekt](docs/anleitungen/allowlist.md))
-- Einzelne Ports von `localhost` des Rechners in der Sandbox, pro Projekt (`ocbox forward <port>`): Die Dev-Version einer App oder ein Tunnel liegt dort unter derselben Adresse ([Ports des Rechners](docs/sicherheit/ports.md))
-- Web-Tools `research_fetch` und `research_search` statt `webfetch`/`websearch`, Suchanbieter wählbar: Tavily, Brave, Exa oder Kagi. Der API-Key liegt nur im Fetcher ([Netzwerk-Konzept](docs/sicherheit/netzwerk.md))
-- Abrufe und Suchen werden auf dem Host freigegeben: Dialog mit Art der Anfrage, Projekt und Warteschlange (zenity unter Linux/WSL, TaskDialog unter Windows), merkt sich die Position. Die Treffer einer erlaubten Suche brauchen keine eigene Frage, mehrere wartende Seiten kommen in einen Dialog, neue Hosts sind markiert. Er wird nur mit der Maus beantwortet, damit ein Enter für OpenCode nichts ablehnt. Ohne Dialog geht `ocbox approvals` im Terminal ([Freigabe auf dem Host](docs/sicherheit/web-freigabe.md))
-- Warteschlange pro Session, Anfragen warten statt abzulaufen, Logs ohne Query-Strings
+- Only the project is mounted, `.git/hooks`, `.git/config` and `.git/commondir` read-only, on request also `.vscode/` and `.idea/`.
+  The container runs with your own UID, `--cap-drop ALL` and a read-only root file system ([Architecture](docs/security/index.md))
+- An internal network per session, without a route out and without an IP on the host: sessions do not see each other ([One network per session](docs/security/network.md#one-network-per-session))
+- A home per project, so that OpenCode histories, configs and caches are not shared between projects, managed with `ocbox homes` ([One home per project](docs/security/home-and-data.md#one-home-per-project))
+- Managed config with a fixed LLM provider and policies that user config and project config cannot override ([Managed config](docs/security/managed-config.md))
+
+**Network and research**
+
+- Squid proxy with an allowlist: global, per project (`ocbox allow`, `-g` for all) and as a proposal from the repo (`.sandbox/allowlist.txt`, applied only after a question).
+  Ports other than 80 and 443 must be named explicitly.
+  `ocbox blocked` shows what was denied for the project, and at the end of every session `ocbox` sums it up along with the matching `ocbox allow` lines ([Allowlist per project](docs/guides/allowlist.md))
+- Single ports of your computer's `localhost` in the sandbox, per project (`ocbox forward <port>`): the dev version of an app or a tunnel is there under the same address ([Host ports](docs/security/ports.md))
+- Web tools `research_fetch` and `research_search` instead of `webfetch`/`websearch`, with a choice of search providers: Tavily, Brave, Exa or Kagi.
+  The API key is only in the fetcher ([Network design](docs/security/network.md))
+- Fetches and searches are approved on the host: a dialog with the type of the request, the project and the queue (zenity on Linux/WSL, TaskDialog on Windows) that remembers its position.
+  The results of an approved search need no further question, several waiting pages come in one dialog, and new hosts are marked.
+  The dialog is answered only with the mouse, so that an Enter meant for OpenCode does not deny anything.
+  Without a dialog, `ocbox approvals` works in the terminal ([Approval on the host](docs/security/web-approval.md))
+- A queue per session, requests wait instead of expiring, logs without query strings
 
 **Images**
-- Varianten `base`, `node`, `java`, `dotnet`, `full`, alle mit Python, `uv`, `psql` und `sqlcmd` ([Varianten](docs/anleitungen/varianten.md))
-- Variante `browser`: Chromium mit Playwright MCP, damit die KI Web-Apps selbst im Browser testet, auch Dev-Server auf localhost in der Sandbox, und Abläufe als Video aufnimmt ([Browser-Variante](docs/anleitungen/varianten.md#browser-variante))
-- Eigenes Image pro Projekt über `.sandbox/Dockerfile`, angelegt mit `ocbox project init`. Gebaut wird nur nach Freigabe des Inhalts, die Policies des Basis-Images bleiben ([Eigenes Image pro Projekt](docs/anleitungen/projekt-image.md))
-- Die KI kennt die Sandbox: Skills im Image erklären Netz, Grenzen und alle `ocbox`-Kommandos. Ein Projekt-Image schreibt sie als Entwurf nach `.sandbox/draft/`, `ocbox project apply` übernimmt ihn nach einer Rückfrage und baut ([Mit der KI erstellen](docs/anleitungen/projekt-image.md#mit-der-ki-erstellen))
-- Der API-Key des LLM-Servers liegt nicht in der Sandbox: Ein Gateway-Container setzt ihn ein und reicht nur die LLM-Endpunkte durch ([LLM-Gateway](docs/sicherheit/llm-gateway.md))
-- LLM-Server und Modelle werden beim Build eingesetzt (`build.conf`, `models.jsonc`), Downloads im Image sind gegen fest eingetragene SHA-256-Hashes geprüft ([Build-Konfiguration](docs/entwicklung/build.md))
 
-**Installation und Plattformen**
-- Linux, WSL und natives Windows mit Docker Desktop (`ocbox.exe`, ohne WSL-Distribution und ohne PowerShell, Kontextmenü im Explorer) ([Windows](docs/einstieg/windows.md))
-- `install.sh` bzw. `install.cmd` laden `ocbox` mit Prüfsumme und rufen `ocbox setup` auf, `ocbox uninstall` macht es rückgängig ([Was `ocbox setup` macht](docs/einstieg/installation.md#was-ocbox-setup-macht))
-- `ocbox doctor` prüft Isolation, die TLS-Namensprüfung des Proxys, LLM-Server und Key und endet mit einem klaren Urteil. `ocbox` fragt höchstens einmal am Tag, ob neuere Images gezogen werden sollen, und startet Proxy, Fetcher und LLM-Gateway selbst neu, wenn sich Einstellungen oder Images geändert haben ([Images aktualisieren](docs/anleitungen/images-aktualisieren.md), [Wann Einstellungen wirken](docs/referenz/konfiguration.md#wann-einstellungen-wirken))
-- Feste Regel auf der Kommandozeile: Alles vor `--` gehört `ocbox`, nur was hinter `--` steht, geht an OpenCode (`ocbox -- -c`). `ocbox help <befehl>` erklärt jeden Befehl mit Beispielen ([Was an OpenCode geht](docs/referenz/befehle.md#was-an-opencode-geht))
-- Vorlagen für die Veröffentlichung per CI (GitHub Actions, GitLab, Jenkins) ([Veröffentlichen per CI](docs/entwicklung/ci.md))
+- Variants `base`, `node`, `java`, `dotnet`, `full`, all with Python, `uv`, `psql` and `sqlcmd` ([Variants](docs/guides/variants.md))
+- Variant `browser`: Chromium with Playwright MCP, so that the AI tests web apps in the browser by itself, also dev servers on localhost in the sandbox, and records flows as a video ([Browser variant](docs/guides/variants.md#browser-variant))
+- A custom image per project through `.sandbox/Dockerfile`, created with `ocbox project init`.
+  It is built only after you have approved its content, and the policies of the base image stay in place ([A custom image per project](docs/guides/project-image.md))
+- The AI knows the sandbox: skills in the image explain the network, the limits and all `ocbox` commands.
+  It writes a project image as a draft to `.sandbox/draft/`, `ocbox project apply` applies it after a question and builds ([Creating it with the AI](docs/guides/project-image.md#creating-it-with-the-ai))
+- The API key of the LLM server is not in the sandbox: a gateway container inserts it and passes on only the LLM endpoints ([LLM gateway](docs/security/llm-gateway.md))
+- LLM server and models are set at build time (`build.conf`, `models.jsonc`), downloads in the image are checked against pinned SHA-256 hashes ([Build configuration](docs/development/build.md))
 
-## Schnellstart
+**Installation and platforms**
 
-Voraussetzungen unter Linux bzw. WSL: Docker und `sudo apt install curl zenity xdotool` (Details unter [Installation](docs/einstieg/installation.md)). Unter **Windows** geht es auch ohne WSL-Distribution mit Docker Desktop: `install.cmd` herunterladen und doppelklicken, siehe [Windows](docs/einstieg/windows.md).
+- Linux, WSL and native Windows with Docker Desktop (`ocbox.exe`, without a WSL distribution and without PowerShell, context menu in Explorer) ([Windows](docs/getting-started/windows.md))
+- `install.sh` or `install.cmd` download `ocbox` with a checksum and call `ocbox setup`, `ocbox uninstall` undoes it ([What `ocbox setup` does](docs/getting-started/installation.md#what-ocbox-setup-does))
+- `ocbox doctor` checks the isolation, the proxy's TLS name check, the LLM server and the key and ends with a clear verdict.
+  `ocbox` asks at most once a day whether newer images should be pulled, and restarts the proxy, the fetcher and the LLM gateway by itself when settings or images have changed ([Updating images](docs/guides/updating-images.md), [When settings take effect](docs/reference/configuration.md#when-settings-take-effect))
+- One fixed rule on the command line: everything before `--` belongs to `ocbox`, only what is after `--` goes to OpenCode (`ocbox -- -c`).
+  `ocbox help <command>` explains every command with examples ([What goes to OpenCode](docs/reference/commands.md#what-goes-to-opencode))
+- Templates for publishing with CI (GitHub Actions, GitLab, Jenkins) ([Publishing with CI](docs/development/ci.md))
+
+## Quick start
+
+Requirements on Linux or in WSL: Docker and `sudo apt install curl zenity xdotool` (details under [Installation](docs/getting-started/installation.md)).
+On **Windows** it also works without a WSL distribution, with Docker Desktop: download `install.cmd` and double-click it, see [Windows](docs/getting-started/windows.md).
 
 ```bash
 curl -fsSL https://files.example.internal/opencode-sandbox/install.sh | bash
 ```
 
-Der Installer fragt nach dem API-Key des LLM-Servers, bietet die Websuche an und prüft am Ende Isolation, LLM-Server und Key. Steht dort `all good`:
+The installer asks for the API key of the LLM server, offers the web search and at the end checks the isolation, the LLM server and the key.
+If it says `all good`:
 
 ```bash
-cd ~/projekte/mein-projekt && ocbox
+cd ~/projects/my-project && ocbox
 ```
 
-Hängt ein Build in der Sandbox am Netz, zeigt `ocbox blocked` den abgewiesenen Host samt dem passenden `ocbox allow`. Mehr unter [Wenn etwas nicht geht](docs/anleitungen/fehlersuche.md).
+If a build in the sandbox hangs because of the network, `ocbox blocked` shows the denied host along with the matching `ocbox allow`.
+More under [Troubleshooting](docs/guides/troubleshooting.md).
 
-Die Adresse des Installers hängt davon ab, wo euer Team ihn veröffentlicht, siehe [Veröffentlichen per CI](docs/entwicklung/ci.md).
+The address of the installer depends on where your team publishes it, see [Publishing with CI](docs/development/ci.md).
 
-## Dokumentation
+## Documentation
 
-Als Webseite mit Suche: **<https://jupf.github.io/opencode-sandbox/>**. Dieselben Seiten liegen als Markdown unter [`docs/`](docs/index.md):
+As a website with search: **<https://jupf.github.io/opencode-sandbox/>**.
+The same pages are in the repo as Markdown under [`docs/`](docs/index.md):
 
-| Bereich | Inhalt |
+| Section | Content |
 |---|---|
-| Einstieg | [Installation](docs/einstieg/installation.md), [Windows](docs/einstieg/windows.md), [Die erste Session](docs/einstieg/erste-session.md), [Begriffe](docs/einstieg/begriffe.md) |
-| Anleitungen | [Hosts freigeben](docs/anleitungen/allowlist.md), [Freigabe-Dialog](docs/anleitungen/web-freigabe.md), [Image-Varianten](docs/anleitungen/varianten.md), [Eigenes Image](docs/anleitungen/projekt-image.md), [Wenn etwas nicht geht](docs/anleitungen/fehlersuche.md) |
-| Nachschlagen | [Befehle](docs/referenz/befehle.md), [Konfiguration](docs/referenz/konfiguration.md), [Meldungen](docs/referenz/meldungen.md) |
-| Sicherheit | [Architektur im Überblick](docs/sicherheit/index.md), [Garantien und Nicht-Garantien](docs/sicherheit/garantien.md), [Bekannte Grenzen](docs/sicherheit/grenzen.md) |
-| Entwicklung | [Repo-Checkout](docs/entwicklung/index.md), [Build-Konfiguration](docs/entwicklung/build.md), [Veröffentlichen per CI](docs/entwicklung/ci.md), [Entscheidungen](docs/entwicklung/entscheidungen.md), [Schnittstellen](docs/entwicklung/schnittstellen.md), [Was getestet ist](docs/entwicklung/getestet.md), [Ideen](docs/entwicklung/ideen.md) |
+| Getting started | [Installation](docs/getting-started/installation.md), [Windows](docs/getting-started/windows.md), [Your first session](docs/getting-started/first-session.md), [Terms](docs/getting-started/terms.md) |
+| Guides | [Allowing hosts](docs/guides/allowlist.md), [Approval dialog](docs/guides/approval-dialog.md), [Image variants](docs/guides/variants.md), [Custom image](docs/guides/project-image.md), [Troubleshooting](docs/guides/troubleshooting.md) |
+| Reference | [Commands](docs/reference/commands.md), [Configuration](docs/reference/configuration.md), [Messages](docs/reference/messages.md) |
+| Security | [Architecture overview](docs/security/index.md), [Guarantees and non-guarantees](docs/security/guarantees.md), [Known limits](docs/security/limits.md) |
+| Development | [Repo checkout](docs/development/index.md), [Build configuration](docs/development/build.md), [Publishing with CI](docs/development/ci.md), [Decisions](docs/development/decisions.md), [Interfaces](docs/development/interfaces.md), [What is tested](docs/development/tested.md), [Ideas](docs/development/ideas.md) |
 
-## Sicherheit
+## Security
 
-Sicherheitslücken bitte privat melden, wie in [SECURITY.md](SECURITY.md) beschrieben, nicht als öffentliches Issue.
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md), not as a public issue.
 
-## Lizenz
+## License
 
 [MIT](LICENSE)

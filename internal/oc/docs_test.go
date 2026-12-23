@@ -109,6 +109,39 @@ func TestDocLinksLead(t *testing.T) {
 	}
 }
 
+// The texts of the repository are English, also those for the AI in the sandbox
+// and the one of the automatic pull request. The words are frequent in German
+// and do not exist in English, so a sentence nobody translated stands out.
+// DER in capitals is a format of certificates.
+func TestDocsAreEnglish(t *testing.T) {
+	german := regexp.MustCompile(`\b(?:(?i:auch|dem|eine?|ist|kein|nicht|oder|und|wird)|[Dd]er)\b`)
+	root := filepath.Join("..", "..")
+	texts := docPages(t)
+	for _, pattern := range []string{"CLAUDE.md", "image/opencode/AGENTS.md", "image/opencode/skills/*/SKILL.md", ".github/workflows/*.yml"} {
+		files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("%s: no such file: %v", pattern, err)
+		}
+		for _, f := range files {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			texts[strings.TrimPrefix(filepath.ToSlash(f), "../../")] = string(data)
+		}
+	}
+	for name, text := range texts {
+		if strings.HasPrefix(name, "docs/pitch/") {
+			continue
+		}
+		for i, line := range strings.Split(docLink.ReplaceAllString(text, "]"), "\n") {
+			if word := german.FindString(line); word != "" {
+				t.Errorf("%s:%d: %q looks German, the texts of the repository are English", name, i+1, word)
+			}
+		}
+	}
+}
+
 // The pages name source files and what is in them. A file that was renamed or
 // split would leave its old name in the text.
 func TestDocFilesExist(t *testing.T) {
@@ -154,7 +187,7 @@ func TestDocFilesExist(t *testing.T) {
 // The user guide lists the messages of ocbox with what they mean. A message
 // that was reworded or removed would stay in that table.
 func TestDocMessagesExist(t *testing.T) {
-	page := docPages(t)["docs/referenz/meldungen.md"]
+	page := docPages(t)["docs/reference/messages.md"]
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -170,9 +203,9 @@ func TestDocMessagesExist(t *testing.T) {
 		}
 		source.Write(data)
 	}
-	_, table, ok := strings.Cut(page, "| Meldung von `ocbox` |")
+	_, table, ok := strings.Cut(page, "| Message from `ocbox` |")
 	if !ok {
-		t.Fatal("docs/referenz/meldungen.md: no table of the messages")
+		t.Fatal("docs/reference/messages.md: no table of the messages")
 	}
 	table, _, _ = strings.Cut(table, "\n\n")
 	row := regexp.MustCompile("(?m)^\\| `([^`]+)` \\|")
@@ -194,7 +227,7 @@ func TestDocMessagesExist(t *testing.T) {
 			found = strings.Contains(source.String(), `"`+strings.Join(words, " ")+" %")
 		}
 		if !found {
-			t.Errorf("docs/referenz/meldungen.md names the message %q, the source has none that begins with %q", m[1], text)
+			t.Errorf("docs/reference/messages.md names the message %q, the source has none that begins with %q", m[1], text)
 		}
 	}
 }

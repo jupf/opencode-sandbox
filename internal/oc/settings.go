@@ -78,7 +78,7 @@ type Settings struct {
 // setting is one key of the settings file and of the environment. The
 // table below is the only place a setting is declared: its key, its default,
 // how its value is read, and whether it guards the host. The field it sets
-// is in Settings; config/settings.example and docs/referenz/konfiguration.md
+// is in Settings; config/settings.example and docs/reference/configuration.md
 // describe it (TestSettingsAreDocumented).
 type setting struct {
 	key string

@@ -3,42 +3,42 @@ name: sandbox-browser
 description: Test web apps in a headless Chromium inside this sandbox with the Playwright MCP tools (browser_navigate, browser_snapshot, browser_click, ...), including dev servers you start on localhost, run the project's own Playwright end-to-end tests, and record videos of a workflow (e.g. for training). Load it before testing a bug fix or feature in the browser, when the user asks for a screenshot or a video, or when Playwright tests fail because a browser is missing.
 ---
 
-# Im Browser testen und Videos aufnehmen
+# Testing in the browser and recording videos
 
-Grundlagen zur Sandbox stehen im Skill `sandbox`.
+The basics about the sandbox are in the skill `sandbox`. This skill is in English, but answer in the language the user writes in.
 
-## Gibt es den Browser?
+## Is the browser there?
 
-Den Browser gibt es nur in der Variante **`browser`** (Node.js, Chromium, Playwright MCP). Dann hast du die Tools `browser_*` vom MCP-Server `playwright`. Fehlen sie, läuft eine andere Variante. Dann sag dem Nutzer, er soll `variant=browser` in `.sandbox/config` eintragen (als Entwurf über den Skill `sandbox-image`) oder einmalig `OCBOX_VARIANT=browser ocbox` starten. Das gilt ab dem nächsten Start.
+Only the variant **`browser`** has the browser (Node.js, Chromium, Playwright MCP). You then have the tools `browser_*` of the MCP server `playwright`. If they are missing, another variant is running. Then tell the user to enter `variant=browser` in `.sandbox/config` (as a draft with the skill `sandbox-image`) or to start `OCBOX_VARIANT=browser ocbox` once. That applies from the next start on.
 
-## Was der Browser erreicht
+## What the browser can reach
 
-- Chromium läuft **in der Sandbox**, headless, mit einem frischen Profil pro Session (keine Cookies, keine Logins von früher).
-- **localhost** erreicht er direkt: Dev-Server, die du in der Sandbox startest (`npm run dev`, `vite`, `python -m http.server`, …).
-- Hat der Nutzer einen Port seines Rechners geholt (`ocbox forward <port>`, siehe Skill `sandbox`), ist `http://localhost:<port>` die App, die bei ihm läuft, zum Beispiel seine Dev-Version. Sie verhält sich wie in seinem Browser, weil die Adresse dieselbe ist.
-- Alles andere geht wie bei `curl` über den Proxy mit Allowlist. Seiten außerhalb der Allowlist laden nicht (`ERR_TUNNEL_CONNECTION_FAILED` oder 403). Bindet die App externe Skripte, Fonts oder APIs ein, fehlen sie im Test, bis der Nutzer die Hosts freigibt (`ocbox blocked`, `ocbox allow <host>`). Der Browser ist kein Weg, um im Web zu recherchieren, dafür gibt es `research_fetch`.
-- Der Nutzer sieht den Browser nicht und erreicht deinen Dev-Server nicht von seinem Rechner aus. Zeig ihm Ergebnisse als Screenshot oder Video.
+- Chromium runs **in the sandbox**, headless, with a fresh profile for each session (no cookies, no logins from before).
+- It reaches **localhost** directly: dev servers that you start in the sandbox (`npm run dev`, `vite`, `python -m http.server`, …).
+- If the user has brought in a port of their computer (`ocbox forward <port>`, see the skill `sandbox`), `http://localhost:<port>` is the app that runs there, for example their dev version. It behaves as in their own browser, because the address is the same.
+- Everything else goes through the proxy with the allowlist, as with `curl`. Pages outside the allowlist do not load (`ERR_TUNNEL_CONNECTION_FAILED` or 403). If the app includes external scripts, fonts or APIs, they are missing in the test until the user allows the hosts (`ocbox blocked`, `ocbox allow <host>`). The browser is not a way to do research on the web, `research_fetch` is there for that.
+- The user does not see the browser and cannot reach your dev server from their computer. Show them results as a screenshot or a video.
 
-## Eine Änderung im Browser prüfen
+## Checking a change in the browser
 
-1. Dev-Server **im Hintergrund** starten, mit Log in eine Datei, sonst blockiert das Shell-Tool: `nohup npm run dev > /tmp/dev.log 2>&1 &`. Den Port liest du aus dem Log. Server, die nur auf `127.0.0.1` oder `localhost` lauschen, reichen.
-2. `browser_navigate` auf `http://localhost:<port>/…`.
-3. `browser_snapshot` liefert die Seite als Accessibility-Baum mit Referenzen (`ref=e12`). Damit klickst (`browser_click`), tippst (`browser_type`, `browser_fill_form`) und wählst aus. Der Snapshot ist Text und funktioniert mit jedem Modell, Screenshots helfen nur Modellen, die Bilder verstehen.
-4. Prüfen: Text im nächsten Snapshot, `browser_console_messages` für JavaScript-Fehler, `browser_network_requests` für fehlgeschlagene Requests.
-5. Am Ende `browser_close` und den Dev-Server beenden (`kill %1` oder per PID).
+1. Start the dev server **in the background**, with its log in a file, otherwise it blocks the shell tool: `nohup npm run dev > /tmp/dev.log 2>&1 &`. Read the port from the log. Servers that listen only on `127.0.0.1` or `localhost` are fine.
+2. `browser_navigate` to `http://localhost:<port>/…`.
+3. `browser_snapshot` returns the page as an accessibility tree with references (`ref=e12`). Use them to click (`browser_click`), type (`browser_type`, `browser_fill_form`) and select. The snapshot is text and works with every model, screenshots help only models that understand images.
+4. Check: text in the next snapshot, `browser_console_messages` for JavaScript errors, `browser_network_requests` for failed requests.
+5. At the end, `browser_close` and stop the dev server (`kill %1` or by PID).
 
-## Screenshots und Videos
+## Screenshots and videos
 
-- Ausgaben ohne eigenen Namen landen in **`.playwright-mcp/`** im Projekt. Relative Dateinamen gelten ab der Projektwurzel. Schlag dem Nutzer vor, `.playwright-mcp/` in die `.gitignore` aufzunehmen.
-- **Video eines Ablaufs** (z.B. für Schulungen):
-  1. `browser_start_video` mit `filename: ".playwright-mcp/videos/<ablauf>.webm"` und `size: {"width": 1280, "height": 720}`.
-  2. Zur Startseite navigieren, **danach** `browser_video_show_actions` (braucht eine offene Seite). Dann blendet das Video zu jedem Klick ein, was passiert, mit Mauszeiger.
-  3. Vor jedem Abschnitt `browser_video_chapter` mit kurzem `title` und `description`. Das zeigt eine Kapitelkarte.
-  4. Den Ablauf durchklicken. Zwischen deinen Schritten vergeht Zeit zum Nachdenken, die sieht man im Video als Standbild. Plane die Schritte deshalb vorher und klick sie zügig hintereinander.
-  5. `browser_stop_video`. Nenne dem Nutzer den Pfad der WebM-Datei.
+- Output without a name of your own goes to **`.playwright-mcp/`** in the project. Relative file names start at the project root. Suggest to the user to add `.playwright-mcp/` to the `.gitignore`.
+- **Video of a workflow** (e.g. for training):
+  1. `browser_start_video` with `filename: ".playwright-mcp/videos/<workflow>.webm"` and `size: {"width": 1280, "height": 720}`.
+  2. Navigate to the start page, **then** `browser_video_show_actions` (needs an open page). The video then shows for every click what happens, with a mouse pointer.
+  3. Before every section, `browser_video_chapter` with a short `title` and `description`, in the user's language. That shows a chapter card.
+  4. Click through the workflow. Time to think passes between your steps, and the video shows it as a still image. So plan the steps beforehand and click them quickly one after the other.
+  5. `browser_stop_video`. Tell the user the path of the WebM file.
 
-## Eigene Playwright-Tests des Projekts
+## The project's own Playwright tests
 
-- Chromium liegt unter `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`. Downloads von Browsern sind abgeschaltet (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`). `npx playwright install` brauchst du nicht und es würde ohnehin am Proxy scheitern.
-- Jede Playwright-Version braucht ihren eigenen Chromium-Build. Das Image hat den Build seines MCP-Servers (`ls /ms-playwright`). Nutzt das Projekt eine andere Version von `@playwright/test` und meldet Playwright einen fehlenden Browser, braucht es ein Projekt-Image mit dieser Version: Lies die Version aus dem Lockfile und schreib einen Entwurf nach dem Skill `sandbox-image` (Abschnitt „Playwright-Version“).
-- Nur Chromium ist da. Projekte, die auch Firefox oder WebKit testen, laufen in der Sandbox mit `--project=chromium`.
+- Chromium is in `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`. Downloads of browsers are turned off (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`). You do not need `npx playwright install`, and it would fail at the proxy anyway.
+- Every Playwright version needs its own Chromium build. The image has the build of its MCP server (`ls /ms-playwright`). If the project uses another version of `@playwright/test` and Playwright reports a missing browser, a project image with this version is needed: read the version from the lockfile and write a draft as described in the skill `sandbox-image` (section "Playwright version").
+- Only Chromium is there. Projects that also test Firefox or WebKit run in the sandbox with `--project=chromium`.

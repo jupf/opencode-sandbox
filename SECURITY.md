@@ -1,23 +1,24 @@
-# Sicherheitslücken melden
+# Reporting vulnerabilities
 
-Bitte nicht als öffentliches Issue oder Pull Request, sondern privat über GitHub: [Lücke melden](https://github.com/jupf/opencode-sandbox/security/advisories/new) (Reiter „Security“ → „Report a vulnerability“).
+Please do not report them in a public issue or pull request, but privately through GitHub: [Report a vulnerability](https://github.com/jupf/opencode-sandbox/security/advisories/new) (tab "Security" → "Report a vulnerability").
 
-## Was eine Lücke ist
+## What counts as a vulnerability
 
-- Ein Weg an einer Zusage aus [Garantien](docs/sicherheit/garantien.md#garantien) vorbei, zum Beispiel: Zugriff auf Dateien außerhalb des Projektordners, Netz an Allowlist, Freigabe-Dialog oder LLM-Gateway vorbei, der Key des LLM-Servers in der Sandbox, Code des Agenten auf dem Host ohne Zutun des Benutzers.
-- Keine Lücke ist, was dort unter [Nicht-Garantien](docs/sicherheit/garantien.md#nicht-garantien) steht. Verbesserungen dazu sind als normales Issue willkommen.
-- Lücken in OpenCode, Docker, Squid und anderen Programmen im Image bitte dem jeweiligen Projekt melden. Hierher gehören sie, wenn `ocbox` sie erst ausnutzbar macht.
+- A way around a guarantee from [Guarantees](docs/security/guarantees.md#guarantees), for example: access to files outside the project folder, network access past the allowlist, the approval dialog or the LLM gateway, the key of the LLM server in the sandbox, code of the agent running on the host without the user doing anything.
+- What is listed there under [Non-guarantees](docs/security/guarantees.md#non-guarantees) is not a vulnerability.
+  Improvements to it are welcome as a normal issue.
+- Please report vulnerabilities in OpenCode, Docker, Squid and other programs in the image to the project in question.
+  They belong here if it is `ocbox` that makes them exploitable.
 
-## Was in die Meldung gehört
+## What to include in the report
 
-- Ausgabe von `ocbox version`, Betriebssystem, Docker-Version
-- die Schritte zum Nachstellen und was dabei passiert
-- keine Keys, Tokens oder internen Adressen, auch nicht in Logs und Screenshots
+- output of `ocbox version`, operating system, Docker version
+- the steps to reproduce it and what happens
+- no keys, tokens or internal addresses, neither in logs nor in screenshots
 
-## Unterstützte Versionen
+You can write in English or German.
 
-Korrekturen gibt es für das neueste [Release](https://github.com/jupf/opencode-sandbox/releases) und für `main`, nicht für ältere Versionen. Feste Antwortzeiten gibt es nicht.
+## Supported versions
 
-## English
-
-Please report vulnerabilities privately via [GitHub](https://github.com/jupf/opencode-sandbox/security/advisories/new), not in a public issue. A vulnerability is a way around one of the [guarantees](docs/sicherheit/garantien.md#garantien) (in German); what is listed there as a non-guarantee is not. Include the output of `ocbox version`, your OS and Docker version and the steps to reproduce, but no keys or internal addresses. Fixes go into the latest release and `main`. Reports in English are fine.
+Fixes are made for the latest [release](https://github.com/jupf/opencode-sandbox/releases) and for `main`, not for older versions.
+There are no fixed response times.

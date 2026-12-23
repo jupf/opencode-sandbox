@@ -94,7 +94,7 @@ fetch-lock:
 	  -v "$(CURDIR)/fetch":/fetch -w /fetch $(FETCH_PYTHON) sh -c \
 	  'pip install -q --user --no-warn-script-location pip-tools && python -m piptools compile -q --strip-extras --generate-hashes --output-file=requirements.txt requirements.in'
 
-# the documentation site (zensical.toml, docs/entwicklung/doku.md), with
+# the documentation site (zensical.toml, docs/development/docs.md), with
 # Zensical from the lock file in a virtual environment of its own
 DOCS_VENV := .venv-docs
 $(DOCS_VENV)/bin/zensical: tools/docs/requirements.txt

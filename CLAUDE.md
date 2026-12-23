@@ -1,5 +1,5 @@
 # CLAUDE.md
 
-Die Hinweise für die Arbeit an diesem Repo stehen in [AGENTS.md](AGENTS.md). Vor jeder Änderung lesen.
+The notes for work on this repo are in [AGENTS.md](AGENTS.md). Read them before every change.
 
 @AGENTS.md

@@ -1,0 +1,84 @@
+# Dependencies and Dependabot
+
+Everything that gets into the image or into CI from outside is entered with a fixed version:
+
+| What | Where | Pin |
+|---|---|---|
+| Base images (Debian, Node, Temurin, .NET, uv, Playwright, Python, Alpine) | `image/Dockerfile`, `fetch/Dockerfile`, `proxy/Dockerfile`, `llm/Dockerfile` | `tag@sha256:…` |
+| Playwright MCP (variant `browser`) | `image/browser/package.json`, `package-lock.json` | exact version, lock file with integrity hashes |
+| Tool images: `golang` (build container for `ocbox`), gitleaks, ruff, `docker` (for the GitLab example) | `tools/Dockerfile` | `tag@sha256:…` |
+| staticcheck | `Makefile` (`STATICCHECK_VERSION`) | version, whose content Go's checksum database vouches for |
+| GitHub Actions | `.github/workflows/` | commit SHA, version as a comment |
+| Actions and images of the CI examples | `ci/` | the same pins as above, copied by `scripts/update-pins.sh` |
+| OpenCode, `sqlcmd` | `image/Dockerfile` | version + SHA256 per architecture |
+| Python packages of the fetcher | `fetch/requirements.txt` (lock file for `fetch/requirements.in`) | exact version with SHA256 hashes, also of the indirect packages |
+| Zensical (builds this documentation) | `tools/docs/requirements.txt` (lock file for `requirements.in` next to it) | exact version with SHA256 hashes, also of the indirect packages |
+| Go | `go.mod`, `llm/go.mod` | Go version (no modules except the standard library) |
+
+`tools/Dockerfile` is never built.
+It collects the images that run outside the image builds, so that Dependabot finds them like the base images.
+`Makefile` (`GO_IMAGE`), `install.cmd`, CI and the pre-commit hook read the image from there by name (`FROM <image> AS go` or `AS gitleaks`), and so does the Jenkins example.
+A new tool image is added as a further `FROM` line.
+
+## Updates with Dependabot
+
+[Dependabot](https://docs.github.com/en/code-security/dependabot) keeps this current, the configuration is in `.github/dependabot.yml`.
+It is built into GitHub, runs daily and proposes updates as pull requests that go through CI:
+
+- **No automerge.** Every pull request is merged by hand, also those that only change a digest.
+- **Cooldown of 3 days:** An update appears only when the new version has been published for three days.
+    A compromised tag is usually noticed before that and withdrawn.
+    Security updates from Dependabot come without a waiting time.
+- **Grouped:** One pull request per ecosystem and directory (actions, Docker per Dockerfile, pip, npm), not per package.
+- **No major jumps of the toolchains:** Node, Temurin and .NET stay on their LTS line; otherwise Dependabot would also propose versions in between (Node 25, Java 24, .NET 11).
+    The switch to the next LTS is done by hand (tag and digest in `image/Dockerfile`).
+    The same goes for `mcp` 2.x, which needs a migration of the fetcher (`FastMCP` is called `MCPServer` there).
+- The `# syntax=` line in `image/Dockerfile` remains manual work.
+
+## Python packages of the fetcher
+
+`fetch/requirements.in` names the direct packages as ranges, `fetch/requirements.txt` is the lock file for it (from `pip-compile`): every package with its exact version and hashes, also the indirect ones.
+
+- The image installs only from the lock file (`pip install --require-hashes --only-binary :all:`).
+    A package with different content, one without a hash and one that is missing in the lock file abort the build.
+    Only ready-made wheels are permitted, so no setup script of a package runs during the build.
+- Dependabot updates the lock file, also the indirect packages (`allow: dependency-type: all`).
+    It changes a range in `requirements.in` only when a version outside of it appears.
+- After a change to `requirements.in` by hand: `make fetch-lock`.
+    That runs in the Python image of the fetcher (so it needs Docker), takes only versions that have been published for three days, like Dependabot, and leaves versions that still fit.
+    CI installs like the image and checks that the lock file matches `requirements.in`.
+- The Python version is in three places that must match: base image in `fetch/Dockerfile`, head of the lock file, `python-version` in `.github/workflows/ci.yml`.
+    After a change, run `make fetch-lock`.
+
+## Playwright
+
+Chromium comes from `mcr.microsoft.com/playwright` (`playwright-src` in `image/Dockerfile`), the MCP server from `image/browser/package-lock.json`.
+Both should have the same Playwright version (the MCP server depends on an alpha version whose Chromium revision is usually the same).
+Dependabot proposes them separately, so merge both together.
+If the revisions do not match, the build warns (`image/browser/link-browsers.sh`) and takes the Chromium that is there.
+Whether that works is shown by `scripts/test-browser.sh` in CI: there the MCP server opens a page with the Chromium of the image.
+
+## OpenCode, `sqlcmd`, the Go version and the CI examples
+
+Dependabot cannot do this, because the SHA256 hashes of the downloads belong to the version in the Dockerfile, because Dependabot does not raise the `go` line and because it does not look for workflows in `ci/`.
+The workflow `update-pins` (`.github/workflows/update-pins.yml`) does it with `scripts/update-pins.sh`, every Monday or by hand (Actions › update-pins › Run workflow):
+
+- It takes the newest release that has been published for three days, is not a pre-release and has the archives for amd64 and arm64, both unchanged for just as long (the files of a release can be replaced), only within the current major version and never an older one.
+    It only names a new major version (in the pull request or in the summary of the run), the switch is done by hand.
+- It computes the hashes from the downloaded archives, not from a checksum file of the same release.
+    If GitHub names a different hash for the file or none, it aborts.
+- In the CI examples, it updates the version of OpenCode as well and copies the pins that this repo itself uses: the actions from `.github/workflows/ci.yml`, the images from `tools/Dockerfile`.
+- The `go` line of both modules becomes the oldest Go version that still gets security updates (Go supports the two newest minor versions).
+    CI tests with exactly this version.
+- Changes come as one pull request from the branch `pins/update`, an open one is updated as long as nobody else has pushed to the branch.
+    Because the pull request comes from the token of the workflow, CI waits for an approval: click "Approve workflows to run" in the pull request, again after every update.
+    Before the merge, read the changelog of OpenCode for changes to config, policies, permissions and network.
+- For this, "Allow GitHub Actions to create and approve pull requests" must be on in the settings of the repo under Actions › General › Workflow permissions.
+- Locally: `scripts/update-pins.sh` in the repo root changes the files and names the changes (needs `curl`, `jq`, GNU `date`).
+
+## What a review can do
+
+What a review of a digest update can check is limited: the pull request shows only the old and the new digest.
+It makes sure that the change happens deliberately and goes through CI, not that the new image is clean.
+
+To look up the digest of a tag by hand: `docker buildx imagetools inspect <image>:<tag>` (line `Digest:`).
