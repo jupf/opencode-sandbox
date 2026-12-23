@@ -123,7 +123,7 @@ func TestNetworksInPool(t *testing.T) {
 
 // Networks from another range are created again, not under a running session.
 func TestNetworksFollowPool(t *testing.T) {
-	const label = `network inspect -f {{index .Labels "` + networkPoolLabel + `"}} `
+	const label = "network inspect -f " + infraNetFormat + " "
 	setup := func() *fakeDocker { return newFakeDocker(t).on("image inspect", 0, poolEnv) }
 
 	f := setup()

@@ -125,7 +125,7 @@ func fastForwardWait(t *testing.T) {
 func TestStartForwards(t *testing.T) {
 	fastForwardWait(t)
 	f := newFakeDocker(t)
-	f.on("inspect -f {{.State.Running}} ocbox-p-1", 0, "true\n").on("info", 0, "Docker Desktop\n")
+	f.on("inspect -f {{.State.Running}} ocbox-p-1", 0, "true\n").d.Desktop = true
 	a, _ := f.app()
 	stop := a.startForwards(context.Background(), f.d, "ocbox-p-1", []int{3000})
 	deadline := time.Now().Add(5 * time.Second)

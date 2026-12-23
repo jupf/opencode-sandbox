@@ -113,7 +113,9 @@ func createNetwork(d *Docker, pool netip.Prefix, args []string) error {
 		}
 		withSubnet := append([]string{"network", "create", "--subnet", subnet.String(), "--label", networkPoolLabel + "=" + pool.String()}, args[2:]...)
 		out, err := d.Output(true, withSubnet...)
-		if err != nil && strings.Contains(out, "overlap") {
+		// "non-overlapping" is from an older Docker that has no IPv6 subnet
+		// to give (--ipv6): that does not change with the IPv4 subnet
+		if err != nil && strings.Contains(out, "overlap") && !strings.Contains(out, "non-overlapping") {
 			// another session took it since usedSubnets, or a network
 			// outside of Docker's list has it: the next one
 			used = append(used, subnet)
@@ -216,24 +218,54 @@ func afterPrefix(p netip.Prefix) netip.Addr {
 	return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
 }
 
+// infraNet is a network of proxy, gateway and fetcher.
+type infraNet struct {
+	name string
+	args []string // network create ...
+	ipv6 bool     // is to have IPv6 too (netipv6.go)
+}
+
+// infraNetState is what docker says about such a network.
+type infraNetState struct {
+	pool            string // networkPoolLabel
+	ipv6, ipv6Asked bool   // has it, ocbox asked for it (networkIPv6Label)
+	containers      []string
+}
+
+const infraNetFormat = `{{index .Labels "` + networkPoolLabel + `"}}|{{.EnableIPv6}}|{{index .Labels "` + networkIPv6Label + `"}}|{{range .Containers}}{{.Name}} {{end}}`
+
+func inspectInfraNet(d *Docker, name string) (infraNetState, error) {
+	out, err := d.Output(false, "network", "inspect", "-f", infraNetFormat, name)
+	f := append(strings.Split(strings.TrimSpace(out), "|"), "", "", "")
+	return infraNetState{f[0], f[1] == "true", f[2] != "", strings.Fields(f[3])}, err
+}
+
 // ensureInfraNet creates a network of proxy, gateway and fetcher if it is
-// missing, and again if it is from another range than pool. With a session
-// running it stays (stale), like a container with old settings (startInfra):
-// 'ocbox restart' has removed the containers when it gets here.
-func (a *App) ensureInfraNet(d *Docker, pool netip.Prefix, name string, args []string) (stale bool, err error) {
-	if d.Exists("network", name) {
-		have, err := d.Output(false, "network", "inspect", "-f", `{{index .Labels "`+networkPoolLabel+`"}}`, name)
-		if err != nil || strings.TrimSpace(have) == poolLabel(pool) {
+// missing, and again if it is from another range than pool or lacks IPv6.
+// With a session running it stays, like a container with old settings
+// (startInfra): 'ocbox restart' has removed the containers when it gets
+// here. stale: it stays in the old range.
+func (a *App) ensureInfraNet(d *Docker, pool netip.Prefix, n infraNet) (stale bool, err error) {
+	if d.Exists("network", n.name) {
+		have, err := inspectInfraNet(d, n.name)
+		moved, why := have.pool != poolLabel(pool), "its address range changed"
+		if !moved {
+			why = "it gets IPv6 too"
+		}
+		if err != nil || !moved && !n.lacksIPv6(d, have) {
 			return false, nil
 		}
 		if out, _ := d.Output(false, "ps", "-q", "--filter", "label=ocbox-sandbox-session=1"); strings.TrimSpace(out) != "" && d.Running(ProxyName) {
-			return true, nil
+			return moved, nil
 		}
-		a.info("creating the network %s again: its address range changed", name)
+		a.info("creating the network %s again: %s", n.name, why)
 		_ = d.Quiet(append([]string{"rm", "-f"}, allInfra...)...)
-		if out, err := d.Output(true, "network", "rm", name); err != nil {
+		if out, err := d.Output(true, "network", "rm", n.name); err != nil {
+			if !moved {
+				return false, nil // it works without IPv6 as before
+			}
 			return false, wrapOut(err, out)
 		}
 	}
-	return false, createNetwork(d, pool, args)
+	return false, createInfraNet(d, pool, n)
 }

@@ -54,6 +54,26 @@ Networks of sessions that ended without cleaning up are removed by the next `ocb
 
 Without a configured [address range](#address-range-of-the-networks), Docker limits the number of simultaneous sessions: its default ranges are enough for about 30 bridge networks.
 
+## IPv6 for the way out
+
+Docker gives a new network only IPv4.
+In such a network, the LLM gateway and the proxy do not reach a server that your computer reaches only over IPv6, for example in a network without IPv4 or through a remote access that carries nothing else (DirectAccess).
+With Docker Desktop, `ocbox` therefore creates `ocbox-egress`, the network with the way out, with IPv4 and IPv6.
+
+- **The sandbox has no IPv6:** The networks of the sessions and `ocbox-fetch-net` stay without it.
+    The proxy does not connect to its own IPv6 networks either, see [Where the proxy never connects](proxy.md#where-the-proxy-never-connects), and the web tools use only IPv4, see [The fetcher's way out](fetcher.md#the-fetchers-way-out).
+- **Only with Docker Desktop:** With the first IPv6 network, Docker turns on IPv6 forwarding in the kernel.
+    A Linux computer then ignores router advertisements by default and can lose the IPv6 route that it has from them.
+    With Docker Desktop, this happens in a VM that is there for Docker alone.
+- **Elsewhere, the configuration of Docker decides:** With `"default-network-opts": {"bridge": {"com.docker.network.enable_ipv6": "true"}}` in `daemon.json`, new networks get IPv6.
+    `ocbox` keeps an `ocbox-egress` that has it.
+    An existing one gets it with `ocbox down`, `docker network rm ocbox-egress` and `ocbox up`.
+- **An existing `ocbox-egress` without IPv6:** With Docker Desktop, the next start without a running session creates it again.
+    It stays if a container that does not belong to `ocbox` is attached to it.
+- **If Docker refuses IPv6** (an older version, or it is turned off), the network has only IPv4, and everything else works.
+    `ocbox` asks again after `ocbox restart` or `ocbox down`.
+- **Recognizing it:** If the LLM gateway does not reach the LLM server at an IPv6 address and `ocbox-egress` has only IPv4, `ocbox doctor` says so under `LLM server, cause:` and names what to do.
+
 ## Address range of the networks
 
 For new networks, Docker takes its own ranges, often `172.18.0.0/16` and the following.
@@ -70,7 +90,7 @@ If a server of your own network is in one of them, the proxy and the LLM gateway
 - Only private ranges are permitted: the fetcher connects to any public address, and a session network must not be among them.
 - **Recognizing it:** If the LLM gateway does not reach the LLM server, `ocbox doctor` shows the error from the gateway's log under `LLM server, cause:` and compares the address in it with all Docker networks.
     If one covers it, it names this network and what to do.
-    It compares only if the error names an IPv4 address.
+    It compares only if the error names an IPv4 address, for an IPv6 address see [IPv6 for the way out](#ipv6-for-the-way-out).
     For internal hosts on the allowlist there is no such check, and `ocbox` does not see networks that Docker does not list (the VM network of Docker Desktop, a VPN).
 - **What remains:** Docker's own network `bridge` (often `172.17.0.0/16`) and the networks of other projects are not created by `ocbox`, and it does not change them.
     They, too, can cover addresses of your own network.
