@@ -62,6 +62,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     Targets to which the proxy never connects: the web servers of the test run on addresses from `198.51.100.0/24`, which the script attaches to the loopback device.
     An allowed name (global, with a port, in the project) that points to a loopback address, a link-local address or into a network of the computer gets a 403 or an ended handshake, and so does such an address that is on the list itself, and a name with one good and one such address.
     The services there see no request (with the proxy files from before the change, all of them got through).
+    The same with IPv6, where the kernel has it: a name that has only an IPv6 address gets through, a name that points to `::1`, to a metadata endpoint or into an IPv6 network of the computer does not.
     A DNS server that names the address of the web server the first time and a loopback address after that, each with a lifetime of 0, is asked once per name, and the requests go to the web server.
     Checked by hand with a cache time of 2 seconds: after that, Squid asks again and denies the changed answer.
     The computer itself: `host.docker.internal` and a name under an allowed `.containers.internal` get a 403 (also as `CONNECT`), although they are on the list and point to the good web server in the test, and trigger no DNS query.

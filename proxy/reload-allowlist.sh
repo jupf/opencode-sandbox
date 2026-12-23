@@ -163,11 +163,12 @@ sort -u "$out/infra-ips.new" > "$out/infra-ips.txt"
 rm -f "$out/infra-ips.new"
 
 # --- addresses the proxy never connects to ----------------------------------------
-# Loopback, "this host" and link-local, and every network this container is
-# attached to right now: the session networks and ocbox-egress (squid.conf,
-# blocked_dst). ocbox connects the proxy to a session network before it
-# calls this script, so the route is there. Routes through a gateway
-# (default) and those of the loopback device are not such networks.
+# Loopback, "this host" and link-local, metadata endpoints, and every network
+# this container is attached to right now, IPv4 and IPv6: the session
+# networks and ocbox-egress (squid.conf, blocked_dst). ocbox connects the
+# proxy to a session network before it calls this script, so the route is
+# there. Routes through a gateway (default) and those of the loopback device
+# are not such networks.
 # OWN_NETS (a list, may be empty) stands in for the routes in tests.
 own_nets() {
   if [ -n "${OWN_NETS+set}" ]; then
@@ -221,6 +222,9 @@ host_addrs() {
 hosts=$(host_addrs)
 {
   printf '%s\n' 127.0.0.0/8 0.0.0.0/8 169.254.0.0/16 ::1/128 ::/128 fe80::/10
+  # metadata endpoints of cloud machines outside of link-local: AWS, Google
+  # Cloud, Oracle Cloud
+  printf '%s\n' fd00:ec2::254 fd20:ce::254 fd00:c1::a9fe:a9fe
   [ -z "$nets" ] || printf '%s\n' "$nets"
   [ -z "$hosts" ] || printf '%s\n' "$hosts"
 } | sort -u > "$out/blocked-dst.new"

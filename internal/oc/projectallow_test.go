@@ -218,9 +218,10 @@ func TestReloadAllowlistScript(t *testing.T) {
 	if got := read("allow-ports.conf"); got != want {
 		t.Errorf("ports conf:\n%s\nwant:\n%s", got, want)
 	}
-	// where the proxy never connects to: loopback, link-local and the
-	// networks it is attached to (here named by the test, else its routes)
-	if got := read("blocked-dst.txt"); got != "0.0.0.0/8\n127.0.0.0/8\n169.254.0.0/16\n172.20.0.0/16\n172.31.0.0/16\n192.168.65.254\n::/128\n::1/128\nfdc4:f303:9324::254\nfe80::/10\n" {
+	// where the proxy never connects to: loopback, link-local, the metadata
+	// endpoints of clouds over IPv6 and the networks it is attached to (here
+	// named by the test, else its routes)
+	if got := read("blocked-dst.txt"); got != "0.0.0.0/8\n127.0.0.0/8\n169.254.0.0/16\n172.20.0.0/16\n172.31.0.0/16\n192.168.65.254\n::/128\n::1/128\nfd00:c1::a9fe:a9fe\nfd00:ec2::254\nfd20:ce::254\nfdc4:f303:9324::254\nfe80::/10\n" {
 		t.Errorf("blocked destinations: %q", got)
 	}
 }
