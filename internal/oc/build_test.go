@@ -35,6 +35,19 @@ func TestBuild(t *testing.T) {
 	if len(b) != 5 {
 		t.Fatalf("builds = %v", b)
 	}
+	for i := range b {
+		// the ID of each comes from the build itself, and is recorded
+		at := slices.Index(b[i].Args, "--iidfile")
+		if at < 0 {
+			t.Fatalf("no --iidfile: %v", b[i])
+		}
+		b[i].Args = slices.Delete(b[i].Args, at, at+2)
+	}
+	for _, name := range append(a.infraImages(), a.S.ImageMain("node"), a.S.ImageMain("java")) {
+		if k := loadKnownImages(a.S.DataDir)[name]; k.ID != fakeImageID(name) || k.From != fromBuild {
+			t.Errorf("%s recorded as %+v", name, k)
+		}
+	}
 	// the URL of the LLM server goes into the image of the LLM gateway only
 	if b[0].String() != "build -t reg.example/x/opencode-sandbox-proxy:latest "+filepath.Join(a.S.Repo, "proxy") ||
 		b[1].String() != "build -t reg.example/x/opencode-sandbox-fetch:latest "+filepath.Join(a.S.Repo, "fetch") ||

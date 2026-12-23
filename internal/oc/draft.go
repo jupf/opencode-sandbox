@@ -420,6 +420,9 @@ func (a *App) applyBaseReady(root string, next []ContextFile) error {
 	}
 	image := a.S.ImageMain(variant)
 	if d.Exists("image", image) {
+		if err := a.checkImages(d, image); err != nil {
+			return messageOf(err).at("nothing applied: the draft stays in " + DraftDir(root))
+		}
 		return nil
 	}
 	if a.S.Registry == "" {
@@ -427,7 +430,7 @@ func (a *App) applyBaseReady(root string, next []ContextFile) error {
 			at(image, "the draft stays in "+DraftDir(root)).
 			do("%s, then ocbox project apply again", a.imageAdvice(variant))
 	}
-	if err := d.Run("pull", image); err != nil {
+	if err := a.pullImage(d, image); err != nil {
 		return messageOf(err).at("nothing applied: the draft stays").do("ocbox pull %s, then ocbox project apply again", variant)
 	}
 	return nil

@@ -43,6 +43,7 @@ nav = [
     { "Project and computer" = [
       { "Session rules" = "security/session.md" },
       { "What the host runs later" = "security/git-and-editor.md" },
+      { "Images" = "security/images.md" },
       { "Project images" = "security/project-images.md" },
       { "Home and data" = "security/home-and-data.md" },
       { "Managed config and policies" = "security/managed-config.md" },

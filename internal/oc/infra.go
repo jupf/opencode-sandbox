@@ -65,15 +65,28 @@ func (a *App) startInfra(d *Docker, name, image, config string, extra ...string)
 // startInfraOn is startInfra with the first network of the container and
 // the command to run instead of the image's own (nil: that one).
 func (a *App) startInfraOn(d *Docker, network string, command []string, name, image, config string, extra ...string) error {
-	id, _ := d.Output(false, "image", "inspect", "-f", "{{.Id}}", image)
-	want := hashOf([]byte(strings.TrimSpace(id) + "\x00" + strings.Join(extra, "\x00") + "\x00" + config +
+	id, err := a.imageID(d, image)
+	if err != nil {
+		return err
+	}
+	want := hashOf([]byte(id + "\x00" + strings.Join(extra, "\x00") + "\x00" + config +
 		"\x00" + network + "\x00" + strings.Join(command, "\x00")))
 	if d.Running(name) {
-		have, err := d.Output(false, "inspect", "-f", `{{index .Config.Labels "`+infraConfigLabel+`"}}`, name)
-		if err != nil || strings.TrimSpace(id) == "" || strings.TrimSpace(have) == want {
+		out, err := d.Output(false, "inspect", "-f", `{{index .Config.Labels "`+infraConfigLabel+`"}} {{.Image}}`, name)
+		if err != nil {
+			return err
+		}
+		have, runs, _ := strings.Cut(strings.TrimSpace(out), " ")
+		if have == want && runs == id {
 			return nil
 		}
 		if out, _ := d.Output(false, "ps", "-q", "--filter", "label=ocbox-sandbox-session=1"); strings.TrimSpace(out) != "" {
+			// an older image of ocbox may stay for the open sessions, any
+			// other one must not get a new session
+			if runs != id && !slices.Contains(loadKnownImages(a.S.DataDir)[image].Before, runs) {
+				return note("container runs an image that ocbox does not know: %s", name).at("its image: " + shortID(runs)).
+					do("ocbox restart").why("warnings")
+			}
 			a.infraStale = append(a.infraStale, name)
 			return nil
 		}
@@ -87,7 +100,7 @@ func (a *App) startInfraOn(d *Docker, network string, command []string, name, im
 		// bounded logs (docker's default json-file grows forever)
 		"--log-driver", "local", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"}
 	args = append(args, extra...)
-	args = append(args, image)
+	args = append(args, id)
 	args = append(args, command...)
 	if out, err := d.Output(true, args...); err != nil {
 		return note("container did not start: %s", name).at(most(strings.Split(strings.TrimSpace(out), "\n"), 8)...).at(err.Error())
@@ -130,6 +143,10 @@ func (a *App) Up() error {
 	}
 	sessDir := sessionDir(a.S.DataDir)
 	if err := os.MkdirAll(sessDir, 0o755); err != nil {
+		return err
+	}
+	// first, the networks already need the gateway image (networkPool)
+	if err := a.checkImages(d, a.infraImages()...); err != nil {
 		return err
 	}
 	if err := a.ensureNetworks(d); err != nil {
@@ -207,6 +224,10 @@ func (a *App) Up() error {
 func (a *App) Restart() error {
 	d, err := a.dockerCLI()
 	if err != nil {
+		return err
+	}
+	// before anything stops: a no leaves everything as it runs
+	if err := a.checkImages(d, a.infraImages()...); err != nil {
 		return err
 	}
 	_ = d.Quiet(append([]string{"rm", "-f"}, allInfra...)...)

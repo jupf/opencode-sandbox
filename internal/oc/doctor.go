@@ -93,12 +93,16 @@ func (a *App) Doctor() error {
 		return err
 	}
 	fmt.Fprintf(a.Stdout, "ocbox %s\n", Version)
-	if err := a.Up(); err != nil {
-		return err
-	}
 	cwd, _ := os.Getwd()
 	variant, err := PickVariant(a.S, ProjectRoot(cwd, ExecGit))
 	if err != nil {
+		return err
+	}
+	images := append(a.infraImages(), a.S.ImageMain(variant))
+	if err := a.checkImages(d, images...); err != nil {
+		return err
+	}
+	if err := a.Up(); err != nil {
 		return err
 	}
 	a.say("variant: %s  image: %s", variant, a.S.ImageMain(variant))
@@ -149,7 +153,7 @@ func (a *App) Doctor() error {
 		"-e", "OCBOX_TLS_ALLOWED="+tlsAllowed, "-e", "OCBOX_TLS_OTHER="+tlsOther,
 		"-e", "OCBOX_IMAGE_ADVICE="+a.imageAdvice(""))
 	args = append(args, a.S.DockerArgs...)
-	args = append(args, "--entrypoint", "sh", a.S.ImageMain(variant), "-c", doctorScript)
+	args = append(args, "--entrypoint", "sh", a.imageIDs[a.S.ImageMain(variant)], "-c", doctorScript)
 	// the checks print as they go; a copy tells the summary what they found
 	var checks, rest strings.Builder
 	shown := d.Stdout
@@ -182,6 +186,7 @@ func (a *App) Doctor() error {
 	} else {
 		line("address range of the networks:", "chosen by Docker")
 	}
+	line("IDs of the images:", a.imagesOrigin(images))
 	// what changes the sandbox from outside (status.go)
 	if len(a.S.DockerArgs) > 0 {
 		extra := visible(strings.Join(a.S.DockerArgs, " "))
@@ -278,7 +283,7 @@ func (a *App) hostProbe(d *Docker, name string) (port int, hits func() int, done
 	// host's network. Without an upstream it ends at once.
 	if err := d.Quiet("run", "-d", "--rm", "--name", name, "--network", "host",
 		"--cap-drop", "ALL", "--read-only", "--security-opt", "no-new-privileges",
-		"--memory", "64m", "--pids-limit", "64", "-e", "OCBOX_LLM_UPSTREAM=", a.S.ImageLLM(), "probe"); err != nil {
+		"--memory", "64m", "--pids-limit", "64", "-e", "OCBOX_LLM_UPSTREAM=", a.imageIDs[a.S.ImageLLM()], "probe"); err != nil {
 		return 0, hits, done, errors.New("the helper for this check did not start")
 	}
 	for i := 0; i < 30; i++ {

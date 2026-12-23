@@ -408,6 +408,20 @@ LLM server
       holds the key and forwards model requests only. On the allowlist
       every path of the server would be open to the agent.
 
+Images
+  images not built or pulled by ocbox
+      The images are what makes the sandbox: the proxy, the web tools, the
+      LLM gateway with your key. Their names are only pointers in Docker,
+      and other programs can move them: 'docker compose build' in a
+      project whose compose file names the image, 'docker load' or
+      'docker tag'. ocbox records the ID of what it builds and pulls, and
+      asks before it starts an image with another ID. 'first seen': it
+      has no ID for this name yet. 'was': the name stood for another
+      image before. After a yes ocbox takes the image as its own.
+  container runs an image that ocbox does not know
+      Proxy, fetcher or LLM gateway was started from an image that is not
+      one of ocbox. No new session uses it; 'ocbox restart' replaces it.
+
 What weakens the sandbox from outside
   extra docker arguments switch off parts of the sandbox
       OCBOX_DOCKER_ARGS reaches 'docker run' as it is. Options such as

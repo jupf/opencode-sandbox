@@ -21,4 +21,5 @@ Under the same version, the images change only if CI rebuilds them.
 - **Proxy, fetcher and LLM gateway** are restarted by `ocbox` itself with the new images after a pull if no session is running.
     Otherwise it says that `ocbox restart` is still to be done.
 - **Project images** are rebuilt by `ocbox` at the next start, because their base image has changed.
+- **Images from a file** (`docker load`) start only after a question, because `ocbox` did not get them itself, see [Images](../security/images.md#when-a-y-is-right).
 - `ocbox doctor` shows in the line `images:` whether the registry has something newer.

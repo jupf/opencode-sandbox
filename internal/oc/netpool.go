@@ -71,7 +71,7 @@ func (a *App) networkPool(d *Docker) (pool netip.Prefix, from string, err error)
 		if !ok && a.S.Registry != "" {
 			// 'docker run' would pull it a moment later, but then the
 			// networks exist already, in a range Docker picked
-			if err := d.Run("pull", a.S.ImageLLM()); err != nil {
+			if err := a.pullImage(d, a.S.ImageLLM()); err != nil {
 				return netip.Prefix{}, "", err
 			}
 			env, _ = a.llmImageEnv(d)

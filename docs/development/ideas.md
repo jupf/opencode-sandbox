@@ -3,13 +3,31 @@
 Not implemented yet.
 What is not possible today is described under [Known limits](../security/limits.md).
 
+## Image digests in the release
+
+`ocbox` records the ID of an image when it pulls it, and notices every later change (see [Images](../security/images.md)).
+What comes with the first pull it cannot judge: whoever can write to the registry can put another image behind the tag of a release.
+
+- **Idea:** CI pushes the images first and then writes their digests into the binary.
+    The examples for GitHub and GitLab already have this order, the one for Jenkins builds the binary before the push.
+    `ocbox pull` gets `<name>@sha256:…` instead of the tag, and a start without a pull compares with the digest, too.
+    The registry then only delivers and does not decide what runs.
+- **Price:** The images of a release cannot be rebuilt under the same version, for example for a new base image.
+    That becomes a release of its own.
+- The digests belong to a release build with a built-in registry.
+    Every other build stays with the recorded IDs.
+- **Effort:** the three examples in `ci/`, a build variable, `ocbox pull` and the daily check for newer images.
+
 ## Signed releases
 
 `ocbox update` and the installers get the program and the SHA256 checksum from the same download location.
 The checksum detects a corrupted download, not a tampered one.
 
-- **Idea:** Sign releases (minisign or cosign), the public key is in the binary.
+- **Idea:** Sign `SHA256SUMS` (minisign or cosign), the public key is in the binary.
     `ocbox update` checks the signature before replacing, and so do the installers.
+- With the [image digests in the release](#image-digests-in-the-release), this one signature also covers the images: the signed binary names them.
+    A separate signature for every image is then not needed.
+- The key belongs to CI, not to a developer's computer.
 
 ## Whole repo from a subfolder
 

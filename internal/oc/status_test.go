@@ -295,6 +295,7 @@ func TestDoctorShowsWhatApplies(t *testing.T) {
 		"host via the session network:           not reachable (good)",
 		"extra docker arguments:                 --cap-add SYS_ADMIN (!) – --cap-add switch off parts of the sandbox",
 		"settings from the environment:          OCBOX_GIT_SCAN=0",
+		"IDs of the images:                      as recorded, all built or pulled by ocbox (good)",
 		"ocbox: problems found (1)\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -302,7 +303,7 @@ func TestDoctorShowsWhatApplies(t *testing.T) {
 		}
 	}
 	probe := f.calls("run -d --rm --name")
-	if len(probe) != 1 || !hasArgs(probe[0].Args, "--network", "host") || !hasArgs(probe[0].Args, "opencode-sandbox-llm:latest", "probe") {
+	if len(probe) != 1 || !hasArgs(probe[0].Args, "--network", "host") || !hasArgs(probe[0].Args, fakeImageID("opencode-sandbox-llm:latest"), "probe") {
 		t.Errorf("the helper of the host check: %v", probe)
 	}
 	runs := f.calls("run --rm")

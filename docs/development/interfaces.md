@@ -22,7 +22,7 @@ Other parts write them out.
 | `ocbox-egress`, `ocbox-fetch-net` | networks of the infrastructure | only in the wrapper |
 | `selfhosted` | ID of the provider in OpenCode | `image/opencode/managed.jsonc`, `image/opencode/set-models.sh` |
 
-Labels by which `ocbox` recognizes its containers, networks, volumes and images are where they are used: `ocbox-sandbox-project`, `ocbox-sandbox-session-net`, `ocbox-version`, `ocbox-opencode-version` (`sandbox.go`), `ocbox-config` (`infra.go`), `ocbox-ports` (`forward.go`), `ocbox-sandbox-home` (`home.go`), `ocbox-network-pool` (`netpool.go`), `ocbox-network-ipv6` (`netipv6.go`), `ocbox-sandbox-project-image` (`project.go`).
+Labels by which `ocbox` recognizes its containers, networks, volumes and images are where they are used: `ocbox-sandbox-project`, `ocbox-sandbox-session-net`, `ocbox-version`, `ocbox-opencode-version` (`sandbox.go`), `ocbox-image` (`sandbox.go`), `ocbox-config` (`infra.go`), `ocbox-ports` (`forward.go`), `ocbox-sandbox-home` (`home.go`), `ocbox-network-pool` (`netpool.go`), `ocbox-network-ipv6` (`netipv6.go`), `ocbox-sandbox-project-image` (`project.go`).
 `image/Dockerfile` sets `ocbox-opencode-version`, the CI examples in `ci/` set `ocbox-version` for a release.
 
 ## Wrapper and proxy
@@ -76,6 +76,7 @@ Nobody sets the other environment variables of the fetcher (`APPROVE_*`, `FETCH_
 |---|---|
 | Names of the build settings | `build.conf.example`, `BuildConfKeys` and `GatewayConfKeys` (`internal/oc/settings.go`), `ARG` in the Dockerfiles, variables in `ci/` |
 | Tags of the images | `imageTag`, `sideTag` (`internal/oc/settings.go`), `ocbox build`, `ci/` |
+| Recorded image IDs: `<DataDir>/images.json` | `recordImage` and `checkImages` (`internal/oc/images.go`), `scripts/test-isolation.sh --no-build` writes the file itself |
 | Tool images | `tools/Dockerfile`, read by `Makefile`, `install.cmd`, CI and the pre-commit hook |
 | Placeholder `__OCBOX_DOWNLOAD_URL__` | `install.sh`, `install.cmd`, replaced by `make installers` |
 | Names of the release files `ocbox-<os>-<arch>`, `SHA256SUMS` | `Makefile` (`dist`), `install.sh`, `install.cmd`, `internal/oc/selfupdate.go` |

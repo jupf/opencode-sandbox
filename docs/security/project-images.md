@@ -14,6 +14,8 @@ A Dockerfile from the project is therefore never built without the user:
 - **What was checked is what is built:** `ocbox` reads the context into memory once, hashes it, shows it and sends exactly these bytes as a tar to `docker build`.
     A change between the question and the build does not get into the image.
     Symlinks are rejected, they could pull in files from outside.
+- **What was built is what starts:** `ocbox` records the ID of the built image.
+    If the name stands for another image later, `ocbox` builds it again, see [Images](images.md).
 - **Read-only in the session:** If `.sandbox/` is in the mounted folder (started in the project root), `ocbox` mounts it read-only on top and `.sandbox/draft/` writable on top of that.
     If the folders are missing, `ocbox` creates them first.
     So the agent cannot change `.sandbox/`, only write drafts.

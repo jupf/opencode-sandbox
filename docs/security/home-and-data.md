@@ -39,6 +39,7 @@ On Linux, the files with keys and tokens in them are readable only for your own 
 | History of OpenCode, caches, everything else in the sandbox home | Sandbox home of the project | until `ocbox homes rm` or `ocbox uninstall --all` |
 | Folder, network and times of every session | `session-history/` in the data folder | 7 days, then until the next start |
 | Approvals: hosts, ports, project images | Config folder, project images in the data folder | until you take them back or until `ocbox uninstall --all` |
+| IDs of the images that `ocbox` built, pulled or that you confirmed | `images.json` in the data folder | until `ocbox uninstall --all` |
 | Requested hosts, for HTTP with the path (proxy), URLs without query values (fetcher), paths of the LLM requests without content (gateway) | Logs of the containers in Docker | at most 30 MB per container, until it is replaced |
 | Prompts and answers | at the LLM server and in the sandbox home, not in the gateway | decided by the LLM server or `ocbox homes rm` |
 | Output of the session in the terminal | nowhere | |

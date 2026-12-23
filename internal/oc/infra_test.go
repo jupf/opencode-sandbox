@@ -42,7 +42,7 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 	// search key), in the egress network and connected to the fetcher's
 	if !hasArgs(egress, "--name", FetchEgressName) || !hasArgs(egress, "--network", NetEgress) ||
 		!hasArgs(egress, "--cap-drop", "ALL") || !hasArgs(egress, "--read-only") || hasArgs(egress, "--env-file") ||
-		!hasArgs(egress, a.S.ImageFetch(), "python", "-I", "/app/egress.py") {
+		!hasArgs(egress, fakeImageID(a.S.ImageFetch()), "python", "-I", "/app/egress.py") {
 		t.Errorf("fetcher egress run: %v", egress)
 	}
 	if c := f.calls("network connect --alias " + FetchEgressName + " " + NetFetch + " " + FetchEgressName); len(c) != 1 {
@@ -63,7 +63,7 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 			t.Errorf("proxy run lacks %v: %v", want, proxy)
 		}
 	}
-	if proxy[len(proxy)-1] != a.S.ImageProxy() {
+	if proxy[len(proxy)-1] != fakeImageID(a.S.ImageProxy()) {
 		t.Errorf("proxy image: %v", proxy)
 	}
 	fetchEnv := filepath.Join(a.S.DataDir, "run", "fetch.env")
@@ -78,7 +78,7 @@ func TestUpStartsProxyAndFetcher(t *testing.T) {
 			t.Errorf("LLM gateway run lacks %v: %v", want, llm)
 		}
 	}
-	if llm[len(llm)-1] != a.S.ImageLLM() {
+	if llm[len(llm)-1] != fakeImageID(a.S.ImageLLM()) {
 		t.Errorf("LLM gateway image: %v", llm)
 	}
 	// the search key only reaches the fetcher, the LLM key only the LLM
@@ -114,6 +114,7 @@ func TestUpKeepsRunningInfra(t *testing.T) {
 	f.on("inspect -f {{.State.Running}}", 0, "true\n")
 	a, _ := f.app()
 	a.S.Fetch = false
+	f.infraRuns(a)
 	if err := a.Up(); err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +137,7 @@ func TestUpRefreshesSessionAddresses(t *testing.T) {
 		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.31.0.7/16\nocbox-fetch 172.31.0.3/16\nocbox-llm 172.31.0.4/16\n")
 	a, out := f.app()
 	file := filepath.Join(sessionDir(a.S.DataDir), "ocbox-app-1.txt")
+	f.infraRuns(a)
 	writeFile(t, file, "172.31.0.0/16 app-123 172.31.0.2,172.31.0.3,172.31.0.4\n")
 	if err := a.Up(); err != nil {
 		t.Fatal(err)
@@ -187,7 +189,6 @@ func TestDown(t *testing.T) {
 // Proxy and fetcher restart by themselves when their image or settings
 // changed, but not under a running session.
 func TestInfraRestartsWhenConfigChanged(t *testing.T) {
-	const label = `inspect -f {{index .Config.Labels "ocbox-config"}}`
 	want := func(a *App, f *fakeDocker) string {
 		f.reset()
 		if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil {
@@ -205,29 +206,56 @@ func TestInfraRestartsWhenConfigChanged(t *testing.T) {
 		t.Fatal("no config label")
 		return ""
 	}
-	f := newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:1\n")
+	f := newFakeDocker(t)
 	a, _ := f.app()
+	f.setImageID(a, "img", "sha256:1", true)
 	hash := want(a, f)
 
 	// same config: stays
-	f = newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:1\n").
-		on("inspect -f {{.State.Running}}", 0, "true\n").on(label, 0, hash+"\n")
+	f = newFakeDocker(t).on("inspect -f {{.State.Running}}", 0, "true\n").on(infraInspect, 0, hash+" sha256:1\n")
 	a, _ = f.app()
+	f.setImageID(a, "img", "sha256:1", true)
 	if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil || len(f.calls("rm")) != 0 {
 		t.Errorf("unchanged container was replaced: %v %v", err, f.calls(""))
 	}
 	// other settings, no session: replaced
 	a, out := f.app()
+	a.recordImage("img", "sha256:1", fromBuild)
 	if err := a.startInfra(f.d, "ocbox-x", "img", "other", "--flag"); err != nil || len(f.calls("run -d")) != 1 ||
 		!strings.Contains(out.String(), "restarting ocbox-x") {
 		t.Errorf("changed settings: %v %v %q", err, f.calls(""), out.String())
 	}
 	// a new image under a running session: stays, and Up would say so
-	f = newFakeDocker(t).on("image inspect -f {{.Id}} img", 0, "sha256:2\n").
-		on("inspect -f {{.State.Running}}", 0, "true\n").on(label, 0, hash+"\n").on("ps -q", 0, "abc\n")
+	f = newFakeDocker(t).on("inspect -f {{.State.Running}}", 0, "true\n").on(infraInspect, 0, hash+" sha256:1\n").on("ps -q", 0, "abc\n")
 	a, _ = f.app()
+	a.recordImage("img", "sha256:1", fromBuild)
+	f.setImageID(a, "img", "sha256:2", true)
 	if err := a.startInfra(f.d, "ocbox-x", "img", "cfg", "--flag"); err != nil || len(f.calls("rm")) != 0 || len(a.infraStale) != 1 {
 		t.Errorf("restarted under a session: %v %v stale=%v", err, f.calls(""), a.infraStale)
+	}
+}
+
+// A container with the right name and label, but from an image that is not
+// one of ocbox, gets no new session: replaced, or refused under a session.
+func TestForeignInfraContainer(t *testing.T) {
+	for _, session := range []string{"", "abc\n"} {
+		f := newFakeDocker(t).on("inspect -f {{.State.Running}}", 0, "true\n").on("ps -q", 0, session)
+		a, out := f.app()
+		a.S.Fetch = false
+		f.infraRuns(a)
+		// the label ocbox expects, another image
+		f.rules[0].Out = strings.Fields(f.rules[0].Out)[0] + " sha256:foreign\n"
+		f.save()
+		err := a.Up()
+		if session == "" {
+			if err != nil || len(f.calls("run -d --name ocbox-proxy")) != 1 || len(f.calls("run -d")) != 1 || !strings.Contains(out.String(), "restarting ocbox-proxy") {
+				t.Errorf("not replaced: %v %v\n%s", err, f.calls("run"), out)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "container runs an image that ocbox does not know: ocbox-proxy") || len(f.calls("run")) != 0 {
+			t.Errorf("used under a session: %v %v", err, f.calls("run"))
+		}
 	}
 }
 
@@ -235,8 +263,7 @@ func TestRestartStaleInfra(t *testing.T) {
 	// the proxy runs an older image: restarted when no session runs
 	f := newFakeDocker(t)
 	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
-		on("inspect -f {{.Image}} ocbox-proxy", 0, "sha256:old\n").
-		on("image inspect -f {{.Id}}", 0, "sha256:new\n")
+		on("inspect -f {{.Image}} ocbox-proxy", 0, "sha256:old\n")
 	a, out := f.app()
 	a.restartStaleInfra(f.d)
 	if len(f.calls("rm -f ocbox-proxy ocbox-fetch ocbox-llm ocbox-fetch-egress")) != 1 || !strings.Contains(out.String(), "restarted with the new images") {
@@ -246,7 +273,6 @@ func TestRestartStaleInfra(t *testing.T) {
 	f = newFakeDocker(t)
 	f.on("inspect -f {{.State.Running}} ocbox-proxy", 0, "true\n").
 		on("inspect -f {{.Image}} ocbox-proxy", 0, "sha256:old\n").
-		on("image inspect -f {{.Id}}", 0, "sha256:new\n").
 		on("ps -q --filter label=ocbox-sandbox-session=1", 0, "abc123\n")
 	a, out = f.app()
 	a.restartStaleInfra(f.d)

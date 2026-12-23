@@ -320,11 +320,7 @@ func (a *App) setupDoctor() bool {
 	if err != nil {
 		return false
 	}
-	images := []string{a.S.ImageProxy(), a.S.ImageLLM(), a.S.ImageMain(a.S.DefaultVariant)}
-	if a.S.Fetch {
-		images = append(images, a.S.ImageFetch())
-	}
-	for _, img := range images {
+	for _, img := range append(a.infraImages(), a.S.ImageMain(a.S.DefaultVariant)) {
 		if !d.Exists("image", img) {
 			return false
 		}
@@ -504,7 +500,7 @@ func (a *App) removeInfra() {
 // can name a folder that holds other things too: --all removes only these.
 var (
 	configEntries = []string{"settings", "env", "opencode.jsonc", "allowlist.d", "forward"}
-	dataEntries   = []string{"homes", "run", "git-dirs", "project-allowlist", "project-images",
+	dataEntries   = []string{"homes", "run", "git-dirs", "images.json", "project-allowlist", "project-images",
 		"session-history", "update-check", "warnings-seen"}
 )
 

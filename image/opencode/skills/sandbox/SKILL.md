@@ -84,4 +84,5 @@ They are in `~/.config/opencode-sandbox/` (Windows: `%APPDATA%\opencode-sandbox\
 - "OpenCode does not reach the model": `ocbox doctor`, the line `LLM server:` names the reason and what to do (usually the key in `env` or `ocbox restart`).
 - "Git does not work here": If `ocbox` was started in a subfolder of the repo, `.git` is not mounted. Start it in the git root.
 - "What does this message of `ocbox` mean?": The first line says what is going on, the affected paths or hosts are indented below it, and the line `do:` says what to do. If `why: ocbox help warnings` is below that, this help page explains the reason.
+- "images not built or pulled by `ocbox`": The name of an image of `ocbox` stands for another image than before. A "y" is right only if the user loaded or built it (`docker load`). Otherwise "n" and the command from the line `do:`. Then look whether a `compose.yaml` or a script in the project gives an image a name with `opencode-sandbox`.
 - "Change the model": `/models` in OpenCode, for a single task `ocbox -- run -m selfhosted/<key> "…"`.

@@ -329,7 +329,7 @@ func TestOneQuestionForImageAndHosts(t *testing.T) {
 		hosts string
 	}{"y\n": {true, "repo.example.org"}, "i\n": {true, ""}, "n\n": {false, ""}} {
 		f := newFakeDocker(t)
-		f.on("image inspect -f {{.Id}}", 0, "sha256:base\n").on("image inspect opencode-sandbox-project", 1, "")
+		f.on("image inspect -f {{.Id}} opencode-sandbox-project", 1, "")
 		a, out := f.app()
 		a.tty, a.Stdin = true, strings.NewReader(answer)
 		root := t.TempDir()
@@ -361,8 +361,8 @@ func TestOneQuestionForImageAndHosts(t *testing.T) {
 // steps, and a fake docker whose base image has the ID sha256:base.
 func projectImageFixture(t *testing.T) (*fakeDocker, *App, string, *ProjectContext) {
 	f := newFakeDocker(t)
-	f.on("image inspect -f {{.Id}} base:full", 0, "sha256:base\n")
 	a, _ := f.app()
+	f.setImageID(a, "base:full", "sha256:base", true)
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, ProjectDir, "Dockerfile"), "ARG OCBOX_BASE\nFROM ${OCBOX_BASE}\nRUN apt-get install -y graphviz\n")
 	writeFile(t, filepath.Join(root, ProjectDir, "files", "tool.sh"), "#!/bin/sh\n")
@@ -400,8 +400,8 @@ func TestProjectImageBuildsApprovedVersion(t *testing.T) {
 	if err := saveApproval(a.S.DataDir, key, root, pc, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	f.on("image inspect "+tag, 1, ""). // not built yet
-						on("image ls", 0, ProjectImageRepo+":"+key+"-0ld\n"+tag+"\nother:latest\n")
+	f.on("image inspect -f {{.Id}} "+tag, 1, ""). // not built yet
+							on("image ls", 0, ProjectImageRepo+":"+key+"-0ld\n"+tag+"\nother:latest\n")
 	got, err := a.projectImage(f.d, root, "base:full", false)
 	if err != nil || got != tag {
 		t.Fatalf("image %q %v", got, err)
@@ -437,6 +437,7 @@ func TestProjectImageBuildsApprovedVersion(t *testing.T) {
 func TestProjectImageExistingTag(t *testing.T) {
 	f, a, root, pc := projectImageFixture(t)
 	tag := ProjectImageTag(HomeKey(root), pc.Hash, "sha256:base")
+	a.recordImage(tag, fakeImageID(tag), fromBuild)
 	got, err := a.projectImage(f.d, root, "base:full", false)
 	if err != nil || got != tag || len(f.calls("build")) != 0 {
 		t.Errorf("image %q %v, builds %v", got, err, f.calls("build"))
@@ -459,7 +460,7 @@ func TestProjectBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.on("image inspect -f {{.Id}} opencode-sandbox:full", 0, "sha256:base\n")
+	f.setImageID(a, "opencode-sandbox:full", "sha256:base", true)
 	if err := saveApproval(a.S.DataDir, HomeKey(root), root, pc, time.Now()); err != nil {
 		t.Fatal(err)
 	}

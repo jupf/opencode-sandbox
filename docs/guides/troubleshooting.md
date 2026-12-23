@@ -14,6 +14,7 @@
 | The AI has no `research_search` | `ocbox doctor`, line `research_search:` | Enter `OCBOX_SEARCH_PROVIDER` and `OCBOX_SEARCH_API_KEY` in `env` (or `ocbox setup`). The next start of `ocbox` restarts the fetcher with them, while sessions are running use `ocbox restart` |
 | "Model unavailable" | The model key does not match the image | `/models` in OpenCode shows the models of the image |
 | `error: docker daemon not reachable` (Windows: `Docker Desktop not reachable`) | Docker is not running | Start Docker or Docker Desktop, in WSL turn on the WSL integration. The `do:` line says what to do |
+| `images not built or pulled by ocbox` | The lines below it name the images, `docker image inspect <name>` shows when they were created | "y" only if you loaded or built them yourself, otherwise the command from the line `do:`, see [Images](../security/images.md) |
 | `error: image missing` | The line `do:` names the command that works on your computer | With a registry `ocbox pull`, with a repo checkout `ocbox build <variant>`, for images from a file `docker load -i <file>` |
 | Git does not work in the sandbox | Started in a subfolder? | Start in the git root |
 | Broken caches, strange behavior in one project only | – | `ocbox homes rm <folder>` resets the sandbox home of the project (history and caches are lost) |
