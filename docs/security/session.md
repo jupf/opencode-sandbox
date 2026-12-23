@@ -29,6 +29,7 @@ The rules of a sandbox can be changed from outside: with additional Docker argum
     The start warns.
 - **Waiting for Enter:** The three warnings go the same way as the others before the start.
     If a folder shows them for the first time or they change, the start waits for Enter.
+    What you confirmed is recorded in the data folder, and if the environment moves that, in the data folder of your user account: a record in a folder that the environment chose does not count.
 - **`ocbox doctor`** starts its check container with the same additional arguments as a session, names them and marks the risky ones with `(!)`.
     It also names the settings from the environment and running as root.
     The line `requests to the model:` says which requests the LLM gateway passes on.
@@ -60,4 +61,5 @@ If the drives are mounted elsewhere (`[automount] root` in `/etc/wsl.conf`), `oc
 
 On all platforms, `ocbox` also blocks its config and data folders, what is below them and what contains them, even if the environment puts them elsewhere: allowlists, the approvals of the project images and the homes of all projects are there.
 A folder that the environment names with a relative path counts from the start folder and is blocked like any other.
+If the environment moves the data folder, the data folder of your user account is blocked, too.
 For Windows paths see [Windows](../getting-started/windows.md).

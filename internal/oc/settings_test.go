@@ -105,6 +105,38 @@ func TestLoadSettingsMakesItsFoldersAbsolute(t *testing.T) {
 	}
 }
 
+// When the environment moves the data folder, the settings keep the one of
+// the user account: what the user confirmed at a start is recorded there
+// (seenDir), not in a folder that came with the environment.
+func TestLoadSettingsKeepsTheDataFolderOfTheAccount(t *testing.T) {
+	home := t.TempDir()
+	account(t, map[string]string{homeVar: home, "APPDATA": filepath.Join(home, "roaming"), "LOCALAPPDATA": filepath.Join(home, "local")})
+	load := func(vars map[string]string) *Settings {
+		t.Helper()
+		vars[homeVar] = home
+		s, _, err := LoadSettings(env(vars))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	own := load(map[string]string{})
+	if own.AccountDataDir != "" {
+		t.Errorf("nothing moved, but the account has another data folder: %q", own.AccountDataDir)
+	}
+	moved := load(map[string]string{"OCBOX_DATA_DIR": filepath.Join(home, "elsewhere")})
+	if moved.AccountDataDir != own.DataDir {
+		t.Errorf("data folder of the account %q, want %q", moved.AccountDataDir, own.DataDir)
+	}
+	a := &App{S: moved}
+	if want := filepath.Join(own.DataDir, "warnings-seen"); a.seenDir() != want {
+		t.Errorf("confirmed warnings in %q, want %q", a.seenDir(), want)
+	}
+	if err := checkOwnDirs(own.DataDir, moved.ConfigDir, moved.DataDir, moved.AccountDataDir); err == nil {
+		t.Error("a start in the data folder of the account is not refused")
+	}
+}
+
 // TestImageTags: a release build runs only the images released with it, any
 // other build the floating tags; the setting OCBOX_VERSION is gone.
 func TestImageTags(t *testing.T) {

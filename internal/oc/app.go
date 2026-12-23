@@ -122,7 +122,7 @@ func (a *App) warn(m *Message) {
 // reads it. confirmed records them; without warnings the record is dropped,
 // so that one that comes back asks again.
 func (a *App) unseenWarnings(key string) (unseen bool, confirmed func()) {
-	p := filepath.Join(a.S.DataDir, "warnings-seen", key+".txt")
+	p := filepath.Join(a.seenDir(), key+".txt")
 	if len(a.startWarnings) == 0 {
 		_ = os.Remove(p)
 		return false, func() {}
@@ -136,6 +136,18 @@ func (a *App) unseenWarnings(key string) (unseen bool, confirmed func()) {
 			_ = os.WriteFile(p, []byte(sum), 0o600)
 		}
 	}
+}
+
+// seenDir is where the confirmed warnings are recorded: in the data folder,
+// and when the environment moves that, in the one of the user account. A
+// record in a folder that the environment chose could come with the folder,
+// and the start that names the folder would not wait.
+func (a *App) seenDir() string {
+	dataDir := a.S.DataDir
+	if a.S.AccountDataDir != "" {
+		dataDir = a.S.AccountDataDir
+	}
+	return filepath.Join(dataDir, "warnings-seen")
 }
 
 func (a *App) dockerCLI() (*Docker, error) {

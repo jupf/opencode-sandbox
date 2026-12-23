@@ -23,6 +23,11 @@ type Settings struct {
 	DataDir   string // OCBOX_DATA_DIR (env only)
 	Repo      string // OCBOX_REPO (settings file only): repo checkout for `ocbox build`
 
+	// AccountDataDir is set when the environment moves the data folder: the
+	// one that the user account alone gives. What a start must not find in
+	// a folder of the environment's choice is kept there (seenDir).
+	AccountDataDir string
+
 	Registry       string // OCBOX_REGISTRY, e.g. registry.example.internal/ai-tools
 	Variant        string // OCBOX_VARIANT (environment only) or --variant: this start runs the variant, whatever the project names
 	DefaultVariant string // OCBOX_DEFAULT_VARIANT
@@ -309,13 +314,14 @@ func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, erro
 	account := accountEnv(lookup)
 	home, _ := lookup(homeVar)
 	atHome, _ := account(homeVar)
+	accountData := defaultDataDir(account)
 	for _, dir := range []struct {
 		is, account string
 		vars        []string
 	}{
 		{home, atHome, []string{homeVar}},
 		{s.ConfigDir, absolute(defaultConfigDir(account)), append([]string{"OCBOX_CONFIG_DIR"}, configDirVars...)},
-		{s.DataDir, absolute(defaultDataDir(account)), append([]string{"OCBOX_DATA_DIR"}, dataDirVars...)},
+		{s.DataDir, absolute(accountData), append([]string{"OCBOX_DATA_DIR"}, dataDirVars...)},
 	} {
 		if samePath(filepath.Clean(dir.is), filepath.Clean(dir.account)) {
 			continue
@@ -330,6 +336,11 @@ func LoadSettings(lookup func(string) (string, bool)) (*Settings, []string, erro
 		if moved := name + "=" + value; !slices.Contains(s.FromEnv, moved) {
 			s.FromEnv = append(s.FromEnv, moved)
 		}
+	}
+	// An account without a home folder has no data folder of its own: its
+	// path would count from the start folder.
+	if filepath.IsAbs(accountData) && !samePath(filepath.Clean(s.DataDir), filepath.Clean(accountData)) {
+		s.AccountDataDir = filepath.Clean(accountData)
 	}
 	for _, g := range settings {
 		if g.guard == nil {

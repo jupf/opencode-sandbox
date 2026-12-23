@@ -146,3 +146,36 @@ func TestSessionEndGoesToStderr(t *testing.T) {
 		t.Errorf("stdout: %q\nstderr: %q", out.String(), errOut.String())
 	}
 }
+
+// The environment can move the data folder to one that somebody prepared.
+// A record of confirmed warnings in it does not count: the start waits, and
+// what the user confirms then is recorded with the account.
+func TestConfirmedWarningsStayWithTheAccount(t *testing.T) {
+	a, _ := newFakeDocker(t).app()
+	a.warn(note("a warning before the start"))
+	_, confirmed := a.unseenWarnings("key")
+	confirmed() // the record as a start writes it into its data folder
+	if unseen, _ := a.unseenWarnings("key"); unseen {
+		t.Fatal("the confirmed warning asks again")
+	}
+	prepared := filepath.Join(a.S.DataDir, "warnings-seen", "key.txt")
+	a.S.AccountDataDir = t.TempDir() // the data folder came with the environment
+	unseen, confirmed := a.unseenWarnings("key")
+	if !unseen {
+		t.Fatal("a record in the folder that the environment chose counts")
+	}
+	confirmed()
+	if unseen, _ := a.unseenWarnings("key"); unseen {
+		t.Error("the confirmed warning asks again")
+	}
+	if !fileExists(filepath.Join(a.S.AccountDataDir, "warnings-seen", "key.txt")) {
+		t.Error("not recorded in the data folder of the account")
+	}
+	// a start without warnings drops the record of the account, not a file
+	// in the other folder
+	a.startWarnings = nil
+	a.unseenWarnings("key")
+	if fileExists(filepath.Join(a.S.AccountDataDir, "warnings-seen", "key.txt")) || !fileExists(prepared) {
+		t.Error("the record of the account stays, or the other folder was touched")
+	}
+}

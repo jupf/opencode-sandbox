@@ -90,7 +90,7 @@ func (a *App) planSession(d *Docker, cwd string) (*sessionPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkOwnDirs(cwd, a.S.ConfigDir, a.S.DataDir); err != nil {
+	if err := checkOwnDirs(cwd, a.S.ConfigDir, a.S.DataDir, a.S.AccountDataDir); err != nil {
 		return nil, err
 	}
 	if warning != nil {
@@ -492,7 +492,9 @@ func runDocker(dockerPath string, args []string, remove func()) (code int, close
 // (OCBOX_CONFIG_DIR, OCBOX_DATA_DIR). They hold the allowlists, the approvals of
 // project images, every project's home and the session files of the
 // proxy: a sandbox that can write there can approve its own Dockerfile or
-// read other projects' transcripts.
+// read other projects' transcripts. The data folder of the user account
+// counts too when the environment moves the one in use: the confirmed
+// warnings stay there (seenDir).
 func checkOwnDirs(dir string, own ...string) error {
 	for _, o := range own {
 		if o == "" {

@@ -62,6 +62,34 @@ func TestLoadSettingsNamesAMovedStandardFolder(t *testing.T) {
 	}
 }
 
+// XDG_DATA_HOME and HOME move the data folder like OCBOX_DATA_DIR: the
+// settings keep the one of the account then. An account without a home
+// folder has none, its path would count from the start folder.
+func TestLoadSettingsKeepsTheDataFolderBehindXDG(t *testing.T) {
+	const data = "/home/u/.local/share/opencode-sandbox"
+	for _, c := range []struct {
+		account, vars map[string]string
+		want          string
+	}{
+		{map[string]string{"HOME": "/home/u"}, map[string]string{"HOME": "/home/u", "XDG_DATA_HOME": "/p/.data"}, data},
+		{map[string]string{"HOME": "/home/u"}, map[string]string{"HOME": "/p/home"}, data},
+		{map[string]string{"HOME": "/home/u"}, map[string]string{"XDG_DATA_HOME": "/p/.data"}, data},
+		{map[string]string{"HOME": "/home/u"}, map[string]string{"HOME": "/home/u", "XDG_DATA_HOME": "/home/u/.local/share/"}, ""},
+		{map[string]string{"HOME": "/home/u"}, map[string]string{"HOME": "/p/home", "OCBOX_DATA_DIR": data}, ""},
+		{map[string]string{}, map[string]string{"OCBOX_DATA_DIR": "/q"}, ""},
+		{map[string]string{}, map[string]string{}, ""},
+	} {
+		account(t, c.account)
+		s, _, err := LoadSettings(env(c.vars))
+		if err != nil {
+			t.Fatalf("%v: %v", c.vars, err)
+		}
+		if s.AccountDataDir != c.want {
+			t.Errorf("account %v, environment %v: data folder of the account %q, want %q", c.account, c.vars, s.AccountDataDir, c.want)
+		}
+	}
+}
+
 // What the user account gives comes from the system, not from HOME.
 func TestAccountEnvAsksTheSystem(t *testing.T) {
 	lookup := accountEnv(env(map[string]string{"HOME": "/elsewhere", "XDG_CONFIG_HOME": "/x", "XDG_DATA_HOME": "/y", "OCBOX_CONFIG_DIR": "/z"}))
