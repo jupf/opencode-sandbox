@@ -2,7 +2,7 @@
 # puts in the API key, which therefore never enters the sandbox (main.go).
 # Runs in its own container with a direct way to that server; OpenCode
 # reaches it via the session network as http://ocbox-llm:8080/v1.
-FROM golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
+FROM golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS build
 # the server the gateway forwards to (build.conf or a CI variable)
 ARG LLM_BASE_URL=https://llm.example.internal/v1
 # It ends up in the ENV of this image: no user or password in it (the key
