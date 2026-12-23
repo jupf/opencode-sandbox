@@ -11,7 +11,7 @@ The rules of a sandbox can be changed from outside: with additional Docker argum
     It stays in the terminal after the session.
     Names from the file system are shown there without control characters.
 - **Additional Docker arguments** (`OCBOX_DOCKER_ARGS`) are appended by `ocbox` after its own.
-    `--privileged`, `--cap-add`, `--security-opt`, `-v`, `--mount`, `--use-api-socket`, `--network`, `--pid`, `--device`, `--user`, `--add-host`, `--publish`, `--label`, `--tmpfs`, `--entrypoint` and related ones take a part of the sandbox away: privileges, namespaces, files and devices of the computer, access to Docker itself, ways past the proxy, parts of the image such as the managed config, the labels by which `ocbox` recognizes a session.
+    `--privileged`, `--cap-add`, `--security-opt`, `-v`, `--mount`, `--use-api-socket`, `--network`, `--pid`, `--device`, `--user`, `--add-host`, `--publish`, `--label`, `--name`, `--tmpfs`, `--entrypoint`, `--detach` and related ones take a part of the sandbox away: privileges, namespaces, files and devices of the computer, access to Docker itself, ways past the proxy, parts of the image such as the managed config, the labels and the name by which `ocbox` recognizes a session, the end of the session that `ocbox` waits for.
     If one of them is in the arguments, the start warns.
     The value is not judged, `--network none` is named just like `--network host`.
     Combined short options (`-itv /:/host`) are read letter by letter.

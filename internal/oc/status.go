@@ -22,7 +22,8 @@ import (
 
 // riskyDockerOptions are the options of `docker run` that take a part of
 // the sandbox away: privileges, namespaces of the host, files and devices
-// of the host, ways around the proxy, the labels ocbox knows a session by.
+// of the host, ways around the proxy, the labels and the name ocbox knows a
+// session by, the end of the session that ocbox waits for.
 var riskyDockerOptions = []string{
 	"--privileged", "--cap-add", "--security-opt", "--user", "-u", "--group-add", "--userns",
 	"--device", "--device-cgroup-rule", "--gpus", "--runtime", "--sysctl", "--cgroupns", "--cgroup-parent",
@@ -32,6 +33,12 @@ var riskyDockerOptions = []string{
 	"--tmpfs", "--entrypoint",
 	"--add-host", "--dns", "--publish", "-p", "--publish-all", "-P", "--link",
 	"--label", "-l", "--label-file",
+	// docker takes the last name: the session then runs under one that
+	// ocbox does not look for, so that a closed terminal leaves it running
+	// and the next start takes it for ended
+	"--name",
+	// docker returns at once: the end checks run while the session goes on
+	"--detach", "-d",
 }
 
 // The short options of `docker run` that take no value: only after these

@@ -28,7 +28,12 @@ func TestRiskyDockerArgs(t *testing.T) {
 		"-u0":              "-u",
 		"-itv /:/host":     "-v",
 		"-P":               "-P",
-		"-dP":              "-P",
+		"-dP":              "-d -P",
+		"-d":               "-d",
+		"--detach":         "--detach",
+		"--detach=false":   "--detach",
+		"--name other":     "--name",
+		"-it":              "",
 		"-p 8080:8080":     "-p",
 		// the value of an option that takes one is not read as options
 		"-eprivileged -w/v":                    "",
