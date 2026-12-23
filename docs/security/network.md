@@ -44,7 +44,7 @@ So that a daemon that gives new networks IPv6 by default (`default-network-opts`
 Older Docker versions do not know the option.
 `ocbox doctor` therefore checks it itself: a helper container in the host's network (`--network host`, from the image of the LLM gateway in `probe` mode) listens on all addresses for a moment, the sandbox tries the bridge addresses of its network, and if a connection arrives, `ocbox doctor` ends with an error.
 The helper container sits where the bridges are, even if Docker runs in a VM (Docker Desktop) or on another computer.
-A listener in the `ocbox` process would sit somewhere else there, and the check would report "not reachable", which is always true.
+A listener in the `ocbox` process would sit somewhere else there, and the check would report "not reachable" whatever is the case.
 If the gateway image does not know the mode yet, it says `not tested (!)` there.
 `ocbox doctor` also ends with an error if the sandbox can resolve external names.
 

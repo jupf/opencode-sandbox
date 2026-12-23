@@ -116,7 +116,7 @@ What it has to know about the session goes into `sessionRecord` (`internal/oc/se
 
 ## Rules for documentation and texts
 
-- **Language:** Everything in this repo is English: code, comments, documentation, this file, the notes and skills for the AI in the sandbox, commits and pull requests. `TestDocsAreEnglish` watches over the files. The AI in the sandbox still answers in the language of its user: the notes and every skill tell it so (`TestAIAnswersInTheUsersLanguage`).
+- **Language:** Everything in this repo is English: code, comments, documentation, this file, the notes and skills for the AI in the sandbox, commits and pull requests. `TestDocsAreEnglish` watches over the documentation, this file, `CLAUDE.md`, the notes and skills in the image and the workflows. The AI in the sandbox still answers in the language of its user: the notes and every skill tell it so (`TestAIAnswersInTheUsersLanguage`).
 - **The documentation describes the current state.** No history, no "no longer", no advice on switching. There is no backward compatibility to maintain: no aliases, no old names.
 - **Every statement has one place.** `docs/security/` explains what the sandbox does and why, one page per topic. `docs/getting-started/` and `docs/guides/` say what the user does and sees. `docs/reference/` lists commands, settings and messages. `docs/development/` is for work on the repo. `README.md`, the start page `docs/index.md`, `docs/security/index.md` and `docs/security/guarantees.md` sum up and point there, they do not explain anything a second time. New details go to that place, not into the summary.
 - **A new page** belongs in `nav` in `zensical.toml`. What else the website needs from the Markdown is in [This documentation](docs/development/docs.md).

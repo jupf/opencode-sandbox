@@ -29,7 +29,7 @@ For a fresh file, rename the old one and run `ocbox setup` again.
         If they take a part of the sandbox away (`--privileged`, `--cap-add`, `-v`, `--network`, `--security-opt` and similar), `ocbox` warns at the start, and `ocbox doctor` checks with them
     - `OCBOX_GITCONFIG`: what the sandbox gets of the host's git configuration.
         `safe` (default) is name, email, line endings (`core.autocrlf`) and other harmless settings, `full` the whole system and user configuration, `none` nothing.
-        Why is explained under [Known limits](../security/limits.md#secrets-in-the-sandbox)
+        The reason is under [Known limits](../security/limits.md#secrets-in-the-sandbox)
     - `OCBOX_GIT_SCAN=0`: protect only the project's own `.git` and do not look for further and new repos in the folder (for example with very large folders on slow drives)
     - `OCBOX_EDITOR_READONLY=1`: `.vscode/` and `.idea/` in the project folder are read-only in the sandbox, see [Editor settings](../security/git-and-editor.md#editor-settings)
     - `OCBOX_CASE_SENSITIVE=0`: on Windows drives, do not make (empty) folders case-sensitive at the start, see [Projects under `C:\`](../getting-started/windows.md#projects-under-c)
@@ -76,6 +76,6 @@ It marks problems with the LLM server with `(!)` and says what to do, for exampl
 - The keys in `env` (LLM server, web search), `OCBOX_FETCH_SEARCH_RESULTS` and new images concern the proxy, the fetcher and the LLM gateway, which run across sessions.
     At the start, `ocbox` notices that they run with an older state and restarts them itself if no session is running.
 - `ocbox forward` and `ocbox unforward` take effect from the next session of the project on.
-- If a session is running, they stay, because a restart would break off its downloads and waiting web requests.
+- If a session is running, the proxy, the fetcher and the LLM gateway keep running as they are, because a restart would break off the session's downloads and waiting web requests.
     `ocbox` says so in one line.
     Then run `ocbox restart` after the sessions, or just wait: the next start without a running session takes care of it.

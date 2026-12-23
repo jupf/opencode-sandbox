@@ -7,7 +7,7 @@ Every variant also contains Python, `psql` and `sqlcmd`.
 Like all package registries, PyPI is not allowed by default, see [Allowing hosts](allowlist.md).
 
 - Projects best use a venv or `uv` (`uv venv`, `uv pip install`, `uv run`).
-- A plain `pip install x` does not fail because of PEP 668 but installs to `~/.local` in the persistent home of the project (`PIP_BREAK_SYSTEM_PACKAGES=1`).
+- A plain `pip install x` does not fail because of PEP 668 but installs to `~/.local` in the persistent sandbox home (`PIP_BREAK_SYSTEM_PACKAGES=1`).
     The system Python stays unchanged, the root file system is read-only anyway.
 - `uv` does not download its own Python interpreters (`UV_PYTHON_DOWNLOADS=never`), because GitHub would have to be on the allowlist for that.
     Other Python versions therefore need a [custom image](project-image.md).
