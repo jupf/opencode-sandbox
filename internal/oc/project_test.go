@@ -453,6 +453,12 @@ func TestProjectImageExistingTag(t *testing.T) {
 
 func TestProjectBuild(t *testing.T) {
 	f, a, root, pc := projectImageFixture(t)
+	// git answers with the long name of a Windows folder, the temp folder
+	// can have a short one (RUNNER~1)
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.on("image inspect -f {{.Id}} opencode-sandbox:full", 0, "sha256:base\n")
 	if err := saveApproval(a.S.DataDir, HomeKey(root), root, pc, time.Now()); err != nil {
 		t.Fatal(err)
