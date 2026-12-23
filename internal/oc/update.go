@@ -75,7 +75,7 @@ func (a *App) Pull(variant string) error {
 		images = append(images, a.S.ImageMain(v))
 	}
 	for _, img := range images {
-		if err := d.Run("pull", img); err != nil {
+		if err := a.pullImage(d, img); err != nil {
 			return err
 		}
 	}

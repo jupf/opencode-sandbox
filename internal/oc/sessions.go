@@ -467,7 +467,7 @@ func (a *App) Status() error {
 		fmt.Fprintf(a.Stdout, "%-9s%s\n", c.label, state)
 	}
 	out, err := d.Output(false, "ps", "--filter", "label=ocbox-sandbox-session=1",
-		"--format", `{{.Names}}	{{.Label "`+ProjectLabel+`"}}	{{.Image}}	{{.RunningFor}}`)
+		"--format", `{{.Names}}	{{.Label "`+ProjectLabel+`"}}	{{.Label "`+ImageLabel+`"}}	{{.RunningFor}}`)
 	if err != nil {
 		return err
 	}

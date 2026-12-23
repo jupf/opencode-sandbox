@@ -76,7 +76,11 @@ func (a *App) llmUpstream(d *Docker) string {
 // llmImageEnv are the build settings in the image of the LLM gateway (its
 // ENV line, llm/Dockerfile). false: there is no such image.
 func (a *App) llmImageEnv(d *Docker) (map[string]string, bool) {
-	out, err := d.Output(false, "image", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", a.S.ImageLLM())
+	image := a.S.ImageLLM()
+	if id := a.imageIDs[image]; id != "" {
+		image = id
+	}
+	out, err := d.Output(false, "image", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", image)
 	if err != nil {
 		return nil, false
 	}

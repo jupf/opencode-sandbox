@@ -7,6 +7,7 @@ What the sandbox should protect against and what it relies on:
     A repo that you clone and open in the sandbox is not considered trustworthy either.
 - **What is protected:** the user's computer (files outside the project, services on the host, code execution outside the sandbox), other projects (code, history, caches) and the way out: code and secrets should not leave the computer without the user's involvement.
 - **What is trusted:** the Docker daemon and the kernel as the boundary of the container, the images (base images by digest, downloads by hash), your own LLM server and the user, who reads approvals before confirming them.
+    Whether the images on the computer are still the ones that `ocbox` built or pulled is checked at every start, see [Images](images.md).
     This also includes the registry from which `ocbox pull` gets the images by tag, and the location from which `ocbox` is installed: whoever can write to the registry controls the sandbox, the proxy, the fetcher and the LLM gateway.
     A binary with a built-in registry pulls only from that one (or takes images built locally), and a release starts only the images of its own version.
     Whoever can change the download location replaces the program and the checksum together, because the installers get both from the same place.

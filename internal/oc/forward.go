@@ -212,9 +212,13 @@ func (a *App) startForwards(ctx context.Context, d *Docker, session string, port
 	if len(ports) == 0 {
 		return func() (string, string) { return "", "" }
 	}
+	image, err := a.imageID(d, a.S.ImageLLM())
+	if err != nil {
+		return func() (string, string) { return err.Error(), "" }
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan string, 1)
-	go func() { done <- a.runForwards(ctx, d, session, ports) }()
+	go func() { done <- runForwards(ctx, d, image, session, ports) }()
 	return func() (string, string) {
 		cancel()
 		problem := <-done
@@ -269,7 +273,7 @@ func byteWords(n int64) string {
 	return fmt.Sprintf("%.1f GB", float64(n)/1e9)
 }
 
-func (a *App) runForwards(ctx context.Context, d *Docker, session string, ports []int) string {
+func runForwards(ctx context.Context, d *Docker, image, session string, ports []int) string {
 	deadline := time.Now().Add(forwardWait)
 	for !d.Running(session) {
 		select {
@@ -288,7 +292,6 @@ func (a *App) runForwards(ctx context.Context, d *Docker, session string, ports 
 		"--opt", "o=uid="+forwardUser+",gid="+forwardUser+",mode=0700,size=1m", forwardVolume(session)); err != nil {
 		return forwardProblemLine(out)
 	}
-	image := a.S.ImageLLM()
 	if out, err := d.Output(true, ForwardOutArgs(session, image, ports, d.Desktop)...); err != nil {
 		return forwardProblemLine(out)
 	}

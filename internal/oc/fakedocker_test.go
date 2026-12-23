@@ -2,11 +2,14 @@ package oc
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +47,9 @@ type fakeCall struct {
 
 func (c fakeCall) String() string { return strings.Join(c.Args, " ") }
 
+// ownImageName matches the image names of ocbox, with or without a registry.
+var ownImageName = regexp.MustCompile(`^([^:]+/)?opencode-sandbox(-[a-z]+)?:[^/]+$`)
+
 func runFakeDocker(dir string, args []string) int {
 	var rules []fakeRule
 	if data, err := os.ReadFile(filepath.Join(dir, "rules.json")); err == nil {
@@ -63,6 +69,34 @@ func runFakeDocker(dir string, args []string) int {
 			break
 		}
 	}
+	// what starts is the ID that was compared, never a name (images.go)
+	if strings.HasPrefix(joined, "run ") && slices.ContainsFunc(args, ownImageName.MatchString) {
+		rule = fakeRule{Exit: 125, Out: "started by its name and not by its ID: " + joined + "\n"}
+	}
+	// every image has an ID, also where the rules of a test only say that it
+	// is there or what its config holds
+	const askID = "image inspect -f {{.Id}} "
+	if name, ok := strings.CutPrefix(joined, askID); ok {
+		switch {
+		case rule.Exit != 0 && fakeImageCame(dir, name):
+			rule = fakeRule{Out: fakeImageID(name) + "\n"}
+		case rule.Exit == 0 && !strings.HasPrefix(rule.Prefix, strings.TrimSpace(askID)):
+			rule.Out = fakeImageID(name) + "\n"
+		}
+	}
+	if rule.Exit == 0 && len(args) > 1 {
+		if args[0] == "pull" {
+			fakeImageComes(dir, args[1])
+		}
+		if i := slices.Index(args, "-t"); args[0] == "build" && i >= 0 {
+			fakeImageComes(dir, args[i+1])
+			if at := slices.Index(args, "--iidfile"); at >= 0 {
+				if err := os.WriteFile(args[at+1], []byte(fakeImageID(args[i+1])), 0o600); err != nil {
+					return 1
+				}
+			}
+		}
+	}
 	fmt.Fprint(os.Stdout, rule.Out)
 	switch {
 	case rule.ReadLines > 0:
@@ -80,6 +114,21 @@ func runFakeDocker(dir string, args []string) int {
 		f.Close()
 	}
 	return rule.Exit
+}
+
+// fakeImageComes notes that an image was built or pulled, fakeImageCame says
+// so later: it is then there, also where a rule says that it was missing.
+func fakeImageComes(dir, name string) {
+	f, err := os.OpenFile(filepath.Join(dir, "images.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err == nil {
+		fmt.Fprintln(f, name)
+		f.Close()
+	}
+}
+
+func fakeImageCame(dir, name string) bool {
+	data, _ := os.ReadFile(filepath.Join(dir, "images.log"))
+	return slices.Contains(strings.Split(string(data), "\n"), name)
 }
 
 type fakeDocker struct {
@@ -145,12 +194,78 @@ func (f *fakeDocker) calls(prefix string) []fakeCall {
 
 func (f *fakeDocker) reset() { _ = os.Remove(filepath.Join(f.dir, "calls.log")) }
 
-// app returns an App with temp config/data dirs that uses the fake.
+// fakeImageID is the ID the fake gives an image, built, pulled or just there.
+func fakeImageID(name string) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(name)))
+}
+
+// app returns an App with temp config/data dirs that uses the fake. Its
+// images are recorded, as after `ocbox build` or `ocbox pull`: with the IDs
+// of the fake, also for the registry the tests use.
 func (f *fakeDocker) app() (*App, *strings.Builder) {
 	var out strings.Builder
 	s := defaultSettings()
 	s.ConfigDir, s.DataDir = f.t.TempDir(), f.t.TempDir()
-	return &App{S: s, Stdout: &out, Stderr: &out, docker: f.d}, &out
+	a := &App{S: s, Stdout: &out, Stderr: &out, docker: f.d}
+	known := map[string]knownImage{}
+	for _, registry := range []string{"", "reg.example/x"} {
+		s.Registry = registry
+		for _, name := range a.infraImages() {
+			known[name] = knownImage{ID: fakeImageID(name), From: fromPull}
+		}
+		for _, v := range Variants {
+			known[s.ImageMain(v)] = knownImage{ID: fakeImageID(s.ImageMain(v)), From: fromPull}
+		}
+	}
+	s.Registry = ""
+	data, err := json.Marshal(known)
+	if err == nil {
+		err = writePrivate(imagesFile(s.DataDir), string(data))
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return a, &out
+}
+
+// infraRuns lets the fake answer as if proxy, LLM gateway and fetcher had been
+// started by this ocbox with these settings: nothing about them changed.
+func (f *fakeDocker) infraRuns(a *App) {
+	f.t.Helper()
+	rules := f.rules
+	f.rules = nil
+	f.save()
+	if err := a.Up(); err != nil {
+		f.t.Fatal(err)
+	}
+	for _, c := range f.calls("run -d --name ") {
+		config := ""
+		for _, arg := range c.Args {
+			if v, ok := strings.CutPrefix(arg, infraConfigLabel+"="); ok {
+				config = v
+			}
+		}
+		image := c.Args[slices.IndexFunc(c.Args, func(s string) bool { return strings.HasPrefix(s, "sha256:") })]
+		f.on(infraInspect+" "+c.Args[3], 0, config+" "+image+"\n")
+	}
+	f.rules = append(f.rules, rules...)
+	f.save()
+	f.reset()
+}
+
+// infraInspect is the question startInfraOn asks about a running container.
+const infraInspect = `inspect -f {{index .Config.Labels "ocbox-config"}} {{.Image}}`
+
+// setImageID gives an image another ID than the fake does on its own;
+// record: ocbox knows it.
+func (f *fakeDocker) setImageID(a *App, name, id string, record bool) {
+	f.t.Helper()
+	f.rules = append([]fakeRule{{Prefix: "image inspect -f {{.Id}} " + name, Out: id + "\n"}}, f.rules...)
+	f.save()
+	if record {
+		a.recordImage(name, id, fromBuild)
+	}
+	delete(a.imageIDs, name) // as a later start of ocbox
 }
 
 // hasArgs reports whether args contains want as consecutive elements.

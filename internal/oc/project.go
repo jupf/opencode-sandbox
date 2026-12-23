@@ -495,7 +495,8 @@ func LineDiff(a, b []string, ctx int) []string {
 
 // App ------------------------------------------------------------------------------
 
-// projectImage returns the image for a session in root: the project image
+// projectImage returns the name of the image for a session in root, checked
+// like every image that ocbox starts (images.go): the project image
 // (built if needed, after the user approved a new version) or base.
 // force rebuilds without cache (`ocbox project build`).
 func (a *App) projectImage(d *Docker, root, base string, force bool) (string, error) {
@@ -511,14 +512,19 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 	if !usesBase(pc.Dockerfile()) {
 		a.caution(note("project Dockerfile does not build on ${OCBOX_BASE}").at(df, "the image may lack what the sandbox needs"))
 	}
-	baseID, err := d.Output(false, "image", "inspect", "-f", "{{.Id}}", base)
+	baseID, err := a.imageID(d, base)
 	if err != nil {
-		return "", fmt.Errorf("base image %s: %w", base, err)
+		return "", err
 	}
 	key := HomeKey(root)
-	tag := ProjectImageTag(key, pc.Hash, strings.TrimSpace(baseID))
-	if !force && d.Exists("image", tag) {
-		return tag, nil
+	tag := ProjectImageTag(key, pc.Hash, baseID)
+	if id := localImageID(d, tag); id != "" && !force {
+		if loadKnownImages(a.S.DataDir)[tag].ID == id {
+			a.useImage(tag, id)
+			return tag, nil
+		}
+		// no question: what is built below is what the user has approved
+		a.tell(note("project image unknown to ocbox: building it again").at(tag))
 	}
 	if ap := loadApproval(a.S.DataDir, key); ap == nil || ap.Hash != pc.Hash {
 		var old []ContextFile
@@ -554,7 +560,10 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 	if force {
 		args = append(args, "--no-cache")
 	}
-	if err := d.RunInput(bytes.NewReader(ctxTar), append(args, "-")...); err != nil {
+	stageID, err := a.builtID(func(idArgs ...string) error {
+		return d.RunInput(bytes.NewReader(ctxTar), append(append(args, idArgs...), "-")...)
+	})
+	if err != nil {
 		return "", err
 	}
 	defer func() { _ = d.Quiet("rmi", stage) }()
@@ -563,10 +572,22 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 		return "", err
 	}
 	// quiet: only the output of the project's own build is of interest
-	if out, err := d.OutputInput(bytes.NewReader(finalTar), "build",
-		"--label", ProjectImageLabel+"="+key, "-t", tag, "-"); err != nil {
-		return "", wrapOut(err, out)
+	id, err := a.builtID(func(idArgs ...string) error {
+		out, err := d.OutputInput(bytes.NewReader(finalTar), append(append([]string{"build",
+			"--label", ProjectImageLabel + "=" + key, "-t", tag}, idArgs...), "-")...)
+		return wrapErr(err, out)
+	})
+	if err != nil {
+		return "", err
 	}
+	// a Dockerfile can only name what it builds on: BuildKit takes no ID of
+	// a local image. So the names have to stand for the same images still.
+	for name, want := range map[string]string{base: baseID, stage: stageID} {
+		if localImageID(d, name) != want {
+			return "", note("base image changed during the build: project image not used").at(name).do("start again")
+		}
+	}
+	a.recordImage(tag, id, fromBuild)
 	a.removeOldProjectImages(d, key, tag)
 	return tag, nil
 }

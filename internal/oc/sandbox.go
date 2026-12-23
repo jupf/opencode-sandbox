@@ -40,6 +40,9 @@ const (
 	// release: together they tell an older ocbox that there is a newer one.
 	VersionLabel = "ocbox-version"
 	ReleaseTag   = "release"
+	// ImageLabel on a session container is the name of its image: it runs by
+	// its ID, which is all that docker shows.
+	ImageLabel = "ocbox-image"
 	// SessionNetLabel marks the internal network of one session; its value
 	// is the name of the session container.
 	SessionNetLabel = "ocbox-sandbox-session-net"
@@ -606,7 +609,8 @@ func hasPathPrefix(p, dir string) bool {
 type RunOptions struct {
 	Name       string
 	Network    string // the session's own internal network (SessionNetwork)
-	Image      string
+	Image      string // the ID (checkImages)
+	ImageName  string // the name it has, for 'ocbox status'
 	HostDir    string // project directory on the host
 	HomeDir    string // persistent sandbox home: host dir or docker volume name
 	UserConfig string // ~/.config/opencode-sandbox/opencode.jsonc
@@ -638,7 +642,7 @@ func BuildRunArgs(o RunOptions) []string {
 	args := []string{
 		"run", "--rm", tty, "--name", o.Name, "--hostname", "ocbox-sandbox",
 		"--label", "ocbox-sandbox=session", "--label", "ocbox-sandbox-session=1",
-		"--label", ProjectLabel + "=" + o.HostDir,
+		"--label", ProjectLabel + "=" + o.HostDir, "--label", ImageLabel + "=" + o.ImageName,
 		"--network", o.Network,
 	}
 	args = append(args, o.UserArgs...)

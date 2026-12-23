@@ -22,7 +22,7 @@ func TestOpenPassesOnOnlyBehindDashes(t *testing.T) {
 
 func TestBaseImage(t *testing.T) {
 	f := newFakeDocker(t)
-	f.on("image inspect opencode-sandbox:full", 1, "").on("image inspect reg.example/x/opencode-sandbox:full", 1, "")
+	f.on("image inspect -f {{.Id}} opencode-sandbox:full", 1, "").on("image inspect -f {{.Id}} reg.example/x/opencode-sandbox:full", 1, "")
 	a, _ := f.app()
 	a.S.Registry = ""
 	if _, err := a.baseImage(f.d, "full"); err == nil || !strings.Contains(err.Error(), "docker load") ||
@@ -77,7 +77,7 @@ func TestRunSession(t *testing.T) {
 		{"--env-file", filepath.Join(llmTokenDir(a.S.DataDir), name+".env")},
 		{"-v", filepath.Join(proj, ProjectDir) + ":" + filepath.Join(proj, ProjectDir) + ":ro"},
 		{"-v", DraftDir(proj) + ":" + DraftDir(proj)},
-		{a.S.ImageMain("full"), "/usr/local/bin/opencode", "run", "hello"},
+		{fakeImageID(a.S.ImageMain("full")), "/usr/local/bin/opencode", "run", "hello"}, {"--label", ImageLabel + "=" + a.S.ImageMain("full")},
 	} {
 		if !hasArgs(args, want...) {
 			t.Errorf("docker run lacks %v:\n%v", want, args)

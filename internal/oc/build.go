@@ -121,32 +121,41 @@ func (a *App) Build(variants []string) error {
 		}
 	}
 	a.info("building from %s", repo)
-	if err := d.Run("build", "-t", a.S.ImageProxy(), filepath.Join(repo, "proxy")); err != nil {
+	build := func(image string, args ...string) error {
+		id, err := a.builtID(func(idArgs ...string) error {
+			return d.Run(slices.Concat([]string{"build"}, idArgs, args[:len(args)-1], []string{"-t", image, args[len(args)-1]})...)
+		})
+		if err != nil {
+			return err
+		}
+		a.recordImage(image, id, fromBuild)
+		return nil
+	}
+	if err := build(a.S.ImageProxy(), filepath.Join(repo, "proxy")); err != nil {
 		return err
 	}
-	if err := d.Run("build", "-t", a.S.ImageFetch(), filepath.Join(repo, "fetch")); err != nil {
+	if err := build(a.S.ImageFetch(), filepath.Join(repo, "fetch")); err != nil {
 		return err
 	}
 	// the URL of the LLM server is in the gateway image only: the sandbox
 	// images name the gateway
-	llm := []string{"build"}
+	var llm []string
 	for _, k := range GatewayConfKeys {
 		if conf[k] != "" {
 			llm = append(llm, "--build-arg", k+"="+conf[k])
 		}
 	}
-	if err := d.Run(append(llm, "-t", a.S.ImageLLM(), filepath.Join(repo, "llm"))...); err != nil {
+	if err := build(a.S.ImageLLM(), append(llm, filepath.Join(repo, "llm"))...); err != nil {
 		return err
 	}
 	for _, v := range variants {
-		args := []string{"build", "--target", v}
+		args := []string{"--target", v}
 		for _, k := range BuildConfKeys {
 			if conf[k] != "" && !slices.Contains(GatewayConfKeys, k) {
 				args = append(args, "--build-arg", k+"="+conf[k])
 			}
 		}
-		args = append(args, "-t", a.S.ImageMain(v), filepath.Join(repo, "image"))
-		if err := d.Run(args...); err != nil {
+		if err := build(a.S.ImageMain(v), append(args, filepath.Join(repo, "image"))...); err != nil {
 			return err
 		}
 	}

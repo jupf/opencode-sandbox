@@ -134,6 +134,8 @@ The images are what confines a session (the proxy enforces the allowlist, the LL
 That is why a binary with a built-in registry accepts for `OCBOX_REGISTRY` in settings or environment only this one or an empty value, which switches to the images on this computer, built with `ocbox build` or loaded with `docker load`.
 Every other value is an error before `ocbox` does anything (`checkRegistry` in `internal/oc/settings.go`).
 Without a built-in registry, every value is accepted.
+Whether the image behind a name is the one that was built or pulled is checked at every start, see [Images](../security/images.md).
+In the code, whatever starts a container gets the ID from `imageID` and never the name (`internal/oc/images.go`).
 
 **Tags:** Which images a binary starts is fixed at build time (`imageTag` in `internal/oc/settings.go`).
 A release build (version exactly `vX.Y.Z`, so `git describe` directly on the tag) takes `opencode-sandbox:<version>-<variant>` and, for proxy, fetcher and LLM gateway, `:<version>`.

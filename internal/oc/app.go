@@ -45,6 +45,9 @@ type App struct {
 	// proxy or fetcher run with an older image or older settings and could
 	// not be restarted because sessions are running (see startInfra)
 	infraStale []string
+	// the ID to start for each image name, checked or recorded by this
+	// process (checkImages, recordImage)
+	imageIDs map[string]string
 	// the LLM server of the gateway image, asked once (llmHost)
 	llmHostKnown bool
 	llmHostValue string

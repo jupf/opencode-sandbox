@@ -61,8 +61,8 @@ func applyFixture(t *testing.T, answer string) (*fakeDocker, *App, *strings.Buil
 	f := newFakeDocker(t)
 	a, out := f.app()
 	a.S.Registry, a.S.DefaultVariant = "", "full"
-	f.on("image inspect -f {{.Id}} opencode-sandbox:full", 0, "sha256:base\n").
-		on("image inspect opencode-sandbox-project", 1, "").
+	f.setImageID(a, "opencode-sandbox:full", "sha256:base", true)
+	f.on("image inspect -f {{.Id}} opencode-sandbox-project", 1, "").
 		on("inspect -f {{.State.Running}}", 0, "false\n")
 	a.tty, a.Stdin = true, strings.NewReader(answer)
 	root := t.TempDir()

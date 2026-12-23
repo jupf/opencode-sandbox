@@ -112,6 +112,10 @@ func (a *App) planSession(d *Docker, cwd string) (*sessionPlan, error) {
 		return nil, err
 	}
 	a.offerUpdate(d, variant)
+	// all images of this start at once: one question for what is unknown
+	if err := a.checkImages(d, append(a.infraImages(), a.S.ImageMain(variant))...); err != nil {
+		return nil, err
+	}
 	base, err := a.baseImage(d, variant)
 	if err != nil {
 		return nil, err
@@ -220,9 +224,14 @@ func (a *App) sessionOptions(d *Docker, p *sessionPlan, shell bool, args []strin
 	if _, err := os.Stat(userConfig); err != nil {
 		return nil, note("the OpenCode config of ocbox is missing").at(userConfig).do("ocbox setup")
 	}
+	imageID, err := a.imageID(d, image)
+	if err != nil {
+		return nil, err
+	}
 	opts := RunOptions{
 		Name:       ContainerName(cwd, os.Getpid()),
-		Image:      image,
+		Image:      imageID,
+		ImageName:  image,
 		HostDir:    cwd,
 		HomeDir:    homeDir,
 		UserConfig: userConfig,
@@ -374,21 +383,11 @@ func checkOwnDirs(dir string, own ...string) error {
 	return nil
 }
 
-// baseImage makes sure the sandbox image of a variant exists (pulls it
-// when a registry is set).
+// baseImage is the name of the sandbox image of a variant. The image is there
+// and checked (checkImages).
 func (a *App) baseImage(d *Docker, variant string) (string, error) {
 	image := a.S.ImageMain(variant)
-	if d.Exists("image", image) {
-		return image, nil
-	}
-	if a.S.Registry == "" {
-		missing := note("image missing").at(image).do("%s", a.imageAdvice(variant))
-		if a.checkout() == "" {
-			missing.at("to pull it, set the registry: OCBOX_REGISTRY in " + filepath.Join(a.S.ConfigDir, "settings"))
-		}
-		return "", missing
-	}
-	return image, d.Run("pull", image)
+	return image, a.checkImages(d, image)
 }
 
 // Open runs OpenCode in dir (the Explorer context menu calls

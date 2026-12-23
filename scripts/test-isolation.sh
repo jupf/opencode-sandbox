@@ -113,6 +113,16 @@ if [ "$build" = 1 ]; then
 	# added the way a team build adds its hosts
 	echo "registry.npmjs.org" >"$tmp/repo/proxy/allowlist.d/10-test.txt"
 	(cd "$tmp" && "$OC" build base) || { echo "FAIL  ocbox build"; exit 1; }
+else
+	# ocbox starts only images whose ID it has recorded, and the record of
+	# the last run is gone with its data directory
+	sep='{'
+	for i in -proxy:isolation-test -fetch:isolation-test -llm:isolation-test :isolation-test-base; do
+		printf '%s"opencode-sandbox%s": {"id": "%s", "from": "build"}' "$sep" "$i" \
+			"$(docker image inspect -f '{{.Id}}' "opencode-sandbox$i")"
+		sep=', '
+	done >"$OCBOX_DATA_DIR/images.json"
+	echo '}' >>"$OCBOX_DATA_DIR/images.json"
 fi
 
 # egress <Subnet|Gateway>: of the network ocbox-egress, one per line
@@ -144,6 +154,7 @@ if [ "$build" = 1 ]; then
 	docker network inspect ocbox-egress ocbox-fetch-net -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' >"$tmp/pool.txt" 2>&1
 	if [ "$(grep -c '^10\.213\.0\.[0-9]*/28$' "$tmp/pool.txt")" = 2 ]; then ok "networks of ocbox lie in that range"; else bad "networks of ocbox lie in that range" "$tmp/pool.txt"; fi
 fi
+has "doctor: the images are the ones of the build" "$out" "IDs of the images:                      as recorded, all built or pulled by ocbox (good)"
 has "doctor: names the folders the environment of this test moves" "$out" "settings from the environment:          OCBOX_CONFIG_DIR=$tmp/config"
 # extra docker arguments: doctor runs its checks with them and marks those
 # that take a part of the sandbox away
@@ -243,6 +254,28 @@ has "start: extra docker arguments that weaken the sandbox get a warning" "$out"
 has "start: the warning names the risky one" "$out" "  risky: --cap-add"
 has "start: the warning shows the setting" "$out" "  OCBOX_DOCKER_ARGS=--cap-add NET_RAW"
 has "start: they are in the line of what applies" "$out" " · docker arguments: --cap-add NET_RAW · "
+
+echo "--- another image under the name of the LLM gateway"
+gateway=opencode-sandbox-llm:isolation-test
+# a second name: docker can drop an image that has lost its only one
+docker tag "$gateway" "$gateway-kept"
+docker tag opencode-sandbox-fetch:isolation-test "$gateway"
+before=$(docker inspect -f '{{.Id}} {{.Image}}' ocbox-llm)
+out=$tmp/swapped.txt
+# a pipe, not a terminal: there is nobody ocbox could ask
+if (cd "$p1" && echo y | "$OC" shell -c 'echo "session runs"') >"$out" 2>&1; then
+	bad "swapped image: the start fails" "$out"
+else
+	ok "swapped image: the start fails"
+fi
+has "swapped image: the message names it" "$out" "  $gateway  (sha256:"
+has "swapped image: it says what is wrong" "$out" "images not built or pulled by ocbox (1)"
+hasnot "swapped image: no session" "$out" "session runs"
+if [ "$before" = "$(docker inspect -f '{{.Id}} {{.Image}}' ocbox-llm)" ]; then ok "swapped image: the gateway was not replaced"; else bad "swapped image: the gateway was not replaced"; fi
+docker tag "$gateway-kept" "$gateway"
+docker rmi "$gateway-kept" >/dev/null
+session "$p1" "$out" 'echo "session runs"'
+has "the right image again: the session starts without a question" "$out" "session runs"
 
 echo "--- git on the host is protected"
 echo "# a hook file to link to" >"$p1/.git/hooks/sample"

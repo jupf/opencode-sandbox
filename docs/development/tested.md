@@ -29,6 +29,14 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     A service on the host (`0.0.0.0`) is not reachable through the gateway address (with `inhibit_ipv4`, without it, it was).
     After a restart of the fetcher, it is attached to the running session networks again, `ProjectForIP` finds the project through the session networks.
     Unit tests: order of the approvals (stay with one session, switch after `APPROVE_STREAK`), limit of waiting requests per session, redirect check by origin, log without query values, home per project.
+- IDs of the images (unit tests with a fake Docker, `internal/oc/images_test.go`): `ocbox build` and `ocbox pull` record them, and what starts is the ID.
+    With a different or an unknown ID there is one question for all images, and without a "y" or without a terminal there is no container, no network and no restart.
+    A gateway or proxy container from an unknown image is replaced, under a running session no new one starts.
+    A project image that `ocbox` did not build is built again, and one whose base changed during the build is not used.
+    `scripts/test-isolation.sh` gives the name of the LLM gateway to another image: the session does not start, and the running gateway stays.
+    Checked by hand with Docker 29.10.1, with small placeholder images and with both image stores of Docker (containerd and the classic one): `docker compose build` with the name of the gateway, `docker tag` over the image of the session and over a project image, and a gateway container started by hand.
+    In both stores, a container that was started by its ID names this ID as its image.
+    Not tested: Docker Desktop.
 - Address range of the networks (unit tests with a fake Docker, `internal/oc/netpool_test.go`): range from the image and from the settings, public ranges and ranges that are too small are rejected, the next free network also when another one gets in between, existing networks are recreated on a change, but not under a running session.
     Checked by hand with Docker 29.10.1: if `ocbox-egress` is in `172.18.0.0/16`, a container in it does not reach a server at `172.18.5.20` (`Host is unreachable`), with a range from the gateway image it does.
     Two simultaneous starts get different networks.

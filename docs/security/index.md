@@ -14,6 +14,7 @@ Everything the sandbox reaches outside goes through one of three containers, and
 
 The proxy, the fetcher and the gateway run once per computer and are attached to the networks of all running sessions.
 The sessions themselves do not see each other.
+`ocbox` starts all of them only from images that it built or pulled itself, or that you confirmed, see [Images](images.md).
 
 Not in the picture is the only way to `localhost` of your computer: with `ocbox forward <port>` you bring single ports into the sandbox, see [Host ports](ports.md).
 
