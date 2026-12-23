@@ -1,6 +1,9 @@
 package oc
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -256,6 +259,108 @@ func TestRunLeavesEndChecksOfAClosedSession(t *testing.T) {
 	if recs := loadSessionRecords(a.S.DataDir); len(recs) != 1 || !recs[0].Checked {
 		t.Errorf("record after a session that ended itself: %+v", recs)
 	}
+}
+
+// For a project in a WSL distribution, docker runs in the distribution, and
+// sandboxDocker rewrites the paths of the call for it (TranslateForWSL). A
+// path that is named after that step reaches docker as a Windows path, and
+// no test on Linux or in CI starts such a session. So this one reads the
+// source: every path TranslateForWSL knows is set in sessionOptions before
+// sandboxDocker, and runSession sets none.
+func TestSessionPathsAreNamedBeforeTheyAreRewritten(t *testing.T) {
+	fset := token.NewFileSet()
+	funcs := map[string]*ast.FuncDecl{}
+	for _, f := range []string{"winpath.go", "run.go"} {
+		tree, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range tree.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok {
+				funcs[fd.Name.Name] = fd
+			}
+		}
+	}
+	// field is F in "<v>.F" and "<v>.F[i]", "" for anything else
+	field := func(e ast.Expr, v string) string {
+		if ix, ok := e.(*ast.IndexExpr); ok {
+			e = ix.X
+		}
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok {
+			return ""
+		}
+		if x, ok := sel.X.(*ast.Ident); !ok || x.Name != v {
+			return ""
+		}
+		return sel.Sel.Name
+	}
+	// assigned calls set for every field of v that fn assigns
+	assigned := func(fn *ast.FuncDecl, v string, set func(field string, at token.Pos)) {
+		ast.Inspect(fn, func(n ast.Node) bool {
+			if as, ok := n.(*ast.AssignStmt); ok {
+				for _, lhs := range as.Lhs {
+					if f := field(lhs, v); f != "" {
+						set(f, as.Pos())
+					}
+				}
+			}
+			return true
+		})
+	}
+	paths := map[string]bool{}
+	assigned(funcs["TranslateForWSL"], "o", func(f string, _ token.Pos) { paths[f] = true })
+	if !paths["HostDir"] || !paths["TokenFile"] || !paths["Protect"] {
+		t.Fatalf("TranslateForWSL rewrites %v: the test no longer reads it right", paths)
+	}
+	options := funcs["sessionOptions"]
+	var rewrite token.Pos
+	named := map[string]bool{}
+	name := func(f string, at token.Pos) {
+		if !paths[f] {
+			return
+		}
+		named[f] = true
+		if rewrite.IsValid() && at > rewrite {
+			t.Errorf("%s: %s is set after sandboxDocker has rewritten the paths", fset.Position(at), f)
+		}
+	}
+	ast.Inspect(options, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "sandboxDocker" {
+				rewrite = n.Pos()
+			}
+		case *ast.CompositeLit:
+			if id, ok := n.Type.(*ast.Ident); ok && id.Name == "RunOptions" {
+				for _, el := range n.Elts {
+					if kv, ok := el.(*ast.KeyValueExpr); ok {
+						if k, ok := kv.Key.(*ast.Ident); ok {
+							name(k.Name, kv.Pos())
+						}
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			for _, lhs := range n.Lhs {
+				name(field(lhs, "opts"), n.Pos())
+			}
+		}
+		return true
+	})
+	if !rewrite.IsValid() {
+		t.Fatal("sessionOptions does not call sandboxDocker: the test no longer reads it right")
+	}
+	for f := range paths {
+		if !named[f] {
+			t.Errorf("%s: TranslateForWSL rewrites it, but sessionOptions does not set it", f)
+		}
+	}
+	assigned(funcs["runSession"], "opts", func(f string, at token.Pos) {
+		if paths[f] {
+			t.Errorf("%s: runSession sets %s, after the paths were rewritten: name it in sessionOptions", fset.Position(at), f)
+		}
+	})
 }
 
 func TestRunRefusesHome(t *testing.T) {

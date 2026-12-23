@@ -258,6 +258,10 @@ func (a *App) sessionOptions(d *Docker, p *sessionPlan, shell bool, args []strin
 		return nil, err
 	}
 	opts.EnvFile = sandboxEnv
+	// Where runSession puts the token of the session. It is named here: for
+	// a project in a WSL distribution, sandboxDocker below rewrites the
+	// paths of the call, and docker there finds no file under a Windows path.
+	opts.TokenFile = llmTokenFile(a.S.DataDir, opts.Name)
 	if a.llmKey() == "" && !shell {
 		a.caution(note("no key for the LLM server: OpenCode cannot use it").at(a.llmKeyHint()).do("'ocbox doctor' checks the server"))
 	}
@@ -301,12 +305,11 @@ func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 	defer unregister()
 	subnet, _ := sessionSubnet(d, net)
 	// the session's own token for the LLM gateway, good from this network
-	tokenFile, tokenDone, err := a.llmSession(opts.Name, subnet, LLMLimits{})
+	_, tokenDone, err := a.llmSession(opts.Name, subnet, LLMLimits{})
 	if err != nil {
 		return err
 	}
 	defer tokenDone()
-	opts.TokenFile = tokenFile
 	rec := sessionRecord{Container: opts.Name, Subnet: subnet, Key: HomeKey(root), Root: root, Start: time.Now(),
 		Dir: cwd, CaseDirs: caseDirs, EditorMissing: editorMissing}
 	ended, checked := a.recordSession(rec)
