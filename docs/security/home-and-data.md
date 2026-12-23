@@ -35,7 +35,7 @@ On Linux, the files with keys and tokens in them are readable only for your own 
 |---|---|---|
 | Keys (LLM server, search provider) | `env` in the config folder | until you delete them there or until `ocbox uninstall --all` |
 | Copies of the keys for the LLM gateway and the fetcher | `run/` in the data folder and the two containers | until `ocbox uninstall` |
-| Token of a session, number of its requests | `run/` in the data folder | until the end of the session, after an abort until the next start |
+| Token of a session, number of its requests, its git configuration | `run/` in the data folder | until the end of the session, after an abort until the next start |
 | History of OpenCode, caches, everything else in the sandbox home | Sandbox home of the project | until `ocbox homes rm` or `ocbox uninstall --all` |
 | Folder, network and times of every session | `session-history/` in the data folder | 7 days, then until the next start |
 | Approvals: hosts, ports, project images | Config folder, project images in the data folder | until you take them back or until `ocbox uninstall --all` |

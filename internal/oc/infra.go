@@ -13,6 +13,7 @@ func (a *App) ensureNetworks(d *Docker) error {
 	pruneSessionNets(d)
 	pruneSessionFiles(d, a.S.DataDir)
 	pruneLLMSessions(d, a.S.DataDir)
+	pruneGitConfigs(d, a.S.DataDir)
 	pruneForwards(d)
 	pruneMountHelpers(d)
 	pool, _, err := a.networkPool(d)

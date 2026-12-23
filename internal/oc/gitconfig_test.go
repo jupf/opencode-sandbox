@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSafeGitConfig(t *testing.T) {
@@ -49,39 +50,72 @@ func TestSandboxGitConfig(t *testing.T) {
 	os.WriteFile(src, []byte("[user]\n\tname = Jane\n[core]\n\tautocrlf = input\n[credential]\n\thelper = store --file ~/.secret\n"), 0o644)
 	noGit := func(string, ...string) (string, error) { return "", exec.ErrNotFound }
 	a := &App{S: &Settings{DataDir: t.TempDir(), GitConfig: "safe"}}
-	p, err := a.sandboxGitConfig(home, noGit)
-	if err != nil || p == "" || p == src {
-		t.Fatalf("safe: %q, %v", p, err)
+	own := gitConfigFile(a.S.DataDir, "ocbox-app-1")
+	p, conf, err := a.sandboxGitConfig(home, noGit, "ocbox-app-1")
+	if err != nil || p != own {
+		t.Fatalf("safe: %q, %v, want the file of the session", p, err)
 	}
-	if data, _ := os.ReadFile(p); !strings.Contains(string(data), "Jane") || !strings.Contains(string(data), "autocrlf") ||
-		strings.Contains(string(data), "secret") {
-		t.Errorf("safe file: %q", data)
+	if !strings.Contains(conf, "Jane") || !strings.Contains(conf, "autocrlf") || strings.Contains(conf, "secret") {
+		t.Errorf("safe file: %q", conf)
 	}
 	// with git: what git reports, not the file
 	fromGit := func(string, ...string) (string, error) {
-		return "system\x00core.autocrlf\ntrue\x00global\x00user.email\nj@example.com\x00", nil
+		return "system\x00core.autocrlf\ntrue\x00global\x00user.email\nj@example.com\x00global\x00http.extraheader\nAuthorization: t0ken\x00", nil
 	}
-	p, _ = a.sandboxGitConfig(home, fromGit)
-	if data, _ := os.ReadFile(p); !strings.Contains(string(data), "autocrlf = \"true\"") || !strings.Contains(string(data), "j@example.com") ||
-		strings.Contains(string(data), "Jane") {
-		t.Errorf("from git: %q", data)
+	p, conf, _ = a.sandboxGitConfig(home, fromGit, "ocbox-app-1")
+	if p != own || !strings.Contains(conf, "autocrlf = \"true\"") || !strings.Contains(conf, "j@example.com") ||
+		strings.Contains(conf, "Jane") || strings.Contains(conf, "t0ken") {
+		t.Errorf("from git: %q, %q", p, conf)
 	}
 	a.S.GitConfig = "full"
-	if p, _ := a.sandboxGitConfig(home, noGit); p != src {
-		t.Errorf("full: %q", p)
+	if p, conf, _ := a.sandboxGitConfig(home, noGit, "ocbox-app-1"); p != src || conf != "" {
+		t.Errorf("full without git: %q, %q, want the user's own file and nothing to write", p, conf)
 	}
 	// full with git: everything git reports (system too), not only the file
-	p, _ = a.sandboxGitConfig(home, fromGit)
-	if data, _ := os.ReadFile(p); p == src || !strings.Contains(string(data), "autocrlf = \"true\"") {
-		t.Errorf("full from git: %q, %q", p, data)
+	p, conf, _ = a.sandboxGitConfig(home, fromGit, "ocbox-app-1")
+	if p != own || !strings.Contains(conf, "autocrlf = \"true\"") || !strings.Contains(conf, "t0ken") {
+		t.Errorf("full from git: %q, %q", p, conf)
+	}
+	// The session next to it has a file of its own: what this start is
+	// given is not what that one reads. And the question alone writes
+	// nothing, the session does (runSession).
+	other, _, _ := a.sandboxGitConfig(home, fromGit, "ocbox-other-2")
+	if other == own || filepath.Dir(other) != gitConfigDir(a.S.DataDir) {
+		t.Errorf("the file of another session: %q, the own one: %q", other, own)
+	}
+	if files, _ := filepath.Glob(filepath.Join(a.S.DataDir, "run", "*", "*")); len(files) != 0 {
+		t.Errorf("written before a session runs: %v", files)
 	}
 	a.S.GitConfig = "none"
-	if p, _ := a.sandboxGitConfig(home, noGit); p != "" {
-		t.Errorf("none: %q", p)
+	if p, conf, _ := a.sandboxGitConfig(home, noGit, "ocbox-app-1"); p != "" || conf != "" {
+		t.Errorf("none: %q, %q", p, conf)
 	}
 	a.S.GitConfig = "everything"
-	if _, err := a.sandboxGitConfig(home, noGit); err == nil {
+	if _, _, err := a.sandboxGitConfig(home, noGit, "ocbox-app-1"); err == nil {
 		t.Error("unknown value accepted")
+	}
+}
+
+// The git configs of sessions that are gone are removed, young ones and
+// those of sessions that still run stay.
+func TestPruneGitConfigs(t *testing.T) {
+	f := newFakeDocker(t)
+	a, _ := f.app()
+	f.on("container inspect ocbox-gone-1", 1, "").on("container inspect ocbox-new-2", 1, "")
+	hourAgo := time.Now().Add(-time.Hour)
+	for _, n := range []string{"ocbox-gone-1", "ocbox-new-2", "ocbox-live-3"} {
+		if err := writePrivate(gitConfigFile(a.S.DataDir, n), "[user]\n\tname = \"Jane\"\n"); err != nil {
+			t.Fatal(err)
+		}
+		if n != "ocbox-new-2" {
+			os.Chtimes(gitConfigFile(a.S.DataDir, n), hourAgo, hourAgo)
+		}
+	}
+	pruneGitConfigs(f.d, a.S.DataDir)
+	for n, want := range map[string]bool{"ocbox-gone-1": false, "ocbox-new-2": true, "ocbox-live-3": true} {
+		if got := fileExists(gitConfigFile(a.S.DataDir, n)); got != want {
+			t.Errorf("%s kept = %v, want %v", n, got, want)
+		}
 	}
 }
 

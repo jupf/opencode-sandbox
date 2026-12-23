@@ -261,6 +261,91 @@ func TestRunLeavesEndChecksOfAClosedSession(t *testing.T) {
 	}
 }
 
+// The ~/.gitconfig of a session is a file of its own: there while the
+// session runs, with what this start was given, and gone after it. With
+// one file for all sessions, a start with OCBOX_GITCONFIG=full handed the
+// whole git config of the host to every session that ran.
+func TestRunGivesTheSessionItsOwnGitConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the temp dir is below %LOCALAPPDATA%, which ocbox refuses to mount")
+	}
+	// the git config of this test, whatever the machine has
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	writeFile(t, filepath.Join(home, ".gitconfig"), "[user]\n\tname = Jane\n[http]\n\textraHeader = Authorization: t0ken\n")
+	f := newFakeDocker(t)
+	f.on("network inspect -f {{range .IPAM.Config}}", 0, "172.30.0.0/16 \n").
+		on("network inspect -f {{range .Containers}}", 0, "ocbox-proxy 172.30.0.2/16\nocbox-fetch 172.30.0.3/16\nocbox-llm 172.30.0.4/16\nocbox-app-1 172.30.0.5/16\n").
+		on("inspect -f {{.State.Running}}", 0, "true\n")
+	a, _ := f.app()
+	a.S.Fetch = false
+	os.WriteFile(filepath.Join(a.S.ConfigDir, "opencode.jsonc"), []byte("{}"), 0o644)
+	os.WriteFile(filepath.Join(a.S.ConfigDir, "env"), []byte("OCBOX_LLM_API_KEY=k\n"), 0o600)
+	proj, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Chdir(proj)
+	name := ContainerName(proj, os.Getpid())
+	// named after the container of the session, like its token
+	own := filepath.Join(a.S.DataDir, "run", "git-configs", name+".gitconfig")
+	mount := []string{"-v", own + ":/home/dev/.gitconfig:ro"}
+	// the session runs until its container is removed
+	f.add(fakeRule{Prefix: "run --rm", Exit: 137, Until: "rm -f " + name})
+	in := sessionSignalsFrom(t)
+	type seen struct {
+		conf string
+		mode os.FileMode
+	}
+	during := make(chan seen, 1)
+	go func() {
+		if !f.waiting() {
+			return
+		}
+		var s seen
+		if fi, err := os.Stat(own); err == nil {
+			s.mode = fi.Mode().Perm()
+		}
+		data, _ := os.ReadFile(own)
+		s.conf = string(data)
+		during <- s
+		in <- syscall.SIGTERM
+	}()
+	_ = a.Run(true, nil)
+	select {
+	case s := <-during:
+		if !strings.Contains(s.conf, "name = \"Jane\"") || strings.Contains(s.conf, "t0ken") {
+			t.Errorf("the file of the session while it runs: %q, want the harmless part", s.conf)
+		}
+		if s.mode != 0o600 {
+			t.Errorf("mode %v, want it readable for the user only", s.mode)
+		}
+	default:
+		t.Fatalf("no session ran: %v", f.calls(""))
+	}
+	if runs := f.calls("run --rm"); len(runs) != 1 || !hasArgs(runs[0].Args, mount...) {
+		t.Errorf("docker run lacks %v:\n%v", mount, runs)
+	}
+	if fileExists(own) {
+		t.Error("the file outlived a session that was ended from outside")
+	}
+	// A start with the whole config writes it to the file of its own
+	// session only, and takes it along at the end. (The fake session ends
+	// at once now: the call it waits for is in the log.)
+	a.S.GitConfig = "full"
+	other := filepath.Join(gitConfigDir(a.S.DataDir), "ocbox-other-2.gitconfig")
+	writeFile(t, other, "[user]\n\tname = \"Jane\"\n")
+	_ = a.Run(true, nil)
+	if runs := f.calls("run --rm"); len(runs) != 2 || !hasArgs(runs[1].Args, mount...) {
+		t.Errorf("second start: docker run lacks %v:\n%v", mount, runs)
+	}
+	if fileExists(own) {
+		t.Error("the file outlived its session")
+	}
+	if data, _ := os.ReadFile(other); string(data) != "[user]\n\tname = \"Jane\"\n" {
+		t.Errorf("the file of the session next to it changed: %q", data)
+	}
+}
+
 // For a project in a WSL distribution, docker runs in the distribution, and
 // sandboxDocker rewrites the paths of the call for it (TranslateForWSL). A
 // path that is named after that step reaches docker as a Windows path, and

@@ -215,6 +215,7 @@ type sessionLaunch struct {
 	opts       RunOptions
 	dockerPath string
 	prefix     []string
+	gitConfig  string // what the session's own ~/.gitconfig holds ("" = ocbox writes none)
 }
 
 // sessionOptions puts the docker call together. The infrastructure runs.
@@ -265,7 +266,8 @@ func (a *App) sessionOptions(d *Docker, p *sessionPlan, shell bool, args []strin
 	if a.llmKey() == "" && !shell {
 		a.caution(note("no key for the LLM server: OpenCode cannot use it").at(a.llmKeyHint()).do("'ocbox doctor' checks the server"))
 	}
-	if opts.GitConfig, err = a.sandboxGitConfig(home, ExecGit); err != nil {
+	gitConfig := ""
+	if opts.GitConfig, gitConfig, err = a.sandboxGitConfig(home, ExecGit, opts.Name); err != nil {
 		return nil, err
 	}
 	if opts.GitConfig != "" && homesAreDirs {
@@ -277,11 +279,11 @@ func (a *App) sessionOptions(d *Docker, p *sessionPlan, shell bool, args []strin
 	if err != nil {
 		return nil, err
 	}
-	return &sessionLaunch{opts: opts, dockerPath: dockerPath, prefix: prefix}, nil
+	return &sessionLaunch{opts: opts, dockerPath: dockerPath, prefix: prefix, gitConfig: gitConfig}, nil
 }
 
-// runSession gives the session its network, its token for the LLM gateway
-// and its record, runs it, and runs the checks after it.
+// runSession gives the session its network, its token for the LLM gateway,
+// its git config and its record, runs it, and runs the checks after it.
 func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 	cwd, root, hostPorts, projectMounts, editorMounts, protect := p.cwd, p.root, p.hostPorts, p.projectMounts, p.editorMounts, p.protect
 	caseDirs, editorMissing, ask, noDialog := p.caseDirs, p.editorMissing, p.ask, p.noDialog
@@ -310,6 +312,15 @@ func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 		return err
 	}
 	defer tokenDone()
+	// its own ~/.gitconfig, too: what one start is given (OCBOX_GITCONFIG)
+	// must not reach the session of another
+	if l.gitConfig != "" {
+		file := gitConfigFile(a.S.DataDir, opts.Name)
+		if err := writePrivate(file, l.gitConfig); err != nil {
+			return err
+		}
+		defer os.Remove(file)
+	}
 	rec := sessionRecord{Container: opts.Name, Subnet: subnet, Key: HomeKey(root), Root: root, Start: time.Now(),
 		Dir: cwd, CaseDirs: caseDirs, EditorMissing: editorMissing}
 	ended, checked := a.recordSession(rec)
