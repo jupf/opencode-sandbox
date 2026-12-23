@@ -61,6 +61,9 @@ var (
 // (dirHome), not a Docker volume.
 const homesAreDirs = true
 
+// platformCommandLineLimit: see platform_windows.go.
+const platformCommandLineLimit = 0
+
 const exeName = "ocbox"
 
 func installDir() string {

@@ -277,7 +277,7 @@ func (a *App) sessionOptions(d *Docker, p *sessionPlan, shell bool, args []strin
 func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 	cwd, root, hostPorts, projectMounts, editorMounts, protect := p.cwd, p.root, p.hostPorts, p.projectMounts, p.editorMounts, p.protect
 	caseDirs, editorMissing, ask, noDialog := p.caseDirs, p.editorMissing, p.ask, p.noDialog
-	opts, dockerPath, prefix := l.opts, l.dockerPath, l.prefix
+	opts, dockerPath := l.opts, l.dockerPath
 	// a network of its own: no other session can reach this one
 	pool, _, err := a.networkPool(d)
 	if err != nil {
@@ -308,7 +308,21 @@ func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 	ended, checked := a.recordSession(rec)
 	defer ended()
 	opts.Network = net
-	runArgs := append(prefix, BuildRunArgs(opts)...)
+	unchanged := func() error {
+		return mountsUnchanged(cwd, root, projectMounts, editorMounts, a.S.EditorReadOnly, protect)
+	}
+	// Docker may look at a source already when a helper is created: the check
+	// before the start of the session would come too late for those
+	if err := unchanged(); err != nil {
+		checked() // no session ran: nothing a later start has to catch up on
+		return err
+	}
+	runArgs, removeHelpers, err := shortenRun(d, l, opts)
+	if err != nil {
+		checked()
+		return err
+	}
+	defer removeHelpers()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if a.S.Fetch {
@@ -325,9 +339,9 @@ func (a *App) runSession(d *Docker, p *sessionPlan, l *sessionLaunch) error {
 	}
 	stopForwards := a.startForwards(ctx, d, opts.Name, hostPorts)
 	// the last thing before Docker mounts the folders
-	if err := mountsUnchanged(cwd, root, projectMounts, editorMounts, a.S.EditorReadOnly, protect); err != nil {
+	if err := unchanged(); err != nil {
 		stopForwards()
-		checked() // no session ran: nothing a later start has to catch up on
+		checked()
 		return err
 	}
 	code, err := runDocker(dockerPath, runArgs)

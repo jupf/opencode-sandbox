@@ -90,6 +90,9 @@ var (
 // (dirHome), not a Docker volume.
 const homesAreDirs = true
 
+// platformCommandLineLimit: Linux takes 2 MB of arguments, no session comes near.
+const platformCommandLineLimit = 0
+
 const exeName = "ocbox"
 
 // installDir: where `ocbox setup` puts ocbox (OCBOX_INSTALL_DIR, else ~/.local/bin).

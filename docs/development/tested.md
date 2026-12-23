@@ -239,8 +239,13 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
 
 - Windows 11 with Docker Desktop (by hand, with OpenCode in the TUI): `ocbox setup` by double-click and from the repo build, context menu, projects under `C:\` and in a WSL distribution, home volumes with two simultaneous sessions in the same folder (no corrupted database), cleanup when the terminal is closed, approval dialog as a task dialog (Allow, Deny, Close, cancellation by the agent closes it), its position and bringing it back from a missing monitor.
 
+- Many repos in one folder (real Docker 29 on Linux, with the length limit of Windows set by hand): with 99 repos, two helper containers carry the 595 protection mounts.
+    A container with these mounts can neither write to `config`, `hooks`, `commondir` and `config.worktree` of a repo nor rename its `.git` or the folder above, everything else stays writable, and no helper is left afterwards.
+    Unit tests with a fake `docker` check a complete start, the cleanup and the message for a call that is still too long.
+
 ## Not tested yet
 
+- Many repos in one folder with `ocbox.exe` and Docker Desktop (helper containers for the mounts), also with a project in a WSL distribution.
 - The protection against other spellings for `ocbox` in WSL under `/mnt/c` (with `ocbox.exe` and a project in an `ocbox casedir` folder it is checked on Windows 11, also for a repo in a subfolder).
 - The browser with OpenCode and a real model.
 - `install.cmd` (download and build) on Windows.

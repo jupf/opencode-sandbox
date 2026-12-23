@@ -37,6 +37,10 @@ var (
 // not a folder in the data directory.
 const homesAreDirs = false
 
+// platformCommandLineLimit: CreateProcess takes 32,767 characters, some of
+// them kept in reserve.
+const platformCommandLineLimit = 32000
+
 // %APPDATA%\opencode-sandbox (roams with the profile, small text files)
 func defaultConfigDir(lookup func(string) (string, bool)) string {
 	return filepath.Join(winDir(lookup, "APPDATA", os.UserConfigDir), "opencode-sandbox")
