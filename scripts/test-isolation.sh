@@ -614,15 +614,19 @@ session "$p9" "$out" 'true'
 has "closed terminal, stopped program: the next start runs the end checks" "$out" "ocbox: session ended without its end checks: checking now what it left"
 
 echo "--- sessions do not reach each other"
+# the git config of this computer, for the two starts that say so: a name,
+# and a line that only OCBOX_GITCONFIG=full passes on
+printf '[user]\n\tname = Iso Test\n[http]\n\textraHeader = X-Test: iso-s3cret\n' >"$tmp/host.gitconfig"
 outa=$tmp/session7a.txt
 # shellcheck disable=SC2016
-(cd "$p1" && "$OC" shell -c '
+(cd "$p1" && GIT_CONFIG_GLOBAL=$tmp/host.gitconfig "$OC" shell -c '
 python3 -m http.server 8123 >/dev/null 2>&1 &
 for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null -m 2 --noproxy "*" http://127.0.0.1:8123/ && break; sleep 1; done
 curl -s -o /dev/null -m 2 --noproxy "*" http://127.0.0.1:8123/ && echo "self=ok"
 echo "token=$OCBOX_LLM_API_KEY"
 echo "ip=$(hostname -i)"
 for i in $(seq 360); do [ -e .other-session-done ] && break; sleep 0.5; done
+sed "s/^[[:space:]]*/gitconfig: /" ~/.gitconfig
 ') >"$outa" 2>&1 &
 apid=$!
 ip=
@@ -708,9 +712,16 @@ PY
 else
 	bad "session A reports its address" "$outa"
 fi
+# every session has a git config of its own: what the start of session B is
+# given does not reach session A, which reads its file after that start
+out=$tmp/session7f.txt
+(cd "$p2" && GIT_CONFIG_GLOBAL=$tmp/host.gitconfig OCBOX_GITCONFIG=full "$OC" shell -c 'cat ~/.gitconfig') >"$out" 2>&1
+has "git config: a start with OCBOX_GITCONFIG=full gives its session all of it" "$out" "X-Test: iso-s3cret"
 touch "$p1/.other-session-done"
 wait "$apid"
 rm -f "$p1/.other-session-done"
+has "git config: session A has the harmless part" "$outa" 'gitconfig: name = "Iso Test"'
+hasnot "git config: session A did not get what the start of session B was given" "$outa" "iso-s3cret"
 
 echo "--- host ports: only the forwarded one, only for its project"
 # two services on this computer's localhost only: 8124 is forwarded into

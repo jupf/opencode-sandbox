@@ -19,6 +19,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     `.git`, `.git/hooks`, `.git/commondir` and a `core.hooksPath` folder cannot be renamed or written to, neither can `config`, `hooks` and the hooks folder in a repo in the subfolder, nor the hooks folder when started in a linked worktree; a commit from the sandbox still arrives, and git on the host works normally with the `commondir` of `ocbox`.
     An unfinished rebase with an `exec` line is reported at the end of the session.
     A session in a terminal that is closed leaves no container, also when the program in its foreground is stopped, and the next start in the folder runs its end checks and shows the rebase that it left.
+    A session keeps the harmless part of the git configuration while another one is started with `OCBOX_GITCONFIG=full`, and that one gets all of it.
     With a `.git/hooks` as a symlink, `ocbox` does not start.
     A repo that comes into being in the session is reported at the end and at the next start.
     A second session does not reach the port of the first.
@@ -183,6 +184,9 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     The user's own git configuration is still read through a symlink.
     A test reads the source and allows `os.ReadFile` only in the functions it names with the place of their files.
     Measured by hand (git 2.43, the git protection alone): a `.git` file with a hole of 1 GB took 2062 MB before and takes 28 MB now, a config of 552 KB that git lists as 2 GB took 6070 MB and takes 78 MB.
+- Git configuration of a session (unit tests with a fake Docker, the initial situation reproduced with Docker 29: a start with `OCBOX_GITCONFIG=full` in one project put the whole configuration of the host into the running session of another): Every session mounts a file of its own.
+    It holds what its start was given, is readable only for your own user and is gone after the session, also after one that was ended from outside.
+    Files of sessions that are gone are removed at the next start.
 - Editor folders (unit tests with a fake Docker): With `OCBOX_EDITOR_READONLY=1`, an existing `.idea/` gets a read-only mount, without the setting it does not.
     A missing folder is not created, one that came into being in the session is reported at the end, a symlink prevents the start.
     `scripts/test-isolation.sh` checks with a real session that `.vscode/` can be neither written to nor renamed.

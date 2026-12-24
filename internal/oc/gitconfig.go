@@ -7,53 +7,80 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
-// sandboxGitConfig is the file mounted as ~/.gitconfig in the sandbox ("" =
-// none), depending on OCBOX_GITCONFIG. By default only the settings in
+// gitConfigDir holds "<container>.gitconfig": what a session gets as its
+// ~/.gitconfig. Every session has a file of its own, like its token
+// (llmsession.go). With one file for all, a start with OCBOX_GITCONFIG=full
+// would hand the whole configuration of the host to every session that
+// runs, and the next start would take it away again: each of them has the
+// file mounted.
+func gitConfigDir(dataDir string) string { return filepath.Join(dataDir, "run", "git-configs") }
+
+// gitConfigFile is the file of the session in container.
+func gitConfigFile(dataDir, container string) string {
+	return filepath.Join(gitConfigDir(dataDir), container+".gitconfig")
+}
+
+// sandboxGitConfig says what the session in container gets as ~/.gitconfig,
+// depending on OCBOX_GITCONFIG: mount is the file to mount ("" = none),
+// content what ocbox writes there before the session ("" = nothing, mount
+// is the user's own file then). By default only the settings in
 // safeGitKeys: the host's git config often holds more than the agent should
 // read – tokens in url.*.insteadOf or http.extraHeader, credential helpers,
 // internal host names.
-func (a *App) sandboxGitConfig(home string, git GitRunner) (string, error) {
+func (a *App) sandboxGitConfig(home string, git GitRunner, container string) (mount, content string, err error) {
 	src := filepath.Join(home, ".gitconfig")
 	switch a.S.GitConfig {
 	case "none":
-		return "", nil
+		return "", "", nil
 	case "", "safe", "full":
 	default:
-		return "", fmt.Errorf("OCBOX_GITCONFIG=%s: must be safe, full or none", a.S.GitConfig)
+		return "", "", fmt.Errorf("OCBOX_GITCONFIG=%s: must be safe, full or none", a.S.GitConfig)
 	}
 	full := a.S.GitConfig == "full"
 	dir := filepath.Join(a.S.DataDir, "run")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return "", "", err
 	}
 	// git knows best what applies (system and global config, includes,
 	// ~/.config/git/config); without git, read ~/.gitconfig ourselves
-	var conf string
 	if out, err := git(dir, "config", "--list", "--show-scope", "-z"); err == nil {
 		if full {
-			conf = FullGitConfig(parseGitConfigList(out))
+			content = FullGitConfig(parseGitConfigList(out))
 		} else {
-			conf = SafeGitConfig(parseGitConfigList(out))
+			content = SafeGitConfig(parseGitConfigList(out))
 		}
 	} else if full {
 		if home != "" && fileExists(src) {
-			return src, nil
+			return src, "", nil
 		}
-		return "", nil
+		return "", "", nil
 	} else if data, err := os.ReadFile(src); err == nil && home != "" {
-		conf = SafeGitConfig(parseGitConfigFile(string(data)))
+		content = SafeGitConfig(parseGitConfigFile(string(data)))
 	}
-	if conf == "" {
-		return "", nil
+	if content == "" {
+		return "", "", nil
 	}
-	p := filepath.Join(dir, "gitconfig")
-	if err := os.WriteFile(p, []byte(conf), 0o600); err != nil {
-		return "", err
+	return gitConfigFile(a.S.DataDir, container), content, nil
+}
+
+// pruneGitConfigs removes the files of sessions that are gone (ocbox
+// killed, machine restarted). Files younger than a minute stay: their
+// session may be starting right now.
+func pruneGitConfigs(d *Docker, dataDir string) {
+	files, _ := filepath.Glob(filepath.Join(gitConfigDir(dataDir), "*.gitconfig"))
+	for _, f := range files {
+		fi, err := os.Stat(f)
+		if err != nil || time.Since(fi.ModTime()) < time.Minute {
+			continue
+		}
+		if !d.Exists("container", strings.TrimSuffix(filepath.Base(f), ".gitconfig")) {
+			_ = os.Remove(f)
+		}
 	}
-	return p, nil
 }
 
 // safeGitKeys are the git settings the sandbox gets from the host: the

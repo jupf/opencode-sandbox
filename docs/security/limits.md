@@ -45,6 +45,8 @@ So git in the sandbox behaves as on the host, and a `git status` there does not 
 It does not get the whole file: tokens (`url.*.insteadOf`, `http.extraHeader`), credential helpers, aliases and internal host names are often in there.
 `ocbox` leaves out values with unusual characters.
 `OCBOX_GITCONFIG=full` passes on everything that `git config --list` shows on the host for system and user (also what `include` brings in), `none` nothing at all.
+Every session gets its settings in a file of its own (`run/git-configs/` in the data folder), which `ocbox` writes at the start and deletes at the end of the session.
+So `full` for one start applies to the session of that start, not to one that runs next to it in another project.
 The configuration of the repo itself is in the project folder and applies in both cases.
 
 ## Persistent home
