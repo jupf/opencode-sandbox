@@ -527,6 +527,92 @@ out=$tmp/session6c.txt
 session "$p4" "$out" 'true'
 hasnot "OpenCode config in the home: said once" "$out" "OpenCode config in the sandbox home changed"
 
+echo "--- a closed terminal ends the session"
+# closed <project dir> <output file> <bash script>: a session in a terminal
+# of its own, which is closed once the session has printed "session-is-up".
+# The output file gets what the terminal showed, and whether ocbox ended.
+closed() {
+	python3 - "$OC" "$1" "$3" >"$2" 2>&1 <<'PY'
+import os, pty, select, signal, sys, time
+oc, project, script = sys.argv[1:4]
+pid, terminal = pty.fork()
+if pid == 0:
+    os.chdir(project)
+    os.execv(oc, [oc, "shell", "-c", script])
+shown = b""
+deadline = time.time() + 120
+while b"session-is-up" not in shown and time.time() < deadline:
+    if not select.select([terminal], [], [], 1)[0]:
+        continue
+    try:
+        data = os.read(terminal, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    shown += data
+    if shown.endswith(b"(Ctrl-C to stop). "):
+        os.write(terminal, b"\n")
+print(shown.decode(errors="replace").replace("\r", ""))
+print("up=" + ("yes" if b"session-is-up" in shown else "no"))
+os.close(terminal)
+deadline = time.time() + 30
+while time.time() < deadline:
+    if os.waitpid(pid, os.WNOHANG)[0]:
+        print("ocbox=ended")
+        break
+    time.sleep(0.2)
+else:
+    print("ocbox=running")
+    os.kill(pid, signal.SIGKILL)
+PY
+}
+# left <project dir> <name of the check>: no session container of the project
+# is there, running or not. The label holds the path without symlinks.
+left() {
+	docker ps -a --filter "label=ocbox-sandbox-project=$(cd "$1" && pwd -P)" --format '{{.Names}}' >"$tmp/left.txt" 2>&1
+	if [ -s "$tmp/left.txt" ]; then
+		bad "$2" "$tmp/left.txt"
+		xargs docker rm -f <"$tmp/left.txt" >/dev/null 2>&1
+	else
+		ok "$2"
+	fi
+}
+p9=$tmp/work/p9
+newrepo "$p9"
+git -C "$p9" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m second
+# the session leaves a rebase with an exec line: only its end checks tell
+out=$tmp/closed1.txt
+closed "$p9" "$out" '
+cat >/tmp/edit-todo.sh <<"TODO"
+#!/bin/sh
+printf "break\nexec touch /tmp/pwned\n" >>"$1"
+TODO
+chmod +x /tmp/edit-todo.sh
+GIT_SEQUENCE_EDITOR=/tmp/edit-todo.sh git -c user.name=agent -c user.email=agent@example.com rebase -q -i HEAD~1
+echo session-is-up
+sleep 300
+'
+has "closed terminal: the session ran in it" "$out" "up=yes"
+has "closed terminal: ocbox ends" "$out" "ocbox=ended"
+left "$p9" "closed terminal: the session container is gone"
+# the next session ends the rebase itself: its own end checks find nothing
+out=$tmp/closed2.txt
+session "$p9" "$out" 'git rebase --abort'
+has "closed terminal: the next start runs the end checks" "$out" "ocbox: session ended without its end checks: checking now what it left"
+has "closed terminal: the next start shows the rebase the session left" "$out" "exec touch /tmp/pwned"
+# the program in the foreground of the session is stopped: it reacts to no
+# signal, and without ocbox the session would stay, without a terminal
+out=$tmp/closed3.txt
+# shellcheck disable=SC2016  # runs in the sandbox
+closed "$p9" "$out" 'echo session-is-up; kill -STOP $$'
+has "closed terminal, stopped program: the session ran in it" "$out" "up=yes"
+has "closed terminal, stopped program: ocbox ends" "$out" "ocbox=ended"
+left "$p9" "closed terminal, stopped program: the session container is gone"
+out=$tmp/closed4.txt
+session "$p9" "$out" 'true'
+has "closed terminal, stopped program: the next start runs the end checks" "$out" "ocbox: session ended without its end checks: checking now what it left"
+
 echo "--- sessions do not reach each other"
 outa=$tmp/session7a.txt
 # shellcheck disable=SC2016

@@ -94,7 +94,11 @@ func DialogInfo(string) string {
 	return "none (not supported on this platform) – use 'ocbox approvals'"
 }
 
-func runDocker(string, []string) (int, error) { return 1, errUnsupported }
+// No session runs here. The list is not empty: signal.Notify takes an empty
+// one as every signal.
+var sessionSignals = []os.Signal{os.Interrupt}
+
+func endsSession(os.Signal) bool { return false }
 
 func readSecret(*os.File) string { return "" }
 

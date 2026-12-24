@@ -5,7 +5,6 @@ package oc
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -491,39 +490,16 @@ func loadDialogPosition(posFile string) (int, int, bool) {
 	return px, py, true
 }
 
-// runDocker starts docker as a child process (instead of replacing ocbox) so
-// that ocbox can keep serving approvals while the session runs. It returns the
-// exit code of docker.
-func runDocker(dockerPath string, args []string) (int, error) {
-	cmd := exec.Command(dockerPath, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	// Ctrl-C without a TTY reaches docker directly (same process group),
-	// docker forwards it into the container. ocbox must not die first, so it
-	// catches the signals (caught, not ignored: ignoring would be inherited
-	// by docker) and forwards those that only reach ocbox.
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
-	defer signal.Stop(sigs)
-	if err := cmd.Start(); err != nil {
-		return 1, err
-	}
-	go func() {
-		for s := range sigs {
-			if s == syscall.SIGTERM || s == syscall.SIGHUP {
-				_ = cmd.Process.Signal(s)
-			}
-		}
-	}()
-	err := cmd.Wait()
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return ee.ExitCode(), nil
-	}
-	if err != nil {
-		return 1, err
-	}
-	return 0, nil
-}
+// sessionSignals are the signals ocbox catches while the docker call of a
+// session runs (runDocker). Ctrl-C without a TTY reaches docker directly
+// (same process group), docker forwards it into the container. ocbox must
+// not die first, so it catches the signals (caught, not ignored: ignoring
+// would be inherited by docker).
+var sessionSignals = []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}
+
+// endsSession: the terminal was closed (SIGHUP), or ocbox was told to end
+// (SIGTERM, also when the computer shuts down).
+func endsSession(s os.Signal) bool { return s == syscall.SIGHUP || s == syscall.SIGTERM }
 
 // readSecret reads a line from the terminal f without showing it.
 func readSecret(f *os.File) string {

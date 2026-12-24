@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -145,6 +146,23 @@ func TestDialogInfoWithoutKeyboardGuard(t *testing.T) {
 		// wanted that way: no problem
 		if got := dialogInfo(c.xdotool, c.display, c.position, true); strings.Contains(got, "(!)") || !strings.Contains(got, "OCBOX_DIALOG_KEYBOARD=1") {
 			t.Errorf("%+v with the keyboard switched on: %q", c, got)
+		}
+	}
+}
+
+// The real signals: ocbox survives the one of a closed terminal and the one
+// that tells it to end, and removes the session container.
+func TestSignalsThatEndASession(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTERM} {
+		f := newFakeDocker(t).add(fakeRule{Prefix: "run ", Exit: 137, Until: "rm -f session"})
+		go func() {
+			if f.waiting() {
+				_ = syscall.Kill(os.Getpid(), sig)
+			}
+		}()
+		code, closed, err := runDocker(f.d.Path, []string{"run", "--name", "session"}, func() { _ = f.d.Quiet("rm", "-f", "session") })
+		if err != nil || !closed || code != 128+int(sig) {
+			t.Errorf("%v: runDocker = %d, %v, %v, want %d, true, nil", sig, code, closed, err, 128+int(sig))
 		}
 	}
 }

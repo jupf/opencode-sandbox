@@ -58,7 +58,7 @@ Without a built-in registry, you set `OCBOX_REGISTRY` in the settings.
 ## Platforms
 
 Linux (including WSL2) and Windows (Docker Desktop).
-Everything platform-specific is in `internal/oc/platform_linux.go` or `platform_windows.go`: config paths, the mapping from host path to container path, the check of the working folder, the `--user` arguments and the start of `docker`.
+Everything platform-specific is in `internal/oc/platform_linux.go` or `platform_windows.go`: config paths, the mapping from host path to container path, the check of the working folder, the `--user` arguments and the signals that end a session.
 On Windows, `taskdialog_windows.go` and `dialog_windows.go` (approval dialog through `comctl32.dll`, `user32.dll` as the fallback) and `setup_windows.go` (the Windows part of `ocbox setup`/`ocbox uninstall`, registry through `advapi32.dll`) are added.
 The common part of `ocbox setup` is in `setup.go`.
 All of it only with the standard library (`syscall`).

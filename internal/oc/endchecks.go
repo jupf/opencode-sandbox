@@ -5,9 +5,10 @@ package oc
 // A session can leave things on the host that take effect later, when the
 // user works there: a git repository the session created, a rebase it left
 // open, editor settings. ocbox looks for them when the session ends. They
-// are one list, because a session can also end without ocbox (the terminal
-// was closed, the computer went down): the next start in the directory then
-// runs those of the checks that still can tell something (catchUp).
+// are one list, because a session can also end without them (the terminal
+// was closed, ocbox was killed, the computer went down): the next start in
+// the directory then runs those of the checks that still can tell something
+// (catchUp).
 
 // sessionEnd is what the checks know about the session that ended.
 type sessionEnd struct {
