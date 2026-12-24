@@ -149,6 +149,24 @@ func TestUninstallAllLeavesOtherFiles(t *testing.T) {
 	}
 }
 
+// The confirmed warnings are with the account when the environment moves
+// the data folder. They go too, and what else is in that folder stays: it
+// belongs to an ocbox that runs without the variable.
+func TestUninstallAllRemovesTheConfirmedWarningsOfTheAccount(t *testing.T) {
+	a, _ := newFakeDocker(t).app()
+	a.S.AccountDataDir = t.TempDir()
+	record, other := filepath.Join(a.S.AccountDataDir, "warnings-seen", "k.txt"), filepath.Join(a.S.AccountDataDir, "homes", "k.project")
+	writeFile(t, record, "x\n")
+	writeFile(t, other, "x\n")
+	a.tty, a.Stdin = true, strings.NewReader("y\n")
+	if ok, err := a.removeEverything(); !ok || err != nil {
+		t.Fatalf("%v %v", ok, err)
+	}
+	if fileExists(filepath.Dir(record)) || !fileExists(other) {
+		t.Errorf("record left: %v, other file left: %v", fileExists(filepath.Dir(record)), fileExists(other))
+	}
+}
+
 // Every name the code puts into one of the two folders is on the list of
 // what uninstall --all removes.
 func TestOwnEntriesAreComplete(t *testing.T) {

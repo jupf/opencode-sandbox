@@ -42,20 +42,111 @@ const platformCommandLineLimit = 32000
 
 // %APPDATA%\opencode-sandbox (roams with the profile, small text files)
 func defaultConfigDir(lookup func(string) (string, bool)) string {
-	return filepath.Join(winDir(lookup, "APPDATA", os.UserConfigDir), "opencode-sandbox")
+	return filepath.Join(winDir(lookup, "APPDATA"), "opencode-sandbox")
 }
 
 // %LOCALAPPDATA%\opencode-sandbox (caches, OpenCode state: must not roam)
 func defaultDataDir(lookup func(string) (string, bool)) string {
-	return filepath.Join(winDir(lookup, "LOCALAPPDATA", os.UserCacheDir), "opencode-sandbox")
+	return filepath.Join(winDir(lookup, "LOCALAPPDATA"), "opencode-sandbox")
 }
 
-func winDir(lookup func(string) (string, bool), env string, fallback func() (string, error)) string {
+func winDir(lookup func(string) (string, bool), env string) string {
 	if v, ok := lookup(env); ok && v != "" {
 		return v
 	}
-	d, _ := fallback()
-	return d
+	// without the variable the folder would count from the start folder,
+	// where the sandbox can write
+	v, _ := accountEnv(lookup)(env)
+	return v
+}
+
+// The variables that decide where the home folder and the standard folders
+// of ocbox are, the one that wins first (LoadSettings names the one that
+// moves a folder).
+const homeVar = "USERPROFILE"
+
+var (
+	configDirVars = []string{"APPDATA"}
+	dataDirVars   = []string{"LOCALAPPDATA"}
+)
+
+// accountHome is the profile folder of the user account as the system has
+// it for the token of this process, "" when it does not say.
+func accountHome() string {
+	t, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		return ""
+	}
+	defer t.Close()
+	dir, err := t.GetUserProfileDirectory()
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// The folders the system keeps for the account (KNOWNFOLDERID).
+var (
+	folderRoamingAppData = syscall.GUID{Data1: 0x3eb685db, Data2: 0x65f9, Data3: 0x4cf6, Data4: [8]byte{0xa0, 0x3a, 0xe3, 0xef, 0x65, 0x72, 0x9f, 0x3d}}
+	folderLocalAppData   = syscall.GUID{Data1: 0xf1b32785, Data2: 0x6fba, Data3: 0x4fcf, Data4: [8]byte{0x9d, 0x55, 0x7b, 0x8e, 0x7f, 0x15, 0x70, 0x91}}
+)
+
+var (
+	shell32                  = syscall.NewLazyDLL("shell32.dll")
+	procSHGetKnownFolderPath = shell32.NewProc("SHGetKnownFolderPath")
+	ole32                    = syscall.NewLazyDLL("ole32.dll")
+	procCoTaskMemFree        = ole32.NewProc("CoTaskMemFree")
+)
+
+// knownFolder asks the system where it has a folder of the account, "" when
+// it does not say. This is where APPDATA and LOCALAPPDATA come from at the
+// logon, also for a folder that is redirected to a network share. The
+// folder is not looked at (KF_FLAG_DONT_VERIFY): a start does not wait for
+// a share.
+func knownFolder(id *syscall.GUID) string {
+	const dontVerify = 0x4000
+	if procSHGetKnownFolderPath.Find() != nil || procCoTaskMemFree.Find() != nil {
+		return ""
+	}
+	var path *uint16
+	// the system allocates the path, also when it fails
+	r, _, _ := procSHGetKnownFolderPath.Call(uintptr(unsafe.Pointer(id)), dontVerify, 0, uintptr(unsafe.Pointer(&path)))
+	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(path)))
+	if uint32(r) != 0 || path == nil {
+		return ""
+	}
+	n := 0
+	for p := unsafe.Pointer(path); *(*uint16)(p) != 0; p = unsafe.Add(p, 2) {
+		n++
+	}
+	return syscall.UTF16ToString(unsafe.Slice(path, n))
+}
+
+// accountEnv is the environment as the user account alone gives it: the
+// profile folder and the two folders for programs as the system has them.
+// A logon sets the three variables like that, but a file of the project can
+// set them for the terminals of an editor. The system works out the two
+// folders from USERPROFILE as this process has it, so the profile folder
+// is asked from the token of the process. A variable, so that tests do not
+// depend on who runs them.
+var accountEnv = func(lookup func(string) (string, bool)) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		at := ""
+		switch key {
+		case homeVar:
+			at = accountHome()
+		case "APPDATA":
+			at = knownFolder(&folderRoamingAppData)
+		case "LOCALAPPDATA":
+			at = knownFolder(&folderLocalAppData)
+		default:
+			return "", false
+		}
+		if at != "" {
+			return at, true
+		}
+		return lookup(key)
+	}
 }
 
 // ContainerPath maps C:\Users\me\proj to /c/Users/me/proj.

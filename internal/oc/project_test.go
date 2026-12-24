@@ -294,8 +294,92 @@ func TestConfirmProjectImageNeedsTerminal(t *testing.T) {
 	if isTerminal(os.Stdin) {
 		t.Skip("stdin is a terminal")
 	}
-	if ok, _, err := a.confirmProjectImage("Dockerfile", "+ RUN x\n", nil); ok || err == nil {
+	if ok, _, err := a.confirmProjectImage("Dockerfile", nil, "+ RUN x\n", nil); ok || err == nil {
 		t.Error("without a terminal there must be no approval")
+	}
+}
+
+// "# syntax=<image>" in the first lines of a Dockerfile has that image read
+// the file. It is found where BuildKit finds it, and nowhere else.
+func TestDockerfileFrontend(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                       "",
+		"FROM x\nRUN a\n":                        "",
+		"# syntax=docker/dockerfile:1\nFROM x\n": "docker/dockerfile:1",
+		"#syntax = a/b:1 \nFROM x\n":             "a/b:1",
+		"#\t SyNtAx=a\r\nFROM x\r\n":             "a",
+		"# syntax=a --opt=1\n":                   "a --opt=1",
+		// after other directives, in any order
+		"# escape=`\n# check=skip=all\n# syntax=a\nFROM x\n": "a",
+		// a line that is no directive ends the search
+		"# check=skip=all\n\n# syntax=a\n":     "",
+		"# the image\n# syntax=a\n":            "",
+		"# variant=java\n# syntax=a\n":         "",
+		"FROM x\n# syntax=a\n":                 "",
+		" # syntax=a\n":                        "",
+		"# escape=`\n# escape=`\n# syntax=a\n": "",
+		// a byte order mark and a "#!" line stand in front
+		"\xef\xbb\xbf# syntax=a\n":                     "a",
+		"#!/usr/bin/env -S docker build\n# syntax=a\n": "a",
+		// the two other ways to write it
+		"//syntax=a\nFROM x\n":         "a",
+		"// escape=`\n// syntax=a\n":   "a",
+		`{"syntax": "a", "steps": []}`: "a",
+		`{"syntax": 1}`:                "",
+		"# syntax=a\n//syntax=b\n":     "a",
+	} {
+		if got := dockerfileFrontend([]byte(in)); got != want {
+			t.Errorf("dockerfileFrontend(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Before the question that builds a project image, ocbox says that the
+// Dockerfile names the image that reads it: the line looks like a comment,
+// and the diff of a change shows it only when it changed.
+func TestBuildNotesNameTheFrontend(t *testing.T) {
+	notes := func(dockerfile string) string {
+		var out bytes.Buffer
+		a := &App{S: defaultSettings(), Stdout: &out, Stderr: &out}
+		a.buildNotes([]byte(dockerfile))
+		return out.String()
+	}
+	network := "ocbox: " + buildNetworkNote + "\n"
+	if got := notes("# check=skip=all\nFROM x\nRUN a\n"); got != network {
+		t.Errorf("without a frontend:\n%s", got)
+	}
+	want := network + "ocbox: the Dockerfile names the image that reads it\n  # syntax=docker/dockerfile:1\n" +
+		"  do: name it with a digest (…@sha256:…): a tag can stand for another image at the next build\n"
+	if got := notes("# syntax=docker/dockerfile:1\nFROM x\n"); got != want {
+		t.Errorf("with a tag:\n%s\nwant:\n%s", got, want)
+	}
+	pinned := "docker/dockerfile:1@sha256:" + strings.Repeat("ab", 32)
+	want = network + "ocbox: the Dockerfile names the image that reads it\n  # syntax=" + pinned + "\n"
+	if got := notes("# syntax=" + pinned + "\nFROM x\n"); got != want {
+		t.Errorf("with a digest:\n%s\nwant:\n%s", got, want)
+	}
+	// a name from the project is shown without its control characters
+	if got := notes("# syntax=a\x1b[2Kb\nFROM x\n"); strings.Contains(got, "\x1b") || !strings.Contains(got, `# syntax=a\x1b[2Kb`) {
+		t.Errorf("control characters:\n%q", got)
+	}
+}
+
+// The note comes with the question at a start: after the diff, before the
+// answer.
+func TestConfirmProjectImageNamesTheFrontend(t *testing.T) {
+	var out bytes.Buffer
+	a := &App{S: defaultSettings(), Stdin: strings.NewReader("n\n"), Stdout: &out, Stderr: &out, tty: true}
+	dockerfile := []byte("# syntax=example.org/frontend:1\nFROM x\nRUN a\n")
+	changes := DescribeChanges(nil, []ContextFile{{Path: "Dockerfile", Data: dockerfile}})
+	ok, _, err := a.confirmProjectImage("Dockerfile", dockerfile, changes, nil)
+	if ok || err != nil {
+		t.Fatalf("answer n: %v %v", ok, err)
+	}
+	got := out.String()
+	diff, note, question := strings.Index(got, "+ RUN a"), strings.Index(got, "the Dockerfile names the image that reads it\n  # syntax=example.org/frontend:1"),
+		strings.Index(got, "Build this image? [y/N]")
+	if diff < 0 || note < diff || question < note {
+		t.Errorf("diff at %d, note at %d, question at %d in:\n%s", diff, note, question, got)
 	}
 }
 

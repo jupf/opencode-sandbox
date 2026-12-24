@@ -11,19 +11,25 @@ The rules of a sandbox can be changed from outside: with additional Docker argum
     It stays in the terminal after the session.
     Names from the file system are shown there without control characters.
 - **Additional Docker arguments** (`OCBOX_DOCKER_ARGS`) are appended by `ocbox` after its own.
-    `--privileged`, `--cap-add`, `--security-opt`, `-v`, `--mount`, `--use-api-socket`, `--network`, `--pid`, `--device`, `--user`, `--add-host`, `--publish`, `--label`, `--tmpfs`, `--entrypoint` and related ones take a part of the sandbox away: privileges, namespaces, files and devices of the computer, access to Docker itself, ways past the proxy, parts of the image such as the managed config, the labels by which `ocbox` recognizes a session.
+    `--privileged`, `--cap-add`, `--security-opt`, `-v`, `--mount`, `--use-api-socket`, `--network`, `--pid`, `--device`, `--user`, `--add-host`, `--publish`, `--label`, `--name`, `--tmpfs`, `--entrypoint`, `--detach` and related ones take a part of the sandbox away: privileges, namespaces, files and devices of the computer, access to Docker itself, ways past the proxy, parts of the image such as the managed config, the labels and the name by which `ocbox` recognizes a session, the end of the session that `ocbox` waits for.
     If one of them is in the arguments, the start warns.
     The value is not judged, `--network none` is named just like `--network host`.
     Combined short options (`-itv /:/host`) are read letter by letter.
 - **Settings from the environment** win over the file `settings`.
     A variable can come from a file of the project: the terminal settings of an editor (`terminal.integrated.env` in `.vscode/settings.json`) set it for every terminal that the editor opens.
     If a setting that protects the computer or decides which images run comes from the environment and differs from the file, the start warns and names it with its value: `OCBOX_DOCKER_ARGS`, `OCBOX_GIT_SCAN`, `OCBOX_CASE_SENSITIVE`, `OCBOX_EDITOR_READONLY`, `OCBOX_GITCONFIG`, `OCBOX_DIALOG_KEYBOARD`, `OCBOX_FETCH_SEARCH_RESULTS`, `OCBOX_REGISTRY`, and also `OCBOX_CONFIG_DIR` and `OCBOX_DATA_DIR`, which decide where `settings`, lists and keys are.
+    The standard places of these two folders follow `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `HOME`, on Windows `APPDATA` and `LOCALAPPDATA`, and the home folder (`HOME`, on Windows `USERPROFILE`) decides which folders a start refuses and whose git configuration a session gets.
+    `ocbox` compares the three folders with those that the system has for your user account without the environment, and the start names the variable that puts one of them elsewhere.
+    On Linux, the system is asked through `/etc/passwd`: for an account from a directory service, `HOME` counts as it is.
+    On Windows, the profile folder comes from the logon that the process runs under and the two others from the folders that Windows keeps for the account, also when they are redirected to a network share.
+    Without `HOME` (on Windows without `APPDATA` or `LOCALAPPDATA`), the folders are those of the account.
 - **Started as root:** On Linux, the sandbox runs with the user ID of the caller.
     With `sudo ocbox` or in a WSL distribution whose default user is root, that is 0.
     The process still has no capabilities, but an escape through a hole in the kernel or the runtime would land on the computer as root.
     The start warns.
 - **Waiting for Enter:** The three warnings go the same way as the others before the start.
     If a folder shows them for the first time or they change, the start waits for Enter.
+    What you confirmed is recorded in the data folder, and if the environment moves that, in the data folder of your user account: a record in a folder that the environment chose does not count.
 - **`ocbox doctor`** starts its check container with the same additional arguments as a session, names them and marks the risky ones with `(!)`.
     It also names the settings from the environment and running as root.
     The line `requests to the model:` says which requests the LLM gateway passes on.
@@ -53,5 +59,7 @@ A WSL shell started with `wsl` in a Windows console is in the user profile.
 Projects in a subfolder of the profile work.
 If the drives are mounted elsewhere (`[automount] root` in `/etc/wsl.conf`), `ocbox` does not recognize them as Windows drives.
 
-On all platforms, `ocbox` also blocks its config and data folders, what is below them and what contains them, even if `OCBOX_CONFIG_DIR`/`OCBOX_DATA_DIR` put them elsewhere: allowlists, the approvals of the project images and the homes of all projects are there.
+On all platforms, `ocbox` also blocks its config and data folders, what is below them and what contains them, even if the environment puts them elsewhere: allowlists, the approvals of the project images and the homes of all projects are there.
+A folder that the environment names with a relative path counts from the start folder and is blocked like any other.
+If the environment moves the data folder, the data folder of your user account is blocked, too.
 For Windows paths see [Windows](../getting-started/windows.md).

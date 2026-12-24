@@ -254,6 +254,13 @@ has "start: extra docker arguments that weaken the sandbox get a warning" "$out"
 has "start: the warning names the risky one" "$out" "  risky: --cap-add"
 has "start: the warning shows the setting" "$out" "  OCBOX_DOCKER_ARGS=--cap-add NET_RAW"
 has "start: they are in the line of what applies" "$out" " · docker arguments: --cap-add NET_RAW · "
+# a home folder that is not the one of the user account: the standard
+# places of the folders of ocbox follow it, so it is named like a folder
+out=$tmp/session1-home.txt
+mkdir -p "$tmp/elsewhere"
+(cd "$p1" && HOME="$tmp/elsewhere" "$OC" shell -c true) >"$out" 2>&1 || true
+has "start: a home folder moved by the environment is named" "$out" "  HOME=$tmp/elsewhere, OCBOX_CONFIG_DIR=$tmp/config"
+has "start: it is in the line of what applies" "$out" " · from the environment: HOME, OCBOX_CONFIG_DIR, OCBOX_DATA_DIR"
 
 echo "--- another image under the name of the LLM gateway"
 gateway=opencode-sandbox-llm:isolation-test

@@ -44,6 +44,7 @@ For that there is the draft folder `.sandbox/draft/`, which is writable in the s
     `ocbox` shows all changes at once and asks `Apply these changes (and allow …, build the image)? [y/N]`.
     With several files, the list of files is at the top, and below it each file follows in its own section.
     In the terminal the diff is colored: file names as bars, new lines green, removed lines red, Dockerfile instructions and comments highlighted (`NO_COLOR=1` turns the colors off).
+    A line such as `# syntax=…` at the top of a Dockerfile is marked like an instruction, see [Project images](../security/project-images.md).
     The `Dockerfile` is always there in full.
     Of other files the diff shows at most 200 lines, and of binary files nothing.
     `ocbox` lists such files at the end under `!!! Not shown in full`.

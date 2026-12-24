@@ -522,6 +522,16 @@ func TestRunRefusesOwnDataDir(t *testing.T) {
 	if len(f.calls("")) != 0 {
 		t.Errorf("docker called: %v", f.calls(""))
 	}
+	// the data folder of the account, when the environment moves the one in
+	// use: the confirmed warnings are there
+	a.S.AccountDataDir, _ = filepath.EvalSymlinks(t.TempDir())
+	t.Chdir(a.S.AccountDataDir)
+	if err := a.Run(false, nil); err == nil || !strings.Contains(err.Error(), "ocbox's own files") {
+		t.Errorf("in the data folder of the account: error = %v", err)
+	}
+	if len(f.calls("")) != 0 {
+		t.Errorf("docker called: %v", f.calls(""))
+	}
 }
 
 // docker -v splits at ':': a clear error instead of docker's.

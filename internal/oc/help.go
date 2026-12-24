@@ -437,7 +437,10 @@ What weakens the sandbox from outside
   settings from the environment win over the settings file
       A variable such as OCBOX_DOCKER_ARGS changes the sandbox without a
       line in your settings file. An editor can set variables for the
-      terminals it opens, from settings that lie in the project.
+      terminals it opens, from settings that lie in the project. Named
+      is also a variable that puts the folders of ocbox or your home
+      folder somewhere else than your user account has them, such as
+      XDG_CONFIG_HOME: the settings file itself is then read from there.
   the sandbox runs as root
       On Linux the sandbox runs with the user id of whoever starts ocbox.
       As root, a hole in the kernel or in Docker would end as root on

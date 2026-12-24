@@ -427,6 +427,11 @@ func (a *App) removeEverything() (ok bool, err error) {
 		left("images", d.Quiet(append([]string{"rmi", "-f"}, images...)...))
 	}
 	left(a.S.DataDir, removeOwn(a.S.DataDir, dataEntries))
+	if a.S.AccountDataDir != "" {
+		// the confirmed warnings are with the account, the rest of that
+		// folder belongs to an ocbox without the variable
+		left(a.seenDir(), removeOwn(a.S.AccountDataDir, []string{filepath.Base(a.seenDir())}))
+	}
 	left(a.S.ConfigDir, removeOwn(a.S.ConfigDir, configEntries))
 	a.info("removed containers, networks, images, project homes, config and data")
 	return true, nil
