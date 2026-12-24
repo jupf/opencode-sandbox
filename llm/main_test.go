@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +76,77 @@ func TestTokenBecomesKey(t *testing.T) {
 	do(t, "GET", gw.URL+"/v1/models/org/name-1.5", map[string]string{"Authorization": "Bearer " + testToken})
 	if got.path != "/api/v2/models/org/name-1.5" {
 		t.Errorf("upstream saw %+v", *got)
+	}
+}
+
+// A request for the list of models has no body. One that comes along is not
+// read by the gateway, so it does not go to the server either: with a length
+// in the header or sent in chunks.
+func TestModelsAreAskedWithoutABody(t *testing.T) {
+	var body string
+	var length int64
+	gw, got := setup(t, "/v1", "real-key", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body, length = string(data), r.ContentLength
+		io.WriteString(w, `{"data":[]}`)
+	})
+	for _, chunked := range []bool{false, true} {
+		var sent io.Reader = strings.NewReader(`{"api_base":"https://elsewhere.example/v1"}`)
+		if chunked {
+			sent = io.MultiReader(sent) // a reader whose length the client does not know
+		}
+		req, _ := http.NewRequest("GET", gw.URL+"/v1/models", sent)
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("Content-Type", "application/json")
+		body, length = "nothing arrived", -2
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 || got.path != "/v1/models" || body != "" || length != 0 {
+			t.Errorf("chunked %v: status %d, the server got %s with the body %q (Content-Length %d)", chunked, resp.StatusCode, got.path, body, length)
+		}
+	}
+}
+
+// The image is built from the files that the Dockerfile copies by name: a
+// new source file, or a file that a source embeds, has to be on that line.
+func TestDockerfileCopiesTheSources(t *testing.T) {
+	dockerfile, err := os.ReadFile("Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copied []string
+	for _, line := range strings.Split(string(dockerfile), "\n") {
+		if words := strings.Fields(line); len(words) > 2 && words[0] == "COPY" && words[1] == "go.mod" {
+			copied = words[1 : len(words)-1]
+		}
+	}
+	sources, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := []string{"go.mod"}
+	for _, name := range sources {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		built = append(built, name)
+		source, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(source), "\n") {
+			if embedded, ok := strings.CutPrefix(line, "//go:embed "); ok {
+				built = append(built, strings.Fields(embedded)...)
+			}
+		}
+	}
+	slices.Sort(copied)
+	slices.Sort(built)
+	if !slices.Equal(copied, built) {
+		t.Errorf("the Dockerfile copies %v\nthe gateway is built from %v", copied, built)
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,8 +29,8 @@ import (
 //     ("type": "function") and Anthropic tools with an input_schema,
 //   - it names no MCP servers and none of the settings that send a server
 //     somewhere else or make it search (serverSettings, nestedSettings,
-//     elsewhereKeys), and no model that is known to search on its own
-//     (checkModel),
+//     elsewhereKeys, litellmSettings), and no model that is known to search
+//     on its own (checkModel),
 //   - images, audio, video and files come as data in the request (data: URL,
 //     base64), not as an address the server would fetch. The whole request
 //     is searched for such addresses, not only the places where the OpenAI
@@ -53,6 +54,10 @@ var serverSettings = []string{
 	// another server or another account: LiteLLM takes these from the
 	// client ("extra_body" is how its clients pass them)
 	"api_base", "base_url", "api_key", "user_config", "extra_body",
+	// the same, and on none of LiteLLM's own lists (litellmSettings): two
+	// more ways to bring the header with the key along, the provider whose
+	// API and address LiteLLM takes, a credential stored on the server
+	"headers", "provider_specific_header", "custom_llm_provider", "litellm_credential_name",
 	// search and data sources of single providers: OpenRouter, xAI, Azure
 	// ("on your data"), Alibaba
 	"plugins", "search_parameters", "data_sources", "enable_search",
@@ -80,6 +85,40 @@ var (
 	// a block or data; some servers take an address as a string
 	mediaKeys = []string{"image", "audio", "video", "document", "file"}
 )
+
+// litellmSettings are the fields through which a request sets the target,
+// the account or the prices of a LiteLLM server (litellm-fields.txt, read
+// from the source code of LiteLLM): the server, the region, the project and
+// the bucket a request and its log go to, the key and the identity LiteLLM
+// signs with, and what a token costs. LiteLLM refuses most of them from a
+// client itself. But the one in front of the model may be older than a
+// field, or its operator lets other clients use it. The rest it takes from
+// every client as the client's own: a key of another account
+// ("aws_access_key_id", "extra_headers"), which takes the conversation
+// there. The value says whether a field counts in metadata too, where
+// LiteLLM reads some of them as well.
+var litellmSettings = fieldList(litellmFields)
+
+//go:embed litellm-fields.txt
+var litellmFields string
+
+// fieldList reads litellm-fields.txt: a field per line, with "top" after
+// it when it counts only at the top level of a request.
+func fieldList(text string) map[string]bool {
+	settings := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		words := strings.Fields(line)
+		if len(words) == 0 || strings.HasPrefix(words[0], "#") {
+			continue
+		}
+		// only "top" takes a field out of metadata, and only when every
+		// spelling of it has the mark: one this gateway does not know
+		// opens nothing
+		key := snake(words[0])
+		settings[key] = settings[key] || len(words) != 2 || words[1] != "top"
+	}
+	return settings
+}
 
 // toolCalls are the block types whose "input" is what the model called a
 // tool with: data of the conversation, whatever it looks like.
@@ -185,6 +224,9 @@ func checkBody(endpoint string, body io.Reader, r rules) error {
 		if slices.ContainsFunc(serverSettings, same) || (k != "tools" && same("tools")) {
 			return fmt.Errorf("%q", short(k))
 		}
+	}
+	if err := litellmSetting("", req, false); err != nil {
+		return err
 	}
 	if r.strict {
 		known, ok := strictKeys[endpoint]
@@ -397,6 +439,9 @@ func walk(at string, v any, strict bool) error {
 				if _, text := val.(string); text {
 					return fmt.Errorf("%s as text, which the server would read as JSON", p)
 				}
+				if err := litellmSetting(p, val, true); err != nil {
+					return err
+				}
 			case lastWords(name, elsewhereKeys):
 				if !noAddress(val, false, func(s string) bool { return s == "" }) {
 					return fmt.Errorf("%s names another server or account", p)
@@ -423,6 +468,19 @@ func walk(at string, v any, strict bool) error {
 			if err := walk(p, val, strict); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// litellmSetting refuses an object with one of litellmSettings as a key,
+// whatever its value: LiteLLM goes by the key, too. v is the request itself
+// or its metadata, the two places LiteLLM reads these fields from.
+func litellmSetting(at string, v any, metadata bool) error {
+	obj, _ := v.(map[string]any)
+	for _, k := range sortedKeys(obj) {
+		if inMetadata, known := litellmSettings[snake(k)]; known && (inMetadata || !metadata) {
+			return fmt.Errorf("%s sets the target, the account or the prices of a LiteLLM server", join(at, k))
 		}
 	}
 	return nil

@@ -54,18 +54,24 @@ The query is not passed on.
 
 Some LLM servers do something themselves if the request asks for it: they search the web, fetch a URL, talk to an MCP server or load an image from an address.
 Any process in the sandbox can build such a request, and the answer would come back without an approval on the host.
-The gateway therefore reads the body of every request and passes it on only if
+The gateway therefore reads the body of every request with a prompt (`POST`) and passes it on only if
 
 - it is exactly one JSON object in which no key occurs twice (a server could read the other one),
 - its tools are ones that the client runs itself: function tools of the OpenAI API (`"type": "function"`) and tools of the Anthropic API with an `input_schema`.
     Everything else under `tools` (`web_search`, `web_fetch`, `code_execution`, `mcp` and so on) is run by the server,
-- it names no MCP servers (`mcp_servers`) and sets no option that makes the server search or sends it elsewhere: `web_search_options`, `api_base`, `base_url`, `api_key`, `user_config` and `extra_body` (through these, LiteLLM accepts the destination and credentials from the client), `plugins` (OpenRouter), `search_parameters` (xAI), `data_sources` (Azure) and `enable_search` (Alibaba).
+- it names no MCP servers (`mcp_servers`) and sets no option that makes the server search or sends it elsewhere: `web_search_options`, `api_base`, `base_url`, `api_key`, `headers`, `provider_specific_header`, `custom_llm_provider`, `litellm_credential_name`, `user_config` and `extra_body` (through these, LiteLLM accepts the destination and credentials from the client), `plugins` (OpenRouter), `search_parameters` (xAI), `data_sources` (Azure) and `enable_search` (Alibaba).
     The gateway rejects these keys even if they are merely there, also empty or with `false`: a server can react to the key alone (for OpenAI, `"web_search_options": {}` means "search with the defaults").
     Letter case does not matter here,
 - nothing further inside sends the server elsewhere either, for example in `metadata`: the gateway rejects `user_config`, `extra_body`, `model_list`, `litellm_params` and `litellm_embedding_config` in any place.
     Under a key that ends in `api_base`, `host`, `endpoint`, `api_key`, `secret`, `secret_key`, `public_key`, `credentials`, `ad_token` or `identity_token` (`aws_bedrock_runtime_endpoint`, `langfuse_host`), there must be no text.
     `metadata` is an object, not a text that the server would read as JSON.
     `fallbacks` is a list of model names: LiteLLM also accepts whole requests there, with their own destination and tools,
+- it has none of the fields through which a request sets the target, the account or the prices of a LiteLLM server: the key and the identity the server signs with (`aws_access_key_id`, `aws_role_name`), headers of its own for the model (`extra_headers`), the region, the project and the bucket that a request and its log go to (`aws_region_name`, `vertex_project`, `gcs_bucket_name`), switches such as `turn_off_message_logging`, and what a token costs (`input_cost_per_token`).
+    LiteLLM rejects most of them from a client itself, but the server in front of the model can be older than a field, or its operator allows it to other clients.
+    The rest it accepts from every client as the client's own: with a key of another account, the conversation goes there.
+    The gateway rejects all of them at the top level of the request, even if they are empty or `false`, and in `metadata` those that LiteLLM reads there, too.
+    In `metadata`, the others are labels (`tenant_id`, `organization`) and get through.
+    The names and the version of LiteLLM they are from are in `llm/litellm-fields.txt`,
 - it names no model that searches the web by itself, not under `models` or `fallbacks` either.
     Known names are recognized: the endings `:online`, `-online` and `-search`, and `search-preview`, `search-api`, `deep-research`, `sonar` and `compound` as part of the name.
     The gateway also rejects an address as a model name,
@@ -78,6 +84,7 @@ The gateway therefore reads the body of every request and passes it on only if
     For the descriptions of the tools (`tools`), the rule above applies.
 
 It answers everything else with 403 and names the place.
+A request for the list of models (`GET`) goes to the server without a body, whatever the client sent along.
 What OpenCode sends passes this check: its tools are function tools, and it sends an attached image as data.
 If you want to use the server-side tools, set `LLM_SERVER_TOOLS=1` at build time (`build.conf` or CI).
 The switch is in the image of the gateway, it cannot be changed from the sandbox.

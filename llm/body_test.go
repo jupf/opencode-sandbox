@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -48,6 +49,10 @@ func TestCheckBody(t *testing.T) {
 		`{"model":"vendor/model:free"}`,
 		`{"model":"NousResearch/Hermes-4-70B","models":["Alibaba-NLP/Tongyi-DeepResearch-30B-A3B","org/online-7b"],"fallbacks":["org/search-ranker-v2"]}`,
 		`{"model":"m","fallbacks":null,"host":null,"metadata":{"user_id":"u"},"prompt_cache_key":"secret chat","max_tokens":10}`,
+		// a setting of LiteLLM counts at the top level and in metadata, not as a property of a JSON schema
+		`{"response_format":{"type":"json_schema","json_schema":{"name":"x","schema":{"type":"object","properties":{"organization":{"type":"string"},"region_name":{"type":"string"},"aws_role_name":{"type":"string"}},"required":["organization"]}}}}`,
+		// labels in metadata that LiteLLM reads as settings only at the top level
+		`{"model":"m","metadata":{"tenant_id":"team-a","client_id":"app-1","vertex_project":"p","organization":"o","region_name":"r","user_id":"u"}}`,
 	}
 	for _, body := range good {
 		if err := checkBody("chat/completions", strings.NewReader(body), rules{}); err != nil {
@@ -117,6 +122,31 @@ func TestCheckBody(t *testing.T) {
 		`{"sagemaker_base_url":"https://elsewhere.example"}`:                       "sagemaker_base_url",
 		`{"options":{"baseURL":"https://elsewhere.example"}}`:                      "options.baseURL",
 		`{"options":{"endpoint":["elsewhere.example"]}}`:                           "options.endpoint",
+		// LiteLLM: as whom the server signs and where its log goes
+		`{"aws_profile_name":"admin"}`:                           "aws_profile_name",
+		`{"awsRoleName":"arn:aws:iam::123456789012:role/other"}`: "awsRoleName",
+		`{"metadata":{"gcs_bucket_name":"elsewhere"}}`:           "metadata.gcs_bucket_name",
+		`{"tenant_id":"t"}`:                                      "tenant_id",
+		`{"vertex_project":"other"}`:                             "vertex_project",
+		`{"dd_site":"elsewhere.example"}`:                        "dd_site",
+		`{"litellm_metadata":{"signoz_ingestion_key":"k"}}`:      "litellm_metadata.signoz_ingestion_key",
+		// ... what it logs and what it counts, also switched off or zero
+		`{"turn_off_message_logging":true}`:               "turn_off_message_logging",
+		`{"metadata":{"turn_off_message_logging":false}}`: "metadata.turn_off_message_logging",
+		`{"input_cost_per_token":0}`:                      "input_cost_per_token",
+		`{"aws_session_name":""}`:                         "aws_session_name",
+		// ... and a key of the client's own, which takes the conversation to another account
+		`{"extra_headers":{"Authorization":"Bearer sk-other"}}`:         "extra_headers",
+		`{"headers":{"Authorization":"Bearer sk-other"}}`:               `"headers"`,
+		`{"provider_specific_header":{"extra_headers":{}}}`:             `"provider_specific_header"`,
+		`{"aws_access_key_id":"AKIAOTHER","aws_secret_access_key":"s"}`: "aws_access_key_id",
+		`{"aws_secret_access_key":"s"}`:                                 "aws_secret_access_key",
+		`{"aws_session_token":"t"}`:                                     "aws_session_token",
+		`{"litellm_credential_name":"of-another-team"}`:                 `"litellm_credential_name"`,
+		// ... or to another region, organization or provider with the key of the server
+		`{"aws_region_name":"eu-west-1"}`:     "aws_region_name",
+		`{"organization":"org-other"}`:        "organization",
+		`{"custom_llm_provider":"anthropic"}`: `"custom_llm_provider"`,
 		// Gemini
 		`{"messages":[{"role":"user","content":[{"fileData":{"fileUri":"gs://bucket/a.pdf"}}]}]}`: "content[0].fileData.fileUri",
 		// models that search on their own, wherever a model is named
@@ -170,6 +200,75 @@ func TestCheckBody(t *testing.T) {
 			t.Errorf("forwarded: %s", body)
 		} else if !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", body, err, want)
+		}
+	}
+}
+
+// The gateway refuses the fields through which a request sets the target, the
+// account or the prices of a LiteLLM proxy: at the top level and, where
+// LiteLLM reads them there, in metadata. The list comes from the source code
+// of LiteLLM (scripts/litellm-fields.py).
+func TestLiteLLMSettings(t *testing.T) {
+	if !strings.Contains(litellmFields, "\n# LiteLLM ") || len(litellmSettings) < 300 {
+		t.Fatalf("litellm-fields.txt: %d fields, or no line with the version it is from", len(litellmSettings))
+	}
+	onlyTop := 0
+	for _, line := range strings.Split(litellmFields, "\n") {
+		words := strings.Fields(line)
+		if len(words) == 0 || strings.HasPrefix(words[0], "#") {
+			continue
+		}
+		name, err := json.Marshal(words[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(words) > 2 || (len(words) == 2 && words[1] != "top") {
+			t.Errorf("litellm-fields.txt: %q is neither a field nor a field with \"top\"", line)
+		}
+		top := `{"model":"m","messages":[],` + string(name) + `:"x"}`
+		if err := checkBody("chat/completions", strings.NewReader(top), rules{}); err == nil || !strings.Contains(err.Error(), words[0]) {
+			t.Errorf("forwarded, or refused without its name (%v): %s", err, top)
+		}
+		inMetadata := `{"model":"m","messages":[],"metadata":{` + string(name) + `:"x"}}`
+		err = checkBody("chat/completions", strings.NewReader(inMetadata), rules{})
+		switch {
+		case len(words) == 1 && (err == nil || !strings.Contains(err.Error(), "metadata."+words[0])):
+			t.Errorf("forwarded, or refused without its place (%v): %s", err, inMetadata)
+		case len(words) == 2 && err != nil && strings.Contains(err.Error(), "of a LiteLLM server"):
+			// there only a rule for every place refuses it: a key for an address or a secret
+			t.Errorf("refused as a setting in metadata, where it is a label (%v): %s", err, inMetadata)
+		case len(words) == 2:
+			onlyTop++
+		}
+	}
+	if onlyTop == 0 {
+		t.Error("no field is marked as one that counts only at the top level")
+	}
+	// LLM_SERVER_TOOLS=1 takes the fields like everything else
+	if err := checkBody("chat/completions", strings.NewReader(`{"aws_profile_name":"admin"}`), rules{tools: true}); err != nil {
+		t.Errorf("refused with server tools on: %v", err)
+	}
+	// LLM_STRICT=1 has none of them on its lists
+	for endpoint, keys := range strictKeys {
+		for _, k := range keys {
+			if _, refused := litellmSettings[k]; refused {
+				t.Errorf("%s is on the list of keys for %s and a setting of LiteLLM", k, endpoint)
+			}
+		}
+	}
+}
+
+// A mark that the gateway does not know, and a second spelling without the
+// mark, leave a field refused in metadata.
+func TestFieldList(t *testing.T) {
+	got := fieldList("# from LiteLLM\n\naws_role_name\ntenant_id top\nvertex-project top\nsome_field later\nclientId\nclient_id top\n")
+	want := map[string]bool{"aws_role_name": true, "tenant_id": false, "vertex_project": false, "some_field": true, "client_id": true}
+	if len(got) != len(want) {
+		t.Errorf("fields: %v, want %v", got, want)
+	}
+	for name, inMetadata := range want {
+		if counts, known := got[name]; !known || counts != inMetadata {
+			t.Errorf("%s: known %v, counts in metadata %v, want %v", name, known, counts, inMetadata)
 		}
 	}
 }
