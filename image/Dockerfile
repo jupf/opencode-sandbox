@@ -35,7 +35,7 @@ FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b56
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv-src
 
 # --- download + verify the OpenCode binary ----------------------------------
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS opencode-dl
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS opencode-dl
 # Downloads are checked against hashes pinned HERE, not against a checksum
 # file from the same server as the download (that only catches broken
 # downloads, not a replaced release). Changing a version means changing its
@@ -71,7 +71,7 @@ RUN set -eu; \
     tar -xjf "${file}" -C /out sqlcmd
 
 # --- base --------------------------------------------------------------------
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS base
 ARG OPENCODE_VERSION
 LABEL ocbox-opencode-version="${OPENCODE_VERSION}"
 
