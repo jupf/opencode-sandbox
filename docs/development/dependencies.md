@@ -30,6 +30,8 @@ It is built into GitHub, runs daily and proposes updates as pull requests that g
 - **Cooldown of 3 days:** An update appears only when the new version has been published for three days.
     A compromised tag is usually noticed before that and withdrawn.
     Security updates from Dependabot come without a waiting time.
+    For an image, Dependabot asks the registry for the date of publication, and where it gets none, the update appears at once.
+    The pull request then starts with the warning `Cooldown could not be applied`, and the three days are waited out by hand before the merge.
 - **Grouped:** One pull request per ecosystem and directory (actions, Docker per Dockerfile, pip, npm), not per package.
 - **No major jumps of the toolchains:** Node, Temurin and .NET stay on their LTS line; otherwise Dependabot would also propose versions in between (Node 25, Java 24, .NET 11).
     The switch to the next LTS is done by hand (tag and digest in `image/Dockerfile`).
