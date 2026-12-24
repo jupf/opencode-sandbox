@@ -67,11 +67,11 @@ ci/gitlab-ci.example.yml     tests, images → registry, ocbox + installers → 
 ci/Jenkinsfile.example       the same as a Jenkins pipeline (with a smoke test)
 docs/                        this documentation, zensical.toml builds the website from it (docs/slides: overview slides, not on the website)
 tools/docs/                  lock file of Zensical
-tools/Dockerfile             pinned tool images (golang, gitleaks, ruff, docker), only for Dependabot, never built
+tools/Dockerfile             pinned tool images (golang, gitleaks, ruff, docker), only for the updates, never built
 ruff.toml                    rules for ruff (Python files in fetch/ and scripts/)
-.github/dependabot.yml       updates of the pinned images, actions and packages
+.github/dependabot.yml       updates of the pinned images of Docker Hub, actions and packages
 .github/workflows/docs.yml   builds the website and publishes it on GitHub Pages
-.github/workflows/update-pins.yml  weekly OpenCode, sqlcmd (with hashes), Go version and the pins in ci/ (scripts/update-pins.sh)
+.github/workflows/update-pins.yml  a weekly pull request for the images of other registries, OpenCode, sqlcmd (with hashes), the Go version and the pins in ci/ (scripts/update-pins.sh)
 LICENSE                      MIT
 SECURITY.md                  report vulnerabilities privately
 ```

@@ -156,7 +156,7 @@ Instead, the agent uses the compilers, linters and type checkers of the project 
 OpenCode and `sqlcmd` are checked against SHA256 hashes written in the Dockerfile.
 The base images are pinned by digest (`tag@sha256:…`), so a tag that is moved or overwritten upstream does not change the build.
 The Python packages of the fetcher come from a lock file with hashes, the indirect ones included: a package with other content aborts the build.
-Dependabot suggests new digests and versions as pull requests, see [Dependencies](../development/dependencies.md).
+New digests and versions come as pull requests, see [Dependencies](../development/dependencies.md).
 This does not prevent a compromised upstream image or package, it only makes the change visible and delays it.
 
 ## Windows

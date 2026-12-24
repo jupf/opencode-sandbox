@@ -5,7 +5,7 @@
 #
 # Playwright looks for <name>-<revision> of its own browsers.json. Chromium
 # comes from the Playwright image (playwright-src in image/Dockerfile), the
-# MCP server from package-lock.json; Dependabot updates the two separately.
+# MCP server from package-lock.json; the two are updated separately.
 # If a revision is missing, the browser of the image is linked under the
 # expected name (Chromium speaks CDP to slightly newer and older Playwright
 # versions) and the build prints a warning: then update the other one too.

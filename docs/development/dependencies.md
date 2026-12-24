@@ -17,7 +17,7 @@ Everything that gets into the image or into CI from outside is entered with a fi
 | The settings of LiteLLM that the LLM gateway rejects | `llm/litellm-fields.txt` | version of LiteLLM and SHA256 of its wheel in the head of the file |
 
 `tools/Dockerfile` is never built.
-It collects the images that run outside the image builds, so that Dependabot finds them like the base images.
+It collects the images that run outside the image builds, so that Dependabot and `scripts/update-pins.sh` find them like the base images.
 `Makefile` (`GO_IMAGE`), `install.cmd`, CI and the pre-commit hook read the image from there by name (`FROM <image> AS go` or `AS gitleaks`), and so does the Jenkins example.
 A new tool image is added as a further `FROM` line.
 
@@ -30,10 +30,11 @@ It is built into GitHub, runs daily and proposes updates as pull requests that g
 - **Cooldown of 3 days:** An update appears only when the new version has been published for three days.
     A compromised tag is usually noticed before that and withdrawn.
     Security updates from Dependabot come without a waiting time.
-    For an image, Dependabot asks the registry for the date of publication, and where it gets none, the update appears at once.
-    The pull request then starts with the warning `Cooldown could not be applied`, and the three days are waited out by hand before the merge.
+    For an image, Dependabot asks the registry for the date of publication, and only Docker Hub names one.
+    The images of other registries are therefore left out here, see [Images of other registries](#images-of-other-registries).
+    If Docker Hub gives no date for a tag, the pull request starts with the warning `Cooldown could not be applied`, and the three days are waited out by hand before the merge.
 - **Grouped:** One pull request per ecosystem and directory (actions, Docker per Dockerfile, pip, npm), not per package.
-- **No major jumps of the toolchains:** Node, Temurin and .NET stay on their LTS line; otherwise Dependabot would also propose versions in between (Node 25, Java 24, .NET 11).
+- **No major jumps of the toolchains:** Node and Temurin stay on their LTS line; otherwise Dependabot would also propose versions in between (Node 25, Java 24).
     The switch to the next LTS is done by hand (tag and digest in `image/Dockerfile`).
     The same goes for `mcp` 2.x, which needs a migration of the fetcher (`FastMCP` is called `MCPServer` there).
     Python in the image of the fetcher stays on its line as well, see [Python packages of the fetcher](#python-packages-of-the-fetcher).
@@ -60,14 +61,39 @@ It is built into GitHub, runs daily and proposes updates as pull requests that g
 
 Chromium comes from `mcr.microsoft.com/playwright` (`playwright-src` in `image/Dockerfile`), the MCP server from `image/browser/package-lock.json`.
 Both should have the same Playwright version (the MCP server depends on an alpha version whose Chromium revision is usually the same).
-Dependabot proposes them separately, so merge both together.
+The image comes in the pull request of the workflow `update-pins`, the MCP server in one of Dependabot, so merge both together.
 If the revisions do not match, the build warns (`image/browser/link-browsers.sh`) and takes the Chromium that is there.
 Whether that works is shown by `scripts/test-browser.sh` in CI: there the MCP server opens a page with the Chromium of the image.
+
+## Images of other registries
+
+Only Docker Hub tells Dependabot when a tag was pushed.
+For the images of `mcr.microsoft.com` (.NET, Playwright) and `ghcr.io` (uv, gitleaks, ruff), its cooldown would not apply.
+Dependabot leaves them out (an `ignore` entry without `update-types` in `.github/dependabot.yml`), and the workflow `update-pins` updates them with `scripts/update-pins.sh`, see the next section for how its pull request comes.
+
+- These registries give the script no date either, so it keeps its own.
+    The workflow asks every morning which digest each tag shows, and notes the time at which it first saw this digest under this tag.
+    The notes are the file `seen` on the branch `pins/seen`, which the workflow overwrites.
+- A tag is taken when it has shown the same digest for three days.
+    A tag that is pushed again starts to wait again.
+    The days count from the run that first saw the digest, so without the branch every image waits three days from the next run.
+- Among the tags with a full version (`0.14.0`, `v1.66.1-noble`), the script takes the highest one that is old enough, has the same text around the version and stays within the current major version.
+    It only names a new major version.
+- A tag without a full version (`10.0` of .NET) names a line that moves.
+    There only the digest changes, and the switch to the next line is done by hand (tag and digest in `image/Dockerfile`).
+- The script computes the digest from the manifest that the registry delivers.
+    If the registry names a different one or none, it aborts.
+- `TestImagesWithoutADateBelongToUpdatePins` compares the `ignore` entries with the Dockerfiles.
+    It fails for an image of another registry that Dependabot does not leave out, and for a left-out image that the script does not update.
+    The other tests in `scripts/update-pins_test.go` run the script against a local registry.
 
 ## OpenCode, `sqlcmd`, the Go version and the CI examples
 
 Dependabot cannot do this, because the SHA256 hashes of the downloads belong to the version in the Dockerfile, because Dependabot does not raise the `go` line and because it does not look for workflows in `ci/`.
-The workflow `update-pins` (`.github/workflows/update-pins.yml`) does it with `scripts/update-pins.sh`, every Monday or by hand (Actions › update-pins › Run workflow):
+The workflow `update-pins` (`.github/workflows/update-pins.yml`) does it with `scripts/update-pins.sh`.
+It runs every morning.
+On Mondays, or when it is started by hand (Actions › update-pins › Run workflow), it proposes what it found.
+On the other days it only notes what the registries show (`scripts/update-pins.sh --seen`).
 
 - It takes the newest release that has been published for three days, is not a pre-release and has the archives for amd64 and arm64, both unchanged for just as long (the files of a release can be replaced), only within the current major version and never an older one.
     It only names a new major version (in the pull request or in the summary of the run), the switch is done by hand.
@@ -76,11 +102,13 @@ The workflow `update-pins` (`.github/workflows/update-pins.yml`) does it with `s
 - In the CI examples, it updates the version of OpenCode as well and copies the pins that this repo itself uses: the actions from `.github/workflows/ci.yml`, the images from `tools/Dockerfile`.
 - The `go` line of both modules becomes the oldest Go version that still gets security updates (Go supports the two newest minor versions).
     CI tests with exactly this version.
-- Changes come as one pull request from the branch `pins/update`, an open one is updated as long as nobody else has pushed to the branch.
+- Changes, also those to the images of other registries, come as one pull request from the branch `pins/update`, an open one is updated as long as nobody else has pushed to the branch.
     Because the pull request comes from the token of the workflow, CI waits for an approval: click "Approve workflows to run" in the pull request, again after every update.
     Before the merge, read the changelog of OpenCode for changes to config, policies, permissions and network.
 - For this, "Allow GitHub Actions to create and approve pull requests" must be on in the settings of the repo under Actions › General › Workflow permissions.
 - Locally: `scripts/update-pins.sh` in the repo root changes the files and names the changes (needs `curl`, `jq`, GNU `date`).
+    It takes an image only when `SEEN_FILE` names a copy of the notes of the workflow (`git show origin/pins/seen:seen > seen`), and brings this file up to date.
+    Without it, the script names the tags that wait.
 
 ## The list of LiteLLM in the LLM gateway
 

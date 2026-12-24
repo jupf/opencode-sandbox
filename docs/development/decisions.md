@@ -55,6 +55,7 @@ A new decision of this kind gets a row here.
 | `ocbox build` is not in help, completion and skill without a repo checkout | It is for work on the repo. Whoever uses `ocbox` with ready-made images would take it for a step they need | `checkoutCommands` in `internal/oc/app.go` |
 | Settings are parsed, never executed | A file that a shell reads would be a way to start code on the host | `ParseSettings` in `internal/oc/settings.go` |
 | Everything from outside is pinned, updates come with a delay of three days and are merged by hand | A compromised release is mostly noticed in the first days. An automatic merge would bring it into the image unseen | [Dependencies and Dependabot](dependencies.md) |
+| For an image of a registry other than Docker Hub, the three days count from the run of the workflow `update-pins` that first saw the digest | These registries name no date of publication. Dependabot proposes such an image at once, and a script gets no date from them either, so it keeps its own | [Images of other registries](dependencies.md#images-of-other-registries) |
 | The fetcher installs only ready-made wheels from a lock file with hashes | No setup script of a package runs during the build, and a replaced package aborts the build | `fetch/Dockerfile`, `fetch/requirements.txt` |
 | This repo itself publishes nothing, `ci/` contains only examples | Registry, download location and team settings differ per deployment and do not belong in a general repo | `ci/` |
 
