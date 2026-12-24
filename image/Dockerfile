@@ -26,7 +26,7 @@ ARG OPENCODE_VERSION=2.6.6
 # --- toolchain sources (only used to COPY binaries from) --------------------
 FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node-src
 FROM eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS java-src
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS dotnet-src
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:5545bf4f5f5188257bfb050ddc66001bb2307f92d198d637108ffd9e397ec644 AS dotnet-src
 # Chromium + ffmpeg (video) of the official Playwright image. Its version
 # should be the playwright-core version in image/browser/package-lock.json
 # (see the browser stage).
@@ -34,7 +34,7 @@ FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b56
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv-src
 
 # --- download + verify the OpenCode binary ----------------------------------
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS opencode-dl
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS opencode-dl
 # Downloads are checked against hashes pinned HERE, not against a checksum
 # file from the same server as the download (that only catches broken
 # downloads, not a replaced release). Changing a version means changing its
@@ -70,7 +70,7 @@ RUN set -eu; \
     tar -xjf "${file}" -C /out sqlcmd
 
 # --- base --------------------------------------------------------------------
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS base
 ARG OPENCODE_VERSION
 LABEL ocbox-opencode-version="${OPENCODE_VERSION}"
 
