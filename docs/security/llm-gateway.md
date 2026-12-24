@@ -54,7 +54,7 @@ The query is not passed on.
 
 Some LLM servers do something themselves if the request asks for it: they search the web, fetch a URL, talk to an MCP server or load an image from an address.
 Any process in the sandbox can build such a request, and the answer would come back without an approval on the host.
-The gateway therefore reads the body of every request and passes it on only if
+The gateway therefore reads the body of every request with a prompt (`POST`) and passes it on only if
 
 - it is exactly one JSON object in which no key occurs twice (a server could read the other one),
 - its tools are ones that the client runs itself: function tools of the OpenAI API (`"type": "function"`) and tools of the Anthropic API with an `input_schema`.
@@ -78,6 +78,7 @@ The gateway therefore reads the body of every request and passes it on only if
     For the descriptions of the tools (`tools`), the rule above applies.
 
 It answers everything else with 403 and names the place.
+A request for the list of models (`GET`) goes to the server without a body, whatever the client sent along.
 What OpenCode sends passes this check: its tools are function tools, and it sends an attached image as data.
 If you want to use the server-side tools, set `LLM_SERVER_TOOLS=1` at build time (`build.conf` or CI).
 The switch is in the image of the gateway, it cannot be changed from the sandbox.

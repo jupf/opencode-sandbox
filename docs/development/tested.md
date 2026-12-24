@@ -145,6 +145,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     What the model passed to a tool, a tool description and a JSON schema with a property `url` get through.
     The exception for tool calls does not apply at the top level.
     Also rejected are: the keys through which LiteLLM takes target and account from the client, also in `metadata` and `fallbacks` (names from the source code of LiteLLM 1.114.2), the same keys in other spellings, and models that search on their own.
+    A `GET` with a body reaches the server without it, with a length in the header and sent in chunks.
     A JSON schema with properties named `base_url`, `host` or `api_key` and models with similar names get through.
     With `LLM_STRICT=1`, unknown keys and block types are rejected, and the answer names them.
     Trial run with a real OpenCode 2.5.0 by hand, without containers (repeated with 2.6.6 without variant, `body` entry and image: the same keys, everything got through): `opencode run` through the gateway with `LLM_STRICT=1` to a recording mock, with the OpenAI API and the Anthropic API, with a model variant (`chat_template_kwargs`), a `body` entry (`temperature`), an attached image and a tool call.

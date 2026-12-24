@@ -77,6 +77,37 @@ func TestTokenBecomesKey(t *testing.T) {
 	}
 }
 
+// A request for the list of models has no body. One that comes along is not
+// read by the gateway, so it does not go to the server either: with a length
+// in the header or sent in chunks.
+func TestModelsAreAskedWithoutABody(t *testing.T) {
+	var body string
+	var length int64
+	gw, got := setup(t, "/v1", "real-key", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body, length = string(data), r.ContentLength
+		io.WriteString(w, `{"data":[]}`)
+	})
+	for _, chunked := range []bool{false, true} {
+		var sent io.Reader = strings.NewReader(`{"api_base":"https://elsewhere.example/v1"}`)
+		if chunked {
+			sent = io.MultiReader(sent) // a reader whose length the client does not know
+		}
+		req, _ := http.NewRequest("GET", gw.URL+"/v1/models", sent)
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("Content-Type", "application/json")
+		body, length = "nothing arrived", -2
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 || got.path != "/v1/models" || body != "" || length != 0 {
+			t.Errorf("chunked %v: status %d, the server got %s with the body %q (Content-Length %d)", chunked, resp.StatusCode, got.path, body, length)
+		}
+	}
+}
+
 func TestNoKeyMeansNoHeader(t *testing.T) {
 	gw, got := setup(t, "/v1/", "", nil)
 	do(t, "GET", gw.URL+"/v1/models", map[string]string{"Authorization": "Bearer " + testToken})

@@ -31,7 +31,8 @@
 // exactly one server: the agent cannot reach other endpoints of that server
 // (key management, files, admin pages) with the user's key. Of a request
 // only the headers an LLM client needs go along (forwarded below), never the
-// query, and the body is read before it is forwarded (body.go).
+// query, and the body of a prompt is read before it is forwarded (body.go).
+// Other requests go without a body.
 package main
 
 import (
@@ -266,6 +267,11 @@ func newGateway(upstream, key string, known sessions, count *counter, serverTool
 			}
 			// its memory is free as soon as the server has it
 			r.Body, r.ContentLength = body, body.size
+			r.TransferEncoding = nil
+		} else if r.Method != http.MethodPost {
+			// a list of models is asked for without a body. One that came
+			// along stays here like the query: nobody has read it
+			r.Body, r.ContentLength = http.NoBody, 0
 			r.TransferEncoding = nil
 		}
 		// counted only now: a request the gateway refused costs nothing
