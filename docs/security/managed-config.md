@@ -65,7 +65,8 @@ If the path contains `*` or `?`, the rule is dropped, because OpenCode reads the
 The managed config adds `/etc/opencode/skills` to the skill sources (`"skills"`).
 `sandbox`, `sandbox-image` and `sandbox-browser` from `image/opencode/skills/` are there.
 At every step, OpenCode shows the model only the ID and description and loads the content only when needed, through the `skill` tool (checked with 2.6.6 for `sandbox` and `sandbox-image`: both are in the skill list of the request).
-Because `ocbox` restores `/etc/opencode` from the base image after the project build, a project image cannot change the skills.
+After the project build, `ocbox` restores `/etc/opencode` from the base image, which undoes a change to the skills in a project Dockerfile.
+This protects against a change by accident, not against a Dockerfile that wants to get around it, see [Project images](project-images.md).
 
 ## Further rules
 

@@ -29,7 +29,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends graphviz \
     The same command rebuilds the image without the Docker cache, for example for fresh package versions.
     The reasons are explained under [Project images](../security/project-images.md).
 - After the build, `ocbox` sets `/etc/opencode` (managed config), `opencode`, the entrypoint and the start command back to the state of the base image.
-    Changes to them in the Dockerfile have no effect.
+    So there is no point in changing them in the Dockerfile.
+    The step protects against a change by accident, not against a Dockerfile that wants to get around it, see [Project images](../security/project-images.md).
 - Downloads during the build do **not** go through the allowlist but directly through the Docker engine.
 
 ## Creating it with the AI

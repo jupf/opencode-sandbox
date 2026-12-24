@@ -42,7 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 - The build runs as root. The session later runs as a normal user (UID 1000 or the user's own UID) with the home `/home/dev`. So install system-wide (`/usr/local`, `/opt`) and not to `/root` or `/home/dev`, because the home is replaced at runtime.
 - The build context is `.sandbox/` without `config`, `allowlist.txt` and `draft/`. So put files for `COPY` into `.sandbox/draft/<path>` and copy them with `COPY <path> /target`.
 - Downloads during the build do **not** go through the allowlist but directly through the user's Docker engine. Download only from official sources, with a fixed version and, where possible, with a checksum (`sha256sum -c`). No secrets in the image.
-- After the build, `ocbox` restores `/etc/opencode`, `opencode`, `ENTRYPOINT` and `CMD`. Changes to them have no effect, so do not try.
+- After the build, `ocbox` restores `/etc/opencode`, `opencode`, `ENTRYPOINT` and `CMD`, so do not change them.
 - Combine `apt-get update` and `install` in one `RUN` and clean up `/var/lib/apt/lists`.
 - Set `ENV` for tools that are not in `/usr/local/bin` (e.g. `ENV PATH=/opt/tool/bin:$PATH`).
 - `ocbox` ignores a Dockerfile with only `ARG`, `FROM` and comments and uses the image of the variant.

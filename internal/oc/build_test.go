@@ -211,3 +211,33 @@ func TestBuildArgumentsAreKnownEverywhere(t *testing.T) {
 		}
 	}
 }
+
+// The Python of the fetcher is named in three files nothing else ties
+// together: the image, the head of the lock file (pip-compile resolves for
+// one version of Python) and the CI job that installs from the lock file.
+// An update that moves only one of them still builds.
+func TestFetcherPythonIsTheSameEverywhere(t *testing.T) {
+	places := []struct{ file, pattern string }{
+		{"fetch/Dockerfile", `(?m)^FROM python:(\d+\.\d+)\b`},
+		{"fetch/requirements.txt", `(?m)^#.*pip-compile with Python (\d+\.\d+)\b`},
+		{".github/workflows/ci.yml", `python-version: ["']?(\d+\.\d+)\b`},
+	}
+	var version, first string
+	for _, p := range places {
+		data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(p.file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := regexp.MustCompile(p.pattern).FindAllStringSubmatch(string(data), -1)
+		if len(found) == 0 {
+			t.Errorf("%s names no version of Python", p.file)
+		}
+		for _, m := range found {
+			if version == "" {
+				version, first = m[1], p.file
+			} else if m[1] != version {
+				t.Errorf("%s has Python %s, %s has %s", p.file, m[1], first, version)
+			}
+		}
+	}
+}

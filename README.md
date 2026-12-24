@@ -58,7 +58,7 @@ WSL2 / Linux / Windows (Docker Desktop)
 - Variants `base`, `node`, `java`, `dotnet`, `full`, all with Python, `uv`, `psql` and `sqlcmd` ([Variants](docs/guides/variants.md))
 - Variant `browser`: Chromium with Playwright MCP, so that the AI tests web apps in the browser by itself, also dev servers on localhost in the sandbox, and records flows as a video ([Browser variant](docs/guides/variants.md#browser-variant))
 - A custom image per project through `.sandbox/Dockerfile`, created with `ocbox project init`.
-  It is built only after you have approved its content, and the policies of the base image stay in place ([A custom image per project](docs/guides/project-image.md))
+  It is built only after you have approved its content, and a Dockerfile does not change the policies of the base image by accident ([A custom image per project](docs/guides/project-image.md))
 - The AI knows the sandbox: skills in the image explain the network, the limits and all `ocbox` commands.
   It writes a project image as a draft to `.sandbox/draft/`, `ocbox project apply` applies it after a question and builds ([Creating it with the AI](docs/guides/project-image.md#creating-it-with-the-ai))
 - The API key of the LLM server is not in the sandbox: a gateway container inserts it and passes on only the LLM endpoints ([LLM gateway](docs/security/llm-gateway.md))
