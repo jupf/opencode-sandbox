@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -275,5 +276,49 @@ func TestVariantForOneStartComesFromTheEnvironmentOnly(t *testing.T) {
 	env["OCBOX_VARIANT"] = "base"
 	if s, _, err = LoadSettings(lookup); err != nil || s.Variant != "base" {
 		t.Errorf("from the environment: Variant %q, %v", s.Variant, err)
+	}
+}
+
+// .sandbox/config comes with the project, also with one from elsewhere. It
+// is read only as a regular file of a size a settings file can have:
+// through a symlink ocbox would read a file outside the project.
+func TestPickVariantReadsOnlyARegularFile(t *testing.T) {
+	s := &Settings{DefaultVariant: "base"}
+	root := t.TempDir()
+	config := ProjectConfigPath(root)
+	if v, err := PickVariant(s, root); err != nil || v != "base" {
+		t.Errorf("without the file: %q, %v", v, err)
+	}
+	writeFile(t, config, "variant=java\n")
+	if v, err := PickVariant(s, root); err != nil || v != "java" {
+		t.Errorf("a regular file: %q, %v", v, err)
+	}
+	if err := os.Truncate(config, maxProjectSetting+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PickVariant(s, root); err == nil || !strings.Contains(err.Error(), "file too large for ocbox to check\n  "+config+"\n  it has more than 256 KiB\n") {
+		t.Errorf("a file above the limit: want the refusal with the file, got %v", err)
+	}
+	// a folder of that name belongs to the build context
+	os.Remove(config)
+	writeFile(t, filepath.Join(config, "app.conf"), "variant=java\n")
+	if v, err := PickVariant(s, root); err != nil || v != "base" {
+		t.Errorf("a folder: %q, %v, want it to count as no settings file", v, err)
+	}
+	if runtime.GOOS == "windows" {
+		return // symlinks need privileges there
+	}
+	os.RemoveAll(config)
+	elsewhere := filepath.Join(t.TempDir(), "config")
+	writeFile(t, elsewhere, "variant=java\n")
+	if err := os.Symlink(elsewhere, config); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := PickVariant(s, root); err == nil || !strings.Contains(err.Error(), "only regular files are allowed here (no symlinks)\n  "+config) {
+		t.Errorf("a symlink: want the refusal with the path, got %q, %v", v, err)
+	}
+	// OCBOX_VARIANT decides without the file
+	if v, err := PickVariant(&Settings{DefaultVariant: "base", Variant: "node"}, root); err != nil || v != "node" {
+		t.Errorf("with the variant set: %q, %v", v, err)
 	}
 }

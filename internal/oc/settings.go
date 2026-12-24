@@ -419,9 +419,11 @@ func PickVariant(s *Settings, projectRoot string) (string, error) {
 		if err := checkProjectDir(projectRoot); err != nil {
 			return "", err
 		}
-		if data, err := os.ReadFile(ProjectConfigPath(projectRoot)); err == nil {
-			v = configVariant(data)
+		data, err := readProjectSetting(ProjectConfigPath(projectRoot))
+		if err != nil {
+			return "", err
 		}
+		v = configVariant(data)
 	}
 	return checkedVariant(s, v)
 }

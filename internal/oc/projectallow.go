@@ -155,14 +155,14 @@ func pruneSessionFiles(d *Docker, dataDir string) {
 // Requests ------------------------------------------------------------------------
 
 // ProjectRequest reads .sandbox/allowlist.txt: the hosts it may ask for
-// and the lines that are not taken.
-func ProjectRequest(root string) (hosts []string, skipped []skippedEntry, raw []byte) {
-	raw, err := os.ReadFile(filepath.Join(root, ProjectDir, projectRequestName))
-	if err != nil {
-		return nil, nil, nil
+// and the lines that are not taken. raw is nil without the file.
+func ProjectRequest(root string) (hosts []string, skipped []skippedEntry, raw []byte, err error) {
+	raw, err = readProjectSetting(filepath.Join(root, ProjectDir, projectRequestName))
+	if err != nil || raw == nil {
+		return nil, nil, nil, err
 	}
 	hosts, skipped = parseRequest(raw)
-	return hosts, skipped, raw
+	return hosts, skipped, raw, nil
 }
 
 // skippedEntry is a line of a request that is not taken, and why.
@@ -241,19 +241,19 @@ func hashOf(data []byte) string {
 // pendingProjectHosts are the hosts .sandbox/allowlist.txt asks for that
 // the project list does not have and that were not asked about yet (once
 // per version of the file), with the content of the file for the record.
-func (a *App) pendingProjectHosts(root, key string) (miss []string, raw []byte) {
-	hosts, skipped, raw := ProjectRequest(root)
-	if raw == nil {
-		return nil, nil
+func (a *App) pendingProjectHosts(root, key string) (miss []string, raw []byte, err error) {
+	hosts, skipped, raw, err := ProjectRequest(root)
+	if err != nil || raw == nil {
+		return nil, nil, err
 	}
 	state := requestStatePath(a.S.DataDir, key)
 	if old, err := os.ReadFile(state); err == nil && strings.TrimSpace(string(old)) == hashOf(raw) {
-		return nil, raw
+		return nil, raw, nil
 	}
 	file := filepath.Join(root, ProjectDir, projectRequestName)
 	a.reportSkipped(file, skipped)
 	hosts = a.dropLLMHost(hosts, file)
-	return missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))), raw
+	return missingHosts(hosts, ReadAllowlist(ProjectAllowlist(a.S.ConfigDir, key))), raw, nil
 }
 
 // answerProjectRequest records the answer for this version of the file and,
@@ -277,9 +277,9 @@ func (a *App) answerProjectRequest(root, key string, miss []string, raw []byte, 
 // askProjectRequest asks once per version of .sandbox/allowlist.txt for
 // the hosts the project list does not have yet.
 func (a *App) askProjectRequest(root, key string) error {
-	miss, raw := a.pendingProjectHosts(root, key)
-	if raw == nil {
-		return nil
+	miss, raw, err := a.pendingProjectHosts(root, key)
+	if err != nil || raw == nil {
+		return err
 	}
 	file := filepath.Join(root, ProjectDir, projectRequestName)
 	if len(miss) == 0 {

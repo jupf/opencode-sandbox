@@ -267,3 +267,48 @@ func TestGitProtectMountsIncludeThroughSymlinks(t *testing.T) {
 		}
 	})
 }
+
+// A config that is larger than ocbox reads, or from which git lists more
+// than ocbox takes, stops the start: its include lines would stay unknown.
+// A session can have left either in a repository that it created.
+func TestGitProtectMountsConfigTooLarge(t *testing.T) {
+	wd, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, wd)
+	sub := filepath.Join(wd, "sub")
+	gitInit(t, sub)
+	config := filepath.Join(sub, ".git", "config")
+	tooLargeFile(t, config, "[core]\n\tbare = false\n")
+	_, err := GitProtectMounts(wd, ExecGit, true)
+	if err == nil || !strings.Contains(err.Error(), "file too large for ocbox to check\n  "+config+"\n  it has more than 8 MiB\n") {
+		t.Errorf("a config of more than the limit: want the refusal with the file, got %v", err)
+	}
+	// 104 KiB that git lists as 39 MiB
+	writeFile(t, config, "[includeIf \""+strings.Repeat("a", 100<<10)+"\"]\n"+strings.Repeat("\tpath = x\n", 400))
+	_, err = GitProtectMounts(wd, ExecGit, true)
+	if err == nil || !strings.Contains(err.Error(), "file too large for ocbox to check\n  "+config+"\n  git lists more than 32 MiB of settings from it\n") {
+		t.Errorf("a config that git lists without end: want the refusal with the file, got %.300v", err)
+	}
+}
+
+// The user's own git config is often a symlink (a dotfiles manager): it is
+// still read, and what it includes in the project is protected.
+func TestGitIncludesFollowsTheUsersSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	work, _ := filepath.EvalSymlinks(t.TempDir())
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	target := filepath.Join(work, ".gitconfig")
+	writeFile(t, target, "")
+	writeFile(t, filepath.Join(home, "dotfiles", "gitconfig"), "[include]\n\tpath = "+filepath.ToSlash(target)+"\n")
+	global := filepath.Join(home, ".gitconfig")
+	if err := os.Symlink(filepath.Join("dotfiles", "gitconfig"), global); err != nil {
+		t.Fatal(err)
+	}
+	old := gitGlobalConfigs
+	gitGlobalConfigs = func() []string { return []string{global} }
+	defer func() { gitGlobalConfigs = old }()
+	if got := gitMounts(t, work, ExecGit); !slices.Contains(got, roMount(target)) {
+		t.Errorf("not read-only: %q", got)
+	}
+}

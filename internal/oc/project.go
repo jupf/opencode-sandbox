@@ -108,6 +108,28 @@ func inProjectContext(path string) bool {
 	return path != projectConfigName && path != projectRequestName
 }
 
+// readProjectSetting reads one of these two files, p: nil without the
+// file. Like the build context next to it, it must be a regular file. A
+// repository from elsewhere can bring a symlink there, and ocbox would
+// read a file outside the project and show lines of it in the terminal.
+// A folder of that name is no settings file: it belongs to the build
+// context ("COPY config/ ...").
+func readProjectSetting(p string) ([]byte, error) {
+	data, err := readLimited(p, maxProjectSetting, false)
+	switch {
+	case errors.Is(err, errNotRegular):
+		if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
+			return nil, nil
+		}
+		return nil, note("only regular files are allowed here (no symlinks)").at(p)
+	case errors.Is(err, errTooLarge):
+		return nil, tooLarge(p, moreThan(maxProjectSetting))
+	case err != nil:
+		return nil, nil // as without the file
+	}
+	return data, nil
+}
+
 // projectContextOf is the build context of the files of a .sandbox (sorted
 // by path), nil without a Dockerfile.
 func projectContextOf(files []ContextFile) *ProjectContext {
@@ -533,7 +555,10 @@ func (a *App) projectImage(d *Docker, root, base string, force bool) (string, er
 		}
 		// the hosts the project asks for (.sandbox/allowlist.txt) go into
 		// the same question: one answer at the start instead of two
-		hosts, raw := a.pendingProjectHosts(root, key)
+		hosts, raw, err := a.pendingProjectHosts(root, key)
+		if err != nil {
+			return "", err
+		}
 		ok, withHosts, err := a.confirmProjectImage(df, DescribeChanges(old, pc.Files), hosts)
 		if err != nil {
 			return "", err
@@ -779,7 +804,9 @@ func (a *App) projectStatus(root string) error {
 	} else {
 		line("allowlist:", strings.Join(allowed, " "))
 	}
-	if hosts, _, raw := ProjectRequest(root); raw != nil {
+	if hosts, _, raw, err := ProjectRequest(root); err != nil {
+		line("requested:", "error: "+err.Error())
+	} else if raw != nil {
 		if miss := missingHosts(hosts, allowed); len(miss) > 0 {
 			line("requested:", strings.Join(miss, " ")+" (not allowed yet)")
 		}

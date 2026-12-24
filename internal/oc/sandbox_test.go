@@ -1,7 +1,11 @@
 package oc
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -147,5 +151,95 @@ func TestSplitEnvCRLF(t *testing.T) {
 	sb, fe := SplitEnv("OCBOX_LLM_API_KEY=abc\r\nOCBOX_SEARCH_API_KEY=tvly-1\r\nOCBOX_SEARCH_PROVIDER=brave\r\n", FetchEnvKeys)
 	if sb != "OCBOX_LLM_API_KEY=abc\n" || fe != "OCBOX_SEARCH_API_KEY=tvly-1\nOCBOX_SEARCH_PROVIDER=brave\n" {
 		t.Errorf("CRLF not stripped: %q %q", sb, fe)
+	}
+}
+
+// tooLargeFile writes a file that begins with start and is one byte larger
+// than ocbox reads of a git file. The rest is a hole.
+func tooLargeFile(t *testing.T, p, start string) {
+	t.Helper()
+	writeFile(t, p, start)
+	if err := os.Truncate(p, maxGitFile+1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A .git file that is larger than ocbox reads: one that begins like a .git
+// file stops the start, because ocbox cannot say where it leads. Any other
+// file of that name is no .git file, whatever its size.
+func TestGitProtectMountsGitFileTooLarge(t *testing.T) {
+	wd, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, wd)
+	f := filepath.Join(wd, "sub", ".git")
+	tooLargeFile(t, f, "something else")
+	if got := gitMounts(t, wd, ExecGit); !slices.Contains(got, roMount(f)) {
+		t.Errorf("a large file that is no .git file: not read-only in %q", got)
+	}
+	tooLargeFile(t, f, "gitdir: ../.git/modules/sub\n")
+	_, err := GitProtectMounts(wd, ExecGit, true)
+	if err == nil || !strings.Contains(err.Error(), "file too large for ocbox to check\n  "+f+"\n  it has more than 8 MiB\n") {
+		t.Errorf("a large .git file: want the refusal with the file, got %v", err)
+	}
+	// also as the .git of the folder itself
+	own, _ := filepath.EvalSymlinks(t.TempDir())
+	tooLargeFile(t, filepath.Join(own, ".git"), "gitdir: elsewhere\n")
+	if _, err := GitProtectMounts(own, ExecGit, false); err == nil || !strings.Contains(err.Error(), "file too large") {
+		t.Errorf("the own .git file: want the refusal, got %v", err)
+	}
+}
+
+// A commondir that is larger than ocbox reads names no folder: the start
+// stops as for one that names another folder, and shows only its start.
+func TestGitProtectMountsCommondirTooLarge(t *testing.T) {
+	repo, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, repo)
+	gitMounts(t, repo, ExecGit) // writes the commondir of ocbox
+	tooLargeFile(t, filepath.Join(repo, ".git", "commondir"), strings.Repeat("x", 300))
+	_, err := GitProtectMounts(repo, ExecGit, true)
+	if err == nil || !strings.Contains(err.Error(), "a file points git at another folder") {
+		t.Fatalf("want the refusal, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "points at: "+strings.Repeat("x", 200)+" ...\n") {
+		t.Errorf("the message shows more than the start of the file:\n%.400s", err)
+	}
+}
+
+// A config.worktree that is larger than ocbox reads has content, and a
+// config of that size does not say that git reads it.
+func TestUnusedWorktreeConfigsTooLarge(t *testing.T) {
+	repo, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, repo)
+	gd := filepath.Join(repo, ".git")
+	cw := filepath.Join(gd, "config.worktree")
+	tooLargeFile(t, cw, "\n")
+	sources := []string{gd, filepath.Join(gd, "config"), cw}
+	if got := unusedWorktreeConfigs(sources); !slices.Equal(got, []string{cw}) {
+		t.Errorf("too large, with an empty start: got %q, want it named", got)
+	}
+	writeFile(t, cw, "[core]\n\tsparseCheckout = true\n")
+	tooLargeFile(t, filepath.Join(gd, "config"), "[extensions]\n\tworktreeConfig = true\n")
+	if got := unusedWorktreeConfigs(sources); !slices.Equal(got, []string{cw}) {
+		t.Errorf("config too large: got %q, want the file named", got)
+	}
+}
+
+// A small config can make git print gigabytes: the name of a section comes
+// again with every setting in it. ExecGit takes no more than its limit and
+// ends git.
+func TestExecGitLimitsOutput(t *testing.T) {
+	dir := t.TempDir()
+	gitInit(t, dir)
+	f := filepath.Join(dir, "big.config")
+	// 100 KiB of name, 400 settings: 39 MiB when listed
+	writeFile(t, f, "[includeIf \""+strings.Repeat("a", 100<<10)+"\"]\n"+strings.Repeat("\tpath = x\n", 400))
+	out, err := ExecGit(dir, "config", "--file", f, "--null", "--list")
+	if !errors.Is(err, errTooLarge) || out != "" {
+		t.Errorf("want errTooLarge and no output, got %d bytes, %v", len(out), err)
+	}
+	// what fits is passed on as before
+	small := filepath.Join(dir, "small.config")
+	writeFile(t, small, "[a]\n\tb = c\n")
+	if out, err := ExecGit(dir, "config", "--file", small, "--list"); err != nil || out != "a.b=c" {
+		t.Errorf("a small answer: %q, %v", out, err)
 	}
 }

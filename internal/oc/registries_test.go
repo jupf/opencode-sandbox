@@ -21,9 +21,9 @@ func TestProjectInitListsTheRegistriesAsComments(t *testing.T) {
 		if err := a.projectInit(root, variant); err != nil {
 			t.Fatal(err)
 		}
-		hosts, invalid, raw := ProjectRequest(root)
-		if len(hosts) != 0 || len(invalid) != 0 {
-			t.Errorf("%q: hosts %v, invalid %v", variant, hosts, invalid)
+		hosts, invalid, raw, err := ProjectRequest(root)
+		if len(hosts) != 0 || len(invalid) != 0 || err != nil {
+			t.Errorf("%q: hosts %v, invalid %v, %v", variant, hosts, invalid, err)
 		}
 		if strings.Contains(string(raw), "__") || !strings.Contains(string(raw), foreign) || strings.Contains(string(raw), "# Python (pip, uv) –") {
 			t.Errorf("%q: template:\n%s", variant, raw)

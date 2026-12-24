@@ -1,7 +1,6 @@
 package oc
 
 import (
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -207,17 +206,9 @@ func unfinishedGit(gitDirs []string) (found []string, execs []string) {
 const maxTodo = 1 << 20
 
 // readTodo reads a todo list the sandbox can have written: only a regular
-// file (a FIFO would block, a device never end), and only its start.
+// file, and only its start (readLimited).
 func readTodo(p string) string {
-	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
-		return ""
-	}
-	f, err := os.Open(p)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	data, _ := io.ReadAll(io.LimitReader(f, maxTodo))
+	data, _ := readLimited(p, maxTodo, false)
 	return string(data)
 }
 
