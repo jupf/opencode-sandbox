@@ -93,7 +93,8 @@
 
   // Skills about the sandbox itself: how it works, the `ocbox` commands, drafts
   // for the project image (.sandbox/draft, `ocbox project apply`). Loaded on
-  // demand; a project image cannot change them (ocbox restores /etc/opencode).
+  // demand. ocbox restores /etc/opencode after a project build, so a project
+  // image does not change them by accident.
   "skills": ["/etc/opencode/skills"],
 
   // A few lines that go to the model in every session (image/opencode/AGENTS.md):

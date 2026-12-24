@@ -7,7 +7,7 @@
 # - Build context is this .sandbox/ folder (without config and allowlist.txt).
 # - Downloads during the build do NOT go through the sandbox allowlist.
 # - ocbox puts its OpenCode policy, entrypoint and command back on top, so
-#   changes to /etc/opencode, ENTRYPOINT or CMD here have no effect.
+#   there is no point in changing /etc/opencode, ENTRYPOINT or CMD here.
 ARG OCBOX_BASE
 FROM ${OCBOX_BASE}
 

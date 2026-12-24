@@ -38,7 +38,10 @@ import (
 //
 // A second, generated stage puts the OpenCode policy (/etc/opencode), the
 // opencode binary, entrypoint and command of the base image back on top, so
-// a project image cannot loosen the sandbox rules baked into the base.
+// a project image does not loosen the rules of the base by accident. The
+// stage runs with the shell and the files of the project image, so it does
+// not hold against a Dockerfile that wants to get around it: there the yes
+// of the user is the only protection.
 
 const (
 	// ProjectDir holds the sandbox files of a project.
