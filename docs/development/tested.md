@@ -243,6 +243,9 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
 
 - Windows 11 with Docker Desktop (by hand, with OpenCode in the TUI): `ocbox setup` by double-click and from the repo build, context menu, projects under `C:\` and in a WSL distribution, home volumes with two simultaneous sessions in the same folder (no corrupted database), approval dialog as a task dialog (Allow, Deny, Close, cancellation by the agent closes it), its position and bringing it back from a missing monitor.
 
+- Paths for a project in a WSL distribution (unit tests): the project folder, the home, the config, the env files with the token of the session, the git config and the git mounts reach docker in the distribution as Linux paths.
+    A test reads the source and wants each of them named before they are rewritten.
+
 - Many repos in one folder (real Docker 29 on Linux, with the length limit of Windows set by hand): with 99 repos, three helper containers carry the 595 protection mounts.
     A container with these mounts can neither write to `config`, `hooks`, `commondir` and `config.worktree` of a repo nor rename its `.git` or the folder above, everything else stays writable, and the helpers are gone while the session still runs, without a change to the protection.
     Unit tests with a fake `docker` check a complete start, the cleanup and the message for a call that is still too long.
@@ -251,6 +254,7 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
 
 - A closed terminal window with `ocbox.exe`: that the session container is gone and that the next start catches up on the end checks (on Windows only the unit tests run).
 - Many repos in one folder with `ocbox.exe` and Docker Desktop (helper containers for the mounts), also with a project in a WSL distribution.
+- A session with `ocbox.exe` for a project in a WSL distribution: that docker there finds the token file of the session (on Windows only the unit tests run).
 - The protection against other spellings for `ocbox` in WSL under `/mnt/c` (with `ocbox.exe` and a project in an `ocbox casedir` folder it is checked on Windows 11, also for a repo in a subfolder).
 - The browser with OpenCode and a real model.
 - `install.cmd` (download and build) on Windows.

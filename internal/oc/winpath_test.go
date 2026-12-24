@@ -121,6 +121,7 @@ func TestTranslateForWSL(t *testing.T) {
 		HostDir: `\\wsl.localhost\Ubuntu\home\me\proj`, HomeDir: `C:\Users\me\AppData\Local\opencode-sandbox\home`,
 		UserConfig: `C:\Users\me\AppData\Roaming\opencode-sandbox\opencode.jsonc`, EnvFile: `C:\Users\me\AppData\Local\opencode-sandbox\run\sandbox.env`,
 		GitConfig: `C:\Users\me\.gitconfig`,
+		TokenFile: `C:\Users\me\AppData\Local\opencode-sandbox\run\llm-tokens\ocbox-proj-1.env`,
 		Protect:   []string{"-v", `\\wsl.localhost\Ubuntu\home\me\proj\.git\hooks:/home/me/proj/.git/hooks:ro`},
 	}
 	TranslateForWSL(&o)
@@ -128,6 +129,7 @@ func TestTranslateForWSL(t *testing.T) {
 		HostDir: "/home/me/proj", HomeDir: "/mnt/c/Users/me/AppData/Local/opencode-sandbox/home",
 		UserConfig: "/mnt/c/Users/me/AppData/Roaming/opencode-sandbox/opencode.jsonc", EnvFile: "/mnt/c/Users/me/AppData/Local/opencode-sandbox/run/sandbox.env",
 		GitConfig: "/mnt/c/Users/me/.gitconfig",
+		TokenFile: "/mnt/c/Users/me/AppData/Local/opencode-sandbox/run/llm-tokens/ocbox-proj-1.env",
 		Protect:   []string{"-v", "/home/me/proj/.git/hooks:/home/me/proj/.git/hooks:ro"},
 	}
 	if !reflect.DeepEqual(o, want) {
@@ -140,8 +142,15 @@ func TestTranslateForWSL(t *testing.T) {
 		t.Errorf("volume home translated to %q", v.HomeDir)
 	}
 	// the project keeps its Linux path inside the container
-	if args := strings.Join(BuildRunArgs(o), " "); !strings.Contains(args, "-v /home/me/proj:/home/me/proj -w /home/me/proj") {
+	args := strings.Join(BuildRunArgs(o), " ")
+	if !strings.Contains(args, "-v /home/me/proj:/home/me/proj -w /home/me/proj") {
 		t.Errorf("project mount wrong: %s", args)
+	}
+	// docker in the distribution reads the env files itself: none of them
+	// under a Windows path
+	if !strings.Contains(args, "--env-file /mnt/c/Users/me/AppData/Local/opencode-sandbox/run/sandbox.env "+
+		"--env-file /mnt/c/Users/me/AppData/Local/opencode-sandbox/run/llm-tokens/ocbox-proj-1.env") || strings.Contains(args, `C:\`) {
+		t.Errorf("a Windows path is left in the call: %s", args)
 	}
 }
 

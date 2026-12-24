@@ -31,6 +31,11 @@ func llmSessionDir(dataDir string) string { return filepath.Join(dataDir, "run",
 // session's container.
 func llmTokenDir(dataDir string) string { return filepath.Join(dataDir, "run", "llm-tokens") }
 
+// llmTokenFile is the env file with the token of the session in container.
+func llmTokenFile(dataDir, container string) string {
+	return filepath.Join(llmTokenDir(dataDir), container+".env")
+}
+
 // llmCountDir holds "<container>.txt" with the number of requests a session
 // has sent to the model: the gateway writes it (llm/limits.go), so that a
 // limit holds when the gateway starts again. It is the only directory the
@@ -106,7 +111,7 @@ func (a *App) llmSession(container, subnet string, limits LLMLimits) (tokenFile 
 	}
 	token := "ocbox-" + hex.EncodeToString(buf)
 	session := filepath.Join(llmSessionDir(a.S.DataDir), container+".txt")
-	tokenFile = filepath.Join(llmTokenDir(a.S.DataDir), container+".env")
+	tokenFile = llmTokenFile(a.S.DataDir, container)
 	done = func() {
 		_ = os.Remove(session)
 		_ = os.Remove(tokenFile)
