@@ -15,8 +15,9 @@
 #   docker build --target full -t opencode-sandbox:full image/
 
 # Base images are pinned by digest (tag@sha256:...): a tag that is moved or
-# overwritten upstream does not change the build. Dependabot proposes new
-# digests and versions as pull requests (see .github/dependabot.yml).
+# overwritten upstream does not change the build. New digests and versions
+# come as pull requests: from Dependabot for the images of Docker Hub, from
+# the update-pins workflow for the others (docs/development/dependencies.md).
 
 # The OpenCode release. Declared before the first FROM so that both the
 # download stage and the label of the image (ocbox version) see it; its

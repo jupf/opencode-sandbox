@@ -1,6 +1,7 @@
 # Tool images used outside the image builds. They are listed here so that
-# Dependabot (docker) keeps them up to date like the base images; this file
-# is never built. One line per image: FROM <image>:<tag>@sha256:<digest> AS <name>
+# they are kept up to date like the base images (Dependabot for the images of
+# Docker Hub, scripts/update-pins.sh for the others); this file is never
+# built. One line per image: FROM <image>:<tag>@sha256:<digest> AS <name>
 #
 #   go        build container for ocbox: Makefile (GO_IMAGE), install.cmd
 #   gitleaks  secret scan: .github/workflows/ci.yml, scripts/git-hooks/pre-commit

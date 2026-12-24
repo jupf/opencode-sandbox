@@ -1,13 +1,18 @@
-# What Dependabot cannot update: the downloads of image/Dockerfile that are
-# pinned by version and SHA256 (OpenCode, sqlcmd), the go line of the Go
-# modules and the pins in the CI examples (scripts/update-pins.sh, same rules
-# as Dependabot: 3 days cooldown, no pre-releases, no new major version). Once a
-# week, or by hand (Actions > update-pins > Run workflow).
+# What Dependabot cannot update: the images of registries that name no date of
+# publication, the downloads of image/Dockerfile that are pinned by version
+# and SHA256 (OpenCode, sqlcmd), the go line of the Go modules and the pins in
+# the CI examples (scripts/update-pins.sh, same rules as Dependabot: 3 days
+# cooldown, no pre-releases, no new major version).
 #
-# A change becomes one pull request from the branch pins/update; an open one
-# is updated. Nothing is merged automatically. The CI of a pull request that
-# the token of a workflow opens or updates waits for a person: "Approve
-# workflows to run" in the pull request.
+# It runs every morning. On Mondays, or by hand (Actions > update-pins > Run
+# workflow), a change becomes one pull request from the branch pins/update; an
+# open one is updated. Nothing is merged automatically. The CI of a pull
+# request that the token of a workflow opens or updates waits for a person:
+# "Approve workflows to run" in the pull request.
+#
+# On the other days it only notes what the registries show. For an image the
+# three days count from the run that first saw a digest under a tag, and the
+# branch pins/seen keeps these days in one file.
 #
 # Needs in the repository settings: Actions > General > Workflow permissions >
 # "Allow GitHub Actions to create and approve pull requests".
@@ -15,7 +20,7 @@ name: update-pins
 
 on:
   schedule:
-    - cron: "17 5 * * 1" # Monday morning
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -29,12 +34,46 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BRANCH: pins/update
+      SEEN_BRANCH: pins/seen
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
+      # who commits to the two branches
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: what was seen so far
+        run: |
+          # Without the branch every digest counts as seen today. Any other
+          # failure ends the run: an empty file would make everything wait again.
+          found=0
+          git ls-remote --exit-code origin "refs/heads/$SEEN_BRANCH" > /dev/null || found=$?
+          case "$found" in
+            0)
+              git fetch -q --depth 1 origin "$SEEN_BRANCH"
+              git show FETCH_HEAD:seen > "$RUNNER_TEMP/seen"
+              ;;
+            2) : > "$RUNNER_TEMP/seen" ;;
+            *) exit "$found" ;;
+          esac
+          cp "$RUNNER_TEMP/seen" "$RUNNER_TEMP/seen.before"
       - name: look for new versions
-        run: scripts/update-pins.sh | tee "$RUNNER_TEMP/changes"
+        run: |
+          # without pipefail the step would be green when the script fails
+          set -o pipefail
+          mode=
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date -u +%u)" != 1 ]; then mode=--seen; fi
+          SEEN_FILE="$RUNNER_TEMP/seen" scripts/update-pins.sh ${mode:+"$mode"} | tee "$RUNNER_TEMP/changes"
+      - name: keep what was seen
+        run: |
+          if cmp -s "$RUNNER_TEMP/seen" "$RUNNER_TEMP/seen.before"; then exit 0; fi
+          # one commit without a parent: the branch holds the file and no history
+          blob=$(git hash-object -w "$RUNNER_TEMP/seen")
+          tree=$(printf '100644 blob %s\tseen\n' "$blob" | git mktree)
+          commit=$(git commit-tree "$tree" -m "The digests update-pins has seen, with the day it first saw them")
+          git push -q -f origin "$commit:refs/heads/$SEEN_BRANCH"
       - name: pull request
         run: |
           changes=$RUNNER_TEMP/changes
@@ -53,8 +92,6 @@ jobs:
             fi
           fi
           title="Pins: $(awk '/ -> / {print $1 " " $4} /^CI examples/ {print "CI examples"}' "$changes" | paste -sd ',' - | sed 's/,/, /g')"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
           { echo "$title"; echo; cat "$changes"; } > "$RUNNER_TEMP/msg"
           git commit -q -a -F "$RUNNER_TEMP/msg"
@@ -68,6 +105,7 @@ jobs:
             echo "- Start CI: click 'Approve workflows to run' here in the pull request, again after every update."
             echo "- OpenCode: read the changelog of the new version (CHANGELOG.md in the repo anomalyco/opencode), above all breaking changes to config, policies, permissions and network. CI checks policies and isolation with real sessions."
             echo "- Go: \`make vet test\` with the new version, CI does that."
+            echo "- Playwright: its image and the MCP server (a pull request of Dependabot) belong together, merge both at the same time."
           } > "$RUNNER_TEMP/body"
           if [ -n "$pr" ]; then
             gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body"

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks the browser variant: Playwright MCP opens a page with the Chromium of
-# the image. Dependabot updates the two separately, and link-browsers.sh links
+# the image. The two are updated separately, and link-browsers.sh links
 # a Chromium of another revision under the expected name: only a page that
 # opens shows that they still work together.
 #

@@ -18,7 +18,7 @@ Not to be confused with `image/opencode/AGENTS.md`: that file has the notes for 
 | `proxy/` | Squid with an allowlist (container `ocbox-proxy`) | Squid config, shell |
 | `image/` | Sandbox image with its variants, managed config and skills of OpenCode | Dockerfile, shell |
 | `config/` | Templates for the settings and `.sandbox/`, embedded in the binary | |
-| `scripts/` | Tests with real containers, maintenance of the pins | Bash |
+| `scripts/` | Tests with real containers, maintenance of the pins with its test | Bash, Go |
 | `ci/` | Three CI examples for publishing, they do not run in this repo | |
 | `docs/` | The documentation, `zensical.toml` builds the website from it | Markdown |
 | `tools/Dockerfile` | Collection of pinned tool images, never built | |
@@ -115,6 +115,7 @@ What it has to know about the session goes into `sessionRecord` (`internal/oc/se
 - New build argument: `build.conf.example`, `ocbox build` (`internal/oc/build.go`), the Dockerfile, `scripts/test-isolation.sh` and the three files in `ci/`. `TestBuildArgumentsAreKnownEverywhere` checks the template, the Dockerfile and `ci/`
 - The Python version of the fetcher is in `fetch/Dockerfile`, in the head of `fetch/requirements.txt` and in `.github/workflows/ci.yml`. `TestFetcherPythonIsTheSameEverywhere` compares the three
 - New variant: `Variants` (`internal/oc/settings.go`), a target in `image/Dockerfile`, the skills (`TestSkillsKnowAllVariants`), `internal/oc/registries.go`
+- New image of a registry other than Docker Hub: an `ignore` entry without `update-types` in `.github/dependabot.yml`, because Dependabot gets no date of publication there. `scripts/update-pins.sh` then updates it. `TestImagesWithoutADateBelongToUpdatePins` compares the entries with the Dockerfiles
 
 ## Rules for documentation and texts
 
