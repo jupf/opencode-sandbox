@@ -14,6 +14,7 @@ Everything that gets into the image or into CI from outside is entered with a fi
 | Python packages of the fetcher | `fetch/requirements.txt` (lock file for `fetch/requirements.in`) | exact version with SHA256 hashes, also of the indirect packages |
 | Zensical (builds this documentation) | `tools/docs/requirements.txt` (lock file for `requirements.in` next to it) | exact version with SHA256 hashes, also of the indirect packages |
 | Go | `go.mod`, `llm/go.mod` | Go version (no modules except the standard library) |
+| The settings of LiteLLM that the LLM gateway rejects | `llm/litellm-fields.txt` | version of LiteLLM and SHA256 of its wheel in the head of the file |
 
 `tools/Dockerfile` is never built.
 It collects the images that run outside the image builds, so that Dependabot finds them like the base images.
@@ -75,6 +76,15 @@ The workflow `update-pins` (`.github/workflows/update-pins.yml`) does it with `s
     Before the merge, read the changelog of OpenCode for changes to config, policies, permissions and network.
 - For this, "Allow GitHub Actions to create and approve pull requests" must be on in the settings of the repo under Actions › General › Workflow permissions.
 - Locally: `scripts/update-pins.sh` in the repo root changes the files and names the changes (needs `curl`, `jq`, GNU `date`).
+
+## The list of LiteLLM in the LLM gateway
+
+The LLM gateway rejects the fields through which a request sets the target, the account or the prices of a LiteLLM server, see [LLM gateway](../security/llm-gateway.md#no-server-side-tools).
+Their names are in `llm/litellm-fields.txt`, which goes into the gateway.
+LiteLLM puts its lists together from several modules when it starts.
+`scripts/litellm-fields.py` reads the same lists from the source code in a wheel of LiteLLM, without running any of it, and writes the file with the version and the SHA256 of the wheel in its head.
+Neither Dependabot nor `scripts/update-pins.sh` updates it: after a release of LiteLLM that adds fields, download the wheel and run the script, the two commands are in the head of the script.
+If a new version writes a list in a way that the script does not know, it stops and names the expression.
 
 ## What a review can do
 

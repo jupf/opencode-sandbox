@@ -145,7 +145,11 @@ What is missing is at the end under [Not tested yet](#not-tested-yet).
     What the model passed to a tool, a tool description and a JSON schema with a property `url` get through.
     The exception for tool calls does not apply at the top level.
     Also rejected are: the keys through which LiteLLM takes target and account from the client, also in `metadata` and `fallbacks` (names from the source code of LiteLLM 1.114.2), the same keys in other spellings, and models that search on their own.
+    The fields from the lists of LiteLLM are rejected one by one, at the top level and, unless they are labels there, in `metadata` (`TestLiteLLMSettings` goes through `llm/litellm-fields.txt`).
     A `GET` with a body reaches the server without it, with a length in the header and sent in chunks.
+    By hand with a real LiteLLM 1.115.0 with its default settings, in a network without a way out, and a recording mock as the model server behind it: sent to LiteLLM directly, a key in `extra_headers`, `headers` or `provider_specific_header` and AWS keys of the client reach the model server in place of those of the deployment, `aws_region_name` and `organization` pick another region and organization with the key of the deployment, `litellm_credential_name` brings the key of a stored credential to a deployment that has none, and `custom_llm_provider` makes LiteLLM call the address of another provider for a deployment without one of its own.
+    Through the gateway, each of these requests gets a 403, and the mock sees none of them.
+    The gateway image, read-only and without capabilities, has the list in it: in front of a recording mock it gives the same answers, and a `GET` with a body arrives without it.
     A JSON schema with properties named `base_url`, `host` or `api_key` and models with similar names get through.
     With `LLM_STRICT=1`, unknown keys and block types are rejected, and the answer names them.
     Trial run with a real OpenCode 2.5.0 by hand, without containers (repeated with 2.6.6 without variant, `body` entry and image: the same keys, everything got through): `opencode run` through the gateway with `LLM_STRICT=1` to a recording mock, with the OpenAI API and the Anthropic API, with a model variant (`chat_template_kwargs`), a `body` entry (`temperature`), an attached image and a tool call.

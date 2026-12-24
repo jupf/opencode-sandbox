@@ -19,7 +19,7 @@ RUN [ -z "$NETWORK_POOL" ] || echo "$NETWORK_POOL" | grep -Eqx '[0-9]{1,3}(\.[0-
 COPY certs/ /usr/local/share/ca-certificates/corp/
 RUN find /usr/local/share/ca-certificates/corp -type f ! -name '*.crt' -delete; update-ca-certificates
 WORKDIR /src
-COPY go.mod main.go body.go buffer.go sessions.go limits.go ports.go probe.go ./
+COPY go.mod main.go body.go buffer.go sessions.go limits.go ports.go probe.go litellm-fields.txt ./
 RUN CGO_ENABLED=0 GOFLAGS=-buildvcs=false go build -trimpath -ldflags "-s -w" -o /ocbox-llm .
 
 FROM scratch
