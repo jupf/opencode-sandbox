@@ -95,9 +95,12 @@ announce:
       alias: docker
   before_script:
     - echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
-    - cp "$CORP_CA_PEM" image/certs/corp-root.crt
-    - cp "$CORP_CA_PEM" fetch/certs/corp-root.crt
-    - cp "$CORP_CA_PEM" llm/certs/corp-root.crt
+    - |
+      if [ -n "${CORP_CA_PEM:-}" ]; then
+        cp "$CORP_CA_PEM" image/certs/corp-root.crt
+        cp "$CORP_CA_PEM" fetch/certs/corp-root.crt
+        cp "$CORP_CA_PEM" llm/certs/corp-root.crt
+      fi
     - if [ -n "${MODELS_JSONC:-}" ]; then cp "$MODELS_JSONC" image/opencode/models.jsonc; fi
     - printf '%s\n' "$REPO_HOST" > proxy/allowlist.d/10-team.txt
     # for a release (see .release-rule) also its tag and the label
