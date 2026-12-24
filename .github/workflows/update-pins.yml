@@ -20,7 +20,10 @@ name: update-pins
 
 on:
   schedule:
-    - cron: "17 5 * * *"
+    - cron: "17 5 * * 0,2-6"
+    # Monday, the day it proposes: half an hour later, so that what the run
+    # of Friday saw for the first time is three days old
+    - cron: "47 5 * * 1"
   workflow_dispatch:
 
 permissions:
