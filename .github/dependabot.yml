@@ -12,7 +12,10 @@
 # ecosystem and directory). Major versions of the toolchains (Node, Temurin,
 # .NET) are ignored: the image ships the LTS lines, and Dependabot would also
 # propose odd/short-term releases (Node 25, Java 24, .NET 11). Moving to the
-# next LTS is done by hand. Same for mcp 2.x (API break, needs a migration).
+# next LTS is done by hand. Same for mcp 2.x (API break, needs a migration)
+# and for a new line of Python in the image of the fetcher (3.14, 3.15): its
+# version is also in the head of the lock file and in the CI workflow, which
+# a pull request of Dependabot leaves behind.
 version: 2
 updates:
   - package-ecosystem: docker
@@ -31,6 +34,8 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "dotnet/sdk"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: github-actions
     directory: /

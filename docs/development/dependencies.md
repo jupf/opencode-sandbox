@@ -34,6 +34,7 @@ It is built into GitHub, runs daily and proposes updates as pull requests that g
 - **No major jumps of the toolchains:** Node, Temurin and .NET stay on their LTS line; otherwise Dependabot would also propose versions in between (Node 25, Java 24, .NET 11).
     The switch to the next LTS is done by hand (tag and digest in `image/Dockerfile`).
     The same goes for `mcp` 2.x, which needs a migration of the fetcher (`FastMCP` is called `MCPServer` there).
+    Python in the image of the fetcher stays on its line as well, see [Python packages of the fetcher](#python-packages-of-the-fetcher).
 - The `# syntax=` line in `image/Dockerfile` remains manual work.
 
 ## Python packages of the fetcher
@@ -49,7 +50,9 @@ It is built into GitHub, runs daily and proposes updates as pull requests that g
     That runs in the Python image of the fetcher (so it needs Docker), takes only versions that have been published for three days, like Dependabot, and leaves versions that still fit.
     CI installs like the image and checks that the lock file matches `requirements.in`.
 - The Python version is in three places that must match: base image in `fetch/Dockerfile`, head of the lock file, `python-version` in `.github/workflows/ci.yml`.
-    After a change, run `make fetch-lock`.
+    `TestFetcherPythonIsTheSameEverywhere` compares them.
+    Dependabot would change only the first, which is why it may update the digest of the image but not move it to a new line of Python (3.14, 3.15).
+    The switch is done by hand: change the three places, then run `make fetch-lock`.
 
 ## Playwright
 

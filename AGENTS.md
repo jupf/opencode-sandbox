@@ -113,7 +113,7 @@ What it has to know about the session goes into `sessionRecord` (`internal/oc/se
 ### Change to images or dependencies
 
 - New build argument: `build.conf.example`, `ocbox build` (`internal/oc/build.go`), the Dockerfile, `scripts/test-isolation.sh` and the three files in `ci/`. `TestBuildArgumentsAreKnownEverywhere` checks the template, the Dockerfile and `ci/`
-- The Python version of the fetcher is in `fetch/Dockerfile`, in the head of `fetch/requirements.txt` and in `.github/workflows/ci.yml`
+- The Python version of the fetcher is in `fetch/Dockerfile`, in the head of `fetch/requirements.txt` and in `.github/workflows/ci.yml`. `TestFetcherPythonIsTheSameEverywhere` compares the three
 - New variant: `Variants` (`internal/oc/settings.go`), a target in `image/Dockerfile`, the skills (`TestSkillsKnowAllVariants`), `internal/oc/registries.go`
 
 ## Rules for documentation and texts
