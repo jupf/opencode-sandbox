@@ -34,7 +34,7 @@
 # checkout use, and publishes no binaries.
 
 variables:
-  OPENCODE_VERSION: "2.6.6"
+  OPENCODE_VERSION: "2.6.7"
   IMAGE_PREFIX: "$REGISTRY/$REGISTRY_PATH"
 
 stages: [test, build, release, announce]

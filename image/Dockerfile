@@ -22,12 +22,12 @@
 # The OpenCode release. Declared before the first FROM so that both the
 # download stage and the label of the image (ocbox version) see it; its
 # hashes are in the download stage.
-ARG OPENCODE_VERSION=2.6.6
+ARG OPENCODE_VERSION=2.6.7
 
 # --- toolchain sources (only used to COPY binaries from) --------------------
 FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node-src
 FROM eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS java-src
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS dotnet-src
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS dotnet-src
 # Chromium + ffmpeg (video) of the official Playwright image. Its version
 # should be the playwright-core version in image/browser/package-lock.json
 # (see the browser stage).
@@ -41,8 +41,8 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 # downloads, not a replaced release). Changing a version means changing its
 # hashes: sha256sum of the files from the release page.
 ARG OPENCODE_VERSION
-ARG OPENCODE_SHA256_AMD64=66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e
-ARG OPENCODE_SHA256_ARM64=503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2
+ARG OPENCODE_SHA256_AMD64=528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217
+ARG OPENCODE_SHA256_ARM64=0dfa90d9c80b232d017b6d14432306e47ed491eb9e99efdf2a8c2b4e261ee184
 ARG SQLCMD_VERSION=1.11.0
 ARG SQLCMD_SHA256_AMD64=2e41111d2e00782d50b9f8887bf603890af1e85e308708703e4ce27dc3c410e7
 ARG SQLCMD_SHA256_ARM64=9e8540e7d8e6d9941a73846b7cf9bbbe20d20b2abb9b0f0fa43fdc35ea9f157f
