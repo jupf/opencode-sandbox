@@ -72,7 +72,7 @@ For the images of `mcr.microsoft.com` (.NET, Playwright) and `ghcr.io` (uv, gitl
 Dependabot leaves them out (an `ignore` entry without `update-types` in `.github/dependabot.yml`), and the workflow `update-pins` updates them with `scripts/update-pins.sh`, see the next section for how its pull request comes.
 
 - These registries give the script no date either, so it keeps its own.
-    The workflow asks every morning which digest each tag shows, and notes the time at which it first saw this digest under this tag.
+    The workflow asks once a day which digest each tag shows, and notes the time at which it first saw this digest under this tag.
     The notes are the file `seen` on the branch `pins/seen`, which the workflow overwrites.
 - A tag is taken when it has shown the same digest for three days.
     A tag that is pushed again starts to wait again.
@@ -91,7 +91,7 @@ Dependabot leaves them out (an `ignore` entry without `update-types` in `.github
 
 Dependabot cannot do this, because the SHA256 hashes of the downloads belong to the version in the Dockerfile, because Dependabot does not raise the `go` line and because it does not look for workflows in `ci/`.
 The workflow `update-pins` (`.github/workflows/update-pins.yml`) does it with `scripts/update-pins.sh`.
-It runs every morning.
+It runs once a day.
 On Mondays, or when it is started by hand (Actions › update-pins › Run workflow), it proposes what it found.
 On the other days it only notes what the registries show (`scripts/update-pins.sh --seen`).
 
