@@ -4,7 +4,7 @@
 # the CI examples (scripts/update-pins.sh, same rules as Dependabot: 3 days
 # cooldown, no pre-releases, no new major version).
 #
-# It runs every morning. On Mondays, or by hand (Actions > update-pins > Run
+# It runs once a day. On Mondays, or by hand (Actions > update-pins > Run
 # workflow), a change becomes one pull request from the branch pins/update; an
 # open one is updated. Nothing is merged automatically. The CI of a pull
 # request that the token of a workflow opens or updates waits for a person:
@@ -20,9 +20,10 @@ name: update-pins
 
 on:
   schedule:
-    - cron: "17 5 * * 0,2-6"
-    # Monday, the day it proposes: half an hour later, so that what the run
-    # of Friday saw for the first time is three days old
+    - cron: "17 2 * * 0,2-6"
+    # Monday, the day it proposes: hours later, so that what the run of Friday
+    # saw for the first time is three days old. GitHub starts a scheduled run
+    # hours after its time (six to nine here), by another amount every day.
     - cron: "47 5 * * 1"
   workflow_dispatch:
 
